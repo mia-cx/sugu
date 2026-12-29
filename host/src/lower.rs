@@ -10,8 +10,8 @@ use crate::ast::{self, Arg, Expr, ExprKind, FnDecl, TypeName};
 use crate::diag::{Code, Diagnostic, Span};
 use crate::interface::{Interface, Signature};
 use crate::ir::{
-    Argument, BinOp, Callee, Function, HostSig, Local, LocalId, MAX_FRAME, MAX_STRUCT, Mode,
-    Module, Offset, Operand, Place, Rvalue, Stmt, Struct, Symbol, Ty,
+    Argument, BinOp, Callee, Function, HostSig, Local, LocalId, MAX_FRAME, Mode, Module, Offset,
+    Operand, Place, Rvalue, Stmt, Struct, Symbol, Ty,
 };
 
 /// Boxed, because every nested expression keeps room for one on the stack.
@@ -87,7 +87,7 @@ pub fn module(
     if matches!(interfaces.get(path), Some(None)) {
         return Err(errors);
     }
-    let mut types = match Types::new(path.clone(), file, false, hosts) {
+    let mut types = match Types::new(path.clone(), file, false, hosts, interfaces) {
         Ok(types) => types,
         Err(found) => {
             errors.extend(found);
@@ -199,7 +199,11 @@ pub fn module(
     if !complete || !errors.is_empty() {
         return Err(errors);
     }
-    Ok(Module { functions, strings })
+    Ok(Module {
+        functions,
+        strings,
+        structs: scope.types.local,
+    })
 }
 
 pub(crate) fn signature(
@@ -246,7 +250,7 @@ pub(crate) struct Types<'a> {
     imports: BTreeMap<&'a str, (&'a Rc<str>, &'a Option<Interface>)>,
 }
 
-fn scalar(name: &str) -> Option<Ty> {
+pub(crate) fn scalar(name: &str) -> Option<Ty> {
     match name {
         "Int" => Some(Ty::Int),
         "Bool" => Some(Ty::Bool),
@@ -256,15 +260,24 @@ fn scalar(name: &str) -> Option<Ty> {
 }
 
 impl<'a> Types<'a> {
-    /// Gather local declarations before looking up types in other modules.
     pub fn new(
         path: Rc<str>,
         file: &'a ast::File,
         public_only: bool,
         hosts: &[HostSig],
+        interfaces: &Interfaces,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let mut local = BTreeMap::new();
-        let mut errors = Vec::new();
+        let local = crate::structs::resolve([(&path, file)], interfaces, public_only, hosts)
+            .remove(&path)
+            .unwrap()?;
+        Ok(Self::from_local(file, public_only, local))
+    }
+
+    pub fn from_local(
+        file: &'a ast::File,
+        public_only: bool,
+        local: crate::structs::Definitions,
+    ) -> Self {
         let private = public_only.then(|| {
             file.structs
                 .iter()
@@ -272,72 +285,11 @@ impl<'a> Types<'a> {
                 .map(|d| d.name.as_str())
                 .collect::<BTreeSet<_>>()
         });
-        for decl in &file.structs {
-            if public_only && decl.export.is_none() {
-                continue;
-            }
-            let name = &decl.name;
-            if scalar(name).is_some()
-                || PRELUDE.contains(&name.as_str())
-                || local.contains_key(name)
-                || private
-                    .as_ref()
-                    .is_some_and(|names| names.contains(name.as_str()))
-                || file.functions.iter().any(|f| f.name == *name)
-                || hosts.iter().any(|h| h.name == *name)
-            {
-                errors.push(Diagnostic::new(
-                    Code::DuplicateName,
-                    decl.span,
-                    format!("the name `{name}` is already taken"),
-                ));
-                continue;
-            }
-            if decl.fields.is_empty() {
-                errors.push(Diagnostic::new(
-                    Code::EmptyStruct,
-                    decl.span,
-                    "a struct needs at least one field",
-                ));
-                continue;
-            }
-            let mut fields = Vec::new();
-            for field in &decl.fields {
-                if fields.iter().any(|(n, _)| *n == field.name) {
-                    errors.push(Diagnostic::new(
-                        Code::DuplicateName,
-                        field.span,
-                        format!("field `{}` is declared twice", field.name),
-                    ));
-                } else if let Some(ty) =
-                    scalar(&field.ty.name).filter(|_| field.ty.qualifier.is_none())
-                {
-                    fields.push((field.name.clone(), ty));
-                } else {
-                    errors.push(Diagnostic::new(
-                        Code::UnsupportedFeature,
-                        field.ty.span,
-                        "struct fields must be Int, Bool or String in this alpha",
-                    ));
-                }
-            }
-            let def = Struct::new(path.clone(), name.clone(), fields);
-            let size = def.layout().size();
-            if size > MAX_STRUCT {
-                let message =
-                    format!("`{name}` takes {size} bytes, and a struct at most {MAX_STRUCT}");
-                errors.push(Diagnostic::new(Code::TooLarge, decl.span, message));
-            }
-            local.insert(name.clone(), Rc::new(def));
-        }
-        if !errors.is_empty() {
-            return Err(errors);
-        }
-        Ok(Self {
+        Self {
             local,
             private,
             imports: BTreeMap::new(),
-        })
+        }
     }
 
     pub fn bind(&mut self, alias: &'a str, path: &'a Rc<str>, interface: &'a Option<Interface>) {
@@ -780,34 +732,15 @@ impl<'a> FnLower<'a> {
             let message = format!("the actual value is {ty}, but this is {wanted_ty}");
             return Err(error(Code::TypeMismatch, expected.span, message));
         }
-        let Ty::Struct(def) = &ty else {
-            self.compare(&ty, actual, wanted, "", span, out);
-            return Ok(());
-        };
-        for (index, (field, ty)) in def.fields.iter().enumerate() {
-            let mut read = |of: Operand| {
-                let Operand::Local(base) = of else {
-                    unreachable!("struct operands are locals")
-                };
-                let dst = self.temp(ty.clone());
-                let value = Rvalue::Field(Place {
-                    root: base,
-                    path: vec![index],
-                });
-                out.push(Stmt::Assign { dst, value });
-                Operand::Local(dst)
-            };
-            let (actual, wanted) = (read(actual), read(wanted));
-            self.compare(ty, actual, wanted, field, span, out);
-        }
+        self.compare(&ty, [actual, wanted], &mut Vec::new(), "", span, out);
         Ok(())
     }
 
     fn compare(
         &mut self,
         ty: &Ty,
-        actual: Operand,
-        expected: Operand,
+        values: [Operand; 2],
+        path: &mut Vec<usize>,
         field: &str,
         span: Span,
         out: &mut Vec<Stmt>,
@@ -816,8 +749,35 @@ impl<'a> FnLower<'a> {
             Ty::Int => 0,
             Ty::Bool => 1,
             Ty::String => 2,
-            Ty::Struct(_) => unreachable!("fields are scalars"),
+            Ty::Struct(def) => {
+                for (index, (name, ty)) in def.fields.iter().enumerate() {
+                    let name = if field.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{field}.{name}")
+                    };
+                    path.push(index);
+                    self.compare(ty, values, path, &name, span, out);
+                    path.pop();
+                }
+                return;
+            }
         };
+        let [actual, expected] = values.map(|operand| {
+            if path.is_empty() {
+                return operand;
+            }
+            let Operand::Local(root) = operand else {
+                unreachable!("struct operands are locals")
+            };
+            let dst = self.temp(ty.clone());
+            let value = Rvalue::Field(Place {
+                root,
+                path: path.clone(),
+            });
+            out.push(Stmt::Assign { dst, value });
+            Operand::Local(dst)
+        });
         self.strings.push(field.into());
         out.push(Stmt::Call {
             callee: Callee::Host(host),

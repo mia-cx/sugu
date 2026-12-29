@@ -187,6 +187,7 @@ struct Call<'a> {
     function: &'a LinkedFunction,
     locals_base: usize,
     control_base: usize,
+    stack_base: usize,
     /// Absolute slot in the caller, or `None` when the result is discarded.
     dst: Option<usize>,
 }
@@ -215,6 +216,7 @@ impl<'a> Interp<'a, '_> {
     /// start.
     fn enter(&mut self, function: &'a LinkedFunction, dst: Option<usize>) -> usize {
         let locals_base = self.locals.len();
+        let stack_base = self.stack;
         self.stack += function.size;
         self.locals
             .extend(function.code.locals.iter().map(|local| match local.ty {
@@ -227,6 +229,7 @@ impl<'a> Interp<'a, '_> {
             function,
             locals_base,
             control_base: self.control.len(),
+            stack_base,
             dst,
         });
         self.control.push(Block {
@@ -241,7 +244,7 @@ impl<'a> Interp<'a, '_> {
     /// receives it: the entry call's result, or a discarded one.
     fn leave(&mut self, value: Option<Value>) -> Option<Value> {
         let call = self.calls.pop().expect("an active call");
-        self.stack -= call.function.size;
+        self.stack = call.stack_base;
         // Return skips all pending branches and loops in this call, while its
         // caller's cursor already points to the statement after the call.
         self.control.truncate(call.control_base);
@@ -377,10 +380,25 @@ impl<'a> Interp<'a, '_> {
         match callee {
             Callee::Fn(index) => {
                 let target = &self.program.functions[caller.function.targets[*index]];
-                if self.stack + target.size > STACK {
+                // A reborrow keeps the full path back to the original owner.
+                let path_bytes: usize = args
+                    .iter()
+                    .map(|arg| {
+                        let Argument::Borrow { place, .. } = arg else {
+                            return 0;
+                        };
+                        let inherited = match &self.locals[caller_base + place.root] {
+                            Value::Ref(owner) => owner.path.len(),
+                            _ => 0,
+                        };
+                        (inherited + place.path.len()) * size_of::<usize>()
+                    })
+                    .sum();
+                if self.stack + target.size + path_bytes > STACK {
                     return Err(panic(PANIC_STACK, span));
                 }
                 let callee_base = self.enter(target, dst);
+                self.stack += path_bytes;
                 // Arguments are already lowered operands. Read caller slots
                 // even when growing the shared vector relocated it.
                 for (index, arg) in args.iter().enumerate() {
@@ -392,16 +410,13 @@ impl<'a> Interp<'a, '_> {
                     self.locals[callee_base + index] = match arg {
                         Argument::Value(value) => read(caller, *value),
                         Argument::Borrow { place, .. } => {
-                            let root = caller_base + place.root;
-                            let mut owner = match &caller.locals[root] {
-                                Value::Ref(owner) => owner.clone(),
-                                _ => Place {
-                                    root,
-                                    path: Vec::new(),
-                                },
+                            let slot = caller_base + place.root;
+                            let (root, prefix) = match &caller.locals[slot] {
+                                Value::Ref(owner) => (owner.root, owner.path.as_slice()),
+                                _ => (slot, &[][..]),
                             };
-                            owner.path.extend_from_slice(&place.path);
-                            Value::Ref(owner)
+                            let path = [prefix, &place.path].concat();
+                            Value::Ref(Place { root, path })
                         }
                     };
                 }

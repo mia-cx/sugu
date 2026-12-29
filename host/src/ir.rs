@@ -46,6 +46,8 @@ pub struct Struct {
     pub name: String,
     pub fields: Vec<(String, Ty)>,
     layout: Layout,
+    pub depth: usize,
+    pub fingerprint: crate::interface::Fingerprint,
 }
 
 impl Struct {
@@ -57,11 +59,22 @@ impl Struct {
                 .0
         };
         let layout = fields.iter().fold(empty, add).pad_to_align();
+        let mut depth = 1;
+        let mut key = format!("{module}::{name}").into_bytes();
+        for (field, ty) in &fields {
+            key.extend_from_slice(format!(" {field}: {ty}").as_bytes());
+            if let Ty::Struct(child) = ty {
+                depth = depth.max(child.depth + 1);
+                key.extend_from_slice(&child.fingerprint);
+            }
+        }
         Struct {
             module,
             name,
             fields,
             layout,
+            depth,
+            fingerprint: crate::cache::sha256(&[&key]),
         }
     }
 
@@ -123,6 +136,8 @@ pub struct Program {
 /// A checked file with its own function definitions and literal pool.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Module {
+    /// Includes unused declarations whose imported fields must stay valid.
+    pub structs: BTreeMap<String, Rc<Struct>>,
     pub functions: BTreeMap<Rc<str>, Function>,
     /// String literal contents, indexed by `StrId`. Shared so a running
     /// program can hand a literal around without copying it.

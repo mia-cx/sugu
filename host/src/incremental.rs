@@ -115,6 +115,16 @@ impl Checks {
         // Every imported call survives in the IR. Every constructed or named
         // struct appears in a parameter, return type, local or temporary.
         let mut used = BTreeSet::new();
+        // A field type must exist even when no function constructs its owner.
+        for def in module.structs.values() {
+            for (_, ty) in &def.fields {
+                if let Ty::Struct(child) = ty
+                    && child.module.as_ref() != name
+                {
+                    used.insert(child.fingerprint);
+                }
+            }
+        }
         for function in module.functions.values() {
             for callee in &function.callees {
                 if callee.module.as_ref() != name {
@@ -129,7 +139,7 @@ impl Checks {
                 {
                     // This type can arrive through another module's return
                     // value, even when its owner isn't a direct import.
-                    used.insert(def.fingerprint());
+                    used.insert(def.fingerprint);
                 }
             }
         }
