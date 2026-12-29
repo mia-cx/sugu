@@ -34,3 +34,5 @@ release builds, and Blood 0.0.26 on the same machine in the same run. Times are 
   yet. Their limits stay open for stage 2.
 - **Tests** run interpreted in Sugu and compiled in Blood, which explains most of the
   difference.
+- **Apple silicon** isn't measured yet. The 64-byte alignment of functions, which costs up
+  to 8% more code, has to prove itself there again.
