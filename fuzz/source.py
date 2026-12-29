@@ -114,7 +114,9 @@ def attack(random, sugu, failure):
                 raise failure(f"formatting twice differs\n{data[:1500]!r}")
         if correct:
             counts["correct"] = 1
-            for command in (["run"], ["test"], ["test", "--faults"], ["interface"]):
+            if run("interface") is None:
+                raise failure(f"`interface` never ends\n{data[:1500]!r}")
+            for command in (["run"], ["test"], ["test", "--faults"]):
                 # A program may run forever. That says nothing about the compiler.
                 run(*command, seconds=2)
         yield counts

@@ -55,7 +55,11 @@ class Sugu:
         if built is None or built.returncode != 0:
             return b"not built: " + (built.stderr if built else b"took too long")
         ran = self.start(["./program"])
-        return ran.stdout + ran.stderr if ran else b"took too long"
+        if ran is None:
+            return b"took too long"
+        # A crash after the last line would look like a success.
+        end = b"" if ran.returncode == 0 else f"exit status {ran.returncode}\n".encode()
+        return ran.stdout + ran.stderr + end
 
 
 def work(kind, seed, seconds, program):
