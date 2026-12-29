@@ -1,0 +1,24 @@
+FILE src/contact.ts
+<<<<<<< SEARCH
+=======
+import { Atlas } from "./atlas.ts";
+import type { Pixels, Size } from "./pixels.ts";
+
+/** Several images on one sheet. */
+export interface Contact {
+  readonly image: Pixels;
+  /** Such as `cat@12,0`, for each image that was placed. */
+  readonly labels: string[];
+  readonly skipped: number;
+}
+
+/** Lays out images in order on a sheet of the given size. */
+export function contactSheet(images: readonly Pixels[], names: readonly string[], size: Size): Contact {
+  const atlas = new Atlas(size, 2);
+  const skipped = images.filter((image, at) => !atlas.place(image, names[at]!)).length;
+  const sheet = atlas.seal();
+  const labels: string[] = [];
+  sheet.eachRegion(({ tag, x, y }) => labels.push(`${tag}@${x},${y}`));
+  return { image: sheet.image, labels, skipped };
+}
+>>>>>>> REPLACE

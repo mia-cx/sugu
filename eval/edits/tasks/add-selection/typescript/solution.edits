@@ -1,0 +1,53 @@
+FILE src/selection.ts
+<<<<<<< SEARCH
+=======
+import { Pixels } from "./pixels.ts";
+
+/** Pixels lifted out of an image. */
+export class Selection {
+  #held: Pixels | undefined;
+
+  private constructor(held: Pixels) {
+    this.#held = held;
+  }
+
+  /** Takes a rectangle out of `image` and leaves transparent black behind. */
+  static lift(image: Pixels, x: number, y: number, width: number, height: number): Selection {
+    const held = new Pixels({ width, height });
+    held.paste(image, -x, -y);
+    image.paste(new Pixels({ width, height }, [0, 0, 0, 0]), x, y);
+    return new Selection(held);
+  }
+
+  /** Flips the pixels left to right. */
+  mirror(): void {
+    const held = this.#pixels();
+    const before = held.duplicate();
+    const { width, height } = held.size;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        for (let channel = 0; channel < 4; channel++) {
+          held.write(x, y, channel, before.read(width - 1 - x, y, channel));
+        }
+      }
+    }
+  }
+
+  /** How many pixels are held. */
+  area(): number {
+    const { width, height } = this.#pixels().size;
+    return width * height;
+  }
+
+  /** Puts the pixels down with their top left corner at `x`, `y`. */
+  drop(image: Pixels, x: number, y: number): void {
+    image.paste(this.#pixels(), x, y);
+    this.#held = undefined;
+  }
+
+  #pixels(): Pixels {
+    if (!this.#held) throw new Error("This selection was already dropped.");
+    return this.#held;
+  }
+}
+>>>>>>> REPLACE

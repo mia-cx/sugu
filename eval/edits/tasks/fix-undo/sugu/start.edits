@@ -1,0 +1,13 @@
+FILE src/ditherette/history.sg
+<<<<<<< SEARCH
+    let reversed: Array<Change> = []
+    while Array#length(&changes) > 1 {
+        Array#push(&mut reversed, Array#pop(&mut changes))
+    }
+    Array#pop(&mut changes)
+    while Array#length(&reversed) > 0 {
+        Array#push(&mut changes, Array#pop(&mut reversed))
+    }
+=======
+    Array#pop(&mut changes)
+>>>>>>> REPLACE

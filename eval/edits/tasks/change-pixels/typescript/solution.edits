@@ -1,0 +1,21 @@
+FILE src/dither.ts
+<<<<<<< SEARCH
+  image.write(x, y, channel, image.read(x, y, channel) + amount);
+=======
+  const value = image.read({ x, y });
+  const key = (["red", "green", "blue"] as const)[channel]!;
+  image.write({ x, y }, { ...value, [key]: value[key] + amount });
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+  return { red: image.read(x, y, 0), green: image.read(x, y, 1), blue: image.read(x, y, 2) };
+=======
+  const { red, green, blue } = image.read({ x, y });
+  return { red, green, blue };
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+  image.write(x, y, 0, color.red);
+  image.write(x, y, 1, color.green);
+  image.write(x, y, 2, color.blue);
+=======
+  image.write({ x, y }, { ...color, alpha: image.read({ x, y }).alpha });
+>>>>>>> REPLACE

@@ -1,0 +1,32 @@
+FILE src/ditherette/palette_files.sg
+<<<<<<< SEARCH
+    badLines: Array<Int>
+}
+=======
+    badLines: Array<Int>
+    /// Whether the file does not exist.
+    missing: Bool
+}
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+export fn load(name: String) -> Loaded needs {FileRead} {
+    return parse(files#read(name), name)
+}
+=======
+export fn load(name: String) -> Loaded needs {FileRead, Log} {
+    let file = files#read(name)
+    let result = parse(file.text, name)
+    result.missing = not file.found
+    return result
+}
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+needs {FileRead, E} {
+=======
+needs {FileRead, Log, E} {
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+colors: []), badLines: [])
+=======
+colors: []), badLines: [], missing: false)
+>>>>>>> REPLACE

@@ -1,0 +1,51 @@
+import ditherette::pixels
+import ditherette::selection
+
+fn digest(image: &pixels::Pixels) -> Int {
+    let size = pixels#size(&image)
+    let sum = size.width
+    let y = 0
+    while y < size.height {
+        let x = 0
+        while x < size.width {
+            let channel = 0
+            while channel < 4 {
+                sum = (sum * 31 + pixels#read(&image, x, y, channel)) % 1000003
+                channel = channel + 1
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    return sum
+}
+
+fn ramp() -> pixels::Pixels {
+    let image = pixels#create(pixels::Size(width: 6, height: 5))
+    let at = 0
+    while at < 120 {
+        pixels#write(&mut image, at / 4 % 6, at / 24, at % 4, at * 2 + 1)
+        at = at + 1
+    }
+    return move image
+}
+
+fn exercise(x: Int, y: Int, width: Int, height: Int, flip: Bool, toX: Int, toY: Int) {
+    let image = ramp()
+    let held = selection#lift(&mut image, x, y, width, height)
+    print(digest(&image))
+    print(selection#area(&held))
+    if flip {
+        selection#mirror(&mut held)
+    }
+    selection#drop(move held, &mut image, toX, toY)
+    print(digest(&image))
+}
+
+export fn run() needs {Log} {
+    exercise(1, 1, 3, 2, false, 1, 1)
+    exercise(1, 1, 3, 2, true, 2, 3)
+    exercise(0, 0, 6, 5, true, -2, 1)
+    exercise(5, 4, 1, 1, false, 0, 0)
+    exercise(2, 0, 4, 3, true, 4, 3)
+}

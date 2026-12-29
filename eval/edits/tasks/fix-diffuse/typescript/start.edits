@@ -1,0 +1,10 @@
+FILE src/dither.ts
+<<<<<<< SEARCH
+      nudge(image, x - ahead, y + 1, channel, Math.trunc((error * 3) / 16));
+      nudge(image, x, y + 1, channel, Math.trunc((error * 5) / 16));
+      nudge(image, x + ahead, y + 1, channel, Math.trunc(error / 16));
+=======
+      nudge(image, x - 1, y + 1, channel, Math.trunc((error * 3) / 16));
+      nudge(image, x, y + 1, channel, Math.trunc((error * 5) / 16));
+      nudge(image, x + 1, y + 1, channel, Math.trunc(error / 16));
+>>>>>>> REPLACE

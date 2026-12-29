@@ -1,0 +1,44 @@
+FILE src/ditherette/selection.sg
+<<<<<<< SEARCH
+=======
+import ditherette::pixels
+
+/// Pixels lifted out of an image.
+export opaque move struct Selection {
+    held: pixels::Pixels
+}
+
+/// Takes a rectangle out of `image` and leaves transparent black behind.
+export fn lift(image: &mut pixels::Pixels, x: Int, y: Int, width: Int, height: Int) -> Selection {
+    let size = pixels::Size(width: width, height: height)
+    let held = pixels#create(size)
+    pixels#paste(&mut held, &image, -x, -y)
+    pixels#paste(&mut image, &pixels#create(size, alpha: 0), x, y)
+    return Selection(held: move held)
+}
+
+/// Flips the pixels left to right.
+export fn mirror(selection: &mut Selection) {
+    let before = pixels#duplicate(&selection.held)
+    let size = pixels#size(&before)
+    let at = 0
+    while at < size.width * size.height * 4 {
+        let x = at / 4 % size.width
+        let y = at / 4 / size.width
+        let value = pixels#read(&before, size.width - 1 - x, y, at % 4)
+        pixels#write(&mut selection.held, x, y, at % 4, value)
+        at = at + 1
+    }
+}
+
+/// How many pixels are held.
+export fn area(selection: &Selection) -> Int {
+    let size = pixels#size(&selection.held)
+    return size.width * size.height
+}
+
+/// Puts the pixels down with their top left corner at `x`, `y`.
+export fn drop(selection: Selection, image: &mut pixels::Pixels, x: Int, y: Int) {
+    pixels#paste(&mut image, &selection.held, x, y)
+}
+>>>>>>> REPLACE

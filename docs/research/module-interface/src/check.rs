@@ -3,10 +3,14 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::ast::{self, Expr, Kind, Stmt};
 use crate::interface::{FnSig, FnTy, Interface, Mode, Names, Needs, ParamSig, StructSig, Ty};
 use crate::lexer;
+
+/// Set by the agent token eval to try calls without `&` and `&mut`: the parameter decides.
+pub static IMPLICIT_BORROWS: AtomicBool = AtomicBool::new(false);
 
 /// Published interfaces by module path.
 pub trait Env {
@@ -569,9 +573,9 @@ impl<'a> Checker<'_, '_, 'a> {
     /// Evaluates an expression as an owned value: a copy, a fresh result or an explicit move.
     fn value(&mut self, e: &Expr<'a>, expected: Option<&Ty>) -> Ty {
         match &e.kind {
-            Kind::Int => Ty::Int,
-            Kind::Bool => Ty::Bool,
-            Kind::Str => Ty::Str,
+            Kind::Int(_) => Ty::Int,
+            Kind::Bool(_) => Ty::Bool,
+            Kind::Str(_) => Ty::Str,
             Kind::Name { module, name, .. } if module.is_some() || self.var(name).is_none() => {
                 self.function_value(*module, name, e.line)
             }
@@ -911,7 +915,14 @@ impl<'a> Checker<'_, '_, 'a> {
     }
 
     fn argument(&mut self, param: &ParamSig, arg: &Expr<'a>, bind: &mut Bindings) {
+        let implicit = IMPLICIT_BORROWS.load(Ordering::Relaxed);
+        if implicit && matches!(arg.kind, Kind::Borrow { .. }) {
+            self.error("O006", arg.line, "calls carry no `&` or `&mut`");
+            return;
+        }
         let given = match &arg.kind {
+            Kind::Move(_) => Mode::Own,
+            _ if implicit => param.mode,
             Kind::Borrow { mutable: true, .. } => Mode::Mut,
             Kind::Borrow { mutable: false, .. } => Mode::Ref,
             _ => Mode::Own,
@@ -925,20 +936,25 @@ impl<'a> Checker<'_, '_, 'a> {
             self.error("O004", arg.line, format!("`{}` takes {wanted}", param.name));
             return;
         }
-        let actual = match &arg.kind {
-            Kind::Borrow { mutable, place } => {
+        let borrowed = match &arg.kind {
+            Kind::Borrow { mutable, place } => Some((*mutable, &**place)),
+            _ if param.mode != Mode::Own => Some((param.mode == Mode::Mut, arg)),
+            _ => None,
+        };
+        let actual = match borrowed {
+            Some((mutable, place)) => {
                 let Some(p) = self.place(place) else { return };
-                if *mutable && p.mode == Mode::Ref {
+                if mutable && p.mode == Mode::Ref {
                     self.error(
                         "O004",
                         arg.line,
                         "a read borrow cannot be passed on as `&mut`",
                     );
                 }
-                self.reserve(&p.path, *mutable, arg.line);
+                self.reserve(&p.path, mutable, arg.line);
                 self.reserved.push(Reserved {
                     path: p.path,
-                    mutable: *mutable,
+                    mutable,
                     depth: self.depth,
                 });
                 p.ty
@@ -950,8 +966,13 @@ impl<'a> Checker<'_, '_, 'a> {
 
     /// The built-in container's operations. Its element type comes from the first argument.
     fn array_call(&mut self, name: &str, args: &[(Option<&'a str>, Expr<'a>)], line: u32) -> Ty {
-        let element = match args.first().map(|a| &a.1.kind) {
-            Some(Kind::Borrow { place, .. }) => {
+        let implicit = IMPLICIT_BORROWS.load(Ordering::Relaxed);
+        let first = args.first().map(|a| match &a.1.kind {
+            Kind::Borrow { place, .. } => (true, &**place),
+            _ => (implicit, &a.1),
+        });
+        let element = match first {
+            Some((true, place)) => {
                 // Only the type is wanted here; `arguments` evaluates the place for real.
                 let (errors, moves) = (self.diags.len(), self.moves());
                 let ty = self.place(place).map(|p| p.ty);

@@ -1,0 +1,66 @@
+import ditherette::dither
+import ditherette::palette
+import ditherette::pixels
+
+fn digest(image: &pixels::Pixels) -> Int {
+    let size = pixels#size(&image)
+    let sum = size.width
+    let y = 0
+    while y < size.height {
+        let x = 0
+        while x < size.width {
+            let channel = 0
+            while channel < 4 {
+                sum = (sum * 31 + pixels#read(&image, x, y, channel)) % 1000003
+                channel = channel + 1
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    return sum
+}
+
+fn ramp() -> pixels::Pixels {
+    let image = pixels#create(pixels::Size(width: 9, height: 7))
+    let y = 0
+    while y < 7 {
+        let x = 0
+        while x < 9 {
+            pixels#write(&mut image, x, y, 0, x * 30)
+            pixels#write(&mut image, x, y, 1, y * 25 + x)
+            pixels#write(&mut image, x, y, 2, 200 - x * y)
+            pixels#write(&mut image, x, y, 3, 40 + x)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    return move image
+}
+
+fn colors() -> palette::Palette {
+    let colors = palette#standard()
+    palette#add(&mut colors, palette::Color(red: 200, green: 40, blue: 60))
+    palette#add(&mut colors, palette::Color(red: 30, green: 90, blue: 180))
+    return colors
+}
+
+fn diffused(options: dither::Diffusion) {
+    let image = ramp()
+    print(dither#diffuse(&mut image, &colors(), options))
+    print(digest(&image))
+}
+
+export fn run() needs {Log} {
+    diffused(dither::Diffusion())
+    diffused(dither::Diffusion(strength: 60))
+    diffused(dither::Diffusion(serpentine: false))
+    let image = ramp()
+    dither#ordered(&mut image, &colors())
+    print(digest(&image))
+    let empty = palette::Palette(name: "Empty", colors: [])
+    let untouched = ramp()
+    print(dither#diffuse(&mut untouched, &empty, dither::Diffusion()))
+    dither#ordered(&mut untouched, &empty, spread: 10)
+    print(digest(&untouched))
+}

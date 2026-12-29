@@ -1,0 +1,21 @@
+FILE src/palette_files.rs
+<<<<<<< SEARCH
+    pub bad_lines: Vec<usize>,
+}
+=======
+    pub bad_lines: Vec<usize>,
+    /// Whether the file does not exist.
+    pub missing: bool,
+}
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+    parse(&files::read(name), name)
+=======
+    let text = files::read(name);
+    Loaded { missing: text.is_none(), ..parse(&text.unwrap_or_default(), name) }
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+    Loaded { palette, bad_lines }
+=======
+    Loaded { palette, bad_lines, missing: false }
+>>>>>>> REPLACE

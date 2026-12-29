@@ -1,0 +1,11 @@
+import host::files as host
+
+/// Reads a whole text file. A missing file reads as empty text.
+export fn read(name: String) -> String needs {FileRead} {
+    return host#get(name)
+}
+
+/// Creates or replaces a text file.
+export fn write(name: String, text: String) needs {FileWrite} {
+    host#put(name, text)
+}

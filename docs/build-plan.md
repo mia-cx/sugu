@@ -68,8 +68,30 @@ Each piece is one issue that one agent finishes and tests alone.
 
 Pieces 2 and 3 are cheap now and expensive once there is more code.
 
-**Left out:** a cache for unchanged modules. Checking everything already takes
-99 ms for 50,000 lines, so the cache waits until a limit is missed.
+**Added at the end of the stage:** a small cache on disk, so unchanged modules
+aren't checked again. Checking after a one-line edit takes about 130 ms, and the
+limit is 10 ms.
+
+## The library in stage 2
+
+Sugu code is longer than Rust or TypeScript mostly where they call a library
+function and Sugu writes a loop. Stage 2 therefore brings the common ones along
+with the types: remove at a position, find, clamp, smaller and larger, and
+ordinary text work. `for` over a range follows once data and freeing work.
+
+## Does Sugu save tokens?
+
+Not today. A correct change to existing code costs 1.5 to 2.6 times the tokens it
+costs in Rust or TypeScript. ([measurements](research/agent-tokens.md))
+
+- **Measured again** at the end of stage 2 with the real compiler, as an early
+  warning, and before stage 4 on larger changes that involve ownership and
+  permissions. Every token counts: context, failed attempts and repairs. The tasks
+  include some that nobody used while designing the language.
+- **The goal has failed** if Sugu is still clearly more expensive than both Rust
+  and TypeScript before stage 4, and isn't correct more often. "Clearly" means
+  that the whole 95% range of the cost ratio, compared task by task, lies above 1.
+  A range that includes 1 decides nothing. It doesn't count as success.
 
 ## Stage 4, the smallest useful web version
 
@@ -86,6 +108,8 @@ transparency. The GPU research tested an older kind.
 
 ## Known risks
 
+- **Tokens.** Sugu's main promise isn't true yet. See
+  [above](#does-sugu-save-tokens) for how and when that is decided.
 - **Copy order.** Today's compiler reads a variable when an operation runs, not
   when the expression is reached. That is only correct while nothing can change
   in between. Stage 2 has to fix it before `&mut` works.

@@ -1,0 +1,63 @@
+FILE src/ditherette/pixels.sg
+<<<<<<< SEARCH
+/// An image as rows of RGBA values from 0 to 255. Move-only: `duplicate` copies it.
+=======
+/// A position, counted from the top left corner.
+export struct Point {
+    x: Int
+    y: Int
+}
+
+/// The value of one pixel, from 0 to 255 each.
+export struct Rgba {
+    red: Int
+    green: Int
+    blue: Int
+    alpha: Int
+}
+
+/// An image as rows of RGBA values from 0 to 255. Move-only: `duplicate` copies it.
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+/// One channel of one pixel: 0 red, 1 green, 2 blue, 3 alpha. Outside the image it reads the nearest edge.
+export fn read(image: &Pixels, x: Int, y: Int, channel: Int) -> Int {
+    let column = within(x, image.size.width)
+    let row = within(y, image.size.height)
+    return image.channels[offset(&image, column, row) + channel]
+}
+
+/// Sets one channel, clamped to 0 to 255. Outside the image it does nothing.
+export fn write(image: &mut Pixels, x: Int, y: Int, channel: Int, value: Int) {
+    if not contains(&image, x, y) {
+        return
+    }
+    let at = offset(&image, x, y) + channel
+    image.channels[at] = clamp(value)
+}
+=======
+/// One pixel. Outside the image it reads the nearest edge.
+export fn read(image: &Pixels, at: Point) -> Rgba {
+    let column = within(at.x, image.size.width)
+    let row = within(at.y, image.size.height)
+    let from = offset(&image, column, row)
+    return Rgba(
+        red: image.channels[from],
+        green: image.channels[from + 1],
+        blue: image.channels[from + 2],
+        alpha: image.channels[from + 3],
+    )
+}
+
+/// Sets one pixel, with each value clamped to 0 to 255. Returns whether it lies inside the image.
+export fn write(image: &mut Pixels, at: Point, value: Rgba) -> Bool {
+    if not contains(&image, at.x, at.y) {
+        return false
+    }
+    let to = offset(&image, at.x, at.y)
+    image.channels[to] = clamp(value.red)
+    image.channels[to + 1] = clamp(value.green)
+    image.channels[to + 2] = clamp(value.blue)
+    image.channels[to + 3] = clamp(value.alpha)
+    return true
+}
+>>>>>>> REPLACE

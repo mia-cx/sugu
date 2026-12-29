@@ -1,0 +1,26 @@
+FILE src/std/files.sg
+<<<<<<< SEARCH
+=======
+import host::files as host
+
+/// What reading a file found.
+export struct Read {
+    /// Empty when the file does not exist.
+    text: String
+    found: Bool
+}
+
+/// Reads a whole text file. Logs the name of a missing one.
+export fn read(name: String) -> Read needs {FileRead, Log} {
+    let found = host#exists(name)
+    if not found {
+        print(name)
+    }
+    return Read(text: host#get(name), found: found)
+}
+
+/// Creates or replaces a text file.
+export fn write(name: String, text: String) needs {FileWrite} {
+    host#put(name, text)
+}
+>>>>>>> REPLACE

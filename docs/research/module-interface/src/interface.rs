@@ -4,13 +4,13 @@
 //! written in an exported declaration, so nothing here looks at another module.
 
 use std::collections::{BTreeSet, HashMap};
-use std::fmt::Write;
+use std::fmt::{Debug, Formatter, Write};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use crate::ast::{self, Module};
 
-#[derive(Clone, Debug, PartialEq, Hash)]
+#[derive(Clone, PartialEq, Hash)]
 pub enum Ty {
     Int,
     Bool,
@@ -23,6 +23,37 @@ pub enum Ty {
     /// Module path and name.
     Named(Arc<str>, Arc<str>),
     Fn(Arc<FnTy>),
+}
+
+/// As Sugu spells it, for messages.
+impl Debug for Ty {
+    fn fmt(&self, f: &mut Formatter) -> std::fmt::Result {
+        match self {
+            Ty::Int => f.write_str("Int"),
+            Ty::Bool => f.write_str("Bool"),
+            Ty::Str => f.write_str("String"),
+            Ty::Unit => f.write_str("no value"),
+            Ty::Unknown => f.write_str("an unknown type"),
+            Ty::Array(item) => write!(f, "Array<{item:?}>"),
+            Ty::Named(module, name) => write!(f, "{module}::{name}"),
+            Ty::Fn(fun) => {
+                f.write_str("fn(")?;
+                for (i, (mode, ty)) in fun.params.iter().enumerate() {
+                    let mark = match mode {
+                        Mode::Own => "",
+                        Mode::Ref => "&",
+                        Mode::Mut => "&mut ",
+                    };
+                    write!(f, "{}{mark}{ty:?}", if i > 0 { ", " } else { "" })?;
+                }
+                f.write_str(")")?;
+                if fun.ret != Ty::Unit {
+                    write!(f, " -> {:?}", fun.ret)?;
+                }
+                Ok(())
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]

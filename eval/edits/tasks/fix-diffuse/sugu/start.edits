@@ -1,0 +1,10 @@
+FILE src/ditherette/dither.sg
+<<<<<<< SEARCH
+            nudge(&mut image, x - ahead, y + 1, channel, error * 3 / 16)
+            nudge(&mut image, x, y + 1, channel, error * 5 / 16)
+            nudge(&mut image, x + ahead, y + 1, channel, error / 16)
+=======
+            nudge(&mut image, x - 1, y + 1, channel, error * 3 / 16)
+            nudge(&mut image, x, y + 1, channel, error * 5 / 16)
+            nudge(&mut image, x + 1, y + 1, channel, error / 16)
+>>>>>>> REPLACE

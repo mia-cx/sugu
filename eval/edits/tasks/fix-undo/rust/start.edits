@@ -1,0 +1,6 @@
+FILE src/history.rs
+<<<<<<< SEARCH
+            self.done.remove(0);
+=======
+            self.done.pop();
+>>>>>>> REPLACE

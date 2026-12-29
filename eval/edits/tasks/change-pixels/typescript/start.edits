@@ -1,0 +1,59 @@
+FILE src/pixels.ts
+<<<<<<< SEARCH
+/** An image as rows of RGBA values from 0 to 255. */
+=======
+/** A position, counted from the top left corner. */
+export interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+
+/** The value of one pixel, from 0 to 255 each. */
+export interface Rgba {
+  readonly red: number;
+  readonly green: number;
+  readonly blue: number;
+  readonly alpha: number;
+}
+
+/** An image as rows of RGBA values from 0 to 255. */
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+  /** One channel of one pixel: 0 red, 1 green, 2 blue, 3 alpha. Outside the image it reads the nearest edge. */
+  read(x: number, y: number, channel: number): number {
+    const column = within(x, this.size.width);
+    const row = within(y, this.size.height);
+    return this.#channels[this.#offset(column, row) + channel]!;
+  }
+
+  /** Sets one channel, clamped to 0 to 255. Outside the image it does nothing. */
+  write(x: number, y: number, channel: number, value: number): void {
+    if (this.#contains(x, y)) {
+      this.#channels[this.#offset(x, y) + channel] = within(value, 256);
+    }
+  }
+=======
+  /** One pixel. Outside the image it reads the nearest edge. */
+  read({ x, y }: Point): Rgba {
+    const from = this.#offset(within(x, this.size.width), within(y, this.size.height));
+    const [red, green, blue, alpha] = this.#channels.slice(from, from + 4) as [number, number, number, number];
+    return { red, green, blue, alpha };
+  }
+
+  /** Sets one pixel, with each value clamped to 0 to 255. Returns whether it lies inside the image. */
+  write({ x, y }: Point, { red, green, blue, alpha }: Rgba): boolean {
+    if (!this.#contains(x, y)) return false;
+    const to = this.#offset(x, y);
+    [red, green, blue, alpha].forEach((value, channel) => {
+      this.#channels[to + channel] = within(value, 256);
+    });
+    return true;
+  }
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+        for (let channel = 0; channel < 4; channel++) {
+          this.write(x + column, y + row, channel, source.read(column, row, channel));
+        }
+=======
+        this.write({ x: x + column, y: y + row }, source.read({ x: column, y: row }));
+>>>>>>> REPLACE

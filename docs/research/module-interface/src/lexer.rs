@@ -3,7 +3,7 @@
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tok<'a> {
     Ident(&'a str),
     /// A reserved word, such as `fn`.
@@ -17,6 +17,21 @@ pub enum Tok<'a> {
     Newline,
     Eof,
     Invalid,
+}
+
+/// As a reader sees it, for messages.
+impl std::fmt::Debug for Tok<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Tok::Ident(text) | Tok::Key(text) | Tok::Str(text) => write!(f, "`{text}`"),
+            Tok::P(text) => write!(f, "`{text}`"),
+            Tok::Int(value) => write!(f, "`{value}`"),
+            Tok::Doc(_) => f.write_str("a `///` comment"),
+            Tok::Newline => f.write_str("the end of the line"),
+            Tok::Eof => f.write_str("the end of the file"),
+            Tok::Invalid => f.write_str("a character Sugu does not use"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

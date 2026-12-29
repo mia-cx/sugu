@@ -1,0 +1,5 @@
+type `Selection`
+`Selection::lift(image, x, y, width, height)` returns a `Selection`
+method `mirror()`
+method `area()` returns a number
+method `drop_on(image, x, y)`, which is the `drop` described below
