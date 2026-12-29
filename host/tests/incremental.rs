@@ -120,7 +120,11 @@ fn damaged_entries_are_repaired_and_another_compiler_uses_its_own_entries() {
     project.compare("damaged");
     assert!(entries.iter().all(|p| fs::read(p).unwrap() != b"damaged"));
     let other = project.0.join("another-sugu");
-    fs::copy(COMPILER, &other).unwrap();
+    // Copied by another process. A process started by a test beside this one
+    // would briefly inherit our open file, and Linux refuses to run a file that
+    // is open for writing.
+    let copied = Command::new("cp").arg(COMPILER).arg(&other).status();
+    assert!(copied.unwrap().success());
     assert!(project.check(&other, true).status.success());
     assert_eq!(project.entries().len(), 6);
 }
