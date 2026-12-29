@@ -213,6 +213,10 @@ def signatures(text):
             for m in re.finditer(r"(?m)^(?:export )?fn (\w+)\((.*)\)(?: ->| needs| \{)", text)}
 
 
+# In `change-pixels`, code still written for the old interface names its parameters.
+OLD_PIXELS = {"read": ["image", "x", "y", "channel"], "write": ["image", "x", "y", "channel", "value"]}
+
+
 def label(text, own, params):
     """Adds parameter names to positional arguments of calls with two or more."""
     toks = tokens(text)
@@ -234,7 +238,10 @@ def label(text, own, params):
             stack[-1][1].append(i)
         elif tok in ")]}" and stack:
             call, starts = stack.pop()
+            name = get(at[starts[0]] - 1)
             args = [s for s in starts if get(at[s] + 1) not in (")",)]
+            if call and len(args) > len(call):
+                call = OLD_PIXELS[name]
             if call and len(args) > 1:
                 for slot, s in enumerate(args):
                     if get(at[s] + 2) != ":":
@@ -262,6 +269,13 @@ class Positional(Variant):
         return out
 
 
+class NoModuleLine(Variant):
+    """Interfaces without their first line, `module a::b`, which sources do not have."""
+
+    def show(self, text):
+        return re.sub(r"\Amodule [\w:]+\n+", "", text)
+
+
 class Bare(Variant):
     """Messages give the line and code only, to see what their words are worth."""
 
@@ -270,5 +284,5 @@ class Bare(Variant):
 
 VARIANTS = {
     "current": Variant, "pub": Pub, "private-fields": PrivateFields, "short-needs": ShortNeeds, "dot-calls": DotCalls,
-    "no-marks": NoMarks, "named": Named, "positional": Positional, "bare-errors": Bare,
+    "no-marks": NoMarks, "named": Named, "positional": Positional, "no-module-line": NoModuleLine, "bare-errors": Bare,
 }

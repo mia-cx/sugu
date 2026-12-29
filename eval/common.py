@@ -1,12 +1,13 @@
 """Shared by the evals: the model API with its request ledger, the sandbox, languages."""
 
+import fcntl
 import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import tempfile
-import threading
 import time
 import urllib.error
 import urllib.request
@@ -27,8 +28,6 @@ PRICES = {
 MAX_REQUESTS = 300
 TSC = ["/opt/node/bin/node", "/opt/typescript/lib/tsc.js", "--noEmit", "--strict", "--pretty", "false",
        "--target", "esnext", "--module", "nodenext", "--allowImportingTsExtensions", "--erasableSyntaxOnly"]
-
-lock = threading.Lock()
 
 
 def headers():
@@ -60,14 +59,16 @@ def api(path, body):
 
 def spend(model):
     """Counts one request against the model's limit, across every run on this machine."""
-    with lock:
-        RESULTS.mkdir(exist_ok=True)
-        path = RESULTS / "ledger.json"
-        ledger = json.loads(path.read_text()) if path.exists() else {}
+    RESULTS.mkdir(exist_ok=True)
+    with open(RESULTS / "ledger.json", "a+") as file:
+        fcntl.flock(file, fcntl.LOCK_EX)
+        file.seek(0)
+        ledger = json.loads(file.read() or "{}")
         if ledger.get(model, 0) >= MAX_REQUESTS:
             raise RuntimeError(f"{model} has used its {MAX_REQUESTS} requests")
         ledger[model] = ledger.get(model, 0) + 1
-        path.write_text(json.dumps(ledger))
+        file.truncate(0)
+        file.write(json.dumps(ledger))
 
 
 def ask(model, system, messages, effort="medium"):
@@ -113,10 +114,10 @@ def build_tools():
     subprocess.run(["cargo", "build", "--release", "--quiet"], cwd=ROOT, check=True)
     subprocess.run(["cargo", "build", "--release", "--quiet"], cwd=EVAL / "modules", check=True)
     for binary in (ROOT / "target/release/sugu", EVAL / "modules/target/release/sugu-modules"):
-        target = TOOLS / "sugu" / binary.name
-        target.unlink(missing_ok=True)
-        target.write_bytes(binary.read_bytes())
-        target.chmod(0o755)
+        # Replaced in one step, because another eval may be running the old one.
+        fresh = TOOLS / "sugu" / f"{binary.name}.{os.getpid()}"
+        shutil.copy(binary, fresh)
+        fresh.replace(TOOLS / "sugu" / binary.name)
 
 
 def sandbox(work, command, timeout):
@@ -158,8 +159,9 @@ def compare(out, expected):
 
 
 def extract(reply):
+    """The program in a reply. A second block, if any, tends to show its output."""
     blocks = re.findall(r"```[\w+-]*\n(.*?)```", reply, re.S)
-    return blocks[-1] if blocks else reply
+    return blocks[0] if blocks else reply
 
 
 def reference(*parts):

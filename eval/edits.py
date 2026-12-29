@@ -256,7 +256,7 @@ def prompt(task, context, variant, files):
     else:
         parts.append("The file to change, " + fenced(task.path, variant.show(files[task.path])))
     parts.append("It can use these modules.\n\n")
-    host = [m for m in meta.get("host", []) if lang != "sugu" or m != "text"]
+    host = meta.get("host", [])
     wanted = meta["deps"] + host
     shown = interfaces(lang, files, wanted)
     for m in wanted:

@@ -13,7 +13,8 @@ does not establish a better result.
 
 Compare equivalent tasks against Java and compact implementations in TypeScript,
 Python, and Rust. Pin each model, tokenizer, task, and available tools.
-Any claim about token savings needs measurements; none have been performed.
+Any claim about token savings needs measurements. In the
+[first ones](research/agent-tokens.md), Sugu cost more tokens than Rust and TypeScript.
 
 ## Candidates
 

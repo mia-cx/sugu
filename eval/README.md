@@ -1,48 +1,67 @@
-# Agent token-cost eval
+# Agent token-cost evals
 
-Measures what it costs an agent to write the same programs in Sugu, Lua and
-Rust, as [agent authoring](../docs/agent-authoring.md) defines it: tokens per
-correct change, including context, diagnostics and repair attempts.
+Measure what it costs an agent to write and change the same code in Sugu and other
+languages, as [agent authoring](../docs/agent-authoring.md) defines it: tokens per correct
+change, including the language reference, compiler messages and repairs.
 
-## Method
+Results so far: [which language choices save agents tokens](../docs/research/agent-tokens.md).
 
-Each of the ten [tasks](tasks/) asks for a short program that prints fixed
-output, using only what the [alpha](../docs/alpha.md) can express: `Int`,
-`Bool`, string literals, functions, `if`, `while` and recursion.
+| Eval | What the agent does | Languages |
+| --- | --- | --- |
+| `run.py` | Writes one of ten [small programs](tasks/) that print fixed output | Sugu, Lua, Rust, TypeScript |
+| `edits.py` | Makes one of six [changes](edits/tasks/) to a project of several modules | Sugu, Rust, TypeScript |
 
-For every task, language and trial, the model gets the task and replies with a
-whole program. The harness runs it (`sugu run`, `lua`, or `rustc` then the
-binary) and compares stdout with `expected.txt`. On failure the model sees the
-error output or the first wrong line and tries again, up to three attempts.
+In `run.py` the agent sees compiler errors and the first wrong output line. In `edits.py`
+it sees compiler errors only. A hidden check runs once, after the project compiles.
 
-The Sugu system prompt carries the alpha's language reference and one example,
-because no model knows Sugu. Lua and Rust get one line naming the toolchain.
-Every token of every request and reply counts.
+Sugu's multi-module code is checked and run by [`modules/`](modules/), which adds an
+interpreter to the [module-interface prototype](../docs/research/module-interface.md).
+[`reference/`](reference/) holds the language reference the agents get, and
+[`variants.py`](variants.py) the syntax variations.
 
-| Column | Meaning |
+## Set up
+
+Needs Linux with unprivileged user namespaces, Rust, Python 3 and Node 24. Put a link to
+each toolchain in `~/.cache/sugu-eval/tools`, or in the folder `SUGU_EVAL_TOOLS` names:
+
+| Link | Points to |
 | --- | --- |
-| Pass rate | runs that passed within the attempt limit |
-| First-try pass | runs that passed on the first attempt |
-| Tokens per correct change | all input and output tokens, divided by passing runs |
-| Without reference | the same, minus the system prompt's tokens on every request |
-| Output tokens per correct change | tokens the model wrote, divided by passing runs |
-| Reference tokens | tokens the system prompt adds to each request |
+| `rust` | the folder `rustc --print sysroot` prints |
+| `node` | the Node folder that contains `bin/node` |
+| `typescript` | `node_modules/typescript`, version 5.9.3 |
+| `lua` | a folder with a `lua` 5.4 binary |
+| `sugu` | an empty folder; the evals build into it |
+
+Everything a model writes runs in [`sandbox.sh`](sandbox.sh): no network, no environment,
+and no files except the system's `/usr`, these toolchains and a temporary folder.
 
 ## Run
 
-Needs Python 3, Lua 5.4, GCC or Clang, and an Anthropic API key.
-
 ```sh
-python3 eval/run.py --self-test                 # reference solutions pass; no API calls
-ANTHROPIC_API_KEY=... python3 eval/run.py       # all tasks, 3 trials each
-python3 eval/run.py --model claude-haiku-4-5 --tasks fib,isqrt --trials 5
+python3 eval/run.py --self-test       # reference solutions pass; no API calls
+python3 eval/edits.py --self-test     # solutions pass, start states fail, variations agree
+python3 eval/edits.py --show --tasks fix-undo     # print the prompts
+
+export ANTHROPIC_API_KEY=...          # or ANTHROPIC_AUTH_TOKEN, with ANTHROPIC_BASE_URL
+python3 eval/run.py --model claude-haiku-5-5
+python3 eval/edits.py --model claude-haiku-5-5 --contexts interfaces,source --trials 2
+python3 eval/edits.py --langs sugu --contexts interfaces --variants dot-calls,named
+
+python3 eval/report.py collect runs.csv     # one row of numbers per run
+python3 eval/report.py tables runs.csv
+python3 eval/report.py syntax               # length of the same code; counts tokens only
 ```
 
-Results go to `eval/results/<time>-<model>/`: `summary.md` and one JSON line
-per run, with its final source and feedback.
+Raw replies go to `eval/results/`, which Git ignores. `results/ledger.json` counts
+requests, and each model stops at 300. Delete it to start a new budget.
 
-## Adding a task
+When you change a reference file, update its size in `report.py`.
 
-Add `tasks/<name>/` with `task.md`, `expected.txt`, and a reference solution in
-each language (`solution.sg`, `solution.lua`, `solution.rs`), then run
-`--self-test`.
+## Add a task
+
+- **Program:** `tasks/<name>/` with `task.md`, `expected.txt` and `solution.{sg,lua,rs,ts}`.
+- **Change:** `edits/tasks/<name>/` with `task.json`, `task.md` and a folder per language:
+  `start.edits` breaks the [base project](edits/base/), `solution.edits` solves the task,
+  and `check` prints results. Write `expected.txt` with `--self-test --write-expected`.
+
+Then run the self-test, and commit the check before a model sees the task.
