@@ -110,10 +110,7 @@ fn execute(args: &[OsString]) -> ExitCode {
             source,
             output,
             reuse,
-        } => match package::compile(&source) {
-            Ok(program) => build(&program, &source, &output, reuse),
-            Err(error) => report(error),
-        },
+        } => build(&source, &output, reuse),
     }
 }
 
@@ -253,14 +250,20 @@ fn units(program: &ir::Program, root: &Path) -> Vec<String> {
     })
 }
 
-fn build(program: &ir::Program, root: &Path, output: &Path, reuse: bool) -> ExitCode {
-    let modules = program.modules.keys();
-    let sources: Vec<_> = modules
-        .map(|module| package::source_path(root, module))
-        .collect();
-    match native::build(&units(program, root), &sources, output, reuse) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => fail(&message),
+fn build(root: &Path, output: &Path, reuse: bool) -> ExitCode {
+    let mut hints = reuse;
+    loop {
+        let inputs = match package::build_inputs(root, hints) {
+            Ok(inputs) => inputs,
+            Err(error) => return report(error),
+        };
+        match native::build(&inputs, output, reuse) {
+            Ok(true) => return ExitCode::SUCCESS,
+            // A missing object needs fresh C. The ordinary object cache
+            // can still serve every other module on this second pass.
+            Ok(false) => hints = false,
+            Err(message) => return fail(&message),
+        }
     }
 }
 

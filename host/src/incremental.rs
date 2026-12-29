@@ -17,9 +17,10 @@ pub struct Checks {
 }
 
 pub struct Record {
-    imports: Vec<String>,
+    pub imports: Vec<String>,
     pub interface: String,
     pub exports: Vec<Digest>,
+    pub c_digest: Option<Digest>,
     used: Vec<Digest>,
 }
 
@@ -33,7 +34,7 @@ impl Checks {
         Some(Self {
             cache,
             compiler: sha256(&[
-                b"check-v2\0",
+                b"check-v3\0",
                 env!("CARGO_PKG_VERSION").as_bytes(),
                 b"\0",
                 facts.as_bytes(),
@@ -62,11 +63,20 @@ impl Checks {
             .split_ascii_whitespace()
             .map(str::to_owned)
             .collect();
-        let (count, data) = bytes[end + 1..].split_first_chunk::<4>()?;
+        let (c_digest, data) = match &bytes[end + 1..] {
+            [0, data @ ..] => (None, data),
+            [1, data @ ..] => {
+                let (digest, rest) = data.split_first_chunk::<32>()?;
+                (Some(*digest), rest)
+            }
+            _ => return None,
+        };
+        let (count, data) = data.split_first_chunk::<4>()?;
         let (hashes, rest) = data.as_chunks::<32>();
         let (exports, used) = hashes.split_at_checked(u32::from_le_bytes(*count) as usize)?;
         rest.is_empty().then(|| Record {
             imports,
+            c_digest,
             interface: interface.to_owned(),
             exports: exports.to_vec(),
             used: used.to_vec(),
@@ -80,6 +90,7 @@ impl Checks {
         imports: &[ast::Import],
         module: &Module,
         interfaces: &Interfaces,
+        c_digest: Option<Digest>,
     ) {
         let mut bytes = Vec::new();
         for import in imports {
@@ -90,6 +101,10 @@ impl Checks {
         let interface = interfaces[name].as_ref().unwrap();
         bytes.extend_from_slice(format!("{interface:#}").as_bytes());
         bytes.push(0);
+        bytes.push(u8::from(c_digest.is_some()));
+        if let Some(digest) = c_digest {
+            bytes.extend_from_slice(&digest);
+        }
         // Check for changed declarations without parsing every interface.
         let count = interface.exports.len() + interface.structs.len();
         bytes.extend_from_slice(&(count as u32).to_le_bytes());

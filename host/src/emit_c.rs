@@ -13,6 +13,7 @@ use crate::ir::{
     BinOp, Callee, Function, MAX_CALL_DEPTH, Module, Offset, Operand, PANIC_CALL_DEPTH,
     PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, Program, Rvalue, Stmt, Ty,
 };
+use crate::lower::Interfaces;
 
 /// Every unit includes these and nothing else. GCC would silently use a
 /// precompiled copy of the first header, which may be out of date, unless a
@@ -33,12 +34,19 @@ struct sugu_no_precompiled_headers;
 /// came from, for panic locations.
 pub fn emit(program: &Program, source_path: impl Fn(&str) -> String) -> Vec<String> {
     let modules = program.modules.iter();
+    let interfaces = Interfaces::new();
     modules
-        .map(|(path, module)| unit(program, path, module, &source_path(path)))
+        .map(|(path, module)| unit(program, &interfaces, path, module, &source_path(path)))
         .collect()
 }
 
-fn unit(program: &Program, path: &str, module: &Module, source_path: &str) -> String {
+pub(crate) fn unit(
+    program: &Program,
+    interfaces: &Interfaces,
+    path: &str,
+    module: &Module,
+    source_path: &str,
+) -> String {
     let mut c = String::new();
     if !path.is_empty() {
         let _ = writeln!(c, "/* Module {path} */");
@@ -57,9 +65,28 @@ fn unit(program: &Program, path: &str, module: &Module, source_path: &str) -> St
         .functions
         .values()
         .flat_map(|f| f.locals.iter().map(|l| &l.ty).chain(&f.ret));
-    let returns = imported
-        .iter()
-        .filter_map(|(path, name)| program.modules[*path].functions[*name].ret.as_ref());
+    let mut prototypes = String::new();
+    let mut returns = Vec::new();
+    for (module, name) in imported {
+        let prefix = module_prefix(module);
+        let declaration = if let Some(unit) = program.modules.get(module) {
+            let function = &unit.functions[name];
+            returns.extend(&function.ret);
+            signature(&prefix, name, function)
+        } else {
+            // Validation checked this call against its cached interface.
+            let export = interfaces[module].as_ref().unwrap().export(name).unwrap();
+            let sig = &export.signature;
+            returns.extend(&sig.ret);
+            prototype(
+                &prefix,
+                name,
+                sig.ret.as_ref(),
+                sig.params.iter().map(|(_, ty)| ty),
+            )
+        };
+        let _ = writeln!(prototypes, "{declaration};");
+    }
     let mut declared = BTreeSet::new();
     for ty in locals.chain(returns) {
         if let Ty::Struct(def) = ty
@@ -73,11 +100,7 @@ fn unit(program: &Program, path: &str, module: &Module, source_path: &str) -> St
             let _ = writeln!(c, "}} {name};");
         }
     }
-    for (module, name) in imported {
-        let function = &program.modules[module].functions[name];
-        let signature = signature(&module_prefix(module), name, function);
-        let _ = writeln!(c, "{signature};");
-    }
+    c.push_str(&prototypes);
     let prefix = module_prefix(path);
     for (name, function) in &module.functions {
         let signature = signature(&prefix, name, function);
@@ -99,11 +122,9 @@ fn unit(program: &Program, path: &str, module: &Module, source_path: &str) -> St
         c.push('\n');
         emit_function(&mut c, &prefix, name, function);
     }
-    let main = program
-        .main
-        .as_ref()
-        .expect("the CLI compiles programs with `main`");
-    if *main.module == *path {
+    if let Some(main) = &program.main
+        && *main.module == *path
+    {
         let _ = write!(
             c,
             "\nint main(void) {{\n    sugu_fn_{prefix}{}(1);\n    return 0;\n}}\n",
@@ -201,10 +222,22 @@ fn module_prefix(path: &str) -> String {
 }
 
 fn signature(prefix: &str, name: &str, function: &Function) -> String {
-    let ret = function.ret.as_ref().map_or(Cow::Borrowed("void"), c_type);
+    let params = function.locals[..function.param_count]
+        .iter()
+        .map(|l| &l.ty);
+    prototype(prefix, name, function.ret.as_ref(), params)
+}
+
+fn prototype<'a>(
+    prefix: &str,
+    name: &str,
+    ret: Option<&Ty>,
+    types: impl Iterator<Item = &'a Ty>,
+) -> String {
+    let ret = ret.map_or(Cow::Borrowed("void"), c_type);
     let mut params = String::new();
-    for (id, local) in function.locals[..function.param_count].iter().enumerate() {
-        let _ = write!(params, "{} l{id}, ", c_type(&local.ty));
+    for (id, ty) in types.enumerate() {
+        let _ = write!(params, "{} l{id}, ", c_type(ty));
     }
     format!("{ret} sugu_fn_{prefix}{name}({params}uint32_t depth)")
 }
