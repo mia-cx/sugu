@@ -48,11 +48,14 @@ fn every_code_names_the_mistake_it_describes() {
         "(".repeat(201),
         ")".repeat(201)
     );
+    let fields: String = (0..257).map(|n| format!("f{n}: String\n")).collect();
+    let wide = format!("struct Wide {{\n{fields}}}\nfn main() {{}}");
     let in_one_file: &[(Code, &str)] = &[
         (Code::UnexpectedCharacter, "fn main() { print(1 ? 2) }"),
         (Code::UnexpectedToken, "fn main( { }"),
         (Code::UnsupportedFeature, "enum Pixel"),
         (Code::EmptyStruct, "struct Pixel {}\nfn main() {}"),
+        (Code::TooLarge, &wide),
         (
             Code::UnknownField,
             "struct Pixel { r: Int }\nfn main() { Pixel(g: 1) }",

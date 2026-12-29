@@ -432,15 +432,20 @@ the panic is written to stdout first.
 | `integer overflow` | `+ - *`, unary `-`, or `/` produced a result outside `Int` |
 | `division by zero` | `/` or `%` with a zero divisor |
 | `call depth limit exceeded` | a call would make more than 10000 calls active at once, counting `main` |
+| `out of stack space` | active calls with large variables would use more memory than there is for calls |
 
-The interpreter and native executables apply the same call-count guard. Their
-host resource limits differ: the interpreter keeps calls and blocks on the heap,
-so recursion reaches the guard without using the host stack, while native
-executables use the platform's main-thread stack, which large frames or deep
-recursion can exhaust before the guard is reached. Host memory or
-stack exhaustion is outside the portable contract and may terminate execution
-without a Sugu panic. Infinite loops run forever on both lanes while host
-resources remain available.
+The first three happen at the same point in the interpreter and in native programs. The
+last one doesn't, because each measures its own memory:
+
+- A native program may use three quarters of the stack it starts with, usually 8 MB. Half
+  of that goes first to calls of small functions, whose variables take up to 128 bytes, and
+  2.5 MB is enough for 10,000 of those. With a smaller stack, fewer calls may be active.
+  Functions with larger variables share the rest.
+- The interpreter keeps calls on the heap, and all active calls may take 64 MB together.
+
+A struct takes at most 4,096 bytes, and the variables, intermediate values and passed
+arguments of one function at most 65,536. An `Int` takes 4 bytes, a `Bool` 1 and a `String`
+16. Pass a large struct with `&` to avoid the copy. An infinite loop runs forever in both.
 
 A program that returns from `main` exits with status 0. Write errors on stdout
 are not part of the portable contract: the interpreter reports one as an error

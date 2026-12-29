@@ -4,6 +4,7 @@
 //! result in a variable. A backend executes statements in order and evaluates
 //! nothing implicitly, so source evaluation order survives unchanged.
 
+use std::alloc::Layout;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -44,6 +45,29 @@ pub struct Struct {
     pub module: Rc<str>,
     pub name: String,
     pub fields: Vec<(String, Ty)>,
+    layout: Layout,
+}
+
+impl Struct {
+    pub fn new(module: Rc<str>, name: String, fields: Vec<(String, Ty)>) -> Self {
+        let empty = Layout::new::<()>();
+        let add = |all: Layout, field: &(String, Ty)| {
+            all.extend(field.1.layout())
+                .expect("checked structs are small")
+                .0
+        };
+        let layout = fields.iter().fold(empty, add).pad_to_align();
+        Struct {
+            module,
+            name,
+            fields,
+            layout,
+        }
+    }
+
+    pub fn layout(&self) -> Layout {
+        self.layout
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,6 +79,17 @@ pub enum Ty {
 }
 
 impl Ty {
+    /// The space a value takes in native programs on 64-bit machines, as a C
+    /// compiler lays it out.
+    pub fn layout(&self) -> Layout {
+        match self {
+            Ty::Int => Layout::new::<i32>(),
+            Ty::Bool => Layout::new::<bool>(),
+            Ty::String => Layout::new::<[u64; 2]>(),
+            Ty::Struct(def) => def.layout,
+        }
+    }
+
     pub fn name(&self) -> &str {
         match self {
             Ty::Int => "Int",
@@ -274,6 +309,36 @@ pub enum BinOp {
 }
 
 impl Function {
+    /// The bytes a call keeps for its locals, and for the arguments and result of
+    /// the largest call it makes. A C compiler usually needs less.
+    pub fn frame(&self) -> usize {
+        const POINTER: usize = size_of::<u64>();
+        let aligned = |size: usize| size.next_multiple_of(POINTER);
+        let modes = self
+            .param_modes
+            .iter()
+            .map(Some)
+            .chain(std::iter::repeat(None));
+        let locals = self
+            .locals
+            .iter()
+            .zip(modes)
+            .map(|(local, mode)| match mode {
+                Some(Mode::Read | Mode::Mut) => POINTER,
+                _ => aligned(local.ty.layout().size()),
+            });
+        let passed = |args: &[Argument], dst: Option<LocalId>| -> usize {
+            let size = |arg: &Argument| match *arg {
+                Argument::Value(value) => aligned(self.operand_ty(value).layout().size()),
+                Argument::Borrow { .. } => POINTER,
+            };
+            // The result may need a place of its own before it is copied to `dst`.
+            let result = dst.map_or(0, |dst| aligned(self.locals[dst].ty.layout().size()));
+            args.iter().map(size).sum::<usize>() + result
+        };
+        locals.sum::<usize>() + most_passed(&self.body, &passed)
+    }
+
     pub fn operand_ty(&self, operand: Operand) -> Ty {
         match operand {
             Operand::Local(id) => self.locals[id].ty.clone(),
@@ -292,3 +357,35 @@ pub const MAX_CALL_DEPTH: u32 = 10_000;
 pub const PANIC_OVERFLOW: &str = "integer overflow";
 pub const PANIC_DIVIDE_BY_ZERO: &str = "division by zero";
 pub const PANIC_CALL_DEPTH: &str = "call depth limit exceeded";
+pub const PANIC_STACK: &str = "out of stack space";
+
+/// The most bytes one struct may take.
+pub const MAX_STRUCT: usize = 4 << 10;
+/// The most bytes one function may keep for its variables, intermediate values
+/// and the arguments it passes.
+pub const MAX_FRAME: usize = 64 << 10;
+/// Up to this size, `MAX_CALL_DEPTH` alone keeps calls within the stack, so they
+/// skip a check that would make them a quarter slower.
+pub const SMALL_FRAME: usize = 128;
+/// The stack that a call of a small function takes at the very most, with what
+/// the C compiler adds for registers and alignment.
+pub const SMALL_CALL: usize = 256;
+
+/// The largest size among the calls in these statements.
+fn most_passed(stmts: &[Stmt], size: &impl Fn(&[Argument], Option<LocalId>) -> usize) -> usize {
+    let most = stmts.iter().map(|stmt| match stmt {
+        Stmt::Call { args, .. } => size(args, None),
+        Stmt::Assign {
+            dst,
+            value: Rvalue::Call { args, .. },
+        } => size(args, Some(*dst)),
+        Stmt::If {
+            then_body,
+            else_body,
+            ..
+        } => most_passed(then_body, size).max(most_passed(else_body, size)),
+        Stmt::Loop(body) => most_passed(body, size),
+        _ => 0,
+    });
+    most.max().unwrap_or(0)
+}

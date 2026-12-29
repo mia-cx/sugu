@@ -37,6 +37,7 @@ meaning between versions; messages can change.
 | `unknown-function` | This file has no function with this name. |
 | `unknown-type` | No type has this name. |
 | `private-type` | A type in an exported signature must itself be exported. |
+| `too-large` | A struct takes at most 4,096 bytes, and the variables of one function 65,536. A number takes 4 bytes and a text 16. Split it up, or pass large structs with `&`. |
 | `empty-struct` | A struct needs at least one field. |
 | `unknown-field` | This type has no field with that name. |
 | `missing-field` | Give a value for every field when creating a struct. |
