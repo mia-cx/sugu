@@ -238,3 +238,30 @@ fn a_script_runs_by_its_path_or_starts_itself() {
     assert_eq!(option.status.code(), Some(2));
     assert_eq!(late.status.code(), Some(1));
 }
+
+/// Runs a program on a terminal that `script` provides, and stops it while it
+/// is still busy. Only what it wrote by then arrives.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_terminal_shows_each_line_at_once() {
+    let dir =
+        PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("tty-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let source = "fn main() {\nprint(\"first\")\nwhile true { let x = 1 }\n}\n";
+    fs::write(dir.join("a.sg"), source).unwrap();
+    let built = Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .args(["build", "--no-cache", "a.sg", "-o", "program"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    let run = |command: &mut Command| {
+        let output = command.current_dir(&dir).output().unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let shown = run(Command::new("script").args(["-qc", "timeout 0.5 ./program", "/dev/null"]));
+    assert_eq!(shown.trim_end(), "first");
+    // Into a pipe, it waits until there is more to write.
+    assert_eq!(run(Command::new("timeout").args(["0.5", "./program"])), "");
+    fs::remove_dir_all(dir).unwrap();
+}

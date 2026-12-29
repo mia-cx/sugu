@@ -28,6 +28,7 @@ struct sugu_no_precompiled_headers;
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/resource.h>
+#include <unistd.h>
 ";
 
 /// Generates a complete C translation unit per module, in path order. A unit
@@ -137,7 +138,8 @@ pub(crate) fn unit(
     c
 }
 
-/// Divides the stack of a program before it starts. First it sets aside what the
+/// What a program does before `main`. It prepares standard output, which writes each
+/// line at once on a terminal. Then it divides the stack. First it sets aside what the
 /// last large call still needs: its own variables, those of one more call, and the
 /// panic. Of the rest, small calls get room for as many of them as may be active,
 /// but at most half, and fewer may be active when that isn't enough. Large calls
@@ -147,8 +149,12 @@ fn start() -> String {
     format!(
         r#"uintptr_t sugu_stack_end;
 
+/* Without it, the C library starts its heap to get one. */
+static char sugu_output[4096];
+
 /* Returns the number of calls to count from. */
 static uint32_t sugu_start(void) {{
+    setvbuf(stdout, sugu_output, isatty(STDOUT_FILENO) ? _IOLBF : _IOFBF, sizeof sugu_output);
     uintptr_t here = (uintptr_t)__builtin_frame_address(0);
     uintptr_t size = (uintptr_t)8 << 20;
     struct rlimit limit;
