@@ -315,7 +315,7 @@ impl<'a> Types<'a> {
                     return Err(error(
                         Code::WrongExportKind,
                         ty.span,
-                        format!("`{name}` is a function called as `{alias}#{name}(...)`"),
+                        format!("`{name}` is a function. Call it as `{alias}#{name}(...)`"),
                     ));
                 }
                 return Err(error(
@@ -662,7 +662,7 @@ impl<'a> FnLower<'a> {
                     return Err(error(
                         Code::WrongExportKind,
                         callee.span,
-                        format!("`{name}` is a struct constructed as `{alias}::{name}(...)`"),
+                        format!("`{name}` is a struct. Construct it as `{alias}::{name}(...)`"),
                     ));
                 }
                 let message = format!("module `{path}` does not export `{name}`");
