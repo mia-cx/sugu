@@ -74,3 +74,21 @@ plugin stores inside apps.
 **Accept both?**
 [Research](https://github.com/mia-cx/sugu/blob/research/mobile-plugins/docs/research/mobile-plugins.md)
 · [Ticket](https://github.com/mia-cx/sugu/issues/17)
+
+## 7. May GPU effects differ very slightly between devices?
+
+GPU plugin code is an ordinary Sugu function that works out one pixel. With whole
+numbers it gives identical pixels on every device. That covers dithering, curves,
+masks and resizing. Hue shifts and other colour-space work need decimals, which
+GPUs round differently.
+
+Allow decimals only in functions marked as approximate, so a colour channel may
+be slightly different on another device. After palette matching, a pixel near the
+border between two colours can then land on the other one. You already accepted
+"visually similar" for GPU error diffusion in Ditherette in October. The
+alternative is identical pixels always, with plugins like hue shift running only
+on the CPU.
+
+**Allow effects marked as approximate?**
+[Research](https://github.com/mia-cx/sugu/blob/research/gpu-execution/docs/research/gpu-execution.md)
+· [Ticket](https://github.com/mia-cx/sugu/issues/16)
