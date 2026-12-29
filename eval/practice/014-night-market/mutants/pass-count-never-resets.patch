@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -53,7 +53,7 @@ class Game:
+         if self.finished:
+             raise Foul("game over")
+         kind, *details = move
+-        self.passes = self.passes + 1 if kind == "pass" else 0
++        self.passes += kind == "pass"
+         actions = {"buy": self.buy, "lay": self.lay, "add": self.add, "draw": self.draw, "pass": self.stand_by}
+         actions[kind](player, *details)
+         if not self.hands[player]:

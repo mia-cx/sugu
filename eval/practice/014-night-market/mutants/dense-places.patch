@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -116,7 +116,7 @@ class Game:
+         def rank(name):
+             return -self.points[name], len(self.hands[name])
+ 
+-        ranks = sorted(map(rank, self.players))
++        ranks = sorted(set(map(rank, self.players)))
+         return [
+             {"player": name, "points": self.points[name], "left": len(self.hands[name]), "place": ranks.index(rank(name)) + 1}
+             for name in sorted(self.players, key=rank)

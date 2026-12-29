@@ -1,0 +1,82 @@
+{
+  "lantern-fills-a-gap": {
+    "requirement": "lanterns",
+    "input": {"players": ["Ana", "Ben"], "hands": {"Ana": ["R4", "L1", "R6", "G1"], "Ben": ["B1"]}, "market": [], "deck": [], "moves": [["lay", ["R4", "L1", "R6"]]]},
+    "expected": {"finished": false, "scores": [{"player": "Ana", "points": 10, "left": 1, "place": 1}, {"player": "Ben", "points": 0, "left": 1, "place": 2}]}
+  },
+  "lantern-in-a-family": {
+    "requirement": "lanterns",
+    "input": {"players": ["Ana", "Ben"], "hands": {"Ana": ["R4", "L1", "B4", "G1"], "Ben": ["B1"]}, "market": [], "deck": [], "moves": [["lay", ["L1", "R4", "B4"]]]},
+    "expected": {"finished": false, "scores": [{"player": "Ana", "points": 16, "left": 1, "place": 1}, {"player": "Ben", "points": 0, "left": 1, "place": 2}]}
+  },
+  "two-lanterns-one-card": {
+    "requirement": "lanterns",
+    "input": {"players": ["Ana", "Ben"], "hands": {"Ana": ["R4", "L1", "L2", "G1"], "Ben": ["B1"]}, "market": [], "deck": [], "moves": [["lay", ["R4", "L1", "L2"]]]},
+    "expected": {"foul": {"move": 1, "player": "Ana", "rule": "not a stall"}}
+  },
+  "five-in-a-family": {
+    "requirement": "lanterns",
+    "input": {"players": ["Ana", "Ben"], "hands": {"Ana": ["R4", "L1", "G4", "L2", "G1"], "Ben": ["L3", "B4", "B1"]}, "market": [], "deck": [], "moves": [["lay", ["R4", "L1", "L2", "G4"]], ["add", 1, ["B4"]]]},
+    "expected": {"foul": {"move": 2, "player": "Ben", "rule": "not a stall"}}
+  },
+  "gap-too-wide": {
+    "requirement": "lanterns",
+    "input": {"players": ["Ana", "Ben"], "hands": {"Ana": ["R2", "L1", "R6", "L2", "G1"], "Ben": ["B1"]}, "market": [], "deck": [], "moves": [["lay", ["R2", "L1", "L2", "R6"]]]},
+    "expected": {"foul": {"move": 1, "player": "Ana", "rule": "not a stall"}}
+  },
+  "lantern-at-the-end": {
+    "requirement": "lanterns",
+    "input": {"players": ["Ana", "Ben"], "hands": {"Ana": ["R8", "R9", "L1", "G1"], "Ben": ["L2", "B1"]}, "market": [], "deck": [], "moves": [["lay", ["R8", "R9", "L1"]], ["add", 1, ["L2"]]]},
+    "expected": {"finished": false, "scores": [{"player": "Ana", "points": 22, "left": 1, "place": 1}, {"player": "Ben", "points": 0, "left": 1, "place": 2}]}
+  },
+  "lanterns-change-their-meaning": {
+    "requirement": "lanterns",
+    "input": {"players": ["Ana", "Ben", "Cy"], "hands": {"Ana": ["R3", "R4", "L1", "G1"], "Ben": ["R6", "B1"], "Cy": ["R7", "Y1"]}, "market": [], "deck": [], "moves": [["lay", ["R3", "R4", "L1"]], ["add", 1, ["R6"]], ["add", 1, ["R7"]]]},
+    "expected": {"finished": false, "scores": [{"player": "Ana", "points": 17, "left": 1, "place": 1}, {"player": "Cy", "points": 7, "left": 1, "place": 2}, {"player": "Ben", "points": 6, "left": 1, "place": 3}]}
+  },
+  "street-of-ten": {
+    "requirement": "lanterns",
+    "input": {"players": ["Ana", "Ben"], "hands": {"Ana": ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "G1"], "Ben": ["L1", "L2", "B1"]}, "market": [], "deck": [], "moves": [["lay", ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8"]], ["add", 1, ["L1", "L2"]]]},
+    "expected": {"foul": {"move": 2, "player": "Ben", "rule": "not a stall"}}
+  },
+  "street-of-nine": {
+    "requirement": "lanterns",
+    "input": {"players": ["Ana", "Ben"], "hands": {"Ana": ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "G1"], "Ben": ["L1", "B1"]}, "market": [], "deck": [], "moves": [["lay", ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8"]], ["add", 1, ["L1"]]]},
+    "expected": {"finished": false, "scores": [{"player": "Ana", "points": 41, "left": 1, "place": 1}, {"player": "Ben", "points": 0, "left": 1, "place": 2}]}
+  },
+  "mixed-colours-with-a-lantern": {
+    "requirement": "lanterns",
+    "input": {"players": ["Ana", "Ben"], "hands": {"Ana": ["R4", "L1", "B5", "G1"], "Ben": ["B1"]}, "market": [], "deck": [], "moves": [["lay", ["R4", "L1", "B5"]]]},
+    "expected": {"foul": {"move": 1, "player": "Ana", "rule": "not a stall"}}
+  },
+  "lantern-named-twice": {
+    "requirement": "lanterns",
+    "input": {"players": ["Ana", "Ben"], "hands": {"Ana": ["R4", "L1", "R5", "G1"], "Ben": ["B1"]}, "market": [], "deck": [], "moves": [["lay", ["R4", "L1", "L1", "R5"]]]},
+    "expected": {"foul": {"move": 1, "player": "Ana", "rule": "not in hand"}}
+  },
+  "paying-with-a-lantern": {
+    "requirement": "lantern-costs",
+    "input": {"players": ["Ana", "Ben"], "hands": {"Ana": ["R4", "L1"], "Ben": ["B1"]}, "market": ["G4"], "deck": [], "moves": [["buy", "G4", ["L1"]]]},
+    "expected": {"foul": {"move": 1, "player": "Ana", "rule": "wrong payment"}}
+  },
+  "buying-a-lantern": {
+    "requirement": "lantern-costs",
+    "input": {"players": ["Ana", "Ben", "Cy"], "hands": {"Ana": ["R4", "R1"], "Ben": ["B6", "B1"], "Cy": ["Y2", "Y4", "Y5"]}, "market": ["L1", "L2", "L3"], "deck": [], "moves": [["buy", "L1", ["R4", "R1"]], ["buy", "L2", ["B6"]], ["buy", "L3", ["Y4", "Y2"]]]},
+    "expected": {"finished": false, "scores": [{"player": "Ana", "points": 0, "left": 1, "place": 1}, {"player": "Ben", "points": 0, "left": 2, "place": 2}, {"player": "Cy", "points": 0, "left": 2, "place": 2}]}
+  },
+  "overpaying-for-a-lantern": {
+    "requirement": "lantern-costs",
+    "input": {"players": ["Ana", "Ben"], "hands": {"Ana": ["R5", "R1"], "Ben": ["B1"]}, "market": ["L1"], "deck": [], "moves": [["buy", "L1", ["R5", "R1"]]]},
+    "expected": {"foul": {"move": 1, "player": "Ana", "rule": "wrong payment"}}
+  },
+  "lanterns-left-in-hand": {
+    "requirement": "lantern-costs",
+    "input": {"players": ["Ana", "Ben"], "hands": {"Ana": ["L1", "L2", "R1"], "Ben": ["L3"]}, "market": [], "deck": [], "moves": [["pass"], ["pass"]]},
+    "expected": {"finished": true, "scores": [{"player": "Ben", "points": -15, "left": 1, "place": 1}, {"player": "Ana", "points": -31, "left": 3, "place": 2}]}
+  },
+  "last-card-is-a-lantern": {
+    "requirement": "lantern-costs",
+    "input": {"players": ["Ana", "Ben"], "hands": {"Ana": ["R4", "R5", "R6", "L4"], "Ben": ["L1"]}, "market": [], "deck": [], "moves": [["lay", ["R4", "R5", "R6"]], ["add", 1, ["L1"]]]},
+    "expected": {"finished": true, "scores": [{"player": "Ben", "points": 10, "left": 0, "place": 1}, {"player": "Ana", "points": 5, "left": 1, "place": 2}]}
+  }
+}
