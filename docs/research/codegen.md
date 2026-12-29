@@ -193,6 +193,8 @@ Three things limit the risk. Development output never ships. The interpreter giv
 
 ## Reproduce
 
+Use [revision 718c6ff](https://github.com/mia-cx/sugu/tree/718c6ff39400849ad9d7209f4d8c91da546277d9) for both the probe and the compiler. The probe reads the compiler's internal IR directly, which has since changed.
+
 Tools: GCC 14.2, Clang 19.1.7, TCC `ec246b3`, QBE 1.3, Cranelift 0.139.1, wasmtime 51.0.1, Zig 0.17.1, Go 1.26.5, Rust 1.97.0, Blood 0.0.26. The probe builds with Rust 1.100.1. Put them on `PATH` with `sugu`, `probe`, GNU `time`, hyperfine, and `footprint` built from [footprint.c](codegen/footprint.c).
 
 ```sh
