@@ -10,6 +10,7 @@
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -52,25 +53,31 @@ def matches(output, expected, form):
     return same(output, expected)
 
 
-def load_cases(folder):
-    """Read cases.json, filling in the inputs that generate.py makes."""
-
+def read_json(path):
+    """Reject duplicate names instead of silently dropping a case or requirement."""
     def unique(pairs):
         found = dict(pairs)
         if len(found) != len(pairs):
-            raise ValueError(f"{folder}: a key appears twice: {[k for k, _ in pairs]}")
+            raise ValueError(f"{path}: a key appears twice: {[k for k, _ in pairs]}")
         return found
 
-    cases = json.loads((folder / "cases.json").read_text(), object_pairs_hook=unique)
+    return json.loads(path.read_text(), object_pairs_hook=unique)
+
+
+def load_cases(folder):
+    """Read cases.json, filling in the inputs that generate.py makes."""
+    cases = read_json(folder / "cases.json")
     for name, case in cases.items():
-        if case.pop("generate", False):
+        if "generate" in case:
+            if case.pop("generate") is not True or "input" in case:
+                raise ValueError(f"{folder}/{name}: generate must be true and replace input")
             script = f"import json, generate; print(json.dumps(generate.generate({name!r})))"
             made = subprocess.run([sys.executable, "-Bc", script], cwd=folder, capture_output=True, text=True, check=True)
             case["input"] = json.loads(made.stdout)
     return cases
 
 
-def run_case(solution, case, form, limit_ms):
+def run_case(solution, case, form, limit_ms, reference=False):
     """Return None when the case passes, otherwise what went wrong."""
     limit = limit_ms / 1000 if limit_ms else HANG_SECONDS
     try:
@@ -82,20 +89,24 @@ def run_case(solution, case, form, limit_ms):
         return "stopped at the time limit"
     if done.returncode:
         return (done.stderr.strip().splitlines() or ["crashed"])[-1]
+    if done.stderr or done.stdout.count("\n") != 1 or not done.stdout.startswith("["):
+        return "printed something of its own"
     try:
         seconds, output = json.loads(done.stdout)
     except ValueError:
         return "printed something of its own"
     if seconds > limit:
         return f"took {seconds:.1f} s, limit {limit:g} s"
+    if reference and limit_ms and seconds >= limit / 4:
+        return f"reference took {seconds:.3f} s, must take less than {limit / 4:g} s"
     if not matches(output, case["expected"], form):
         return f"expected {json.dumps(case['expected'])[:300]}\n      got      {json.dumps(output)[:300]}"
     return None
 
 
-def failures(solution, cases, task):
+def failures(solution, cases, task, reference=False):
     with ThreadPoolExecutor(4) as pool:
-        results = pool.map(lambda n: run_case(solution, cases[n], task["output"], task["limits"].get(n)), cases)
+        results = pool.map(lambda n: run_case(solution, cases[n], task["output"], task["limits"].get(n), reference), cases)
         return {name: why for name, why in zip(cases, results) if why}
 
 
@@ -113,41 +124,68 @@ def structure_problems(folder, task, cases, later):
     needed = ["brief.md", "followup.md", "solve.md", "oracle/main.py", "followup-oracle/main.py", "mutants/caught.json"]
     if task["kind"] != "new":
         needed += ["contract.md", "start/python/main.py"]
-    yield from (f"{name} is missing" for name in needed if not (folder / name).is_file())
+    missing = [name for name in needed if not (folder / name).is_file() or not (folder / name).stat().st_size]
+    if missing:
+        yield f"missing or empty: {', '.join(missing)}"
+        return
 
     first, added = task["requirements"], task["followup"]["requirements"]
-    if task["kind"] not in KINDS or task["size"] not in SIZES or task["area"] not in range(1, 11):
+    if not isinstance(task["family"], str) or not task["family"].strip():
+        yield "family must be a non-empty name"
+    area = task["area"]
+    if task["kind"] not in KINDS or task["size"] not in SIZES or type(area) is not int or area not in range(1, 11):
         yield "kind, size or area is unknown"
-    if not set(task["needs"]) <= NEEDS:
+    if not isinstance(task["needs"], list) or not set(task["needs"]) <= NEEDS:
         yield f"needs must come from {sorted(NEEDS)}"
-    if not 3 <= len(first) <= 10 or any(r["weight"] not in (1, 2, 3) for r in (first | added).values()):
+    for side, field in (("input", "input"), ("output", "expected")):
+        if task[side] not in ("text", "json"):
+            yield f"{side} must be text or json"
+        for name, case in (cases | later).items():
+            if field not in case or (task[side] == "text" and not isinstance(case[field], str)):
+                yield f"{name} needs {field} in the declared format"
+    if first.keys() & added.keys():
+        yield "follow-up requirements must have new names"
+    requirements = (first | added).values()
+    weights = (r["weight"] for r in requirements)
+    if not 3 <= len(first) <= 10 or any(type(w) is not int or w not in (1, 2, 3) for w in weights):
         yield "a task has 3 to 10 requirements, each with a weight from 1 to 3"
+    if any(not isinstance(r.get("outcome"), str) or not r["outcome"].strip() for r in requirements):
+        yield "every requirement needs an outcome"
     if {c["requirement"] for c in cases.values()} != set(first):
         yield "the cases and the requirements don't cover each other"
     named_later = {c["requirement"] for c in later.values()}
-    if not set(added) <= named_later <= set(first | added):
+    if not later or not set(added) <= named_later <= set(first | added):
         yield "the follow-up's cases and requirements don't cover each other"
     if cases.keys() & later.keys():
         yield "a follow-up case reuses the name of an earlier case"
-    if not set(task["followup"]["replaces"]) <= cases.keys() or not task["limits"].keys() <= (cases | later).keys():
+    replaces = task["followup"]["replaces"]
+    if not isinstance(replaces, list) or not set(replaces) <= cases.keys() or not task["limits"].keys() <= (cases | later).keys():
         yield "replaces or limits names a case that doesn't exist"
+    if any(type(ms) is not int or ms <= 0 for ms in task["limits"].values()):
+        yield "limits must be positive whole milliseconds"
+    if "slow-method-fails" in task["needs"] and not task["limits"].keys() & cases.keys():
+        yield "slow-method-fails needs a timed case before the follow-up"
 
     brief = (folder / "brief.md").read_text()
-    if found := LANGUAGES.search(brief + (folder / "followup.md").read_text()):
+    if found := LANGUAGES.search(brief + "\n" + (folder / "followup.md").read_text()):
         yield f"the brief names a language: {found[0]}"
     blocks = re.findall(r"^```\w*\n(.*?)^```$", brief, re.M | re.S)
     examples = [c for n, c in cases.items() if n.startswith("example-")]
-    if not 2 <= len(examples) <= len(cases) * 2 / 3:
-        yield "needs at least two example- cases, and at least a third others"
+    if not 2 <= len(examples) <= min(3, len(cases) * 2 / 3):
+        yield "needs two or three example- cases, and at least a third others"
+    pairs = list(zip(blocks, blocks[1:]))
     for case in examples:
-        for side, form in (("input", task["input"]), ("expected", task["output"])):
-            if not any(shows(block, case[side], form) for block in blocks):
-                yield f"the brief doesn't show the {side} {json.dumps(case[side])[:80]}"
+        for pair in pairs:
+            if shows(pair[0], case["input"], task["input"]) and shows(pair[1], case["expected"], task["output"]):
+                pairs.remove(pair)
+                break
+        else:
+            yield f"the brief needs the example input and answer together for {json.dumps(case['input'])[:80]}"
 
 
 def shows(block, value, form):
     if form == "text":
-        return block.removesuffix("\n") == value.removesuffix("\n")
+        return matches(block, value, form) if isinstance(value, str) else False
     try:
         return same(json.loads(block), value)
     except ValueError:
@@ -156,17 +194,17 @@ def shows(block, value, form):
 
 def check(folder):
     """Yield every problem with one task."""
-    task = json.loads((folder / "task.json").read_text())
+    task = read_json(folder / "task.json")
     cases, later = load_cases(folder / "cases"), load_cases(folder / "followup-cases")
     problems = list(structure_problems(folder, task, cases, later))
     yield from problems
-    if any("missing" in p for p in problems):
+    if problems:
         return
     if table_row(folder, task) not in (folder.parent / "README.md").read_text().splitlines():
         yield f"README.md needs the row {table_row(folder, task)}"
 
     for name, active in (("oracle", cases), ("followup-oracle", after_followup(task, cases, later))):
-        for case, why in failures(folder / name, active, task).items():
+        for case, why in failures(folder / name, active, task, reference=True).items():
             yield f"{name} fails {case}: {why}"
 
     if task["kind"] != "new":
@@ -175,19 +213,25 @@ def check(folder):
         if len(listed) != 1 or set(json.loads(listed[0])) != failed.keys() or not failed:
             yield f"contract.md must list the cases the starter fails: {json.dumps(list(failed))}"
 
-    caught = json.loads((folder / "mutants/caught.json").read_text())
+    caught = read_json(folder / "mutants/caught.json")
     if len(caught) < 3 or caught.keys() != {p.name for p in (folder / "mutants").glob("*.patch")}:
         yield "needs at least three patches in mutants/, all listed in caught.json"
         return
+    if len({(folder / "mutants" / p).read_bytes() for p in caught}) != len(caught):
+        yield "each mutant needs a distinct patch"
     for patch, expected in caught.items():
         with tempfile.TemporaryDirectory() as scratch:
             copytree(folder / "oracle", scratch, dirs_exist_ok=True)
-            applied = subprocess.run(["git", "apply", str((folder / "mutants" / patch).resolve())], cwd=scratch, capture_output=True, text=True)
+            applied = subprocess.run(
+                ["git", "apply", str((folder / "mutants" / patch).resolve())],
+                cwd=scratch, capture_output=True, text=True,
+                env={**os.environ, "GIT_CEILING_DIRECTORIES": str(Path(scratch).resolve().parent)},
+            )
             if applied.returncode:
                 yield f"{patch} doesn't apply: {applied.stderr.strip()}"
                 continue
             failed = failures(Path(scratch), cases, task)
-        if set(expected) != failed.keys() or not 0 < len(failed) < len(cases):
+        if not isinstance(expected, list) or set(expected) != failed.keys() or not 0 < len(failed) < len(cases):
             yield f"{patch} must fail some cases, and caught.json must list them: {json.dumps(list(failed))}"
 
 
@@ -199,20 +243,23 @@ def main():
     parser.add_argument("--followup", action="store_true")
     options = parser.parse_args()
     folders = [f for f in sorted(options.tasks.glob("[0-9][0-9][0-9]-*")) if not options.numbers or f.name[:3] in options.numbers]
-    if not folders:
+    if not folders or set(options.numbers) - {f.name[:3] for f in folders}:
         parser.error("no such task")
 
     bad = 0
     for folder in folders:
         if options.solution:
-            task, cases = json.loads((folder / "task.json").read_text()), load_cases(folder / "cases")
+            task, cases = read_json(folder / "task.json"), load_cases(folder / "cases")
             if options.followup:
                 cases = after_followup(task, cases, load_cases(folder / "followup-cases"))
             failed = failures(options.solution, cases, task)
             problems = [f"{name} ({cases[name]['requirement']}): {why}" for name, why in failed.items()]
             print(f"{folder.name}: {len(cases) - len(failed)} of {len(cases)} cases pass")
         else:
-            problems = list(check(folder))
+            try:
+                problems = list(check(folder))
+            except (AttributeError, KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as error:
+                problems = [f"invalid task: {error}"]
             print(f"{folder.name}: {'ok' if not problems else 'PROBLEMS'}", flush=True)
         for problem in problems:
             print(f"  - {problem}")
