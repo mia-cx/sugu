@@ -1,0 +1,9 @@
+--- a/history.py
++++ b/history.py
+@@ -55,5 +55,5 @@
+             return "inactive"
+         affected = self.affected(number)
+-        for key in reversed(affected):
++        for key in affected:
+             change = self.active.pop(key)
+             self.register.cards.update(change.before)

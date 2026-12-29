@@ -1,0 +1,9 @@
+--- a/cards.py
++++ b/cards.py
+@@ -100,5 +100,5 @@
+             kept = [item for item in card.contents if item not in moved]
+             contents = kept + incoming.get(name, [])
+-            if len(contents) > card.capacity:
++            if len(contents) >= card.capacity:
+                 raise Rejected("full")
+             after[name] = replace(card, contents=tuple(contents))
