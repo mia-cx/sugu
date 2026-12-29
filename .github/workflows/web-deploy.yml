@@ -16,10 +16,11 @@ jobs:
     name: Deploy to ${{ inputs.environment }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # One deploy per environment at a time. A newer push waits for the one that is running.
+    # One deploy per environment at a time. Every run waits its turn: by default a newer
+    # one replaces those waiting, and a release would be lost.
     concurrency:
       group: web-${{ inputs.environment }}
-      cancel-in-progress: false
+      queue: max
     environment:
       name: ${{ inputs.environment }}
       url: ${{ inputs.environment == 'production' && 'https://sugu.sh' || 'https://staging.sugu.sh' }}
