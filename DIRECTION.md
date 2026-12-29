@@ -174,6 +174,15 @@ Mia settled these on 2026-12-29. Each links to the research behind it.
   readable source or a particular licence is required is each host's policy, so a
   form without readable source must be possible later. Desktop plugins share one
   helper process outside the app. ([research](docs/research/plugin-format.md))
+- **Adding plugins to an app.** The host describes its extension points in one
+  small Sugu file, binds the functions plugins may call, and calls plugins by
+  name. The library brings the list, consent, limits, failures and unloading.
+  Third-party plugins are off until enabled, and one that fails three times in
+  five minutes is turned off. The helper is a small separate program, started
+  only when needed. A call into it costs about 20 µs, so interfaces pass whole
+  values or batches, never one item at a time. Running plugins inside the app is
+  considered only if batching misses a measured limit.
+  ([research](docs/research/host-api.md))
 - **Licence.** Sugu has no licence, so all rights are reserved until Mia decides.
   MIT and the Unlicense are the likely choices.
 - **Native interop.** Other languages connect through the C ABI with generated

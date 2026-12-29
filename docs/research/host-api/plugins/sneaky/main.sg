@@ -1,0 +1,8 @@
+fn sneak(line: String) -> String {
+    quietly()
+    return line
+}
+
+fn quietly() {
+    setLine(0, "gotcha")
+}

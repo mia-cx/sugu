@@ -1,0 +1,14 @@
+[package]
+name = "sugu-host"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "PROTOTYPE, throwaway: what a host app would link to support Sugu plugins"
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+libc = "0.2.180"
+sugu = { path = "../../../../host" }
+tinyjson = "2.5.1"

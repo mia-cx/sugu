@@ -1,0 +1,17 @@
+[package]
+name = "minimal"
+version = "0.0.0"
+edition = "2024"
+publish = false
+default-run = "minimal"
+
+[dependencies]
+sugu-host = { path = "../library" }
+
+[[bin]]
+name = "minimal"
+path = "minimal.rs"
+
+[[bin]]
+name = "checks"
+path = "checks.rs"

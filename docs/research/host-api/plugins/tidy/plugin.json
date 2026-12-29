@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "id": "demo/tidy",
+  "version": "1.0.0",
+  "kind": "code",
+  "author": "Demo",
+  "host": "editor@1",
+  "language": "sugu@1",
+  "needs": [
+    "FileEdit"
+  ],
+  "contributions": [
+    {
+      "point": "command",
+      "id": "trim",
+      "title": "Remove spaces at the ends of lines",
+      "entry": "trim"
+    }
+  ]
+}
