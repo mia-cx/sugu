@@ -1,0 +1,12 @@
+[package]
+name = "sugu-site-engine"
+version = "0.0.0"
+edition = "2024"
+description = "The Sugu interpreter as WebAssembly, for the waves on sugu.sh"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+sugu = { path = "../../host" }

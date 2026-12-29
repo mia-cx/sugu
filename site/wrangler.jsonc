@@ -1,0 +1,14 @@
+{
+  "name": "sugu-site",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "sugu.sh", "custom_domain": true },
+    { "pattern": "www.sugu.sh", "custom_domain": true }
+  ],
+  "build": { "command": "./build.sh" },
+  // The Worker runs before files are served, so that www redirects for every path.
+  "assets": { "directory": "public", "binding": "ASSETS", "run_worker_first": true }
+}

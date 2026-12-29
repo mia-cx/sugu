@@ -1,1 +1,3 @@
 /target
+/site/public/sugu.wasm
+/site/.wrangler

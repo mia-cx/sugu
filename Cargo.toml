@@ -1,3 +1,12 @@
 [workspace]
-members = ["host"]
+members = ["host", "site/engine"]
+default-members = ["host"]
 resolver = "3"
+
+# The interpreter as a visitor to sugu.sh downloads it.
+[profile.site]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true

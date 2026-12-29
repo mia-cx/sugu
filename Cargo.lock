@@ -5,3 +5,10 @@ version = 4
 [[package]]
 name = "sugu"
 version = "0.1.0-alpha.1"
+
+[[package]]
+name = "sugu-site-engine"
+version = "0.0.0"
+dependencies = [
+ "sugu",
+]
