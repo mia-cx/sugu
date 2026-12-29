@@ -12,7 +12,7 @@ Anything it does not list is rejected with a diagnostic.
 ## Commands
 
 ```text
-sugu check PATH                 check a program; print nothing on success
+sugu check [--json] PATH        check a program; print nothing on success
 sugu run PATH                   check, then interpret the program
 sugu interface PATH             print what a file or package exports
 sugu emit c PATH                check, then print the generated C to stdout
@@ -59,6 +59,20 @@ Compile errors go to stderr, one per line:
 ```text
 PATH:LINE:COLUMN: error: MESSAGE
 ```
+
+`check --json` prints a JSON array to stdout instead, and `[]` on success. The exit
+status stays the same. Each error has these fields:
+
+| Field | Value |
+| --- | --- |
+| `code` | what kind of mistake it is, from the [list of codes](errors.md) |
+| `file` | the path of the file |
+| `line`, `column` | the position, or `null` when the error is about a whole file |
+| `message` | the same text as without `--json` |
+| `fix` | `null`, or an edit that is certain to be right: `start` and `end` are byte offsets in the file, counted from 0 with `end` excluded, and `replacement` is the new text for that range |
+
+Apply one fix per file, then check again. An internal compiler error prints to stderr
+only.
 
 Lines and columns start at 1. Columns count Unicode scalar values, so a tab is
 one column. An encoding error points to the first invalid byte, with its column

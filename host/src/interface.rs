@@ -56,7 +56,7 @@ impl Interface {
     /// module: agents copy what they see into new source files, where such a
     /// line is an error.
     pub fn parse(path: &str, text: &str) -> Result<Self, Vec<Diagnostic>> {
-        let functions = parser::parse_interface(lexer::lex(text)).map_err(|error| vec![error])?;
+        let functions = parser::parse_interface(lexer::lex(text)).map_err(|error| vec![*error])?;
         Self::collect(path, &functions, |_| true)
     }
 
@@ -85,7 +85,7 @@ impl Interface {
                         span: function.span,
                     });
                 }
-                Err(error) => errors.push(error),
+                Err(error) => errors.push(*error),
             }
         }
         if !errors.is_empty() {

@@ -9,12 +9,16 @@ use std::rc::Rc;
 
 use crate::interface::Interface;
 use crate::ir::{Program, Symbol};
-use crate::{CompileError, Diagnostic, Span, ast, lexer, lower, parser, validate};
+use crate::{Code, CompileError, Diagnostic, Span, ast, lexer, lower, parser, validate};
 
-/// A command-line input failure, the errors of each file, or a compiler bug.
+/// A file or package that can't be loaded, the errors of each file, or a compiler bug.
 #[derive(Debug)]
 pub enum Error {
-    Input(String),
+    File {
+        code: Code,
+        path: PathBuf,
+        message: String,
+    },
     Source(Vec<(PathBuf, Vec<Diagnostic>)>),
     Internal(String),
 }
@@ -113,7 +117,7 @@ fn load(root: &Path, all: bool) -> Result<Loaded, Error> {
             continue;
         }
         let published = read_text(&source_path(root, &name))?
-            .and_then(|source| parser::parse(lexer::lex(&source)))
+            .and_then(|source| parser::parse(lexer::lex(&source)).map_err(|error| *error))
             .map_err(|error| vec![error])
             .and_then(|file| Ok((Interface::publish(&name, &file)?, file)));
         let (interface, file) = match published {
@@ -146,10 +150,11 @@ fn package(root: &Path, check_all: bool) -> Result<Program, Error> {
         broken,
     } = load(root, check_all)?;
     if !files.contains_key("main") && !broken.contains_key("main") {
-        return Err(Error::Input(format!(
-            "package `{}` has no `main.sg`",
-            root.display()
-        )));
+        return Err(Error::File {
+            code: Code::MissingMainFile,
+            path: source_path(root, "main"),
+            message: format!("package `{}` has no `main.sg`", root.display()),
+        });
     }
 
     let mut errors = broken.clone();
@@ -258,11 +263,13 @@ pub fn sources(root: &Path) -> Result<Vec<PathBuf>, Error> {
 
 /// Converts a source under `root` to its canonical, case-sensitive name.
 pub fn module_name(root: &Path, path: &Path) -> Result<String, Error> {
-    let invalid = || {
-        Error::Input(format!(
+    let invalid = || Error::File {
+        code: Code::InvalidModulePath,
+        path: path.to_owned(),
+        message: format!(
             "invalid module path `{}`: each directory and file name before `.sg` must be a Sugu identifier",
             path.display()
-        ))
+        ),
     };
     let relative = path.strip_prefix(root).map_err(|_| invalid())?;
     if relative.extension().is_none_or(|ext| ext != "sg") {
@@ -280,7 +287,11 @@ pub fn module_name(root: &Path, path: &Path) -> Result<String, Error> {
 }
 
 fn unreadable(path: &Path, error: std::io::Error) -> Error {
-    Error::Input(format!("cannot read `{}`: {error}", path.display()))
+    Error::File {
+        code: Code::UnreadableFile,
+        path: path.to_owned(),
+        message: format!("cannot read `{}`: {error}", path.display()),
+    }
 }
 
 fn read(path: &Path) -> Result<String, Error> {
@@ -307,6 +318,6 @@ fn read_text(path: &Path) -> Result<Result<String, Diagnostic>, Error> {
                 }
             }
         });
-        Diagnostic::new(span, "source is not valid UTF-8 text")
+        Diagnostic::new(Code::InvalidUtf8, span, "source is not valid UTF-8 text")
     }))
 }

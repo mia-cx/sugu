@@ -1,6 +1,6 @@
 //! Turns source text into tokens, inserting statement-ending newlines.
 
-use crate::diag::Span;
+use crate::diag::{Code, Diagnostic, Fix, Span};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Tok {
@@ -49,8 +49,8 @@ pub enum Tok {
     Newline,
     Eof,
     /// Text the lexer rejects. Lexing stops here and the parser reports the
-    /// message when it reaches this token, so errors surface in source order.
-    Invalid(String),
+    /// error when it reaches this token, so errors surface in source order.
+    Invalid(Box<Diagnostic>),
 }
 
 #[derive(Clone, Debug)]
@@ -107,7 +107,7 @@ struct Lexer {
 impl Lexer {
     fn run(&mut self) {
         loop {
-            let mut span = self.span();
+            let span = self.span();
             let Some(c) = self.peek(0) else {
                 self.push(Tok::Eof, span);
                 return;
@@ -130,10 +130,10 @@ impl Lexer {
                     };
                     Tok::Doc(doc)
                 }
-                '"' => self.string(&mut span),
-                '0'..='9' => self.number(),
-                c if c.is_ascii_alphabetic() || c == '_' => self.word(),
-                _ => self.punct(c),
+                '"' => self.string(span),
+                '0'..='9' => self.number(span),
+                c if c.is_ascii_alphabetic() || c == '_' => self.word(span),
+                _ => self.punct(c, span),
             };
             let stop = matches!(tok, Tok::Invalid(_));
             self.push(tok, span);
@@ -160,7 +160,7 @@ impl Lexer {
         Some(text.trim_end().into())
     }
 
-    fn punct(&mut self, c: char) -> Tok {
+    fn punct(&mut self, c: char, span: Span) -> Tok {
         let next = self.peek(1);
         let (tok, len) = match (c, next) {
             ('-', Some('>')) => (Tok::Arrow, 2),
@@ -169,8 +169,8 @@ impl Lexer {
             ('<', Some('=')) => (Tok::Le, 2),
             ('>', Some('=')) => (Tok::Ge, 2),
             (':', Some(':')) => (Tok::ColonColon, 2),
-            ('&', Some('&')) => return Tok::Invalid("use `and` instead of `&&`".into()),
-            ('|', Some('|')) => return Tok::Invalid("use `or` instead of `||`".into()),
+            ('&', Some('&')) => return self.word_operator("and", span),
+            ('|', Some('|')) => return self.word_operator("or", span),
             ('(', _) => (Tok::LParen, 1),
             (')', _) => (Tok::RParen, 1),
             ('{', _) => (Tok::LBrace, 1),
@@ -185,22 +185,28 @@ impl Lexer {
             ('%', _) => (Tok::Percent, 1),
             ('<', _) => (Tok::Lt, 1),
             ('>', _) => (Tok::Gt, 1),
-            ('!', _) => return Tok::Invalid("use `not` instead of `!`".into()),
-            ('&', _) => return unsupported("borrows (`&`)"),
+            ('!', _) => return invalid(Code::WordOperator, span, "use `not` instead of `!`"),
+            ('&', _) => return unsupported("borrows (`&`)", span),
             ('#', _) => (Tok::Hash, 1),
-            ('.', _) => return unsupported("field access (`.`)"),
-            ('[' | ']', _) => return unsupported("arrays and indexing"),
+            ('.', _) => return unsupported("field access (`.`)", span),
+            ('[' | ']', _) => return unsupported("arrays and indexing", span),
             (';', _) => {
-                return Tok::Invalid(
-                    "semicolons are not used; end a statement with a newline".into(),
-                );
+                return self.semicolon(span);
             }
             _ if c.is_alphabetic() => {
-                return Tok::Invalid(format!(
-                    "unexpected character `{c}`; identifiers are ASCII only"
-                ));
+                return invalid(
+                    Code::UnexpectedCharacter,
+                    span,
+                    format!("unexpected character `{c}`; identifiers are ASCII only"),
+                );
             }
-            _ => return Tok::Invalid(format!("unexpected character `{}`", c.escape_debug())),
+            _ => {
+                return invalid(
+                    Code::UnexpectedCharacter,
+                    span,
+                    format!("unexpected character `{}`", c.escape_debug()),
+                );
+            }
         };
         match tok {
             Tok::LParen => self.paren_depth += 1,
@@ -215,7 +221,7 @@ impl Lexer {
         tok
     }
 
-    fn word(&mut self) -> Tok {
+    fn word(&mut self, span: Span) -> Tok {
         let mut word = String::new();
         while let Some(c) = self
             .peek(0)
@@ -238,12 +244,12 @@ impl Lexer {
             "and" => Tok::And,
             "or" => Tok::Or,
             "not" => Tok::Not,
-            w if RESERVED.contains(&w) => unsupported(&format!("`{w}`")),
+            w if RESERVED.contains(&w) => unsupported(&format!("`{w}`"), span),
             _ => Tok::Ident(word),
         }
     }
 
-    fn number(&mut self) -> Tok {
+    fn number(&mut self, span: Span) -> Tok {
         let mut text = String::new();
         while let Some(c) = self
             .peek(0)
@@ -253,31 +259,52 @@ impl Lexer {
             self.bump();
         }
         if self.peek(0) == Some('.') && self.peek(1).is_some_and(|c| c.is_ascii_digit()) {
-            return unsupported("floating-point numbers");
+            return unsupported("floating-point numbers", span);
         }
         if !text.bytes().all(|b| b.is_ascii_digit()) {
-            return Tok::Invalid(format!("invalid integer literal `{text}`"));
+            return invalid(
+                Code::InvalidInteger,
+                span,
+                format!("invalid integer literal `{text}`"),
+            );
         }
         if text.len() > 1 && text.starts_with('0') {
-            return Tok::Invalid(format!("integer literal `{text}` has a leading zero"));
+            return invalid(
+                Code::InvalidInteger,
+                span,
+                format!("integer literal `{text}` has a leading zero"),
+            );
         }
         match text.parse::<u32>() {
             Ok(n) if n <= MAX_LITERAL_MAGNITUDE => Tok::Int(n),
-            _ => Tok::Invalid(format!("integer literal `{text}` is out of range for Int")),
+            _ => invalid(
+                Code::IntegerRange,
+                span,
+                format!("integer literal `{text}` is out of range for Int"),
+            ),
         }
     }
 
-    /// Lexes a string literal. An invalid escape moves `span` to its backslash.
-    fn string(&mut self, span: &mut Span) -> Tok {
+    /// Lexes a string literal.
+    fn string(&mut self, span: Span) -> Tok {
         self.bump();
         let mut value = String::new();
         loop {
             let here = self.span();
             match self.peek(0) {
-                None | Some('\n') => return Tok::Invalid("unterminated string literal".into()),
+                None | Some('\n') => {
+                    return invalid(
+                        Code::UnterminatedString,
+                        span,
+                        "unterminated string literal",
+                    );
+                }
                 Some('\0') => {
-                    *span = here;
-                    return Tok::Invalid("string literals cannot contain NUL".into());
+                    return invalid(
+                        Code::InvalidString,
+                        here,
+                        "string literals cannot contain NUL",
+                    );
                 }
                 Some('"') => {
                     self.bump();
@@ -292,9 +319,10 @@ impl Lexer {
                         Some('\\') => '\\',
                         Some('"') => '"',
                         _ => {
-                            *span = here;
-                            return Tok::Invalid(
-                                "unknown escape; use \\n, \\t, \\r, \\\\, or \\\"".into(),
+                            return invalid(
+                                Code::InvalidString,
+                                here,
+                                "unknown escape; use \\n, \\t, \\r, \\\\, or \\\"",
                             );
                         }
                     };
@@ -307,6 +335,49 @@ impl Lexer {
                 }
             }
         }
+    }
+
+    /// `&&` or `||` at the cursor, which Sugu writes as a word.
+    fn word_operator(&self, word: &str, span: Span) -> Tok {
+        let symbol = if word == "and" { "&&" } else { "||" };
+        let pad = |neighbor: Option<&char>| match neighbor {
+            Some(c) if !c.is_whitespace() => " ",
+            _ => "",
+        };
+        let before = self.pos.checked_sub(1).and_then(|pos| self.chars.get(pos));
+        let after = self.chars.get(self.pos + symbol.len());
+        let start = self.offset();
+        let fix = Fix {
+            start,
+            end: start + symbol.len(),
+            replacement: format!("{}{word}{}", pad(before), pad(after)),
+        };
+        let message = format!("use `{word}` instead of `{symbol}`");
+        let error = Diagnostic::new(Code::WordOperator, span, message);
+        Tok::Invalid(Box::new(error.with_fix(fix)))
+    }
+
+    /// Dropping a semicolon is certain to be right only at the end of a line.
+    fn semicolon(&self, span: Span) -> Tok {
+        let message = "semicolons are not used; end a statement with a newline";
+        let mut error = Diagnostic::new(Code::Semicolon, span, message);
+        let rest = &self.chars[self.pos + 1..];
+        let blank = rest.iter().take_while(|c| matches!(c, ' ' | '\t' | '\r'));
+        let ends_line = matches!(&rest[blank.count()..], [] | ['\n', ..] | ['/', '/', ..]);
+        if ends_line && self.paren_depth == 0 {
+            let start = self.offset();
+            error = error.with_fix(Fix {
+                start,
+                end: start + 1,
+                replacement: String::new(),
+            });
+        }
+        Tok::Invalid(Box::new(error))
+    }
+
+    /// The cursor's position in bytes. Only errors need it.
+    fn offset(&self) -> usize {
+        self.chars[..self.pos].iter().map(|c| c.len_utf8()).sum()
     }
 
     fn last_ends_statement(&self) -> bool {
@@ -351,6 +422,11 @@ impl Lexer {
     }
 }
 
-fn unsupported(what: &str) -> Tok {
-    Tok::Invalid(format!("this alpha does not support {what}"))
+fn invalid(code: Code, span: Span, message: impl Into<String>) -> Tok {
+    Tok::Invalid(Box::new(Diagnostic::new(code, span, message)))
+}
+
+fn unsupported(what: &str, span: Span) -> Tok {
+    let message = format!("this alpha does not support {what}");
+    invalid(Code::UnsupportedFeature, span, message)
 }

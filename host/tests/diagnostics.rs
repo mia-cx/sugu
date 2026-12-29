@@ -1,0 +1,215 @@
+//! Error codes, fixes and the JSON that tools read.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use sugu::{Code, CompileError, Diagnostic};
+
+/// Names and contents of the files in a package.
+type Files<'a> = &'a [(&'a str, &'a [u8])];
+
+fn errors(source: &str) -> Vec<Diagnostic> {
+    match sugu::compile(source, &[], true) {
+        Ok(_) => Vec::new(),
+        Err(CompileError::Source(errors)) => errors,
+        Err(CompileError::Internal(message)) => panic!("{message}"),
+    }
+}
+
+/// Runs `check --json` on `files`, or on a path that doesn't exist. Returns the
+/// output with the folder left out of paths.
+fn check_json(name: &str, files: Files) -> (Option<i32>, String) {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("json-{name}-{}", std::process::id()));
+    for (file, text) in files {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .args(["check", "--json"])
+        .arg(&dir)
+        .output()
+        .unwrap();
+    if !files.is_empty() {
+        fs::remove_dir_all(&dir).unwrap();
+    }
+    assert!(output.stderr.is_empty());
+    let text = String::from_utf8(output.stdout).unwrap();
+    let text = text.replace(&dir.display().to_string(), "DIR");
+    (output.status.code(), text)
+}
+
+#[test]
+fn every_code_names_the_mistake_it_describes() {
+    let deep = format!(
+        "fn main() {{ print({}1{}) }}",
+        "(".repeat(201),
+        ")".repeat(201)
+    );
+    let in_one_file: &[(Code, &str)] = &[
+        (Code::UnexpectedCharacter, "fn main() { print(1 ? 2) }"),
+        (Code::UnexpectedToken, "fn main( { }"),
+        (Code::UnsupportedFeature, "struct Pixel"),
+        (
+            Code::UnsupportedFeature,
+            "fn main() { print(\"a\" == \"b\") }",
+        ),
+        (Code::WordOperator, "fn main() { print(!true) }"),
+        (Code::Semicolon, "fn main() { print(1); print(2) }"),
+        (Code::MisplacedElse, "fn main() {\nif true { }\nelse { }\n}"),
+        (Code::ChainedComparison, "fn main() { print(1 < 2 < 3) }"),
+        (Code::NestingTooDeep, &deep),
+        (Code::StrayDocs, "/// Nothing below."),
+        (Code::InvalidInteger, "fn main() { print(007) }"),
+        (Code::IntegerRange, "fn main() { print(2147483648) }"),
+        (Code::UnterminatedString, "fn main() { print(\"open) }"),
+        (Code::InvalidString, "fn main() { print(\"\\q\") }"),
+        (Code::LateImport, "fn main() { }\nimport lib"),
+        (Code::UnimportedModule, "fn main() { lib#go() }"),
+        (Code::NeedsPackage, "import lib\nfn main() { }"),
+        (Code::MissingMain, "fn other() { }"),
+        (Code::InvalidMain, "fn main(n: Int) { }"),
+        (Code::DuplicateName, "fn print() { }"),
+        (Code::DuplicateName, "fn main() {\nlet a = 1\nlet a = 2\n}"),
+        (Code::UnknownVariable, "fn main() { print(a) }"),
+        (Code::UnknownFunction, "fn main() { a() }"),
+        (Code::UnknownType, "fn main() { let a: Text = 1 }"),
+        (Code::TypeMismatch, "fn main() { let a: Bool = 1 }"),
+        (Code::TypeMismatch, "fn main() { print(1 + true) }"),
+        (Code::NoValue, "fn main() { let a = print(1) }"),
+        (Code::ReturnValue, "fn main() { return 1 }"),
+        (Code::MissingReturn, "fn main() { }\nfn a() -> Int { }"),
+        (Code::MissingArgument, "fn main() { a() }\nfn a(n: Int) { }"),
+        (Code::TooManyArguments, "fn main() { a(1) }\nfn a() { }"),
+        (
+            Code::UnknownArgument,
+            "fn main() { a(m: 1) }\nfn a(n: Int) { }",
+        ),
+        (
+            Code::DuplicateArgument,
+            "fn main() { a(1, n: 1) }\nfn a(n: Int) { }",
+        ),
+        (
+            Code::PositionalAfterNamed,
+            "fn main() { a(n: 1, 1) }\nfn a(n: Int) { }",
+        ),
+    ];
+    for (code, source) in in_one_file {
+        let found: Vec<_> = errors(source).iter().map(|error| error.code).collect();
+        assert_eq!(found, [*code], "in:\n{source}");
+    }
+
+    let main: (&str, &[u8]) = ("main.sg", b"import lib\nfn main() { lib#go() }");
+    let in_a_package: &[(Code, Files)] = &[
+        (Code::UnreadableFile, &[]),
+        (Code::MissingMainFile, &[("lib.sg", b"")]),
+        (Code::InvalidModulePath, &[("not-a-name.sg", b"")]),
+        (Code::InvalidUtf8, &[("main.sg", b"\xff")]),
+        (Code::UnknownModule, &[main]),
+        (Code::NotExported, &[main, ("lib.sg", b"fn go() { }")]),
+    ];
+    for (code, files) in in_a_package {
+        let (status, json) = check_json(code.as_str(), files);
+        assert_eq!(status, Some(1));
+        let expected = format!("[{{\"code\":\"{}\",", code.as_str());
+        assert!(json.starts_with(&expected), "{json}");
+        assert_eq!(json.lines().count(), 1, "{json}");
+    }
+
+    let covered = in_one_file.iter().map(|(code, _)| code);
+    let covered: Vec<_> = covered
+        .chain(in_a_package.iter().map(|(code, _)| code))
+        .collect();
+    for code in Code::ALL {
+        assert!(
+            covered.contains(&code),
+            "no example causes `{}`",
+            code.as_str()
+        );
+    }
+}
+
+#[test]
+fn json_lists_every_error_with_its_place_and_fix() {
+    assert_eq!(
+        check_json("none", &[("main.sg", b"fn main() { }")]),
+        (Some(0), "[]\n".into())
+    );
+    // The `é` is one column and two bytes.
+    let main = "fn main() { print(\"é\", true&&false) }".as_bytes();
+    let types = b"fn a() { print(b) }\nfn c() { print(\"\t\\\"\" + 1) }";
+    let (status, json) = check_json("some", &[("main.sg", main), ("types.sg", types)]);
+    assert_eq!(status, Some(1));
+    assert_eq!(
+        json,
+        r#"[{"code":"word-operator","file":"DIR/main.sg","line":1,"column":28,"message":"use `and` instead of `&&`","fix":{"start":28,"end":30,"replacement":" and "}},
+{"code":"unknown-variable","file":"DIR/types.sg","line":1,"column":16,"message":"unknown variable `b`","fix":null},
+{"code":"type-mismatch","file":"DIR/types.sg","line":2,"column":22,"message":"`+` expects Int operands, found String and Int","fix":null}]
+"#
+    );
+    assert_eq!(
+        check_json("no-main", &[("lib.sg", b"")]).1,
+        "[{\"code\":\"missing-main-file\",\"file\":\"DIR/main.sg\",\"line\":null,\"column\":null,\"message\":\"package `DIR` has no `main.sg`\",\"fix\":null}]\n"
+    );
+}
+
+#[test]
+fn applying_fixes_leads_to_a_program_that_checks() {
+    let mut source = String::from(
+        "\
+fn main() {
+    let text = \"é\"; // kept
+}
+fn a(x: Bool, y: Bool) -> Bool {
+    let z = x&&y || x &&y;\t
+    return z;
+}
+",
+    );
+    let mut fixes = 0;
+    while let Some(error) = errors(&source).into_iter().next() {
+        let fix = error.fix.expect("each of these mistakes has a certain fix");
+        source.replace_range(fix.start..fix.end, &fix.replacement);
+        fixes += 1;
+    }
+    assert_eq!(fixes, 6);
+    assert!(
+        source.contains("let z = x and y or x and y\t\n    return z\n"),
+        "{source}"
+    );
+
+    // Here nobody but the author knows what the semicolon stood for.
+    for unclear in [
+        "fn main() { print(1); print(2) }",
+        "fn main() { print(1;\n2) }",
+    ] {
+        assert_eq!(errors(unclear)[0].fix, None);
+    }
+}
+
+/// Write the page again with `UPDATE_DOCS=1 cargo test`.
+#[test]
+fn the_documentation_lists_every_code() {
+    let mut page = String::from(
+        "# Error codes\n\n\
+         Every error that `sugu check --json` prints has one of these codes. A code keeps its\n\
+         meaning between versions; messages can change.\n\n\
+         <!-- Written from the list in host/src/diag.rs by `UPDATE_DOCS=1 cargo test`. -->\n\n\
+         | Code | What it means |\n| --- | --- |\n",
+    );
+    let mut names: Vec<_> = Code::ALL.iter().map(|code| code.as_str()).collect();
+    for code in Code::ALL {
+        page += &format!("| `{}` | {} |\n", code.as_str(), code.explanation());
+    }
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), Code::ALL.len(), "two codes share a name");
+
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/errors.md");
+    if std::env::var_os("UPDATE_DOCS").is_some() {
+        fs::write(&path, &page).unwrap();
+    }
+    assert_eq!(fs::read_to_string(&path).unwrap_or_default(), page);
+}
