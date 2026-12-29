@@ -35,7 +35,7 @@ def generate(case_id):
         "printers": printers,
         "most_pages": 39,
         "most_waiting": 50_000,
-        "at_once": 2 if people > 30 else 9,
+        "at_once": 2 if people > 30 else 5,
         "patience": 5000 if case_id == "long-day-old-jobs" else 1_000_000,
         "events": events,
         "ask": [1 + pick(jobs) for _ in range(50)],

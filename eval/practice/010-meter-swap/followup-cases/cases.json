@@ -49,6 +49,11 @@
     "input": {"price": [[1, 100], [9, 200], [10, 300], [11, 500]], "standing": 0, "plots": [{"plot": "1", "digits": 4, "readings": [[1, 0], [8, 10], {"day": 9, "old": null, "new": 0, "digits": 4}, {"day": 10, "old": null, "new": 0, "digits": 4}, {"day": 11, "old": null, "new": 0, "digits": 4}, [12, 0]]}]},
     "expected": [{"plot": "1", "litres": 14, "pence": 2, "estimated": 4}]
   },
+  "gaps-of-different-length": {
+    "requirement": "shares",
+    "input": {"price": [[1, 0], [4, 500]], "standing": 0, "plots": [{"plot": "1", "digits": 4, "readings": [[1, 0], [3, 200], {"day": 4, "old": null, "new": 0, "digits": 4}, {"day": 7, "old": null, "new": 0, "digits": 4}]}]},
+    "expected": [{"plot": "1", "litres": 600, "pence": 150, "estimated": 400}]
+  },
   "two-plots-two-stories": {
     "requirement": "shares",
     "input": {"price": [[0, 499], [20, 1], [30, 250]], "standing": 2, "plots": [{"plot": "p", "digits": 5, "readings": [[1, 0], {"day": 25, "old": null, "new": 0, "digits": 5}, [37, 12345]]}, {"plot": "q", "digits": 5, "readings": [[21, 0], [22, 777]]}, {"plot": "r", "digits": 5, "readings": [{"day": 2, "old": 1, "new": 1, "digits": 5}, {"day": 3, "old": null, "new": 1, "digits": 5}]}]},

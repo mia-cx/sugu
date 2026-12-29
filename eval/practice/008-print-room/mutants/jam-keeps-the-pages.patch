@@ -1,6 +1,6 @@
 --- a/room.py
 +++ b/room.py
-@@ -117,7 +117,7 @@ class Room:
+@@ -116,7 +116,7 @@ class Room:
          printer.jammed = True
          job = printer.job
          if job:

@@ -39,6 +39,11 @@
     "input": {"sheets": [["a", 1, "x", 1, 2, 10], ["b", 1, "x", 1, 0, 20]], "tins": [], "moves": [["a", "b", 2, "x", 4], ["z", "b", 1, "x", 1], ["b", "a", 1, "y", 1]]},
     "expected": {"stalls": [{"stall": "a", "sold": {}, "owed": 0, "taken": 0, "short": 0, "worst": null}, {"stall": "b", "sold": {"x": 1}, "owed": 20, "taken": 0, "short": 20, "worst": 1}], "queries": [["a", 1, "x"], ["a", 2, "x"], ["z", 1, "x"], ["b", 1, "y"]]}
   },
+  "two-prices-carried-to-one-stall": {
+    "requirement": "moves",
+    "input": {"sheets": [["a", 1, "x", 5, 0, 10], ["b", 1, "x", 5, 0, 30]], "tins": [], "moves": [["a", "c", 1, "x", 2], ["b", "c", 1, "x", 1]]},
+    "expected": {"stalls": [{"stall": "a", "sold": {"x": 3}, "owed": 30, "taken": 0, "short": 30, "worst": 1}, {"stall": "b", "sold": {"x": 4}, "owed": 120, "taken": 0, "short": 120, "worst": 1}, {"stall": "c", "sold": {"x": 3}, "owed": 50, "taken": 0, "short": 50, "worst": 1}], "queries": []}
+  },
   "goods-passed-on-again": {
     "requirement": "move-slips",
     "input": {"sheets": [["a", 1, "x", 5, 0, 10]], "tins": [], "moves": [["a", "b", 1, "x", 4], ["b", "c", 1, "x", 2]]},

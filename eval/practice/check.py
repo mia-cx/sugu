@@ -26,15 +26,16 @@ KINDS, SIZES = ("new", "change", "repair"), ("small", "medium", "large")
 NEEDS = {"shared-callers", "cancel-cleanup", "non-ascii-malformed", "slow-method-fails"}
 LANGUAGES = re.compile(r"\b(Python|TypeScript|JavaScript|Rust|Golang|Sugu)\b")
 
-# Runs in the solution's folder: reads the input, prints [seconds, output].
+# Runs in the solution's folder: reads the input, prints [seconds, output]. It counts processor
+# time, so that a busy machine doesn't matter.
 WORKER = f"""
 import json, resource, sys, time
 resource.setrlimit(resource.RLIMIT_AS, ({MEMORY_BYTES}, {MEMORY_BYTES}))
 value = json.load(sys.stdin)
 from main import solve
-start = time.perf_counter()
+start = time.process_time()
 output = solve(value)
-print(json.dumps([time.perf_counter() - start, output]))
+print(json.dumps([time.process_time() - start, output]))
 """
 
 

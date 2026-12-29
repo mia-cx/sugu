@@ -56,7 +56,7 @@
   },
   "paying-with-a-lantern": {
     "requirement": "lantern-costs",
-    "input": {"players": ["Ana", "Ben"], "hands": {"Ana": ["R4", "L1"], "Ben": ["B1"]}, "market": ["G4"], "deck": [], "moves": [["buy", "G4", ["L1"]]]},
+    "input": {"players": ["Ana", "Ben"], "hands": {"Ana": ["R4", "L4"], "Ben": ["B1"]}, "market": ["G3"], "deck": [], "moves": [["buy", "G3", ["L4"]]]},
     "expected": {"foul": {"move": 1, "player": "Ana", "rule": "wrong payment"}}
   },
   "buying-a-lantern": {
