@@ -6,8 +6,8 @@ JavaScript execution.
 Runtime scripting and plugins are core use cases: applications must be able to
 load and execute Sugu source through an embedded runtime.
 It separates data from behavior and makes borrowing and caller-visible mutation
-explicit. Native execution should reclaim memory through inferred regions and
-deterministic resource cleanup, without a tracing collector.
+explicit. Memory is freed as soon as its owner is replaced or goes out of use,
+without a tracing collector.
 
 Agents are the primary authors and readers. Human readability and unambiguous
 semantics remain requirements. Measure efficiency as tokens per correct change,
@@ -45,8 +45,8 @@ Targets and runtime:
 - Native on every platform, with a small porting surface for new ones. Web
   output as HTML and JavaScript, WebAssembly, and canvas with WebGL or WebGPU.
 - Compiled, interpreted, and JIT-compiled from one semantic model, checked by a
-  shared conformance suite. Platforms that forbid JIT, such as iOS, run
-  interpreted.
+  shared conformance suite. Sandboxed platforms that forbid JIT, such as iOS,
+  use the interpreter, or WebAssembly in the system web view for heavy work.
 - Long-running applications stay bounded in memory: replacing a document or scene
   frees the old one.
 - Background work has an owner and a clear way to stop.
@@ -80,6 +80,11 @@ plugins that add dither modes, image adjustments, or features such as layers.
 Its interface is written in Sugu. The existing Rust resize filters and dither
 algorithms stay in Rust for now; one of each is rewritten in Sugu to prove that
 plugins can do the work.
+
+A web version comes first, as a prototype only. Once its parts are proven, native
+builds follow for macOS on Apple silicon and Linux on amd64. Native is where Sugu
+is judged: memory footprint and speed of the compiled programs, and of the
+checker, test runner and compiler themselves.
 
 The [planning map](https://github.com/mia-cx/sugu/issues/11) tracks the design
 decisions the app needs.
@@ -127,7 +132,39 @@ investment. Stable F# is the fallback if Rust needs excessive scaffolding.
 Check JavaScript against the same portable behavior. Explicitly model invalid
 storage in the interpreter so host reachability cannot conceal native lifetime
 bugs. Require measured copying and peak-memory growth limits before the port.
-Per-call arenas do not yet establish bounded retention for long-lived state.
+Freeing replaced values promptly must be shown to keep long-lived state bounded.
+
+## Design decisions
+
+Mia settled these on 2026-12-29. Each links to the research behind it.
+
+- **Ownership.** A parameter is `T` (its own copy), `&T` (may read) or `&mut T`
+  (may change). `move` hands over a value that can't be copied, such as a pixel
+  buffer or file. Functions return owned values, never borrows. The compiler
+  warns about large copies. ([research](docs/research/ownership-signatures.md))
+- **No variable capture.** A control names a function and passes it data with
+  `with`. Capturing copies of plain data may be added if this proves tiresome.
+  ([research](docs/research/ui-model.md#verdict-on-variable-capture))
+- **Permissions.** Exported functions list what they touch, as in
+  `needs {FileRead}`; private functions infer it. Permissions pass down through
+  calls. Hosts and tests supply them with `provide`. Plugins cannot call native
+  code directly. ([research](docs/research/permissions.md))
+- **Native interop.** Other languages connect through the C ABI with generated
+  wrappers, Rust and C first. ([research](docs/research/native-interop.md))
+- **Ditherette's core.** Every image feature is a plugin. Plugin loading, the
+  document with undo, the image pipeline, windows with the preview, platform
+  access, and colour matching and conversion stay in the core.
+  ([research](docs/research/plugin-platform.md))
+- **Missing plugins.** Sugu tells the host which plugins a document needs and
+  lacks. Each host decides what follows, because some documents work without a
+  plugin and others fall apart. Ditherette asks whether to continue without it.
+- **GPU code.** A plugin's GPU function is an ordinary Sugu function that returns
+  one pixel. **Fast** mode runs whatever is quickest on each device. **Safe** mode
+  gives identical output everywhere, running functions with decimals on the CPU.
+  The mode is saved with the document, so preview and export match. The default
+  is Fast. ([research](docs/research/gpu-execution.md))
+- **Interface.** One set of elements, using browser elements on web and drawn by
+  Sugu in native apps. ([research](docs/research/ui-model.md))
 
 ## Design constraints
 
