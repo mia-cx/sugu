@@ -229,18 +229,24 @@ footer a{gap:.4em;min-height:44px;font-weight:650;flex-shrink:0}
   </figure>
  </div>
  <div class="topics">
-  <article><h3>Teach an agent Sugu in one prompt</h3>
-   <p>Keep the language small enough to explain in one short prompt, and clear enough to check an agent's code at a glance.</p>
+  <article><h3>Fit the whole language in one prompt</h3>
+   <p>No model has been trained on Sugu. Keep it small enough to explain to an agent in one short prompt, and easy for people to read.</p>
   </article>
-  <article><h3>Show what a function can touch</h3>
-   <p>Put it in the signature: <code>&amp;Photo</code> to read a photo, <code>&amp;mut Photo</code> to change it, <code>needs {FileRead}</code> to read files.</p>
+  <article><h3>Show what code can touch</h3>
+   <p>Put side effects in the signature: <code>&amp;mut Photo</code> to change a photo, <code>needs {FileRead}</code> to read files. Make it easy to check any code, including its dependencies.</p>
   </article>
-  <article><h3>Use one language, down to the pixel</h3>
-   <p>Run the same Sugu functions on the GPU, on the web and in native apps. Keep the compiler small and programs fast. Make memory safe without a garbage collector or lifetime annotations.</p>
+  <article><h3>Keep the compiler tiny and fast</h3>
+   <p>Check code very quickly, in very little memory, with errors that agents can act on. Make memory safe without a garbage collector or lifetime annotations.</p>
   </article>
-  <article><h3>Build an image editor out of plugins</h3>
-   <p>Rebuild Ditherette with its interface in Sugu and its image features as plugins. Let anyone publish a plugin, and let each app decide what a plugin can access.</p>
-   <a href="https://github.com/mia-cx/sugu/blob/main/DIRECTION.md">Read the design notes <svg class="out" aria-hidden="true"><use href="#out"/></svg></a>
+  <article><h3>Run the same code everywhere</h3>
+   <p>Compile, interpret or JIT it with the same results, natively on every platform and on the web. Work with Rust and C.</p>
+  </article>
+  <article><h3>Make plugins easy to add</h3>
+   <p>Let any app support plugins with very little work, as Lua does. Let each app decide what a plugin can access, and let anyone publish one.</p>
+  </article>
+  <article><h3>Build in the interface</h3>
+   <p>Include elements modelled on HTML and CSS, with accessibility and text input built in. Mix CPU and GPU drawing in one interface.</p>
+   <a href="https://github.com/mia-cx/sugu/blob/main/DIRECTION.md">Read all the goals <svg class="out" aria-hidden="true"><use href="#out"/></svg></a>
   </article>
  </div>
 </section>
