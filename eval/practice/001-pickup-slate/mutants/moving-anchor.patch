@@ -1,0 +1,13 @@
+--- a/main.py
++++ b/main.py
+@@ -21,9 +21,8 @@
+         pickup = locate(self.lines, number, self.mode)
+         if isinstance(pickup, str):
+             return pickup
+-        if self.anchor is None:
+-            self.anchor = pickup
++        self.anchor = self.focus or pickup
+         self.focus = pickup
+         first = min(self.anchor[0], self.focus[0])
+         last = max(self.anchor[1], self.focus[1])
+         return list(open_rows(self.lines, first, last))

@@ -1,0 +1,9 @@
+--- a/pickups.py
++++ b/pickups.py
+@@ -13,5 +13,5 @@
+     return (
+         left[3] == right[3] == "open"
+         and left[0] == right[0]
+-        and right[1] - left[2] <= MAX_GAP_MS
++        and right[1] - left[2] < MAX_GAP_MS
+     )

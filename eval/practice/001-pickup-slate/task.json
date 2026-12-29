@@ -1,0 +1,23 @@
+{
+  "family": "pickup-slate",
+  "kind": "change",
+  "size": "medium",
+  "area": 10,
+  "needs": ["shared-callers"],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "line": {"weight": 2, "outcome": "Line mode keeps each open line separate."},
+    "breath": {"weight": 3, "outcome": "Click selects the whole breath and respects every break."},
+    "extend": {"weight": 3, "outcome": "A range keeps its anchor and includes both complete pickups in either direction."},
+    "next": {"weight": 2, "outcome": "Next starts after the focused pickup and selects a fresh pickup."},
+    "errors": {"weight": 2, "outcome": "Unavailable targets and exhausted searches report the reason without disturbing the selection."}
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "actor": {"weight": 3, "outcome": "In breath mode next follows the focused actor across other actors' lines."}
+    },
+    "replaces": ["cast-change"]
+  }
+}
