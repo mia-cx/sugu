@@ -207,8 +207,13 @@ fn a_folder_that_cannot_be_listed_is_the_only_error_about_its_modules() {
     dir.write("closed/lib.sg", "export fn go() { }");
     let closed = dir.0.join("closed");
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    // Root can list it anyway, as in some containers.
+    let listed = fs::read_dir(&closed).is_ok();
     let check = sugu("check", &dir.0);
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+    if listed {
+        return;
+    }
     let stderr = String::from_utf8(check.stderr).unwrap();
     let lines: Vec<_> = stderr.lines().collect();
     assert_eq!(lines.len(), 2, "{stderr}");
