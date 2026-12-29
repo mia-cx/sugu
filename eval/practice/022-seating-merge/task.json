@@ -1,0 +1,26 @@
+{
+  "family": "seating-merge",
+  "kind": "change",
+  "size": "large",
+  "area": 5,
+  "needs": [],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "unchanged": {"weight": 2, "outcome": "Plans without parties are edited and merged as before."},
+    "party-edits": {"weight": 2, "outcome": "Parties are made, split and shrunk by their rules, and problems are named in order."},
+    "moving": {"weight": 3, "outcome": "Every old edit keeps a party together and counts seats for all of it."},
+    "undo": {"weight": 1, "outcome": "Undo takes back parties together with everything else."},
+    "membership": {"weight": 3, "outcome": "Who is in which party is merged guest by guest, with conflicts listed."},
+    "together": {"weight": 2, "outcome": "A party that the merge would tear apart loses its seats and is listed."},
+    "crowded": {"weight": 2, "outcome": "Parties leave a crowded table as a whole, in the right order."}
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "phones": {"weight": 2, "outcome": "Any number of phones is merged at once by the same rules."},
+      "host": {"weight": 3, "outcome": "The host decides conflicts and keeps guests at crowded tables, but only where the host has a say."}
+    },
+    "replaces": []
+  }
+}

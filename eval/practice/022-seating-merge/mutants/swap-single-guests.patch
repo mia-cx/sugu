@@ -1,0 +1,11 @@
+--- a/plan.py
++++ b/plan.py
+@@ -74,7 +74,7 @@ class Plan:
+     def swap(self, one, other):
+         self.need_guest(one)
+         self.need_guest(other)
+-        groups = self.together(one), self.together(other)
++        groups = [one], [other]
+         if groups[0] == groups[1]:
+             return
+         places = self.guests[one], self.guests[other]

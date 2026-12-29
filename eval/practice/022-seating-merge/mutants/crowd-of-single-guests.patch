@@ -1,0 +1,11 @@
+--- a/merge.py
++++ b/merge.py
+@@ -61,7 +61,7 @@ class Merge:
+ 
+     def make_fit(self, table, seats):
+         """Unseat parties and single guests until the others fit."""
+-        groups = {tuple(self.plan.together(guest)) for guest in self.plan.at(table)}
++        groups = {(guest,) for guest in self.plan.at(table)}
+ 
+         def is_new(group):
+             return any(self.base.guests.get(guest) != table for guest in group)
