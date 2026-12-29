@@ -154,6 +154,11 @@ Mia settled these on 2026-12-29. Each links to the research behind it.
   `needs {FileRead}`; private functions infer it. Permissions pass down through
   calls. Hosts and tests supply them with `provide`. Plugins cannot call native
   code directly. ([research](docs/research/permissions.md))
+- **Module interfaces.** A module publishes its exported declarations as Sugu
+  text without the bodies, with documentation. Callers are checked from that text
+  alone, so a private edit rechecks one module. An exported type says `move` when
+  it holds something that can't be copied. The words `export` and `opaque` are
+  placeholders. ([research](docs/research/module-interface.md))
 - **Native interop.** Other languages connect through the C ABI with generated
   wrappers, Rust and C first. ([research](docs/research/native-interop.md))
 - **Ditherette's core.** Every image feature is a plugin. Plugin loading, the

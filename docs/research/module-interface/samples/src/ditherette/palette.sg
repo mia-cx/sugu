@@ -1,0 +1,107 @@
+export struct Color {
+    red: Int
+    green: Int
+    blue: Int
+}
+
+export struct Palette {
+    name: String
+    colors: Array<Color>
+}
+
+/// The palette new documents start with: black and white.
+export fn standard() -> Palette {
+    return Palette(name: "Black and white", colors: [
+        Color(red: 0, green: 0, blue: 0),
+        Color(red: 255, green: 255, blue: 255),
+    ])
+}
+
+/// Adds a colour unless the palette already has it. Returns whether it was added.
+export fn add(palette: &mut Palette, color: Color) -> Bool {
+    if indexOf(&palette, color) >= 0 {
+        return false
+    }
+    Array#push(&mut palette.colors, color)
+    return true
+}
+
+/// Removes a colour and keeps the others in order. Returns whether it was there.
+export fn remove(palette: &mut Palette, color: Color) -> Bool {
+    let found = indexOf(&palette, color)
+    if found < 0 {
+        return false
+    }
+    let kept: Array<Color> = []
+    let at = 0
+    while at < Array#length(&palette.colors) {
+        if at != found {
+            Array#push(&mut kept, palette.colors[at])
+        }
+        at = at + 1
+    }
+    palette.colors = kept
+    return true
+}
+
+/// The index of the closest colour as the eye sees it, or -1 for an empty palette. Ties go to the first.
+export fn nearest(palette: &Palette, color: Color) -> Int {
+    let best = -1
+    let bestDistance = 0
+    let at = 0
+    while at < Array#length(&palette.colors) {
+        let distance = distanceBetween(palette.colors[at], color)
+        if best < 0 or distance < bestDistance {
+            best = at
+            bestDistance = distance
+        }
+        at = at + 1
+    }
+    return best
+}
+
+/// Orders the colours from dark to light.
+export fn sortByLightness(palette: &mut Palette) {
+    let end = Array#length(&palette.colors)
+    let at = 1
+    while at < end {
+        let slot = at
+        while slot > 0 and isDarker(palette.colors[slot], palette.colors[slot - 1]) {
+            let lighter = palette.colors[slot - 1]
+            palette.colors[slot - 1] = palette.colors[slot]
+            palette.colors[slot] = lighter
+            slot = slot - 1
+        }
+        at = at + 1
+    }
+}
+
+fn indexOf(palette: &Palette, color: Color) -> Int {
+    let at = 0
+    while at < Array#length(&palette.colors) {
+        if distanceBetween(palette.colors[at], color) == 0 {
+            return at
+        }
+        at = at + 1
+    }
+    return -1
+}
+
+// Red and blue count for less than green, and shift with how red the pair is.
+fn distanceBetween(a: Color, b: Color) -> Int {
+    let mean = (a.red + b.red) / 2
+    let red = a.red - b.red
+    let green = a.green - b.green
+    let blue = a.blue - b.blue
+    let weightedRed = (512 + mean) * red * red / 256
+    let weightedBlue = (767 - mean) * blue * blue / 256
+    return weightedRed + 4 * green * green + weightedBlue
+}
+
+fn isDarker(a: Color, b: Color) -> Bool {
+    return lightness(a) < lightness(b)
+}
+
+fn lightness(color: Color) -> Int {
+    return 299 * color.red + 587 * color.green + 114 * color.blue
+}

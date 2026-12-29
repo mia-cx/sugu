@@ -1,0 +1,5 @@
+/// Reads a whole text file.
+export fn read(name: String) -> String needs {FileRead} { return "" }
+
+/// Creates or replaces a text file.
+export fn write(name: String, text: String) needs {FileWrite} {}

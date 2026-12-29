@@ -1,0 +1,103 @@
+import ditherette::palette
+import std::files
+import std::text
+
+/// What `load` could and could not read.
+export struct Loaded {
+    palette: palette::Palette
+    /// Line numbers, from 1, that are not colours.
+    badLines: Array<Int>
+}
+
+/// Reads a palette file with one `#rrggbb` colour per line. Blank lines and lines starting with `;` are skipped.
+export fn load(name: String) -> Loaded needs {FileRead} {
+    return parse(files#read(name), name)
+}
+
+/// Reads several palette files in order and tells `progress` how many are finished.
+export fn loadAll(names: Array<String>, progress: fn(Int) needs E) -> Array<Loaded> needs {FileRead, E} {
+    let all: Array<Loaded> = []
+    let at = 0
+    while at < Array#length(&names) {
+        Array#push(&mut all, load(names[at]))
+        at = at + 1
+        progress(at)
+    }
+    return all
+}
+
+/// Writes a palette in the format `load` reads. Replaces an existing file.
+export fn save(palette: &palette::Palette, name: String) needs {FileWrite} {
+    let out = ""
+    let at = 0
+    while at < Array#length(&palette.colors) {
+        out = text#join(out, line(palette.colors[at]))
+        at = at + 1
+    }
+    files#write(name, out)
+}
+
+/// The same as `load`, for text that is already in memory.
+export fn parse(content: String, name: String = "Untitled") -> Loaded {
+    let result = Loaded(palette: palette::Palette(name: name, colors: []), badLines: [])
+    let lines = text#lines(&content)
+    let at = 0
+    while at < Array#length(&lines) {
+        if not isSkipped(&lines[at]) {
+            if isColor(&lines[at]) {
+                palette#add(&mut result.palette, color(&lines[at]))
+            } else {
+                Array#push(&mut result.badLines, at + 1)
+            }
+        }
+        at = at + 1
+    }
+    return result
+}
+
+fn isSkipped(line: &String) -> Bool {
+    return text#length(&line) == 0 or text#byteAt(&line, 0) == 59
+}
+
+fn isColor(line: &String) -> Bool {
+    if text#length(&line) != 7 or text#byteAt(&line, 0) != 35 {
+        return false
+    }
+    let at = 1
+    while at < 7 {
+        if digit(text#byteAt(&line, at)) < 0 {
+            return false
+        }
+        at = at + 1
+    }
+    return true
+}
+
+fn color(line: &String) -> palette::Color {
+    return palette::Color(red: pair(&line, 1), green: pair(&line, 3), blue: pair(&line, 5))
+}
+
+fn pair(line: &String, at: Int) -> Int {
+    return digit(text#byteAt(&line, at)) * 16 + digit(text#byteAt(&line, at + 1))
+}
+
+// The value of a hexadecimal digit, or -1.
+fn digit(byte: Int) -> Int {
+    if byte >= 48 and byte <= 57 { return byte - 48 }
+    if byte >= 97 and byte <= 102 { return byte - 87 }
+    if byte >= 65 and byte <= 70 { return byte - 55 }
+    return -1
+}
+
+fn line(color: palette::Color) -> String {
+    return text#join("#", text#join(hex(color.red), text#join(hex(color.green), text#join(hex(color.blue), "\n"))))
+}
+
+fn hex(value: Int) -> String {
+    return text#join(hexDigit(value / 16), hexDigit(value % 16))
+}
+
+fn hexDigit(value: Int) -> String {
+    let digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"]
+    return digits[value]
+}

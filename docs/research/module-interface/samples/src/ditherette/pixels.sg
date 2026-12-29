@@ -1,0 +1,129 @@
+/// Width and height in pixels.
+export struct Size {
+    width: Int
+    height: Int
+}
+
+/// An image as rows of RGBA values from 0 to 255. Move-only: `duplicate` copies it.
+export opaque move struct Pixels {
+    size: Size
+    // Four entries per pixel, row by row.
+    channels: Array<Int>
+}
+
+/// A new image with every pixel set to one colour.
+/// ```
+/// let tile = pixels#create(pixels::Size(width: 8, height: 8), red: 255)
+/// pixels#invert(&mut tile)
+/// ```
+export fn create(size: Size, red: Int = 0, green: Int = 0, blue: Int = 0, alpha: Int = 255) -> Pixels {
+    let channels: Array<Int> = []
+    let left = size.width * size.height
+    while left > 0 {
+        Array#push(&mut channels, clamp(red))
+        Array#push(&mut channels, clamp(green))
+        Array#push(&mut channels, clamp(blue))
+        Array#push(&mut channels, clamp(alpha))
+        left = left - 1
+    }
+    return Pixels(size: size, channels: channels)
+}
+
+/// A separate copy. Costs four values per pixel.
+export fn duplicate(image: &Pixels) -> Pixels {
+    return Pixels(size: image.size, channels: image.channels)
+}
+
+export fn size(image: &Pixels) -> Size {
+    return image.size
+}
+
+/// One channel of one pixel: 0 red, 1 green, 2 blue, 3 alpha. Outside the image it reads the nearest edge.
+export fn read(image: &Pixels, x: Int, y: Int, channel: Int) -> Int {
+    let column = within(x, image.size.width)
+    let row = within(y, image.size.height)
+    return image.channels[offset(&image, column, row) + channel]
+}
+
+/// Sets one channel, clamped to 0 to 255. Outside the image it does nothing.
+export fn write(image: &mut Pixels, x: Int, y: Int, channel: Int, value: Int) {
+    if not contains(&image, x, y) {
+        return
+    }
+    let at = offset(&image, x, y) + channel
+    image.channels[at] = clamp(value)
+}
+
+/// Reverses red, green and blue. Alpha stays.
+export fn invert(image: &mut Pixels) {
+    let at = 0
+    let end = Array#length(&image.channels)
+    while at < end {
+        if at % 4 != 3 {
+            image.channels[at] = 255 - image.channels[at]
+        }
+        at = at + 1
+    }
+}
+
+/// Copies `source` into `target` with its top left corner at `x`, `y`. Parts outside are dropped.
+export fn paste(target: &mut Pixels, source: &Pixels, x: Int, y: Int) {
+    let row = 0
+    while row < source.size.height {
+        let column = 0
+        while column < source.size.width {
+            copyPixel(&mut target, &source, column, row, x + column, y + row)
+            column = column + 1
+        }
+        row = row + 1
+    }
+}
+
+/// How many pixels have each value from 0 to 255 in one channel.
+export fn histogram(image: &Pixels, channel: Int) -> Array<Int> {
+    let counts: Array<Int> = []
+    let value = 0
+    while value < 256 {
+        Array#push(&mut counts, 0)
+        value = value + 1
+    }
+    let at = channel
+    let end = Array#length(&image.channels)
+    while at < end {
+        let level = image.channels[at]
+        counts[level] = counts[level] + 1
+        at = at + 4
+    }
+    return counts
+}
+
+fn copyPixel(target: &mut Pixels, source: &Pixels, fromX: Int, fromY: Int, toX: Int, toY: Int) {
+    if not contains(&target, toX, toY) {
+        return
+    }
+    let from = offset(&source, fromX, fromY)
+    let to = offset(&target, toX, toY)
+    let channel = 0
+    while channel < 4 {
+        target.channels[to + channel] = source.channels[from + channel]
+        channel = channel + 1
+    }
+}
+
+fn contains(image: &Pixels, x: Int, y: Int) -> Bool {
+    return x >= 0 and y >= 0 and x < image.size.width and y < image.size.height
+}
+
+fn offset(image: &Pixels, x: Int, y: Int) -> Int {
+    return (y * image.size.width + x) * 4
+}
+
+fn within(value: Int, limit: Int) -> Int {
+    if value < 0 { return 0 }
+    if value >= limit { return limit - 1 }
+    return value
+}
+
+fn clamp(value: Int) -> Int {
+    return within(value, 256)
+}
