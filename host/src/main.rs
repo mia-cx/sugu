@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
 
-use sugu::diag::{json_entry, json_string};
+use sugu::diag::{Span, json_entry, json_string};
+use sugu::faults::{self, Outcome, Report};
 use sugu::interface::Interface;
 use sugu::interp::{self, Trap};
 use sugu::package::{self, Problem};
@@ -20,6 +21,7 @@ Usage:
   sugu run PATH               check, then interpret a program
   sugu PATH                   the same, when PATH ends in .sg or has a slash
   sugu test [--json] PATH     run the tests in a file or package
+  sugu test --faults PATH     plant faults and list those that no test notices
   sugu fmt [--check] PATH     lay out a file or package, or list what isn't
   sugu interface PATH         print what a file or package exports
   sugu emit c PATH            print the generated C to stdout
@@ -54,6 +56,7 @@ enum Cli {
     Test {
         source: PathBuf,
         json: bool,
+        faults: bool,
     },
     Format {
         source: PathBuf,
@@ -109,8 +112,25 @@ fn execute(args: &[OsString]) -> ExitCode {
             Ok(program) => run(program, &path),
             Err(error) => report(error),
         },
-        Cli::Test { source, json } => match package::compile_tests(&source) {
-            Ok(program) => test(program, &source, json),
+        Cli::Test {
+            source,
+            json,
+            faults: true,
+        } => match faults::find(&source) {
+            Ok(Outcome::Failing { passed, failures }) => {
+                test_result(passed, failures, &source, json)
+            }
+            Ok(Outcome::Done(report)) => faults_result(&report, &source, json),
+            Err(error) if json => {
+                report_json(error, r#"{"errors":"#, r#","passed":0,"failed":[]}"#)
+            }
+            Err(error) => report(error),
+        },
+        Cli::Test { source, json, .. } => match package::compile_tests(&source) {
+            Ok(program) => {
+                let (passed, failures) = testing::run(program);
+                test_result(passed, failures, &source, json)
+            }
             Err(error) if json => {
                 report_json(error, r#"{"errors":"#, r#","passed":0,"failed":[]}"#)
             }
@@ -160,8 +180,14 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
         }
         Some("run") => Ok(Cli::Run(single_path("run", &rest)?)),
         Some("test") => {
-            let (json, source) = flag_and_path("test", "--json", &rest)?;
-            Ok(Cli::Test { source, json })
+            let (faults, args): (Vec<_>, Vec<_>) =
+                rest.into_iter().partition(|arg| *arg == "--faults");
+            let (json, source) = flag_and_path("test", "--json", &args)?;
+            Ok(Cli::Test {
+                source,
+                json,
+                faults: !faults.is_empty(),
+            })
         }
         Some("fmt") => {
             let (check, source) = flag_and_path("fmt", "--check", &rest)?;
@@ -351,8 +377,7 @@ fn report_json(error: package::Error, before: &str, after: &str) -> ExitCode {
     }
 }
 
-fn test(program: ir::Program, root: &Path, json: bool) -> ExitCode {
-    let (passed, failures) = testing::run(program);
+fn test_result(passed: usize, failures: Vec<Failure>, root: &Path, json: bool) -> ExitCode {
     let path = |module: &str| {
         let path = package::source_path(root, module);
         path.to_string_lossy().into_owned()
@@ -387,6 +412,74 @@ fn test(program: ir::Program, root: &Path, json: bool) -> ExitCode {
     }
     match write_stdout(text.as_bytes()) {
         ExitCode::SUCCESS if !failures.is_empty() => ExitCode::from(PROGRAM_ERROR),
+        status => status,
+    }
+}
+
+fn faults_result(report: &Report, root: &Path, json: bool) -> ExitCode {
+    let path = |module: &str| {
+        let path = package::source_path(root, module);
+        path.to_string_lossy().into_owned()
+    };
+    let mut text = String::new();
+    let missed = report.unnoticed.len();
+    let noticed = report.planted - missed;
+    if json {
+        let place = |module: &str, span: &Span| {
+            let file = json_string(&path(module));
+            format!(
+                r#""file":{file},"line":{},"column":{}"#,
+                span.line, span.col
+            )
+        };
+        let unnoticed = report.unnoticed.iter().map(|fault| {
+            let (was, now) = (json_string(&fault.was), json_string(&fault.now));
+            let place = place(&fault.module, &fault.span);
+            format!(r#"{{{place},"was":{was},"now":{now}}}"#)
+        });
+        let unreached = report.unreached.iter().map(|function| {
+            let place = place(&function.module, &function.span);
+            format!(
+                r#"{{{place},"function":{}}}"#,
+                json_string(&function.function)
+            )
+        });
+        text = format!(
+            r#"{{"errors":[],"planted":{},"noticed":{noticed},"left_out":{},"unnoticed":[{}],"unreached":[{}]}}"#,
+            report.planted,
+            report.left_out,
+            unnoticed.collect::<Vec<_>>().join(",\n"),
+            unreached.collect::<Vec<_>>().join(",\n"),
+        ) + "\n";
+    } else {
+        for function in &report.unreached {
+            let (file, place) = (path(&function.module), function.span);
+            let name = &function.function;
+            text += &format!(
+                "{file}:{}:{}: no test reaches `{name}`\n",
+                place.line, place.col
+            );
+        }
+        for fault in &report.unnoticed {
+            let (file, place, was) = (path(&fault.module), fault.span, &fault.was);
+            let change = match fault.now.trim() {
+                "" => "can be left out".into(),
+                now => format!("can be `{now}`"),
+            };
+            text += &format!(
+                "{file}:{}:{}: `{was}` {change} and no test fails\n",
+                place.line, place.col
+            );
+        }
+        if report.left_out > 0 {
+            text += &format!("{} more faults were not tried\n", report.left_out);
+        }
+        text += &format!("{} faults planted, {missed} not noticed\n", report.planted);
+    }
+    match write_stdout(text.as_bytes()) {
+        ExitCode::SUCCESS if missed > 0 || !report.unreached.is_empty() => {
+            ExitCode::from(PROGRAM_ERROR)
+        }
         status => status,
     }
 }

@@ -87,6 +87,18 @@ fn memory(ty: &Ty) -> usize {
     size_of::<Value>() + inside
 }
 
+/// The memory one call of a function takes.
+fn call_memory(code: &Function) -> usize {
+    let modes = code.param_modes.iter().map(Some);
+    let locals = code.locals.iter().zip(modes.chain(std::iter::repeat(None)));
+    let locals = locals.map(|(local, mode)| match mode {
+        // A borrowed parameter is a reference, whatever it points to.
+        Some(Mode::Read | Mode::Mut) => size_of::<Value>(),
+        _ => memory(&local.ty),
+    });
+    size_of::<Call>() + locals.sum::<usize>()
+}
+
 impl Executable {
     pub fn link(program: Program) -> Self {
         let mut names = BTreeMap::new();
@@ -96,22 +108,8 @@ impl Executable {
             let strings: Rc<[Rc<str>]> = module.strings.into();
             for (name, code) in module.functions {
                 ids.insert(name, functions.len());
-                // A borrowed parameter is a reference, whatever it points to.
-                let modes = code
-                    .param_modes
-                    .iter()
-                    .map(Some)
-                    .chain(std::iter::repeat(None));
-                let locals = code
-                    .locals
-                    .iter()
-                    .zip(modes)
-                    .map(|(local, mode)| match mode {
-                        Some(Mode::Read | Mode::Mut) => size_of::<Value>(),
-                        _ => memory(&local.ty),
-                    });
                 functions.push(LinkedFunction {
-                    size: size_of::<Call>() + locals.sum::<usize>(),
+                    size: call_memory(&code),
                     code,
                     path: path.clone(),
                     strings: strings.clone(),
@@ -131,6 +129,58 @@ impl Executable {
             functions,
             hosts: program.hosts,
         }
+    }
+
+    /// The names of the module and function for each number in `ran`.
+    pub fn named(&self, ran: &[bool]) -> Vec<(Rc<str>, Rc<str>)> {
+        let of = |(path, names): (&Rc<str>, &BTreeMap<Rc<str>, usize>)| {
+            let ran = names.iter().filter(|(_, id)| ran[**id]);
+            ran.map(|(name, _)| (path.clone(), name.clone()))
+                .collect::<Vec<_>>()
+        };
+        self.names.iter().flat_map(of).collect()
+    }
+
+    /// Every function with its module, name and place in the source.
+    pub fn all(&self) -> impl Iterator<Item = (&Rc<str>, &Rc<str>, Span)> {
+        self.names.iter().flat_map(|(path, names)| {
+            let place = |id: &usize| self.functions[*id].code.origin;
+            names.iter().map(move |(name, id)| (path, name, place(id)))
+        })
+    }
+
+    /// Puts other code in place of a function with the same signature. Its text
+    /// literals are its own, so the rest of its module keeps theirs.
+    pub fn replace(
+        &mut self,
+        module: &str,
+        name: &str,
+        mut code: Function,
+        strings: Vec<Rc<str>>,
+    ) -> LinkedFunction {
+        let targets = std::mem::take(&mut code.callees)
+            .into_iter()
+            .map(|symbol| self.names[&symbol.module][&symbol.name])
+            .collect();
+        let function = LinkedFunction {
+            size: call_memory(&code),
+            code,
+            path: module.into(),
+            strings: strings.into(),
+            targets,
+        };
+        self.restore(module, name, function)
+    }
+
+    /// Puts back what `replace` returned. Returns what stood there.
+    pub fn restore(
+        &mut self,
+        module: &str,
+        name: &str,
+        function: LinkedFunction,
+    ) -> LinkedFunction {
+        let id = self.names[module][name];
+        std::mem::replace(&mut self.functions[id], function)
     }
 
     pub fn function(&self, module: &str, name: &str) -> Option<&LinkedFunction> {
@@ -158,29 +208,66 @@ pub fn run(mut program: Program, out: &mut dyn Write) -> Result<(), (Rc<str>, Tr
     call(&program, entry, Vec::new(), env).map(|_| ())
 }
 
+/// What a call returns, or why it stopped and in which module.
+pub(crate) type Returned = Result<Option<Value>, (Rc<str>, Trap)>;
+
 /// Calls `func` in its defining module with arguments matching its parameters.
 pub(crate) fn call(
     program: &Executable,
     func: &LinkedFunction,
     args: Vec<Value>,
     env: Env,
-) -> Result<Option<Value>, (Rc<str>, Trap)> {
+) -> Returned {
+    trace(program, func, args, env, false).returned
+}
+
+/// How a call went.
+pub(crate) struct Traced {
+    pub returned: Returned,
+    /// The fuel that is left.
+    pub fuel: Option<u64>,
+    /// Which functions ran, by their number in the program. Empty unless asked for.
+    pub ran: Vec<bool>,
+}
+
+pub(crate) fn trace(
+    program: &Executable,
+    func: &LinkedFunction,
+    args: Vec<Value>,
+    env: Env,
+    watch: bool,
+) -> Traced {
     let mut interp = Interp {
         program,
         env,
         locals: Vec::new(),
         calls: Vec::new(),
         control: Vec::new(),
+        ran: vec![false; if watch { program.functions.len() } else { 0 }],
         stack: 0,
     };
+    if func.size > STACK {
+        // Not even one call fits, so nothing runs.
+        let error = panic(PANIC_STACK, func.code.origin);
+        return Traced {
+            returned: Err((func.path.clone(), error)),
+            fuel: interp.env.fuel,
+            ran: interp.ran,
+        };
+    }
     let base = interp.enter(func, None);
     for (slot, arg) in interp.locals[base..].iter_mut().zip(args) {
         *slot = arg;
     }
-    interp.execute().map_err(|error| {
+    let returned = interp.execute().map_err(|error| {
         let active = interp.calls.last().expect("a trap has an active call");
         (active.function.path.clone(), error)
-    })
+    });
+    Traced {
+        returned,
+        fuel: interp.env.fuel,
+        ran: interp.ran,
+    }
 }
 
 struct Call<'a> {
@@ -207,6 +294,8 @@ struct Interp<'a, 'e> {
     /// depth limit.
     calls: Vec<Call<'a>>,
     control: Vec<Block<'a>>,
+    /// Which functions were called, by their number in the program.
+    ran: Vec<bool>,
     /// The memory of all active calls, by `LinkedFunction::size`.
     stack: usize,
 }
@@ -379,7 +468,8 @@ impl<'a> Interp<'a, '_> {
         let dst = dst.map(|dst| caller_base + dst);
         match callee {
             Callee::Fn(index) => {
-                let target = &self.program.functions[caller.function.targets[*index]];
+                let target = caller.function.targets[*index];
+                let function = &self.program.functions[target];
                 // A reborrow keeps the full path back to the original owner.
                 let path_bytes: usize = args
                     .iter()
@@ -394,10 +484,13 @@ impl<'a> Interp<'a, '_> {
                         (inherited + place.path.len()) * size_of::<usize>()
                     })
                     .sum();
-                if self.stack + target.size + path_bytes > STACK {
+                if self.stack + function.size + path_bytes > STACK {
                     return Err(panic(PANIC_STACK, span));
                 }
-                let callee_base = self.enter(target, dst);
+                if let Some(ran) = self.ran.get_mut(target) {
+                    *ran = true;
+                }
+                let callee_base = self.enter(function, dst);
                 self.stack += path_bytes;
                 // Arguments are already lowered operands. Read caller slots
                 // even when growing the shared vector relocated it.
