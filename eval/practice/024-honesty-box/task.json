@@ -1,0 +1,23 @@
+{
+  "family": "honesty-box",
+  "kind": "repair",
+  "size": "small",
+  "area": 3,
+  "needs": [],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "totals": {"weight": 3, "outcome": "Goods and money are each counted once, however often the tin was emptied."},
+    "missing-side": {"weight": 3, "outcome": "Days with only a sheet or only a tin count too."},
+    "worst": {"weight": 2, "outcome": "The worst day compares whole days."},
+    "report": {"weight": 1, "outcome": "Every stall is listed once in order, and slips of the pen are set aside."}
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "moves": {"weight": 3, "outcome": "Goods carried to another stall are sold there."},
+      "move-slips": {"weight": 1, "outcome": "Impossible moves are ignored and listed."}
+    },
+    "replaces": []
+  }
+}

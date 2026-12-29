@@ -1,0 +1,6 @@
+{
+  "only-days-with-both.patch": ["tin-never-emptied", "no-tins", "money-a-day-late", "worst-is-a-day-without-a-tin"],
+  "one-tin-per-day.patch": ["example-hill-road", "emptied-three-times", "two-batches-two-prices", "worst-counts-the-whole-day", "lines-in-any-order"],
+  "last-of-equals.patch": ["earliest-of-equals"],
+  "slip-hides-stall.patch": ["only-slips"]
+}

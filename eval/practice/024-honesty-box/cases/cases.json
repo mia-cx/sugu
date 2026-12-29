@@ -1,0 +1,102 @@
+{
+  "example-hill-road": {
+    "requirement": "totals",
+    "input": {"sheets": [["hillroad", 6, "eggs", 20, 5, 30], ["hillroad", 6, "jam", 4, 4, 250]], "tins": [["hillroad", 6, 300], ["hillroad", 6, 160]]},
+    "expected": {"stalls": [{"stall": "hillroad", "sold": {"eggs": 15, "jam": 0}, "owed": 450, "taken": 460, "short": -10, "worst": null}], "queries": []}
+  },
+  "example-always-right": {
+    "requirement": "report",
+    "input": {"sheets": [["mill", 2, "leeks", 10, 2, 50], ["church", 1, "eggs", 6, 8, 30], ["mill", 1, "leeks", 10, 7, 60]], "tins": [["church", 1, 90], ["mill", 1, 150], ["mill", 2, 390]]},
+    "expected": {"stalls": [{"stall": "church", "sold": {}, "owed": 0, "taken": 90, "short": -90, "worst": null}, {"stall": "mill", "sold": {"leeks": 11}, "owed": 580, "taken": 540, "short": 40, "worst": 1}], "queries": [["church", 1, "eggs"]]}
+  },
+  "nothing-at-all": {
+    "requirement": "report",
+    "input": {"sheets": [], "tins": []},
+    "expected": {"stalls": [], "queries": []}
+  },
+  "one-tin-a-day": {
+    "requirement": "report",
+    "input": {"sheets": [["b", 1, "x", 5, 1, 10], ["a", 3, "y", 5, 5, 10], ["b", 2, "x", 1, 0, 99]], "tins": [["b", 1, 40], ["b", 2, 100], ["a", 3, 0]]},
+    "expected": {"stalls": [{"stall": "a", "sold": {"y": 0}, "owed": 0, "taken": 0, "short": 0, "worst": null}, {"stall": "b", "sold": {"x": 5}, "owed": 139, "taken": 140, "short": -1, "worst": null}], "queries": []}
+  },
+  "only-slips": {
+    "requirement": "report",
+    "input": {"sheets": [["b", 1, "x", 1, 2, 10], ["a", 1, "y", 0, 1, 10], ["b", 1, "x", 1, 2, 10]], "tins": [["b", 1, 5]]},
+    "expected": {"stalls": [{"stall": "a", "sold": {}, "owed": 0, "taken": 0, "short": 0, "worst": null}, {"stall": "b", "sold": {}, "owed": 0, "taken": 5, "short": -5, "worst": null}], "queries": [["b", 1, "x"], ["a", 1, "y"], ["b", 1, "x"]]}
+  },
+  "left-equals-put-out": {
+    "requirement": "report",
+    "input": {"sheets": [["a", 1, "x", 7, 7, 10], ["a", 1, "y", 0, 0, 10]], "tins": [["a", 1, 0]]},
+    "expected": {"stalls": [{"stall": "a", "sold": {"x": 0, "y": 0}, "owed": 0, "taken": 0, "short": 0, "worst": null}], "queries": []}
+  },
+  "emptied-three-times": {
+    "requirement": "totals",
+    "input": {"sheets": [["a", 5, "x", 10, 0, 100], ["a", 5, "y", 3, 1, 40]], "tins": [["a", 5, 500], ["a", 5, 1], ["a", 5, 499]]},
+    "expected": {"stalls": [{"stall": "a", "sold": {"x": 10, "y": 2}, "owed": 1080, "taken": 1000, "short": 80, "worst": 5}], "queries": []}
+  },
+  "two-batches-two-prices": {
+    "requirement": "totals",
+    "input": {"sheets": [["a", 5, "x", 10, 0, 100], ["a", 5, "x", 3, 1, 40]], "tins": [["a", 5, 500], ["a", 5, 500]]},
+    "expected": {"stalls": [{"stall": "a", "sold": {"x": 12}, "owed": 1080, "taken": 1000, "short": 80, "worst": 5}], "queries": []}
+  },
+  "two-batches-one-tin": {
+    "requirement": "report",
+    "input": {"sheets": [["a", 5, "x", 10, 0, 100], ["a", 5, "x", 3, 1, 40]], "tins": [["a", 5, 1000]]},
+    "expected": {"stalls": [{"stall": "a", "sold": {"x": 12}, "owed": 1080, "taken": 1000, "short": 80, "worst": 5}], "queries": []}
+  },
+  "emptied-twice-with-nothing-in-it": {
+    "requirement": "totals",
+    "input": {"sheets": [["a", 2, "x", 4, 2, 30]], "tins": [["a", 2, 0], ["a", 2, 60]]},
+    "expected": {"stalls": [{"stall": "a", "sold": {"x": 2}, "owed": 60, "taken": 60, "short": 0, "worst": null}], "queries": []}
+  },
+  "tin-never-emptied": {
+    "requirement": "missing-side",
+    "input": {"sheets": [["a", 2, "x", 4, 2, 30], ["a", 3, "x", 4, 1, 30], ["a", 3, "z", 4, 4, 1]], "tins": [["a", 2, 60]]},
+    "expected": {"stalls": [{"stall": "a", "sold": {"x": 5, "z": 0}, "owed": 150, "taken": 60, "short": 90, "worst": 3}], "queries": []}
+  },
+  "no-tins": {
+    "requirement": "missing-side",
+    "input": {"sheets": [["b", 2, "x", 4, 2, 30], ["a", 7, "y", 4, 1, 30]], "tins": []},
+    "expected": {"stalls": [{"stall": "a", "sold": {"y": 3}, "owed": 90, "taken": 0, "short": 90, "worst": 7}, {"stall": "b", "sold": {"x": 2}, "owed": 60, "taken": 0, "short": 60, "worst": 2}], "queries": []}
+  },
+  "no-sheet-for-the-tin": {
+    "requirement": "report",
+    "input": {"sheets": [["a", 1, "x", 2, 0, 50]], "tins": [["a", 1, 100], ["a", 2, 45], ["c", 2, 10]]},
+    "expected": {"stalls": [{"stall": "a", "sold": {"x": 2}, "owed": 100, "taken": 145, "short": -45, "worst": null}, {"stall": "c", "sold": {}, "owed": 0, "taken": 10, "short": -10, "worst": null}], "queries": []}
+  },
+  "money-a-day-late": {
+    "requirement": "missing-side",
+    "input": {"sheets": [["a", 1, "x", 2, 0, 50]], "tins": [["a", 2, 100]]},
+    "expected": {"stalls": [{"stall": "a", "sold": {"x": 2}, "owed": 100, "taken": 100, "short": 0, "worst": 1}], "queries": []}
+  },
+  "worst-is-a-day-without-a-tin": {
+    "requirement": "worst",
+    "input": {"sheets": [["a", 1, "x", 2, 0, 50], ["a", 4, "x", 3, 0, 50], ["a", 6, "x", 2, 0, 50]], "tins": [["a", 1, 20]]},
+    "expected": {"stalls": [{"stall": "a", "sold": {"x": 7}, "owed": 350, "taken": 20, "short": 330, "worst": 4}], "queries": []}
+  },
+  "worst-counts-the-whole-day": {
+    "requirement": "worst",
+    "input": {"sheets": [["a", 1, "x", 1, 0, 70], ["a", 2, "x", 1, 0, 50], ["a", 2, "y", 1, 0, 60]], "tins": [["a", 2, 10], ["a", 1, 5], ["a", 2, 20]]},
+    "expected": {"stalls": [{"stall": "a", "sold": {"x": 2, "y": 1}, "owed": 180, "taken": 35, "short": 145, "worst": 2}], "queries": []}
+  },
+  "earliest-of-equals": {
+    "requirement": "worst",
+    "input": {"sheets": [["a", 6, "x", 1, 0, 50], ["a", 3, "x", 2, 0, 50], ["a", 5, "y", 1, 0, 50]], "tins": [["a", 3, 50], ["a", 5, 0], ["a", 6, 0]]},
+    "expected": {"stalls": [{"stall": "a", "sold": {"x": 3, "y": 1}, "owed": 200, "taken": 50, "short": 150, "worst": 3}], "queries": []}
+  },
+  "short-day-in-a-good-week": {
+    "requirement": "worst",
+    "input": {"sheets": [["a", 1, "x", 1, 0, 50], ["a", 2, "x", 1, 0, 50]], "tins": [["a", 1, 500], ["a", 2, 49]]},
+    "expected": {"stalls": [{"stall": "a", "sold": {"x": 2}, "owed": 100, "taken": 549, "short": -449, "worst": 2}], "queries": []}
+  },
+  "not-short-by-a-penny": {
+    "requirement": "worst",
+    "input": {"sheets": [["a", 1, "x", 1, 0, 50], ["a", 2, "x", 1, 1, 50]], "tins": [["a", 1, 50], ["a", 2, 0]]},
+    "expected": {"stalls": [{"stall": "a", "sold": {"x": 1}, "owed": 50, "taken": 50, "short": 0, "worst": null}], "queries": []}
+  },
+  "lines-in-any-order": {
+    "requirement": "totals",
+    "input": {"sheets": [["mill", 2, "x", 9, 3, 7], ["church", 1, "x", 9, 3, 7], ["mill", 1, "y", 2, 1, 5], ["mill", 2, "x", 1, 3, 7], ["church", 7, "y", 8, 0, 2]], "tins": [["mill", 2, 20], ["church", 7, 9], ["mill", 1, 5], ["church", 1, 42], ["mill", 2, 22], ["church", 7, 7]]},
+    "expected": {"stalls": [{"stall": "church", "sold": {"x": 6, "y": 8}, "owed": 58, "taken": 58, "short": 0, "worst": null}, {"stall": "mill", "sold": {"x": 6, "y": 1}, "owed": 47, "taken": 47, "short": 0, "worst": null}], "queries": [["mill", 2, "x"]]}
+  }
+}

@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -10,7 +10,7 @@ def quarter_turn(sheet, pin):
+     """Turn clockwise. The bottom row becomes the left column."""
+     row, column = pin
+     turned = ["".join(line) for line in zip(*reversed(sheet))]
+-    return turned, (column, len(sheet) - 1 - row)
++    return turned, (column, len(turned) - 1 - row)
+ 
+ 
+ def holes(stencil, stamp):
