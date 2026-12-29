@@ -1,10 +1,8 @@
 # Sugu alpha
 
 > **Status:** `0.1.0-alpha.1`, an early alpha of the stage-zero host in `host/`.
-> It implements a scalar slice of the [bootstrap language](bootstrap-language.md),
-> roughly slices 1 and 2 of the [compiler plan](compiler-plan.md). It is not the
-> bootstrap subset, it cannot compile itself, and it has no borrows, regions, or
-> resources.
+> It implements scalars and plain structs from the [bootstrap language](bootstrap-language.md).
+> It cannot compile itself and has no borrows, regions or resources.
 
 This document is the contract for what the alpha accepts and how programs behave.
 Anything it does not list is rejected with a diagnostic.
@@ -24,10 +22,10 @@ sugu --version                  print the version (also -V)
 `PATH` can be a single source file with any extension, or a
 [package directory](#packages). Try `cargo run -- run examples/bayer`.
 
-`interface` prints exported functions as `fn` lines without their bodies, each
-module under a `// PATH` comment. `--no-docs` leaves out the documentation. It
-reports syntax errors and mistakes in exported signatures, and leaves the rest to
-`check`.
+`interface` prints exported structs followed by exported function signatures,
+with each module under a `// PATH` comment. `--no-docs` leaves out the
+documentation. It reports syntax errors and mistakes in exported declarations,
+and leaves the rest to `check`.
 
 Each module becomes one C file. `build` compiles them in parallel and links
 them. The C goes to the compiler on standard input, and object files live in a
@@ -90,16 +88,16 @@ also reports at most one body error per function, in source order.
 
 - A source file is UTF-8 text.
 - `//` starts a comment that runs to the end of the line. There are no block
-  comments. Lines starting with `///` above a function document it, and are an
-  error above anything else. Inside a function they are ordinary comments, and
+  comments. Lines starting with `///` document the struct or function below
+  them. Inside braces they are ordinary comments, and
   so is a line with four or more slashes anywhere.
 - Spaces, tabs, and carriage returns separate tokens. Newlines end statements
   (see [Statement ends](#statement-ends)).
 - Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. Identifiers are ASCII only;
   non-ASCII text may appear only in strings and comments.
-- Keywords: `import export fn let if else while return true false and or not`.
+- Keywords: `import export struct fn let if else while return true false and or not`.
 - Reserved words, rejected wherever they appear with "this alpha does not
-  support": `struct enum match for in break continue try async await region
+  support": `enum match for in break continue try async await region
   trait mut`.
 
 ### Statement ends
@@ -135,25 +133,63 @@ Consequences:
 | `Int` | signed 32-bit integers, -2147483648 to 2147483647 |
 | `Bool` | `true`, `false` |
 | `String` | immutable UTF-8 text from string literals |
+| [Named struct](#structs) | one or more fields of the scalar types above |
 
 There are no implicit conversions. A function without `-> Type` returns no value;
 calls to it may only be used as statements. Other type names, including `I64`,
 `U8`, `Unit`, `Array`, `Option`, and `Result`, are rejected.
 
+### Structs
+
+Run [the pixel example](../examples/pixel/main.sg) with `cargo run -- run examples/pixel`.
+It prints the original pixel and a copy with its colours inverted.
+
+```sugu
+struct Pixel {
+    r: Int
+    g: Int
+    b: Int
+    a: Int
+}
+
+fn invert(p: Pixel) -> Pixel {
+    p.r = 255 - p.r
+    p.g = 255 - p.g
+    p.b = 255 - p.b
+    return p
+}
+```
+
+- Declare one field per line. Each field has a unique name and type `Int`,
+  `Bool` or `String`. Struct names cannot reuse a scalar or function name.
+- Construct a value with `Pixel(r: 12, g: 34, b: 56, a: 128)`. Give every field
+  once by name. Expressions run once each, in the order written.
+- Read a field with `p.r`. Assign a field of a variable with `p.r = 0`.
+  Binding, assigning, passing or returning a struct makes an independent copy.
+  To print a struct, pass its fields to `print`.
+- `export struct` publishes the type and all its fields. After `import color`,
+  use `color::Pixel` for both the type and the constructor. An alias still
+  names the same type. Two modules defining identical fields define distinct types.
+- For now, an exported function's signature can use only scalar types and
+  structs exported by its own module. Private functions can also use imported
+  or private structs.
+
 ### Grammar
 
 ```ebnf
-file      = { import FN_END } { fn_decl FN_END } ;  (* FN_END: newline or end of file *)
+file      = { import FN_END } { ( fn_decl | struct_decl ) FN_END } ;  (* FN_END: newline or end of file *)
 import    = "import" IDENT { "::" IDENT } [ "as" IDENT ] ;
+struct_decl = [ "export" ] "struct" IDENT "{" field { field } "}" ;
+field     = IDENT ":" ( "Int" | "Bool" | "String" ) END ;
 fn_decl   = [ "export" ] "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
 params    = param { "," param } [ "," ] ;
 param     = IDENT ":" type ;
-type      = "Int" | "Bool" | "String" ;
+type      = [ IDENT "::" ] IDENT ;
 
 block     = "{" { stmt END } "}" ;          (* END: a statement-ending newline, or before "}" *)
 stmt      = let | assign | if | while | return | expr ;
 let       = "let" IDENT [ ":" type ] "=" expr ;
-assign    = IDENT "=" expr ;
+assign    = IDENT [ "." IDENT ] "=" expr ;
 if        = "if" expr block [ "else" ( block | if ) ] ;
 while     = "while" expr block ;
 return    = "return" [ expr ] ;
@@ -165,9 +201,9 @@ not       = "not" not | compare ;
 compare   = sum [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) sum ] ;
 sum       = product { ( "+" | "-" ) product } ;
 product   = unary { ( "*" | "/" | "%" ) unary } ;
-unary     = "-" unary | primary ;
+unary     = "-" unary | primary { "." IDENT } ;
 primary   = INT | STRING | "true" | "false" | IDENT | call | "(" expr ")" ;
-call      = [ IDENT "#" ] IDENT "(" [ args ] ")" ;
+call      = [ IDENT ( "#" | "::" ) ] IDENT "(" [ args ] ")" ;
 args      = arg { "," arg } [ "," ] ;
 arg       = [ IDENT ":" ] expr ;
 ```
@@ -177,7 +213,7 @@ Precedence runs from loosest to tightest: `or`, `and`, `not`, comparisons,
 left-associative. Comparisons do not chain: `a < b < c` is an error.
 
 Nesting is limited to 200 levels. Each block, `else if`, parenthesized
-expression, call argument, condition, unary `-` or `not`, and binary operator
+expression, field read, call argument, condition, unary `-` or `not`, and binary operator
 adds a level. In a chain such as `1 + 2 + 3`, each operator nests everything
 to its left one level deeper, so a chain of more than about 200 operators in
 one expression is rejected. Parentheses do not reset the count. Split long
@@ -198,9 +234,9 @@ fn main() {
 }
 ```
 
-- Imports precede all functions. Here `net::http` means `net/http.sg` under
+- Imports precede all declarations. Here `net::http` means `net/http.sg` under
   the package root. Without `as client`, the call would be `http#listen(8080)`.
-- Each import binds one name in its file. No other import, function, parameter
+- Each import binds one name in its file. No other import, struct, function, parameter
   or local in that file may declare the same name.
 - Only `export fn` makes a function callable from another module. A call
   within the same file needs no qualifier. Modules may import each other.
@@ -215,7 +251,7 @@ fn main() {
 - Function names are unique within each module. The prelude function `print`
   cannot be redefined.
 - Functions may call each other in any order, including recursively.
-- Functions and variables have separate namespaces; a call always names a function.
+- A call names a function or constructs a struct. Variables have a separate namespace.
 - Parameters and `let` bindings are variables, and every variable is mutable.
   A `let` is visible from the next statement to the end of its block.
 - A variable name cannot be declared while another variable with that name is
@@ -257,7 +293,7 @@ folded at compile time, so `2147483647 + 1` compiles and panics when it runs.
 
 ### Calls
 
-A call names a function and gives one argument per parameter. Arguments are
+A function call gives one argument per parameter. Arguments are
 positional, named (`name: value`), or a positional prefix followed by named
 arguments. Positional arguments fill parameters in order; each named argument
 fills the parameter with that name. Every parameter must be filled exactly once.
@@ -347,7 +383,7 @@ API.
 
 ## Not in this alpha
 
-Structs, enums, `match`, arrays, maps, `Option`, `Result`, `try`, explicit `panic`,
+Nested structs, enums, `match`, arrays, maps, `Option`, `Result`, `try`, explicit `panic`,
 `for`, `break`, `continue`, default arguments, string operations, `I64`, `U8`,
 floats, barrel modules, inline paths such as `net::http#listen()`, borrows
 (`&`, `&mut`), regions, resources,

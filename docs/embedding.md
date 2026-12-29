@@ -1,6 +1,6 @@
 # Embedding Sugu
 
-> **Status:** prototype on the `0.1.0-alpha.1` scalar language. The API may
+> **Status:** prototype on the `0.1.0-alpha.1` language. The API may
 > change in any release. It runs trusted host code with untrusted-script
 > limits on fuel and call depth only; it is not a sandbox.
 
@@ -49,8 +49,10 @@ return type returns `None`. Returned strings are owned by the caller.
 
 ### Libraries
 
-`compile` treats source as a library: a list of functions with no `main`
-required. `main` is an ordinary function name there. The CLI still requires
+`compile` accepts a library of structs and functions with no required `main`.
+Scripts can use structs internally. The host can only pass and receive scalar
+values. A direct call returning a struct fails before the body runs.
+`main` is an ordinary function name there. The CLI still requires
 `fn main()`.
 
 ### Host functions
@@ -87,7 +89,7 @@ when there is one certain edit. `CompileError::Internal` reports a compiler bug.
 | Variant | Meaning | Did anything run? |
 | --- | --- | --- |
 | `UnknownFunction` | The script has no function by that name. | No |
-| `Arguments` | Wrong argument count or types. | No |
+| `Arguments` | Wrong argument count or types, or a struct result. | No |
 | `ForeignScript` | Another runtime compiled the script. | No |
 | `Panic { message, span }` | `integer overflow`, `division by zero`, or `call depth limit exceeded`. | Yes |
 | `OutOfFuel` | The call used up its fuel. | Yes |
