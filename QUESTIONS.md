@@ -75,20 +75,28 @@ plugin stores inside apps.
 [Research](https://github.com/mia-cx/sugu/blob/research/mobile-plugins/docs/research/mobile-plugins.md)
 · [Ticket](https://github.com/mia-cx/sugu/issues/17)
 
-## 7. May GPU effects differ very slightly between devices?
+## 7. How do the two GPU modes work?
 
-GPU plugin code is an ordinary Sugu function that works out one pixel. With whole
-numbers it gives identical pixels on every device. That covers dithering, curves,
-masks and resizing. Hue shifts and other colour-space work need decimals, which
-GPUs round differently.
+Mia proposed two modes: **Fast**, whatever is quickest on each device, and
+**Safe**, with identical output everywhere. The details below are Claire's.
 
-Allow decimals only in functions marked as approximate, so a colour channel may
-be slightly different on another device. After palette matching, a pixel near the
-border between two colours can then land on the other one. You already accepted
-"visually similar" for GPU error diffusion in Ditherette in October. The
-alternative is identical pixels always, with plugins like hue shift running only
-on the CPU.
+Plugin authors write one function and never think about modes. Sugu checks which
+kind of numbers it uses:
 
-**Allow effects marked as approximate?**
+| The effect uses | Fast | Safe |
+| --- | --- | --- |
+| Whole numbers: dithering, curves, masks, resizing | GPU | GPU, identical everywhere |
+| Decimals: hue shifts, colour-space work | GPU, may differ slightly between devices | CPU, identical everywhere, slower |
+
+Safe needs Sugu to bring its own maths functions, because devices also disagree
+on things like sine and cube root.
+
+The mode is saved with the document, and the preview and export always use the
+same one, so the export matches what you saw. New documents start in Fast. Safe
+is for when someone else has to get exactly the same pixels, and for tests. The
+alternative is previewing in Fast and always exporting in Safe, but then a few
+exported pixels can differ from the preview.
+
+**Use these modes, saved per document, with Fast as the default?**
 [Research](https://github.com/mia-cx/sugu/blob/research/gpu-execution/docs/research/gpu-execution.md)
 · [Ticket](https://github.com/mia-cx/sugu/issues/16)
