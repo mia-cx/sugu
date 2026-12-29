@@ -1,0 +1,11 @@
+--- a/jobs.py
++++ b/jobs.py
+@@ -110,7 +110,7 @@ class Waiting:
+                 heappop(ranked)[1].in_oldest = False
+             if ranked and (best is None or ranked[0] < best):
+                 best = ranked[0]
+-        if best and best[-1].submitted + self.patience <= now:
++        if best and best[-1].submitted + self.patience < now:
+             return best[-1]
+ 
+         best = None

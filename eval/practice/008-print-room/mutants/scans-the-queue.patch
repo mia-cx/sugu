@@ -1,0 +1,19 @@
+--- a/room.py
++++ b/room.py
+@@ -68,7 +68,15 @@ class Room:
+         for _, printer in sorted(self.idle.items()):
+             if printer.jammed:
+                 continue
+-            job = self.waiting.next(printer.kinds, now)
++            waiting = [
++                (job.submitted + self.waiting.patience > now, not job.urgent, self.waiting.pages[job.person], job.place, job)
++                for job in self.jobs.values()
++                if job.state == "waiting"
++                and job.kind in printer.kinds
++                and self.waiting.printing[job.person] < self.waiting.at_once
++            ]
++            old = [job for young, _, _, _, job in waiting if not young]
++            job = old[0] if old else min(waiting, default=[None])[-1]
+             if job:
+                 self.start(printer, job, now)
+ 

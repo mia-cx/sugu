@@ -33,8 +33,8 @@ as it is. When the field writes marked-up text, it writes each plain `@` as `@@`
 **Rows.** The field is `columns` wide. A character takes one column, a mention as many as `[name]`
 has characters. A newline ends a row and takes no column. When the next thing doesn't fit in the
 row, the row is broken behind its last space, or if it has none, right before that thing. A space
-always fits, even over the edge. A mention that is too wide for any row has one to itself and
-sticks out.
+always fits, even over the edge. A mention that is too wide for any row sticks
+out of a row of its own, where only spaces can follow it.
 
 **Places.** The cursor stands between two things, or at the start or the end. The place where a
 row is broken belongs to the next row, so the last place in a row that isn't the last one is
