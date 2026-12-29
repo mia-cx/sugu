@@ -1,0 +1,24 @@
+fn trim(line: String) -> String {
+    let row = 0
+    while row < lineCount() {
+        trimRow(row)
+        row = row + 1
+    }
+    return trimmed(line)
+}
+
+fn trimRow(row: Int) {
+    let before = lineAt(row)
+    let after = trimmed(before)
+    if textLength(after) < textLength(before) {
+        setLine(row, after)
+    }
+}
+
+fn trimmed(line: String) -> String {
+    let end = textLength(line)
+    while end > 0 and charAt(line, end - 1) == 32 {
+        end = end - 1
+    }
+    return textBefore(line, end)
+}

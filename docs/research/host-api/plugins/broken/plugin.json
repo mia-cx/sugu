@@ -1,0 +1,32 @@
+{
+  "format": 1,
+  "id": "demo/broken",
+  "version": "1.0.0",
+  "kind": "code",
+  "author": "Demo",
+  "host": "editor@1",
+  "language": "sugu@1",
+  "needs": [
+    "FileEdit"
+  ],
+  "contributions": [
+    {
+      "point": "command",
+      "id": "crash",
+      "title": "Change a line, then divide by zero",
+      "entry": "crash"
+    },
+    {
+      "point": "command",
+      "id": "spin",
+      "title": "Never finish",
+      "entry": "spin"
+    },
+    {
+      "point": "command",
+      "id": "greedy",
+      "title": "Use memory until stopped",
+      "entry": "greedy"
+    }
+  ]
+}

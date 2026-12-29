@@ -1,0 +1,14 @@
+fn words(line: String) -> String {
+    let count = 0
+    let inWord = false
+    let at = 0
+    while at < textLength(line) {
+        let space = charAt(line, at) == 32
+        if not space and not inWord {
+            count = count + 1
+        }
+        inWord = not space
+        at = at + 1
+    }
+    return intText(count)
+}

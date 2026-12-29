@@ -1,0 +1,13 @@
+fn upper(line: String) -> String {
+    let out = ""
+    let at = 0
+    while at < textLength(line) {
+        let code = charAt(line, at)
+        if code >= 97 and code <= 122 {
+            code = code - 32
+        }
+        out = append(out, code)
+        at = at + 1
+    }
+    return out
+}

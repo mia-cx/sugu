@@ -1,0 +1,13 @@
+interface editor@1
+
+/// Read and change any line in the open file.
+permission FileEdit
+fn lineCount() -> Int needs {FileEdit}
+fn lineAt(row: Int) -> String needs {FileEdit}
+fn setLine(row: Int, text: String) needs {FileEdit}
+
+/// A command. Gets the line the cursor is on and returns its replacement.
+point command: fn(line: String) -> String needs {FileEdit}
+
+/// Text for the status bar, from the line the cursor is on.
+point status: fn(line: String) -> String

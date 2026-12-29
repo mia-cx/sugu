@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "demo/count",
+  "version": "1.0.0",
+  "kind": "code",
+  "author": "Demo",
+  "host": "editor@1",
+  "language": "sugu@1",
+  "needs": [],
+  "contributions": [
+    {
+      "point": "status",
+      "id": "words",
+      "title": "Word count",
+      "entry": "words"
+    }
+  ]
+}

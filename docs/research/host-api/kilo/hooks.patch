@@ -1,0 +1,46 @@
+diff --git a/kilo.c b/kilo.c
+index 0d8aef4..4b696e3 100644
+--- a/kilo.c
++++ b/kilo.c
+@@ -142,0 +143,11 @@ void editorSetStatusMessage(const char *fmt, ...);
++#ifdef PLUGINS
++void pluginsOpen(void);
++void pluginsStatus(char *buf, size_t size);
++void pluginsPrompt(int fd);
++void pluginsFileOpened(void);
++int pluginsBeforeSave(void);
++const char *pluginsMissing(const char *id);
++const char *pluginsManage(const char *line);
++int pluginsCommand(const char *id);
++#endif
++
+@@ -958,0 +970,4 @@ void editorRefreshScreen(void) {
++#ifdef PLUGINS
++    pluginsStatus(status+len,sizeof(status)-len);
++    len = strlen(status);
++#endif
+@@ -1108,0 +1124,5 @@ void editorFind(int fd) {
++#ifdef PLUGINS
++#include "app.h"
++#include PLUGINS
++#endif
++
+@@ -1212,0 +1233,3 @@ void editorProcessKeypress(int fd) {
++#ifdef PLUGINS
++        if (!pluginsBeforeSave()) break;
++#endif
+@@ -1217,0 +1241,5 @@ void editorProcessKeypress(int fd) {
++#ifdef PLUGINS
++    case CTRL_P:
++        pluginsPrompt(fd);
++        break;
++#endif
+@@ -1291,0 +1320,3 @@ int main(int argc, char **argv) {
++#ifdef PLUGINS_MAIN
++    PLUGINS_MAIN;
++#endif
+@@ -1302,0 +1334,4 @@ int main(int argc, char **argv) {
++#ifdef PLUGINS
++    pluginsOpen();
++    pluginsFileOpened();
++#endif
