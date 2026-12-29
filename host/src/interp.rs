@@ -188,7 +188,7 @@ pub(crate) fn call(
     args: Vec<Value>,
     env: Env,
 ) -> Returned {
-    trace(program, func, args, env).returned
+    trace(program, func, args, env, false).returned
 }
 
 /// How a call went.
@@ -196,7 +196,7 @@ pub(crate) struct Traced {
     pub returned: Returned,
     /// The fuel that is left.
     pub fuel: Option<u64>,
-    /// Which functions ran, by their number in the program.
+    /// Which functions ran, by their number in the program. Empty unless asked for.
     pub ran: Vec<bool>,
 }
 
@@ -205,6 +205,7 @@ pub(crate) fn trace(
     func: &LinkedFunction,
     args: Vec<Value>,
     env: Env,
+    watch: bool,
 ) -> Traced {
     let mut interp = Interp {
         program,
@@ -212,7 +213,7 @@ pub(crate) fn trace(
         locals: Vec::new(),
         calls: Vec::new(),
         control: Vec::new(),
-        ran: vec![false; program.functions.len()],
+        ran: vec![false; if watch { program.functions.len() } else { 0 }],
     };
     let base = interp.enter(func, None);
     for (slot, arg) in interp.locals[base..].iter_mut().zip(args) {
@@ -427,7 +428,9 @@ impl<'a> Interp<'a, '_> {
         match callee {
             Callee::Fn(index) => {
                 let target = caller.function.targets[*index];
-                self.ran[target] = true;
+                if let Some(ran) = self.ran.get_mut(target) {
+                    *ran = true;
+                }
                 let callee_base = self.enter(&self.program.functions[target], dst);
                 // Arguments are already lowered operands. Read caller slots
                 // even when growing the shared vector relocated it.
