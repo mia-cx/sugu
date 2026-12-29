@@ -41,13 +41,21 @@ pub struct Difference {
 
 /// Runs every test. Returns how many passed.
 pub fn run(program: Program) -> (usize, Vec<Failure>) {
-    let (passed, failures) = passes(&Executable::link(program));
+    let (passed, failures) = passes(&Executable::link(program), false);
     (passed.len(), failures)
 }
 
 /// Whether a test fails when it may take this many steps.
 pub(crate) fn fails(program: &Executable, module: &str, function: &str, limit: u64) -> bool {
-    run_one(program, module, function, limit, &mut Output::default()).is_err()
+    run_one(
+        program,
+        module,
+        function,
+        limit,
+        false,
+        &mut Output::default(),
+    )
+    .is_err()
 }
 
 /// A function, by the names of its module and itself.
@@ -58,12 +66,13 @@ pub(crate) struct Passed {
     pub test: Name,
     pub steps: u64,
     /// Which functions it called, directly or through others. `named` tells
-    /// their names.
+    /// their names. Empty unless watched.
     pub ran: Vec<bool>,
 }
 
-/// Runs every test in the order of the modules and their source.
-pub(crate) fn passes(program: &Executable) -> (Vec<Passed>, Vec<Failure>) {
+/// Runs every test in the order of the modules and their source. With `watch`,
+/// also finds out what each one calls.
+pub(crate) fn passes(program: &Executable, watch: bool) -> (Vec<Passed>, Vec<Failure>) {
     let mut tests = Vec::new();
     for (path, name, origin) in program.all() {
         if let Some(test) = lower::test_in(name) {
@@ -75,7 +84,7 @@ pub(crate) fn passes(program: &Executable) -> (Vec<Passed>, Vec<Failure>) {
     let mut passed = Vec::new();
     for (module, function, test, span) in tests {
         let mut output = Output::default();
-        match run_one(program, &module, &function, STEPS, &mut output) {
+        match run_one(program, &module, &function, STEPS, watch, &mut output) {
             Ok((steps, ran)) => passed.push(Passed {
                 test: (module, function),
                 steps,
@@ -109,6 +118,7 @@ fn run_one(
     module: &str,
     function: &str,
     limit: u64,
+    watch: bool,
     output: &mut Output,
 ) -> Result<(u64, Vec<bool>), Problem> {
     let mut checks = 0u64;
@@ -145,7 +155,7 @@ fn run_one(
         message,
         difference: None,
     };
-    let run = interp::trace(program, entry, Vec::new(), env);
+    let run = interp::trace(program, entry, Vec::new(), env, watch);
     match run.returned {
         Ok(_) if checks == 0 => Err(whole("it finished without reaching an `expect`".into())),
         Ok(_) => {

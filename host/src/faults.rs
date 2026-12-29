@@ -77,7 +77,7 @@ pub fn find(path: &Path) -> Result<Outcome, Error> {
         }
     }
     let program = Executable::link(program);
-    let (passed, failures) = testing::passes(&program);
+    let (passed, failures) = testing::passes(&program, true);
     if !failures.is_empty() {
         return Ok(Outcome::Failing {
             passed: passed.len(),
@@ -200,11 +200,11 @@ fn possible(
         } else {
             now.chars().next()
         };
-        let space = if word(before) && word(next.as_ref()) {
-            " "
-        } else {
-            ""
-        };
+        // Nor may two `/` meet and start a comment.
+        let slash = |c: Option<&char>| c == Some(&'/');
+        let next = next.as_ref();
+        let grown = (word(before) && word(next)) || (slash(before) && slash(next));
+        let space = if grown { " " } else { "" };
         let now = &format!("{space}{now}");
         let known = |fault: &Fault| (fault.start, fault.end) == place && fault.now == *now;
         if was == *now || faults.iter().rev().take(4).any(known) {

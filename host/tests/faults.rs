@@ -219,3 +219,12 @@ fn json_gives_the_exact_edit() {
     assert!(text.contains(r#""was":"(ok)","now":" false""#), "{text}");
     assert!(text.contains(r#""was":"-","now":" ""#), "{text}");
 }
+
+#[test]
+fn leaving_out_a_sign_never_starts_a_comment() {
+    let source = "fn f(n: Int) -> Int {\nreturn (n/-// by\n-2)\n}\ntest \"f\" { expect(f(4), 2) }";
+    let dir = Folder::new("slash", &[("a.sg", source)]);
+    // Without either sign, 4 divided by 2 or by -2 is no longer what it was.
+    let (_, text) = dir.test(&["--faults", "a.sg"]);
+    assert!(!text.contains("can be left out"), "{text}");
+}
