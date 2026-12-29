@@ -1,0 +1,9 @@
+--- a/history.py
++++ b/history.py
+@@ -45,5 +45,5 @@
+                 continue
+             used = self.active[later].resources()
+-            if resources.intersection(used):
++            if later > number:
+                 result.append(later)
+                 resources.update(used)

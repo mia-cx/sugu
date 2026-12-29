@@ -1,0 +1,42 @@
+{
+  "restore-cascade": {
+    "requirement": "receipts",
+    "input": {"crates":[["A",3,["a","b"]],["B",3,["c"]],["C",3,[]],["D",3,["d"]]],"commands":[["pack",[["A","B",["a"]]]],["pack",[["B","C",["a"]]]],["seal","C","U"],["undo",1],["cards"],["reinstate",4],["cards"],["route","a"],["seal-log","U"],["reinstate",4],["undo",2],["cards"]]},
+    "expected": ["ok","ok","ok",[1,2,3],[["A",["a","b"],null],["B",["c"],null],["C",[],null],["D",["d"],null]],[1,2,3],[["A",["b"],null],["B",["c"],null],["C",["a"],"U"],["D",["d"],null]],[[0,"A"],[1,"B"],[2,"C"]],[[3,"seal","C"]],"void",[2,3],[["A",["b"],null],["B",["c","a"],null],["C",[],null],["D",["d"],null]]]
+  },
+  "separate-work": {
+    "requirement": "receipts",
+    "input": {"crates":[["A",3,["a","b"]],["B",3,["c"]],["C",3,[]],["D",3,["d"]]],"commands":[["pack",[["A","B",["a"]]]],["seal","D","U"],["undo",1],["pack",[["D","C",["d"]]]],["open","D","U"],["pack",[["D","C",["d"]]]],["reinstate",3],["cards"],["route","a"],["route","d"],["seal-log","U"]]},
+    "expected": ["ok","ok",[1],"sealed","ok","ok",[1],[["A",["b"],null],["B",["c","a"],null],["C",["d"],null],["D",[],null]],[[0,"A"],[1,"B"]],[[0,"D"],[6,"C"]],[[2,"seal","D"],[5,"open","D"]]]
+  },
+  "blocked-even-if-undone": {
+    "requirement": "receipts",
+    "input": {"crates":[["A",3,["a","b"]],["B",3,["c"]],["C",3,[]],["D",3,["d"]]],"commands":[["pack",[["A","B",["a"]]]],["undo",1],["seal","A","U"],["undo",3],["reinstate",2],["reinstate",4],["cards"]]},
+    "expected": ["ok",[1],"ok",[3],"void",[3],[["A",["a","b"],"U"],["B",["c"],null],["C",[],null],["D",["d"],null]]]
+  },
+  "serial-only": {
+    "requirement": "receipts",
+    "input": {"crates":[["A",3,["a","b"]],["B",3,["c"]],["C",3,[]],["D",3,["d"]]],"commands":[["seal","A","U"],["undo",1],["seal","D","U"],["open","D","U"],["reinstate",2],["cards"],["seal-log","U"]]},
+    "expected": ["ok",[1],"ok","ok","void",[["A",["a","b"],null],["B",["c"],null],["C",[],null],["D",["d"],null]],[[3,"seal","D"],[4,"open","D"]]]
+  },
+  "no-receipt": {
+    "requirement": "receipts",
+    "input": {"crates":[["A",3,["a","b"]],["B",3,["c"]],["C",3,[]],["D",3,["d"]]],"commands":[["pack",[["A","B",["a"]]]],["undo",5],["reinstate",1],["reinstate",2],["reinstate",9],["cards"]]},
+    "expected": ["ok","inactive","void","void","void",[["A",["b"],null],["B",["c","a"],null],["C",[],null],["D",["d"],null]]]
+  },
+  "invalid-does-not-spoil": {
+    "requirement": "receipts",
+    "input": {"crates":[["A",3,["a","b"]],["B",3,["c"]],["C",3,[]],["D",3,["d"]]],"commands":[["pack",[["A","B",["a"]]]],["undo",1],["pack",[["A","C",["x"]]]],["open","A","U"],["undo",1],["route","a"],["reinstate",2],["cards"]]},
+    "expected": ["ok",[1],"object","seal","inactive",[[0,"A"]],[1],[["A",["b"],null],["B",["c","a"],null],["C",[],null],["D",["d"],null]]]
+  },
+  "undo-spoils-receipt": {
+    "requirement": "receipts",
+    "input": {"crates":[["A",3,["a","b"]],["B",3,["c"]],["C",3,[]],["D",3,["d"]]],"commands":[["pack",[["A","B",["a"]]]],["pack",[["B","C",["a"]]]],["undo",2],["undo",1],["reinstate",3],["reinstate",4],["cards"],["route","a"]]},
+    "expected": ["ok","ok",[2],[1],"void",[1],[["A",["b"],null],["B",["c","a"],null],["C",[],null],["D",["d"],null]],[[0,"A"],[1,"B"]]]
+  },
+  "original-order": {
+    "requirement": "receipts",
+    "input": {"crates":[["A",3,["a","b"]],["B",3,["c"]],["C",3,[]],["D",3,["d"]]],"commands":[["seal","A","U"],["open","A","U"],["seal","D","U"],["open","D","U"],["undo",3],["reinstate",5],["seal-log","U"],["undo",1],["cards"],["seal-log","U"]]},
+    "expected": ["ok","ok","ok","ok",[3,4],[3,4],[[1,"seal","A"],[2,"open","A"],[3,"seal","D"],[4,"open","D"]],[1,2,3,4],[["A",["a","b"],null],["B",["c"],null],["C",[],null],["D",["d"],null]],[]]
+  }
+}
