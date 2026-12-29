@@ -1,0 +1,9 @@
+--- a/report.py
++++ b/report.py
+@@ -32,5 +32,5 @@
+         self.impressions[number] = ink
+         for position in positions:
+-            ink.spent += 1
++            ink.spent += int(position in self.sheet.stacks)
+             face = self.sheet.exposed(side, position)
+             if face is not None:

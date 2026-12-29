@@ -1,0 +1,122 @@
+{
+  "example-flap": {
+    "requirement": "fold",
+    "input": {"size":[4,1],"marks":[["a","B",0,0]],"commands":[["stamp","R","T",1,0,["#"]],["fold","L",1,"over"]]},
+    "expected": {"proofs":[],"final":{"top":["..."],"bottom":["..."],"thickest":[2,1],"marks":[["a","T",0,0]],"waste":[[1,1]]}}
+  },
+  "example-proof": {
+    "requirement": "flat",
+    "input": {"size":[2,1],"marks":[],"commands":[["stamp","G","B",-1,0,["###"]],["proof"],["punch",0,0,["#"]]]},
+    "expected": {"proofs":[{"top":[".."],"bottom":["GG"],"thickest":[1,2],"marks":[],"waste":[[1,1]]}],"final":{"top":["-."],"bottom":["-G"],"thickest":[1,1],"marks":[],"waste":[[1,2]]}}
+  },
+  "bare": {
+    "requirement": "flat",
+    "input": {"size":[3,2],"marks":[],"commands":[]},
+    "expected": {"proofs":[],"final":{"top":["...","..."],"bottom":["...","..."],"thickest":[1,6],"marks":[],"waste":[]}}
+  },
+  "front-back": {
+    "requirement": "flat",
+    "input": {"size":[4,2],"marks":[["z","B",0,0],["a","T",2,0],["r","B",0,0],["g","T",3,1]],"commands":[["stamp","G","B",0,0,["#.#.","###."]],["stamp","R","T",0,0,["##..","..##"]]]},
+    "expected": {"proofs":[],"final":{"top":["RR..","..RR"],"bottom":["G.G.","GGG."],"thickest":[1,8],"marks":[["a","T",2,0]],"waste":[[1,0],[2,0]]}}
+  },
+  "same-colour": {
+    "requirement": "waste",
+    "input": {"size":[4,2],"marks":[["z","B",0,0],["a","T",2,0],["r","B",0,0],["g","T",3,1]],"commands":[["stamp","G","B",0,0,["#.#.","###."]],["stamp","G","B",0,0,["###"]],["stamp","A","T",5,0,["#"]]]},
+    "expected": {"proofs":[],"final":{"top":["....","...."],"bottom":["GGG.","GGG."],"thickest":[1,8],"marks":[["a","T",2,0],["g","T",3,1]],"waste":[[1,2],[2,0],[3,1]]}}
+  },
+  "outside": {
+    "requirement": "marks",
+    "input": {"size":[4,2],"marks":[["z","B",0,0],["a","T",2,0],["r","B",0,0],["g","T",3,1]],"commands":[["punch",-1,-1,["##",".."]]]},
+    "expected": {"proofs":[],"final":{"top":["....","...."],"bottom":["....","...."],"thickest":[1,8],"marks":[["z","B",0,0],["a","T",2,0],["r","B",0,0],["g","T",3,1]],"waste":[]}}
+  },
+  "right": {
+    "requirement": "fold",
+    "input": {"size":[5,2],"marks":[],"commands":[["stamp","R","B",3,0,["##",".#"]],["fold","R",2,"over"]]},
+    "expected": {"proofs":[],"final":{"top":[".RR",".R."],"bottom":["...","..."],"thickest":[2,4],"marks":[],"waste":[[1,0]]}}
+  },
+  "bottom": {
+    "requirement": "fold",
+    "input": {"size":[3,5],"marks":[],"commands":[["stamp","Z","B",1,4,["#"]],["fold","B",2,"over"]]},
+    "expected": {"proofs":[],"final":{"top":["...",".Z.","..."],"bottom":["...","...","..."],"thickest":[2,6],"marks":[],"waste":[[1,0]]}}
+  },
+  "turn-stack": {
+    "requirement": "layers",
+    "input": {"size":[4,2],"marks":[["z","B",0,0],["a","T",2,0],["r","B",0,0],["g","T",3,1]],"commands":[["stamp","R","T",0,0,["##..","..##"]],["stamp","G","B",0,0,["#.#.","###."]],["fold","L",2,"over"],["fold","T",1,"over"]]},
+    "expected": {"proofs":[],"final":{"top":["G."],"bottom":["G."],"thickest":[4,2],"marks":[],"waste":[[1,4],[2,3]]}}
+  },
+  "under-twice": {
+    "requirement": "layers",
+    "input": {"size":[4,2],"marks":[["z","B",0,0],["a","T",2,0],["r","B",0,0],["g","T",3,1]],"commands":[["stamp","R","T",0,0,["##..","..##"]],["stamp","G","B",0,0,["#.#.","###."]],["fold","L",2,"under"],["fold","B",1,"under"]]},
+    "expected": {"proofs":[],"final":{"top":[".."],"bottom":["RR"],"thickest":[4,2],"marks":[["a","T",0,0]],"waste":[[1,2],[2,5]]}}
+  },
+  "hole-under": {
+    "requirement": "marks",
+    "input": {"size":[4,2],"marks":[["z","B",0,0],["a","T",2,0],["r","B",0,0],["g","T",3,1]],"commands":[["punch",2,0,[".#","#."]],["fold","L",2,"under"]]},
+    "expected": {"proofs":[],"final":{"top":["..",".."],"bottom":["..",".."],"thickest":[2,2],"marks":[["z","T",1,0],["a","T",0,0],["r","T",1,0],["g","T",1,1]],"waste":[]}}
+  },
+  "quarter": {
+    "requirement": "proof",
+    "input": {"size":[4,2],"marks":[["z","B",0,0],["a","T",2,0],["r","B",0,0],["g","T",3,1]],"commands":[["stamp","R","T",0,0,["##..","..##"]],["stamp","G","B",0,0,["#.#.","###."]],["fold","L",2,"over"],["proof"],["fold","B",1,"under"],["proof"],["fold","R",1,"over"]]},
+    "expected": {"proofs":[{"top":[".G","GG"],"bottom":["G.","G."],"thickest":[2,4],"marks":[],"waste":[[1,4],[2,0]]},{"top":[".G"],"bottom":["GG"],"thickest":[4,2],"marks":[],"waste":[[1,4],[2,2]]}],"final":{"top":["G"],"bottom":["G"],"thickest":[8,1],"marks":[],"waste":[[1,4],[2,3]]}}
+  },
+  "three-high": {
+    "requirement": "proof",
+    "input": {"size":[4,2],"marks":[["z","B",0,0],["a","T",2,0],["r","B",0,0],["g","T",3,1]],"commands":[["punch",2,0,["#"]],["fold","B",1,"under"],["fold","L",2,"over"]]},
+    "expected": {"proofs":[],"final":{"top":[".."],"bottom":[".."],"thickest":[4,1],"marks":[["g","B",1,0]],"waste":[]}}
+  },
+  "fold-then-die": {
+    "requirement": "waste",
+    "input": {"size":[4,2],"marks":[["z","B",0,0],["a","T",2,0],["r","B",0,0],["g","T",3,1]],"commands":[["stamp","R","T",0,0,["##..","..##"]],["fold","L",2,"over"],["stamp","M","T",-1,0,["####"]],["punch",0,0,[".#"]],["fold","B",1,"under"]]},
+    "expected": {"proofs":[],"final":{"top":["M."],"bottom":[".."],"thickest":[4,1],"marks":[],"waste":[[1,4],[3,3]]}}
+  },
+  "empty": {
+    "requirement": "flat",
+    "input": {"size":[2,2],"marks":[],"commands":[["punch",0,0,["##","##"]],["stamp","A","B",0,0,["##"]],["stamp","B","T",0,0,[".."]]]},
+    "expected": {"proofs":[],"final":{"top":["--","--"],"bottom":["--","--"],"thickest":[0,0],"marks":[],"waste":[[2,2],[3,0]]}}
+  },
+  "empty-fold": {
+    "requirement": "layers",
+    "input": {"size":[2,2],"marks":[],"commands":[["punch",0,0,["##","##"]],["fold","R",1,"over"],["fold","T",1,"over"]]},
+    "expected": {"proofs":[],"final":{"top":["-"],"bottom":["-"],"thickest":[0,0],"marks":[],"waste":[]}}
+  },
+  "bad-mark": {
+    "requirement": "errors",
+    "input": {"size":[2,2],"marks":[["x","T",0,0],["x","B",4,0]],"commands":[["fold","R",3,"over"]]},
+    "expected": {"mark":2,"error":"duplicate"}
+  },
+  "off-sheet": {
+    "requirement": "errors",
+    "input": {"size":[1,1],"marks":[["X","T",-1,0]],"commands":[]},
+    "expected": {"mark":1,"error":"outside"}
+  },
+  "too-far": {
+    "requirement": "errors",
+    "input": {"size":[4,2],"marks":[["z","B",0,0],["a","T",2,0],["r","B",0,0],["g","T",3,1]],"commands":[["fold","L",2,"over"],["proof"],["fold","L",2,"over"],["punch",4,4,[]]]},
+    "expected": {"command":3,"error":"fold"}
+  },
+  "zero": {
+    "requirement": "errors",
+    "input": {"size":[4,2],"marks":[],"commands":[["fold","T",0,"over"]]},
+    "expected": {"command":1,"error":"fold"}
+  },
+  "ragged": {
+    "requirement": "errors",
+    "input": {"size":[3,1],"marks":[],"commands":[["proof"],["stamp","R","B",0,0,["Q","##"]]]},
+    "expected": {"command":2,"error":"shape"}
+  },
+  "empty-mask": {
+    "requirement": "errors",
+    "input": {"size":[2,2],"marks":[],"commands":[["punch",0,0,[""]]]},
+    "expected": {"command":1,"error":"shape"}
+  },
+  "bad-symbol": {
+    "requirement": "errors",
+    "input": {"size":[3,2],"marks":[],"commands":[["punch",9,9,["#?"]]]},
+    "expected": {"command":1,"error":"symbol"}
+  },
+  "no-rows": {
+    "requirement": "errors",
+    "input": {"size":[2,1],"marks":[],"commands":[["stamp","R","T",0,0,[]]]},
+    "expected": {"command":1,"error":"shape"}
+  }
+}
