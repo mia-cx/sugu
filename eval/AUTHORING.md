@@ -19,8 +19,8 @@ Authors of the blind set:
 - **Report counts only:** how many tasks are written, checked and rejected, and problems
   with these rules. Never a name, topic, file name, commit, log, failed input or
   measurement of one task.
-- **Read nothing about how Sugu is built.** They open the practice set once, after their
-  own tasks are finished, to find and replace overlapping ones.
+- **Read nothing about how Sugu is built.** They open the practice set once, after both
+  sets are finished, to find and replace overlapping tasks of their own.
 - **Freeze the set before it is used.** A committed list holds a checksum of every file.
 
 A blind task that anybody who works on Sugu has seen is retired.
@@ -78,7 +78,7 @@ NNN-short-name/
 [`check.py`](practice/check.py) enforces all of this. `check.py --tasks DIR` checks tasks
 that live elsewhere.
 
-**`task.json`**
+**`task.json`** (shortened: a real task has at least three requirements)
 
 ```json
 {
