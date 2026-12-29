@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use crate::diag::Span;
 use crate::ir::{
-    Argument, BinOp, Callee, Function, HostId, HostSig, LocalId, MAX_CALL_DEPTH, Operand,
+    Argument, BinOp, Callee, Function, HostId, HostSig, LocalId, MAX_CALL_DEPTH, Mode, Operand,
     PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, PANIC_STACK, Place, Program, Rvalue,
     Stmt, Ty,
 };
@@ -96,7 +96,20 @@ impl Executable {
             let strings: Rc<[Rc<str>]> = module.strings.into();
             for (name, code) in module.functions {
                 ids.insert(name, functions.len());
-                let locals = code.locals.iter().map(|local| memory(&local.ty));
+                // A borrowed parameter is a reference, whatever it points to.
+                let modes = code
+                    .param_modes
+                    .iter()
+                    .map(Some)
+                    .chain(std::iter::repeat(None));
+                let locals = code
+                    .locals
+                    .iter()
+                    .zip(modes)
+                    .map(|(local, mode)| match mode {
+                        Some(Mode::Read | Mode::Mut) => size_of::<Value>(),
+                        _ => memory(&local.ty),
+                    });
                 functions.push(LinkedFunction {
                     size: size_of::<Call>() + locals.sum::<usize>(),
                     code,

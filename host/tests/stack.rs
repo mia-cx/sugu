@@ -111,3 +111,16 @@ fn a_struct_and_a_function_have_a_largest_size() {
         "{text}"
     );
 }
+
+#[test]
+fn a_borrowed_struct_costs_no_more_than_a_reference() {
+    let program = Program::new("borrowed", 1_000, 1);
+    let source = fs::read_to_string(program.0.join("a.sg")).unwrap();
+    let start = source.find("let own = b").unwrap();
+    let end = source.find("fn main()").unwrap();
+    let source = source.replace(&source[start..end], "return down(&b, n - 1) + 1\n}\n");
+    let source = source.replace("down(&b, 1)", "down(&b, 9000)");
+    fs::write(program.0.join("a.sg"), source).unwrap();
+    prints(&program.native("8192"), "9000\n");
+    prints(&program.sugu(&["run", "a.sg"]), "9000\n");
+}
