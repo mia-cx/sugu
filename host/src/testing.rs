@@ -11,7 +11,7 @@ use crate::ir::Program;
 use crate::lower;
 
 /// Statements and loop iterations one test may execute.
-const STEPS: u64 = 10_000_000;
+pub(crate) const STEPS: u64 = 10_000_000;
 
 /// What is kept of the text a test prints. The rest is only counted.
 const OUTPUT_LIMIT: usize = 16 << 10;
@@ -39,31 +39,57 @@ pub struct Difference {
     pub actual: String,
 }
 
-/// Runs every test in the order of the modules and their source. Returns how
-/// many passed.
+/// Runs every test. Returns how many passed.
 pub fn run(program: Program) -> (usize, Vec<Failure>) {
+    let (passed, failures) = passes(&Executable::link(program), false);
+    (passed.len(), failures)
+}
+
+/// Whether a test fails when it may take this many steps.
+pub(crate) fn fails(program: &Executable, module: &str, function: &str, limit: u64) -> bool {
+    run_one(
+        program,
+        module,
+        function,
+        limit,
+        false,
+        &mut Output::default(),
+    )
+    .is_err()
+}
+
+/// A function, by the names of its module and itself.
+pub(crate) type Name = (Rc<str>, Rc<str>);
+
+/// A test that passed.
+pub(crate) struct Passed {
+    pub test: Name,
+    pub steps: u64,
+    /// Which functions it called, directly or through others. `named` tells
+    /// their names. Empty unless watched.
+    pub ran: Vec<bool>,
+}
+
+/// Runs every test in the order of the modules and their source. With `watch`,
+/// also finds out what each one calls.
+pub(crate) fn passes(program: &Executable, watch: bool) -> (Vec<Passed>, Vec<Failure>) {
     let mut tests = Vec::new();
-    for (path, module) in &program.modules {
-        let first = tests.len();
-        for (name, function) in &module.functions {
-            if let Some(test) = lower::test_in(name) {
-                tests.push((
-                    path.clone(),
-                    name.clone(),
-                    test.to_string(),
-                    function.origin,
-                ));
-            }
+    for (path, name, origin) in program.all() {
+        if let Some(test) = lower::test_in(name) {
+            tests.push((path.clone(), name.clone(), test.to_string(), origin));
         }
-        tests[first..].sort_by_key(|(.., span)| (span.line, span.col));
     }
-    let program = Executable::link(program);
+    tests.sort_by(|(a, .., x), (b, .., y)| (a, x.line, x.col).cmp(&(b, y.line, y.col)));
     let mut failures = Vec::new();
-    let mut passed = 0;
+    let mut passed = Vec::new();
     for (module, function, test, span) in tests {
         let mut output = Output::default();
-        match run_one(&program, &module, &function, &mut output) {
-            Ok(()) => passed += 1,
+        match run_one(program, &module, &function, STEPS, watch, &mut output) {
+            Ok((steps, ran)) => passed.push(Passed {
+                test: (module, function),
+                steps,
+                ran,
+            }),
             Err(problem) => failures.push(Failure {
                 test,
                 test_module: module.clone(),
@@ -91,8 +117,10 @@ fn run_one(
     program: &Executable,
     module: &str,
     function: &str,
+    limit: u64,
+    watch: bool,
     output: &mut Output,
-) -> Result<(), Problem> {
+) -> Result<(u64, Vec<bool>), Problem> {
     let mut checks = 0u64;
     let mut difference = None;
     let mut expect = |_, values: Vec<Value>| {
@@ -118,7 +146,7 @@ fn run_one(
     let env = Env {
         out: output,
         host: &mut expect,
-        fuel: Some(STEPS),
+        fuel: Some(limit),
     };
     let entry = program.function(module, function).expect("listed above");
     let whole = |message: String| Problem {
@@ -127,10 +155,14 @@ fn run_one(
         message,
         difference: None,
     };
-    match interp::call(program, entry, Vec::new(), env) {
+    let run = interp::trace(program, entry, Vec::new(), env, watch);
+    match run.returned {
         Ok(_) if checks == 0 => Err(whole("it finished without reaching an `expect`".into())),
-        Ok(_) => Ok(()),
-        Err((_, Trap::OutOfFuel)) => Err(whole(format!("stopped after {STEPS} steps"))),
+        Ok(_) => {
+            let left = run.fuel.expect("the test has a limit");
+            Ok((limit - left, run.ran))
+        }
+        Err((_, Trap::OutOfFuel)) => Err(whole(format!("stopped after {limit} steps"))),
         Err((_, Trap::Output(_))) => unreachable!("output is kept in memory"),
         Err((module, Trap::Panic { message, span })) => Err(Problem {
             module: Some(module),

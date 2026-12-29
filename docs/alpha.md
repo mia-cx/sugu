@@ -15,6 +15,8 @@ sugu check [--json] PATH        check a program; print nothing on success
 sugu run PATH                   check, then interpret the program
 sugu PATH                       the same, when PATH ends in .sg or has a slash
 sugu test [--json] PATH         run the tests in a file or package
+sugu test --faults [--json] PATH
+                                plant faults and list those that no test notices
 sugu fmt [--check] PATH         lay out a file, or every file of a package
 sugu interface PATH             print what a file or package exports
 sugu emit c PATH                check, then print the generated C to stdout
@@ -302,6 +304,28 @@ number, and `failed` lists the failures with `test`, `test_file`, `test_line`, `
 where the test stands, the others where it failed, which can be in code it calls. The two values are written as in Sugu, and `null` when
 no `expect` failed.
 
+`sugu test --faults` shows what the tests miss. It plants one small fault at a time, runs
+the tests that reach it, and lists every fault that no test noticed as an edit you can try:
+
+```text
+a.sg:5:8: `n > high` can be `false` and no test fails
+```
+
+- A fault is another operator, number or text, a `not` or `-` left out, a condition that is
+  always `true` or `false`, or an assignment or call left out. `main` gets none.
+- The tests must pass first. A function that no test runs is listed once, with nothing
+  planted in it.
+- Some faults change nothing that anyone could see, such as `<` for `<=` where both give the
+  same answer. So the list is something to look at, and an empty one is no proof that the
+  tests are good.
+- A test may take ten times its usual steps under a fault, plus 1,000. At most 20,000 faults
+  are tried, and the result says how many were left out.
+- The exit status is 1 when anything is listed. With `--json`, the object has `errors`,
+  `planted`, `noticed`, `left_out`, `unnoticed` (`file`, `line`, `column`, `was`, `now`) and
+  `unreached` (`file`, `line`, `column`, `function`). `now` is the exact text to put in
+  place of `was`. While the code has errors or a test fails, the object is the one that
+  `test --json` prints.
+
 ### Packages
 
 A package is a directory with `main.sg` as its entry point. Every regular
@@ -457,7 +481,7 @@ each measures its own memory:
 - The interpreter keeps calls on the heap, and all active calls may take 64 MB together.
 
 A struct takes at most 4,096 bytes, and the variables, intermediate values and passed
-arguments of one function at most 65,536. An `Int` takes 4 bytes, a `Bool` 1 and a `String`
+arguments of one function at most 65,536. Tests have no such limit. An `Int` takes 4 bytes, a `Bool` 1 and a `String`
 16. Pass a large struct with `&` to avoid the copy. An infinite loop runs forever in both.
 
 A program that returns from `main` exits with status 0. Write errors on stdout

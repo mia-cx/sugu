@@ -42,6 +42,25 @@ fn check_json(name: &str, files: Files) -> (Option<i32>, String) {
 }
 
 #[test]
+fn assignment_starts_with_a_bare_variable_even_for_nested_fields() {
+    let program = |target: &str| {
+        format!(
+            "struct Point {{ x: Int }}\nstruct Line {{ to: Point }}\nfn main() {{\nlet x = 1\nlet line = Line(to: Point(x: x))\n{target} = (line.to).x\n}}"
+        )
+    };
+    assert!(errors(&program("line.to.x")).is_empty());
+    for target in ["(x)", "(line.to).x", "(line.to.x)"] {
+        let found = errors(&program(target));
+        assert_eq!(
+            found.first().map(|e| e.code),
+            Some(Code::UnexpectedToken),
+            "{target}"
+        );
+        assert_eq!(found[0].span, sugu::Span { line: 6, col: 1 });
+    }
+}
+
+#[test]
 fn repeating_a_nested_field_counts_both_copies_and_their_padding() {
     // Each leaf takes eight bytes, including three after the boolean.
     let mut source = String::from("fn main() {}\nstruct S0 { n: Int\n flag: Bool }\n");

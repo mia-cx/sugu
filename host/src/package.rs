@@ -79,6 +79,35 @@ pub fn compile_tests(path: &Path) -> Result<Program, Error> {
     }
 }
 
+/// A program with its tests, and what is needed to compile a module of it again.
+pub struct Parts {
+    pub program: Program,
+    pub interfaces: lower::Interfaces,
+}
+
+pub fn parts(path: &Path) -> Result<Parts, Error> {
+    if path.is_dir() {
+        let Compiled {
+            program,
+            interfaces,
+            ..
+        } = package(path, true, None, false)?;
+        return Ok(Parts {
+            program,
+            interfaces,
+        });
+    }
+    Ok(Parts {
+        program: file_with_tests(path, false)?,
+        interfaces: lower::Interfaces::new(),
+    })
+}
+
+/// The text of one module of the program at `root`.
+pub fn source(root: &Path, module: &str) -> Result<String, Error> {
+    Ok(read(&source_path(root, module))?)
+}
+
 fn file_with_tests(path: &Path, require_main: bool) -> Result<Program, Error> {
     crate::compile_tests(&read(path)?, require_main).map_err(|error| in_file(path, error))
 }
@@ -477,6 +506,7 @@ fn reuse(loaded: &mut Loaded, cached: Vec<Hit>, build: bool) -> Option<()> {
 
 struct Compiled {
     program: Program,
+    interfaces: lower::Interfaces,
     units: BTreeMap<Rc<str>, Unit>,
 }
 
@@ -572,7 +602,11 @@ fn package(
         problems.sort_by(|a, b| a.path().cmp(b.path()));
         return Err(Error::Program(problems));
     }
-    Ok(Compiled { program, units })
+    Ok(Compiled {
+        program,
+        interfaces,
+        units,
+    })
 }
 
 type Directory = BTreeMap<OsString, fs::FileType>;

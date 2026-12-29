@@ -187,3 +187,39 @@ fn expect_keeps_the_value_a_later_borrow_changes() {
     let stderr = String::from_utf8(refused.stderr).unwrap();
     assert!(stderr.contains("pass `actual` by value"), "{stderr}");
 }
+
+#[test]
+fn a_test_may_compare_many_large_structs() {
+    let list =
+        |item: &dyn Fn(usize) -> String, by: &str| (0..200).map(item).collect::<Vec<_>>().join(by);
+    let fields = list(&|n| format!("f{n}: Int"), "\n");
+    let values = list(&|n| format!("f{n}: {n}"), ", ");
+    let expects = format!("expect(make(), Big({values}))\n").repeat(40);
+    let source = format!(
+        "struct Big {{\n{fields}\n}}\nfn make() -> Big {{ return Big({values}) }}\ntest \"t\" {{\n{expects}}}\n"
+    );
+    let dir = Folder::new("large", &[("a.sg", &source)]);
+    assert_eq!(
+        dir.stdout(&["test", "a.sg"]),
+        (Some(0), "1 passed, 0 failed\n".into())
+    );
+}
+
+#[test]
+fn a_test_that_cannot_fit_fails_before_it_runs() {
+    let list =
+        |item: &dyn Fn(usize) -> String, by: &str| (0..1024).map(item).collect::<Vec<_>>().join(by);
+    let fields = list(&|n| format!("f{n}: Int"), "\n");
+    let values = list(&|n| format!("f{n}: 1"), ", ");
+    let copies: String = (0..3000).map(|n| format!("let c{n} = b\n")).collect();
+    let source = format!(
+        "struct Big {{\n{fields}\n}}\nfn one() -> Int {{ return 1 }}\ntest \"t\" {{\nlet b = Big({values})\n{copies}expect(one(), 1)\n}}\n"
+    );
+    let dir = Folder::new("too-large", &[("a.sg", &source)]);
+    let (status, text) = dir.stdout(&["test", "a.sg"]);
+    assert_eq!(status, Some(1));
+    assert_eq!(
+        text,
+        "a.sg:1028:6: failed: \"t\": panic: out of stack space\n0 passed, 1 failed\n"
+    );
+}
