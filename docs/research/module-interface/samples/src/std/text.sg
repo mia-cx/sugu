@@ -1,0 +1,11 @@
+/// Bytes in the UTF-8 text.
+export fn length(text: &String) -> Int { return 0 }
+
+/// The byte at an index.
+export fn byteAt(text: &String, index: Int) -> Int { return 0 }
+
+/// Both texts, one after the other.
+export fn join(first: String, second: String) -> String { return first }
+
+/// The lines, without their line endings.
+export fn lines(text: &String) -> Array<String> { return [] }

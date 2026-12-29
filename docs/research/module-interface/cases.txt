@@ -508,3 +508,10 @@ export fn run() {
 /// ```
 export fn double(x: Int) -> Int { return shift(x) }
 fn shift(x: Int) -> Int { return x + x }
+
+=== an opaque struct cannot be built without its hidden fields | V001 app::main:2
+--- app::pixels
+export opaque move struct Pixels { size: Int }
+--- app::main
+import app::pixels
+export fn run() -> pixels::Pixels { return pixels::Pixels() }

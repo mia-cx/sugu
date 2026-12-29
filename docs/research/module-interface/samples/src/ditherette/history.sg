@@ -1,0 +1,101 @@
+import ditherette::pixels
+
+/// One tile as it was before an edit.
+export move struct Change {
+    tile: Int
+    before: pixels::Pixels
+}
+
+/// Undo and redo steps for one document. Move-only, because it owns pixels.
+export opaque move struct History {
+    done: Array<Change>
+    undone: Array<Change>
+    limit: Int
+}
+
+/// An empty history that keeps the latest `limit` changes.
+export fn create(limit: Int = 100) -> History {
+    let kept = limit
+    if kept < 1 {
+        kept = 1
+    }
+    return History(done: [], undone: [], limit: kept)
+}
+
+/// Records a change that was just made, and forgets every step that could be redone.
+export fn record(history: &mut History, change: Change) {
+    clear(&mut history.undone)
+    Array#push(&mut history.done, move change)
+    if Array#length(&history.done) > history.limit {
+        dropOldest(&mut history.done)
+    }
+}
+
+export fn canUndo(history: &History) -> Bool {
+    return Array#length(&history.done) > 0
+}
+
+export fn canRedo(history: &History) -> Bool {
+    return Array#length(&history.undone) > 0
+}
+
+/// Takes back the latest change. Does nothing when there is none.
+/// ```
+/// let steps = history#create(limit: 10)
+/// let tiles = [pixels#create(pixels::Size(width: 1, height: 1))]
+/// history#undo(&mut steps, &mut tiles)
+/// ```
+export fn undo(history: &mut History, tiles: &mut Array<pixels::Pixels>) {
+    if canUndo(&history) {
+        let change = Array#pop(&mut history.done)
+        Array#push(&mut history.undone, exchange(&mut tiles, move change))
+    }
+}
+
+/// Makes the latest undone change again. Does nothing when there is none.
+export fn redo(history: &mut History, tiles: &mut Array<pixels::Pixels>) {
+    if canRedo(&history) {
+        let change = Array#pop(&mut history.undone)
+        Array#push(&mut history.done, exchange(&mut tiles, move change))
+    }
+}
+
+/// How many pixels the recorded steps keep in memory.
+export fn storedPixels(history: &History) -> Int {
+    return count(&history.done) + count(&history.undone)
+}
+
+// Installs the saved tile and returns a change that holds the one it replaced.
+fn exchange(tiles: &mut Array<pixels::Pixels>, change: Change) -> Change {
+    let replaced = pixels#duplicate(&tiles[change.tile])
+    tiles[change.tile] = pixels#duplicate(&change.before)
+    return Change(tile: change.tile, before: move replaced)
+}
+
+fn dropOldest(changes: &mut Array<Change>) {
+    let reversed: Array<Change> = []
+    while Array#length(&changes) > 1 {
+        Array#push(&mut reversed, Array#pop(&mut changes))
+    }
+    Array#pop(&mut changes)
+    while Array#length(&reversed) > 0 {
+        Array#push(&mut changes, Array#pop(&mut reversed))
+    }
+}
+
+fn clear(changes: &mut Array<Change>) {
+    while Array#length(&changes) > 0 {
+        Array#pop(&mut changes)
+    }
+}
+
+fn count(changes: &Array<Change>) -> Int {
+    let total = 0
+    let at = 0
+    while at < Array#length(&changes) {
+        let size = pixels#size(&changes[at].before)
+        total = total + size.width * size.height
+        at = at + 1
+    }
+    return total
+}
