@@ -19,6 +19,8 @@ pub mod diag;
 #[doc(hidden)]
 pub mod emit_c;
 #[doc(hidden)]
+pub mod faults;
+#[doc(hidden)]
 pub mod fmt;
 #[doc(hidden)]
 pub mod interface;

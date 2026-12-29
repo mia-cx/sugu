@@ -102,6 +102,47 @@ impl Executable {
         }
     }
 
+    /// Every function with its module, name and place in the source.
+    pub fn all(&self) -> impl Iterator<Item = (&Rc<str>, &Rc<str>, Span)> {
+        self.names.iter().flat_map(|(path, names)| {
+            let place = |id: &usize| self.functions[*id].code.origin;
+            names.iter().map(move |(name, id)| (path, name, place(id)))
+        })
+    }
+
+    /// Puts other code in place of a function with the same signature. Its text
+    /// literals are its own, so the rest of its module keeps theirs.
+    pub fn replace(
+        &mut self,
+        module: &str,
+        name: &str,
+        mut code: Function,
+        strings: Vec<Rc<str>>,
+    ) -> LinkedFunction {
+        let targets = std::mem::take(&mut code.callees)
+            .into_iter()
+            .map(|symbol| self.names[&symbol.module][&symbol.name])
+            .collect();
+        let function = LinkedFunction {
+            code,
+            path: module.into(),
+            strings: strings.into(),
+            targets,
+        };
+        self.restore(module, name, function)
+    }
+
+    /// Puts back what `replace` returned. Returns what stood there.
+    pub fn restore(
+        &mut self,
+        module: &str,
+        name: &str,
+        function: LinkedFunction,
+    ) -> LinkedFunction {
+        let id = self.names[module][name];
+        std::mem::replace(&mut self.functions[id], function)
+    }
+
     pub fn function(&self, module: &str, name: &str) -> Option<&LinkedFunction> {
         self.names[module].get(name).map(|id| &self.functions[*id])
     }
@@ -127,13 +168,26 @@ pub fn run(mut program: Program, out: &mut dyn Write) -> Result<(), (Rc<str>, Tr
     call(&program, entry, Vec::new(), env).map(|_| ())
 }
 
+/// What a call returns, or why it stopped and in which module.
+pub(crate) type Returned = Result<Option<Value>, (Rc<str>, Trap)>;
+
 /// Calls `func` in its defining module with arguments matching its parameters.
 pub(crate) fn call(
     program: &Executable,
     func: &LinkedFunction,
     args: Vec<Value>,
     env: Env,
-) -> Result<Option<Value>, (Rc<str>, Trap)> {
+) -> Returned {
+    call_counting(program, func, args, env).0
+}
+
+/// Like `call`. Also returns the fuel that is left.
+pub(crate) fn call_counting(
+    program: &Executable,
+    func: &LinkedFunction,
+    args: Vec<Value>,
+    env: Env,
+) -> (Returned, Option<u64>) {
     let mut interp = Interp {
         program,
         env,
@@ -145,10 +199,11 @@ pub(crate) fn call(
     for (slot, arg) in interp.locals[base..].iter_mut().zip(args) {
         *slot = arg;
     }
-    interp.execute().map_err(|error| {
+    let returned = interp.execute().map_err(|error| {
         let active = interp.calls.last().expect("a trap has an active call");
         (active.function.path.clone(), error)
-    })
+    });
+    (returned, interp.env.fuel)
 }
 
 struct Call<'a> {

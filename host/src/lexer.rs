@@ -96,6 +96,9 @@ pub struct Piece {
     pub tok: Option<Tok>,
     pub text: String,
     pub line: u32,
+    pub col: u32,
+    /// Its first character, counted from the start of the source.
+    pub start: usize,
 }
 
 /// Lexes a file without errors, keeping comments and leaving out newlines that
@@ -132,12 +135,14 @@ impl Lexer {
     }
 
     /// Records what was read since `start`, if anyone wants to know.
-    fn keep(&mut self, tok: Option<&Tok>, start: usize, line: u32) {
+    fn keep(&mut self, tok: Option<&Tok>, start: usize, span: Span) {
         if let Some(pieces) = &mut self.pieces {
             pieces.push(Piece {
                 tok: tok.cloned(),
                 text: self.chars[start..self.pos].iter().collect(),
-                line,
+                line: span.line,
+                col: span.col,
+                start,
             });
         }
     }
@@ -148,7 +153,7 @@ impl Lexer {
             while self.peek(0).is_some_and(|c| c != '\n') {
                 self.bump();
             }
-            self.keep(None, 0, 1);
+            self.keep(None, 0, Span { line: 1, col: 1 });
         }
         loop {
             let start = self.pos;
@@ -172,7 +177,7 @@ impl Lexer {
                 '/' if self.peek(1) == Some('/') => {
                     let doc = self.comment();
                     let Some(doc) = doc else {
-                        self.keep(None, start, span.line);
+                        self.keep(None, start, span);
                         continue;
                     };
                     Tok::Doc(doc)
@@ -182,7 +187,7 @@ impl Lexer {
                 c if c.is_ascii_alphabetic() || c == '_' => self.word(span),
                 _ => self.punct(c, span),
             };
-            self.keep(Some(&tok), start, span.line);
+            self.keep(Some(&tok), start, span);
             let stop = matches!(tok, Tok::Invalid(_));
             self.push(tok, span);
             if stop {

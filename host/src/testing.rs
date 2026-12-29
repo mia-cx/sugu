@@ -11,7 +11,7 @@ use crate::ir::Program;
 use crate::lower;
 
 /// Statements and loop iterations one test may execute.
-const STEPS: u64 = 10_000_000;
+pub(crate) const STEPS: u64 = 10_000_000;
 
 /// What is kept of the text a test prints. The rest is only counted.
 const OUTPUT_LIMIT: usize = 16 << 10;
@@ -39,31 +39,35 @@ pub struct Difference {
     pub actual: String,
 }
 
-/// Runs every test in the order of the modules and their source. Returns how
-/// many passed.
+/// Runs every test. Returns how many passed.
 pub fn run(program: Program) -> (usize, Vec<Failure>) {
+    let (steps, failures) = steps(&Executable::link(program));
+    (steps.len(), failures)
+}
+
+/// Whether a test fails when it may take this many steps.
+pub(crate) fn fails(program: &Executable, module: &str, function: &str, limit: u64) -> bool {
+    run_one(program, module, function, limit, &mut Output::default()).is_err()
+}
+
+/// The steps of a passed test, by the names of its module and function.
+type Steps = Vec<((Rc<str>, Rc<str>), u64)>;
+
+/// Runs every test in the order of the modules and their source.
+pub(crate) fn steps(program: &Executable) -> (Steps, Vec<Failure>) {
     let mut tests = Vec::new();
-    for (path, module) in &program.modules {
-        let first = tests.len();
-        for (name, function) in &module.functions {
-            if let Some(test) = lower::test_in(name) {
-                tests.push((
-                    path.clone(),
-                    name.clone(),
-                    test.to_string(),
-                    function.origin,
-                ));
-            }
+    for (path, name, origin) in program.all() {
+        if let Some(test) = lower::test_in(name) {
+            tests.push((path.clone(), name.clone(), test.to_string(), origin));
         }
-        tests[first..].sort_by_key(|(.., span)| (span.line, span.col));
     }
-    let program = Executable::link(program);
+    tests.sort_by(|(a, .., x), (b, .., y)| (a, x.line, x.col).cmp(&(b, y.line, y.col)));
     let mut failures = Vec::new();
-    let mut passed = 0;
+    let mut passed = Vec::new();
     for (module, function, test, span) in tests {
         let mut output = Output::default();
-        match run_one(&program, &module, &function, &mut output) {
-            Ok(()) => passed += 1,
+        match run_one(program, &module, &function, STEPS, &mut output) {
+            Ok(steps) => passed.push(((module, function), steps)),
             Err(problem) => failures.push(Failure {
                 test,
                 test_module: module.clone(),
@@ -91,8 +95,9 @@ fn run_one(
     program: &Executable,
     module: &str,
     function: &str,
+    limit: u64,
     output: &mut Output,
-) -> Result<(), Problem> {
+) -> Result<u64, Problem> {
     let mut checks = 0u64;
     let mut difference = None;
     let mut expect = |_, values: Vec<Value>| {
@@ -118,7 +123,7 @@ fn run_one(
     let env = Env {
         out: output,
         host: &mut expect,
-        fuel: Some(STEPS),
+        fuel: Some(limit),
     };
     let entry = program.function(module, function).expect("listed above");
     let whole = |message: String| Problem {
@@ -127,10 +132,11 @@ fn run_one(
         message,
         difference: None,
     };
-    match interp::call(program, entry, Vec::new(), env) {
+    let (returned, left) = interp::call_counting(program, entry, Vec::new(), env);
+    match returned {
         Ok(_) if checks == 0 => Err(whole("it finished without reaching an `expect`".into())),
-        Ok(_) => Ok(()),
-        Err((_, Trap::OutOfFuel)) => Err(whole(format!("stopped after {STEPS} steps"))),
+        Ok(_) => Ok(limit - left.expect("the test has a limit")),
+        Err((_, Trap::OutOfFuel)) => Err(whole(format!("stopped after {limit} steps"))),
         Err((_, Trap::Output(_))) => unreachable!("output is kept in memory"),
         Err((module, Trap::Panic { message, span })) => Err(Problem {
             module: Some(module),
