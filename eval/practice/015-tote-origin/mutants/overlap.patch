@@ -1,0 +1,9 @@
+--- a/main.py
++++ b/main.py
+@@ -9,5 +9,5 @@
+     for low, high in sorted(ranges):
+         if result and low <= result[-1][1] + 1:
+-            result[-1][1] = max(result[-1][1], high)
++            result[-1][1] = high
+         else:
+             result.append([low, high])

@@ -1,0 +1,45 @@
+{
+  "family": "tote-origin",
+  "kind": "new",
+  "size": "medium",
+  "area": 3,
+  "needs": [
+    "slow-method-fails"
+  ],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "flow": {
+      "weight": 3,
+      "outcome": "Follow each item through reversed runs and tote boundaries in feed order."
+    },
+    "recall": {
+      "weight": 3,
+      "outcome": "An item counts once across all matching ranges."
+    },
+    "totals": {
+      "weight": 2,
+      "outcome": "Combine repeated pairs in first-hit order with both endpoint serials."
+    },
+    "errors": {
+      "weight": 1,
+      "outcome": "Reject duplicate serials before unbalanced loads."
+    },
+    "scale": {
+      "weight": 3,
+      "outcome": "Report on a full depot within three seconds."
+    }
+  },
+  "limits": {
+    "depot": 3000
+  },
+  "followup": {
+    "requirements": {
+      "waive": {
+        "weight": 2,
+        "outcome": "Cleared serials occupy tote spaces but cannot contribute to recall totals."
+      }
+    },
+    "replaces": []
+  }
+}
