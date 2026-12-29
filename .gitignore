@@ -1,3 +1,4 @@
 /target
-/site/public/sugu.wasm
-/site/.wrangler
+/apps/web/public/sugu.wasm
+/apps/web/.wrangler
+node_modules/

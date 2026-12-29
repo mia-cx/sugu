@@ -1,4 +1,6 @@
 {
+  // sugu.sh. .github/workflows/web.yml deploys it when a release pull request merges,
+  // and staging.sugu.sh on every change to main.
   "name": "sugu-site",
   "main": "worker.js",
   "compatibility_date": "2026-12-01",
@@ -8,7 +10,11 @@
     { "pattern": "sugu.sh", "custom_domain": true },
     { "pattern": "www.sugu.sh", "custom_domain": true }
   ],
-  "build": { "command": "./build.sh" },
   // The Worker runs before files are served, so that www redirects for every path.
-  "assets": { "directory": "public", "binding": "ASSETS", "run_worker_first": true }
+  "assets": { "directory": "public", "binding": "ASSETS", "run_worker_first": true },
+  "env": {
+    "staging": {
+      "routes": [{ "pattern": "staging.sugu.sh", "custom_domain": true }]
+    }
+  }
 }
