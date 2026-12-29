@@ -68,6 +68,66 @@ export fn show() -> String {
 }
 
 #[test]
+fn exported_signatures_keep_the_defining_module_through_a_cycle() {
+    let dir = Package::new("signatures");
+    dir.write(
+        "main.sg",
+        "import plugin\nfn main() { let p = plugin#make()\nplugin#edit(&mut p)\nprint(p.r) }",
+    );
+    dir.write("plugin.sg", "import image::color as c\nimport main\nexport struct Settings { n: Int }\n/// A starting pixel.\nexport fn make() -> c::Pixel { return c::Pixel(r: 7) }\nexport fn edit(p: &mut c::Pixel) { p.r = p.r + 1 }");
+    dir.write("image/color.sg", "import plugin\nexport struct Pixel { r: Int }\nexport fn settings() -> plugin::Settings { return plugin::Settings(n: 1) }");
+    let run = sugu("run", &dir.0);
+    assert!(run.status.success(), "{run:?}");
+    assert_eq!(run.stdout, b"8\n");
+    let published = sugu::package::interfaces(&dir.0).unwrap();
+    let plugin = &published
+        .iter()
+        .find(|(_, i)| i.path == "plugin")
+        .unwrap()
+        .1;
+    let text = plugin.to_string();
+    let color = &published
+        .iter()
+        .find(|(_, i)| i.path == "image::color")
+        .unwrap()
+        .1;
+    for rendered in [text.clone(), format!("{plugin:#}")] {
+        let read = sugu::interface::Interface::parse_with("plugin", &rendered, &[color]).unwrap();
+        assert_eq!(read.to_string(), rendered);
+        for (f, original) in read.exports.iter().zip(&plugin.exports) {
+            assert_eq!(f.signature, original.signature);
+            assert_eq!(f.fingerprint, original.fingerprint);
+        }
+    }
+    assert_eq!(
+        text,
+        "import image::color as c\n\nstruct Settings {\n    n: Int\n}\n\n/// A starting pixel.\nfn make() -> c::Pixel\n\nfn edit(p: &mut c::Pixel)\n"
+    );
+    let import = text.lines().next().unwrap();
+    dir.write(
+        "client.sg",
+        &format!("{import}\nimport plugin\nfn use(p: c::Pixel) {{ plugin#edit(&mut p) }}"),
+    );
+    assert!(sugu("check", &dir.0).status.success());
+}
+
+#[test]
+fn a_missing_module_in_a_public_signature_is_reported_once() {
+    let dir = Package::new("missing-public");
+    dir.write(
+        "main.sg",
+        "import missing\nexport fn f(x: missing::T) {}\nfn main() {}",
+    );
+    for action in ["check", "interface"] {
+        let result = sugu(action, &dir.0);
+        assert_eq!(result.status.code(), Some(1));
+        let error = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(error.lines().count(), 1);
+        assert!(error.contains("no module named `missing`"), "{error}");
+    }
+}
+
+#[test]
 fn inverting_a_pixel_changes_only_the_copys_rgb_channels() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/pixel");
     let scratch = Package::new("pixel");

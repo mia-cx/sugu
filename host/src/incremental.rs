@@ -127,13 +127,9 @@ impl Checks {
                 if let Ty::Struct(def) = ty
                     && def.module.as_ref() != name
                 {
-                    let imported = interfaces[&def.module].as_ref().unwrap();
-                    let item = imported
-                        .structs
-                        .iter()
-                        .find(|item| item.def.name == def.name)
-                        .unwrap();
-                    used.insert(item.fingerprint);
+                    // This type can arrive through another module's return
+                    // value, even when its owner isn't a direct import.
+                    used.insert(def.fingerprint());
                 }
             }
         }

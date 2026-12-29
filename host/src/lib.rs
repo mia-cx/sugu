@@ -93,14 +93,14 @@ fn lowered(
     Ok(program)
 }
 
-/// What the module at `path`, such as `net::http`, publishes. Reads this
-/// source alone, so interfaces can be made in any order. Trusts `path` to be
+/// What a self-contained module at `path`, such as `net::http`, publishes.
+/// Use `package::interfaces` for signatures with imported types. Trusts `path` to be
 /// names joined by `::`; no import can match the fingerprints of anything else.
 #[doc(hidden)]
 pub fn publish(path: &str, source: &str) -> Result<interface::Interface, CompileError> {
     let file =
         parser::parse(lexer::lex(source)).map_err(|error| CompileError::Source(vec![*error]))?;
-    interface::Interface::publish(path, &file).map_err(CompileError::Source)
+    interface::Interface::publish(path, &file, &Default::default()).map_err(CompileError::Source)
 }
 
 /// The first import or export in the file.
