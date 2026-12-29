@@ -2,8 +2,28 @@
 
 use crate::diag::Span;
 
-pub struct FnDecl {
+/// One source file, which is one module.
+pub struct File {
+    pub imports: Vec<Import>,
+    pub functions: Vec<FnDecl>,
+}
+
+/// `import a::b` or `import a::b as c`. Later phases resolve `name` to `path`;
+/// nothing after checking knows the name a file chose.
+pub struct Import {
+    #[cfg_attr(not(test), expect(dead_code, reason = "read once modules compile"))]
+    pub path: Vec<String>,
+    pub span: Span,
+    /// What this file calls the module: the alias, or else the last segment.
     pub name: String,
+    pub name_span: Span,
+}
+
+pub struct FnDecl {
+    /// Where the function is marked as public to other modules, if it is.
+    pub export: Option<Span>,
+    pub name: String,
+    /// The function's name, not the start of its declaration.
     pub span: Span,
     pub params: Vec<Param>,
     pub ret: Option<TypeName>,
@@ -52,7 +72,7 @@ pub enum Stmt {
 }
 
 /// An expression. `span` points at the operator for unary and binary
-/// expressions and at the callee for calls, so runtime panics name the
+/// expressions and at the start of a call, so runtime panics name the
 /// operation that failed.
 pub struct Expr {
     pub kind: ExprKind,
@@ -70,7 +90,21 @@ pub enum ExprKind {
     Neg(Box<Expr>),
     Not(Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
-    Call { callee: String, args: Vec<Arg> },
+    /// The callee is boxed because the parser holds an `Expr` in every
+    /// recursive frame, and a larger one overflows a 2 MiB host stack.
+    Call {
+        callee: Box<Callee>,
+        args: Vec<Arg>,
+    },
+}
+
+/// `name`, or `qualifier#name` for a function in an imported module.
+pub struct Callee {
+    pub qualifier: Option<(String, Span)>,
+    pub name: String,
+    /// The name after any qualifier.
+    #[cfg_attr(not(test), expect(dead_code, reason = "read once modules compile"))]
+    pub span: Span,
 }
 
 pub struct Arg {

@@ -339,11 +339,12 @@ impl<'a> FnLower<'a> {
     /// A call whose result is discarded, including `print`.
     fn call_stmt(
         &mut self,
-        callee: &str,
+        callee: &ast::Callee,
         args: &[Arg],
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<()> {
+        let callee = unqualified(callee)?;
         if callee == "print" {
             let value = self.print_argument(args, span, out)?;
             out.push(Stmt::Print(value));
@@ -495,13 +496,13 @@ impl<'a> FnLower<'a> {
             }
             ExprKind::Binary(op, lhs, rhs) => self.binary(*op, lhs, rhs, span, out)?,
             ExprKind::Call { callee, args } => {
-                if callee == "print" {
+                let name = unqualified(callee)?;
+                if name == "print" {
                     return Err(Diagnostic::new(
                         span,
                         "`print` returns no value, so its result cannot be used",
                     ));
                 }
-                let name = callee;
                 let callee = self.function(name, span)?;
                 let args = self.arguments(callee, args, span, out)?;
                 let Some(ty) = self.sig(callee).ret else {
@@ -648,6 +649,18 @@ impl<'a> FnLower<'a> {
             ty,
         });
         self.locals.len() - 1
+    }
+}
+
+/// The name of a callee in this module. Files with imports stop before
+/// lowering, so any qualifier that arrives here names nothing.
+fn unqualified(callee: &ast::Callee) -> LResult<&str> {
+    match &callee.qualifier {
+        None => Ok(&callee.name),
+        Some((module, span)) => Err(Diagnostic::new(
+            *span,
+            format!("no import names a module `{module}`"),
+        )),
     }
 }
 

@@ -36,9 +36,23 @@ pub fn compile(
     hosts: &[ir::HostSig],
     require_main: bool,
 ) -> Result<ir::Program, CompileError> {
-    let decls =
+    let file =
         parser::parse(lexer::lex(source)).map_err(|error| CompileError::Source(vec![error]))?;
-    let program = lower::lower(&decls, hosts, require_main).map_err(CompileError::Source)?;
+    if let Some(span) = module_syntax(&file) {
+        let error = Diagnostic::new(
+            span,
+            "this alpha reads imports and exports but cannot compile them yet; keep the program in one file",
+        );
+        return Err(CompileError::Source(vec![error]));
+    }
+    let program =
+        lower::lower(&file.functions, hosts, require_main).map_err(CompileError::Source)?;
     validate::validate(&program).map_err(CompileError::Internal)?;
     Ok(program)
+}
+
+/// The first import or export in the file.
+fn module_syntax(file: &ast::File) -> Option<Span> {
+    let import = file.imports.first().map(|import| import.span);
+    import.or_else(|| file.functions.iter().find_map(|function| function.export))
 }
