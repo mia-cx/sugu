@@ -436,8 +436,9 @@ the panic is written to stdout first.
 | `call depth limit exceeded` | a call would make more than 10000 calls active at once, counting `main` |
 | `out of stack space` | active calls with large variables would use more memory than there is for calls |
 
-The first three happen at the same point in the interpreter and in native programs. The
-last one doesn't, because each measures its own memory:
+The first two always happen at the same point in the interpreter and in native programs,
+and the third does unless the stack is smaller than usual. The last one doesn't, because
+each measures its own memory:
 
 - A native program may use three quarters of the stack it starts with, usually 8 MB. Half
   of that goes first to calls of small functions, whose variables take up to 128 bytes, and
