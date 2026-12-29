@@ -288,4 +288,18 @@ fn a_build_prints_the_same_and_never_replaces_source_files() {
         );
         assert_eq!(fs::read(dir.0.join(source)).unwrap(), before);
     }
+
+    #[cfg(unix)]
+    for (link, target) in [
+        ("linked.sg", "notes.txt"),
+        ("dangling.sg", "nowhere"),
+        ("innocent", "draft.sg"),
+    ] {
+        dir.write("notes.txt", "a source under another name");
+        std::os::unix::fs::symlink(target, dir.0.join(link)).unwrap();
+        let before = fs::read(dir.0.join(link)).ok();
+        assert_eq!(build(link).status.code(), Some(1), "{link}");
+        assert_eq!(fs::read_link(dir.0.join(link)).unwrap(), Path::new(target));
+        assert_eq!(fs::read(dir.0.join(link)).ok(), before);
+    }
 }

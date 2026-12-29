@@ -158,13 +158,14 @@ impl Drop for TempDir {
     }
 }
 
-/// The `.sg` file that writing to `output` would replace, seen through links.
+/// The `.sg` file that writing to `output` would replace: `output` itself, which
+/// may be a link, or the file it leads to.
 fn existing_source(output: &Path) -> Option<PathBuf> {
-    let target = fs::canonicalize(output).ok()?;
-    let is_source = target
-        .extension()
-        .is_some_and(|extension| extension == "sg");
-    is_source.then_some(target)
+    let itself = fs::symlink_metadata(output).map(|_| output.to_owned());
+    [itself, fs::canonicalize(output)]
+        .into_iter()
+        .flatten()
+        .find(|path| path.extension().is_some_and(|extension| extension == "sg"))
 }
 
 /// Whether both paths name one existing file, through symlinks or hard links.
