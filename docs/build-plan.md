@@ -1,7 +1,8 @@
 # Build plan
 
-> **Status:** Proposed on 2026-12-29, waiting for Mia's go. Combined from
-> separate plans by Claude Opus 5.6 and GPT-6.3 Astra.
+> **Status:** Approved by Mia on 2026-12-29. Stage 1 is under way. Combined from
+> separate plans by Claude Opus 5.6 and GPT-6.3 Astra. Whichever of the two
+> builds a piece, the other reviews it before it merges.
 
 From today's compiler, which handles whole numbers and functions in one file, to
 Ditherette written in Sugu. Every stage ends in something Mia can run or see.

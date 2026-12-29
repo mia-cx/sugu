@@ -111,9 +111,8 @@ memory feasibility and performance gates remain unperformed.
 
 ## Immediate priority
 
-Plan the route to the goals with Mia before selecting the next implementation
-slice, using the embedding prototype's host integration and execution limits as
-evidence. Embedding precedes self-hosting and runs without an external C
+Follow the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29.
+Stage 1, modules, is under way. Embedding runs without an external C
 compiler. Interpretation is the initial execution strategy. JIT compilation is a
 goal on platforms that allow it; it follows the interpreter and passes the same
 semantic conformance gates.
