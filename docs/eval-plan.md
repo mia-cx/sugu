@@ -25,9 +25,9 @@ There is no overall score. One number would hide which of these Sugu wins and lo
 ## Languages
 
 Sugu, Rust, TypeScript and Python, and C or Go where a task suits them.
-**Blood** too: models haven't been trained on it either. If Sugu and Blood
-both trail Rust, that points to unfamiliarity. If only Sugu does, it points to
-Sugu.
+**Blood** too, as a second language that models know less well. If Sugu and Blood
+both trail Rust, unfamiliarity is one possible explanation. Blood also differs in
+its libraries, tools and design, so it can't prove it.
 
 Two comparisons are kept apart:
 
@@ -99,3 +99,9 @@ runs is random, and each starts from a clean copy.
 
 Who writes and keeps the eval set. It can't be Claude Opus or GPT-6.3 Astra, because both
 build Sugu. It also can't live in this repository, which agents read and which is public.
+
+- **Proposed:** an independent evaluator in a separate private project, which sees only
+  the published language reference and the harness. It writes the tasks and hidden checks,
+  runs them, and shares only totals until the tasks retire.
+- **If nobody independent can do that:** draw real briefs that were published after
+  Sugu's version was frozen, so nobody could have prepared for them.
