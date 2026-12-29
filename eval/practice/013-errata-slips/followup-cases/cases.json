@@ -1,0 +1,42 @@
+{
+  "tie-at-edge": {
+    "requirement": "near",
+    "input": {"page":"abc abc","slips":[["abc","","","Z",3]]},
+    "expected": {"page":"abc abc","results":["tie"]}
+  },
+  "balance-beats-estimate": {
+    "requirement": "near",
+    "input": {"page":"abQ- bQd","slips":[["Q","ab","d","!",3]]},
+    "expected": {"page":"abQ- b!d","results":[7]}
+  },
+  "near-left": {
+    "requirement": "near",
+    "input": {"page":"ox ox ox","slips":[["ox","","","A",2]]},
+    "expected": {"page":"A ox ox","results":[1]}
+  },
+  "equidistant": {
+    "requirement": "near",
+    "input": {"page":"a a","slips":[["a","","","x",2]]},
+    "expected": {"page":"a a","results":["tie"]}
+  },
+  "stronger": {
+    "requirement": "near",
+    "input": {"page":"ax bx","slips":[["x","b","","y",2]]},
+    "expected": {"page":"ax by","results":[5]}
+  },
+  "already": {
+    "requirement": "near",
+    "input": {"page":"to to","slips":[["to","","","x",1],["to","","","z",2]]},
+    "expected": {"page":"x to","results":[1,"taken"]}
+  },
+  "past": {
+    "requirement": "near",
+    "input": {"page":"ink ink","slips":[["ink","","","end",499]]},
+    "expected": {"page":"ink end","results":[5]}
+  },
+  "offset": {
+    "requirement": "near",
+    "input": {"page":"ab aa aa","slips":[["ab","","","longer"],["aa","","","z",7]]},
+    "expected": {"page":"longer aa z","results":[1,7]}
+  }
+}

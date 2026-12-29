@@ -1,0 +1,6 @@
+{
+  "copy-by-copy.patch": ["long-single-step"],
+  "flip-after-drift.patch": ["ends-of-an-assembly", "flips-inside-flips", "sides-after-inner-drift", "long-nested"],
+  "ends-flips-chart-only.patch": ["ends-of-an-assembly", "flips-inside-flips", "long-nested", "deep-doubling"],
+  "mistakes-by-kind.patch": ["name-twice"]
+}

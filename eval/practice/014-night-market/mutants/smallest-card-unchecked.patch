@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -35,7 +35,7 @@ def right_payment(card, paid):
+         len({color(p) for p in paid}) == 1
+         and color(paid[0]) != color(card)
+         and total >= number(card)
+-        and total - min(map(number, paid)) < number(card)
++        and total - max(map(number, paid)) < number(card)
+     )
+ 
+ 

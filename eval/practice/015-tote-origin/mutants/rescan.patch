@@ -1,0 +1,30 @@
+--- a/main.py
++++ b/main.py
+@@ -22,21 +22,9 @@
+     def hits(self, first, last):
+         """Return the count and the two outermost hits in feed order."""
+-        low, high = sorted((first, last))
+-        pos = bisect_left(self.ends, low)
+-        count = 0
+-        left = right = None
+-        while pos < len(self.ranges):
+-            start, end = self.ranges[pos]
+-            if start > high:
+-                break
+-            if left is None:
+-                left = max(low, start)
+-            right = min(high, end)
+-            count += right - max(low, start) + 1
+-            pos += 1
+-        if first > last:
+-            left, right = right, left
+-        return count, left, right
++        step = 1 if first <= last else -1
++        serials = range(first, last + step, step)
++        hits = [n for n in serials if any(a <= n <= b for a, b in self.ranges)]
++        return (len(hits), hits[0], hits[-1]) if hits else (0, None, None)
+-
++
+-
++
+ def segments(batches, totes):

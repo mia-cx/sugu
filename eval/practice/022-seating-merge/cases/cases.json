@@ -1,0 +1,242 @@
+{
+  "example-parties": {
+    "requirement": "moving",
+    "input": {"tables": {"1": 4, "2": 2}, "guests": {"ida": "1", "per": "1", "ole": "2", "liv": null}, "parties": {"lund": ["ida", "per"]}, "phones": [[["seat", "liv", "2"], ["seat", "ida", "2"], ["unseat", "ole"], ["swap", "liv", "per"]], [["party", "moe", ["ole", "liv"]], ["seat", "liv", "1"], ["party", "moe", ["liv", "ole"]]]]},
+    "expected": {"problems": [[[2, "table full"]], [[1, "not together"], [3, "not together"]]], "tables": {"1": 4, "2": 2}, "guests": {"ida": "2", "liv": "1", "ole": null, "per": "2"}, "conflicts": [], "unseated": [], "parties": {"lund": ["ida", "per"]}}
+  },
+  "example-without-parties": {
+    "requirement": "unchanged",
+    "input": {"tables": {"1": 3, "2": 2}, "guests": {"ann": "1", "bo": null, "cy": null, "di": "1"}, "phones": [[["seat", "bo", "1"], ["seat", "cy", "1"], ["table", "2", 5]], [["seat", "cy", "1"], ["undo"], ["undo"], ["seat", "cy", "2"], ["table", "1", 2]]]},
+    "expected": {"problems": [[[2, "table full"]], [[3, "nothing to undo"]]], "tables": {"1": 2, "2": 5}, "guests": {"ann": "1", "bo": null, "cy": "2", "di": "1"}, "conflicts": [], "unseated": [["bo", "1"]]}
+  },
+  "old-edits-and-problems": {
+    "requirement": "unchanged",
+    "input": {"tables": {"1": 2, "2": 1}, "guests": {"ann": "1", "bo": "1", "cy": "2", "di": null}, "phones": [[["invite", "ann"], ["invite", "eve"], ["cancel", "zed"], ["seat", "zed", "9"], ["seat", "di", "9"], ["seat", "di", "1"], ["seat", "ann", "1"], ["unseat", "zed"], ["swap", "ann", "zed"], ["swap", "ann", "cy"], ["table", "1", 1], ["table", "1", 5], ["remove", "9"], ["remove", "2"], ["undo"], ["undo"], ["undo"], ["undo"], ["undo"], ["undo"], ["undo"]], [["cancel", "cy"], ["seat", "di", "2"]]]},
+    "expected": {"problems": [[[1, "already invited"], [3, "no such guest"], [4, "no such guest"], [5, "no such table"], [6, "table full"], [8, "no such guest"], [9, "no such guest"], [11, "too small"], [13, "no such table"], [20, "nothing to undo"], [21, "nothing to undo"]], []], "tables": {"1": 2, "2": 1}, "guests": {"ann": "1", "bo": "1", "di": "2"}, "conflicts": [], "unseated": []}
+  },
+  "old-swap-with-a-stranger": {
+    "requirement": "unchanged",
+    "input": {"tables": {"1": 4}, "guests": {"ann": "1"}, "phones": [[["swap", "zed", "ann"], ["swap", "ann", "zed"]], []]},
+    "expected": {"problems": [[[1, "no such guest"], [2, "no such guest"]], []], "tables": {"1": 4}, "guests": {"ann": "1"}, "conflicts": [], "unseated": []}
+  },
+  "old-both-invite-one-guest": {
+    "requirement": "unchanged",
+    "input": {"tables": {"2": 1, "10": 1}, "guests": {}, "phones": [[["table", "2", 2], ["table", "10", 2], ["invite", "0"], ["seat", "0", "10"]], [["table", "2", 3], ["table", "10", 3], ["invite", "0"], ["seat", "0", "2"]]]},
+    "expected": {"problems": [[], []], "tables": {"10": 1, "2": 1}, "guests": {}, "conflicts": [["table", "10"], ["table", "2"], ["guest", "0"]], "unseated": []}
+  },
+  "old-merge-rules": {
+    "requirement": "unchanged",
+    "input": {"tables": {"1": 4, "2": 4, "3": 2}, "guests": {"ann": "1", "bo": "1", "cy": "1", "di": "2", "eve": null}, "phones": [[["seat", "ann", "2"], ["seat", "bo", "2"], ["unseat", "cy"], ["table", "3", 5], ["table", "2", 6], ["invite", "fay"]], [["seat", "ann", "2"], ["seat", "bo", "3"], ["table", "3", 6], ["invite", "gus"], ["cancel", "di"]]]},
+    "expected": {"problems": [[], []], "tables": {"1": 4, "2": 6, "3": 2}, "guests": {"ann": "2", "bo": "1", "cy": null, "eve": null, "fay": null, "gus": null}, "conflicts": [["table", "3"], ["guest", "bo"]], "unseated": []}
+  },
+  "old-table-gone": {
+    "requirement": "unchanged",
+    "input": {"tables": {"1": 4, "2": 4}, "guests": {"ann": "1", "bo": "2"}, "phones": [[["remove", "2"]], [["seat", "ann", "2"], ["table", "4", 1]]]},
+    "expected": {"problems": [[], []], "tables": {"1": 4, "4": 1}, "guests": {"ann": null, "bo": null}, "conflicts": [], "unseated": [["ann", "2"]]}
+  },
+  "old-crowded": {
+    "requirement": "unchanged",
+    "input": {"tables": {"1": 3}, "guests": {"zoe": "1", "ann": null, "bo": null, "cy": null}, "phones": [[["seat", "ann", "1"], ["seat", "cy", "1"]], [["seat", "bo", "1"]]]},
+    "expected": {"problems": [[], []], "tables": {"1": 3}, "guests": {"ann": "1", "bo": "1", "cy": null, "zoe": "1"}, "conflicts": [], "unseated": [["cy", "1"]]}
+  },
+  "old-table-shrunk": {
+    "requirement": "unchanged",
+    "input": {"tables": {"1": 4}, "guests": {"ann": "1", "zoe": "1", "bo": null, "cy": null}, "phones": [[["table", "1", 2]], [["seat", "bo", "1"], ["seat", "cy", "1"]]]},
+    "expected": {"problems": [[], []], "tables": {"1": 2}, "guests": {"ann": "1", "bo": null, "cy": null, "zoe": "1"}, "conflicts": [], "unseated": [["bo", "1"], ["cy", "1"]]}
+  },
+  "seat-the-whole-party": {
+    "requirement": "moving",
+    "input": {"tables": {"1": 3, "2": 2}, "guests": {"ann": "1", "bo": "1", "cy": "1", "di": null}, "phones": [[["seat", "bo", "2"], ["seat", "di", "2"], ["seat", "cy", "2"]], []], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[[2, "table full"], [3, "table full"]], []], "tables": {"1": 3, "2": 2}, "guests": {"ann": "2", "bo": "2", "cy": "1", "di": null}, "conflicts": [], "unseated": [], "parties": {"p": ["ann", "bo"]}}
+  },
+  "no-room-for-all": {
+    "requirement": "moving",
+    "input": {"tables": {"1": 3, "2": 2}, "guests": {"ann": "1", "bo": "1", "cy": "1", "di": "2"}, "phones": [[["seat", "bo", "2"], ["unseat", "di"], ["seat", "ann", "2"], ["seat", "ann", "2"]], []], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[[1, "table full"]], []], "tables": {"1": 3, "2": 2}, "guests": {"ann": "2", "bo": "2", "cy": "1", "di": null}, "conflicts": [], "unseated": [], "parties": {"p": ["ann", "bo"]}}
+  },
+  "room-counts-their-own-seats": {
+    "requirement": "moving",
+    "input": {"tables": {"1": 3}, "guests": {"ann": "1", "bo": "1", "cy": "1"}, "phones": [[["seat", "ann", "1"], ["seat", "cy", "1"]], []], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[], []], "tables": {"1": 3}, "guests": {"ann": "1", "bo": "1", "cy": "1"}, "conflicts": [], "unseated": [], "parties": {"p": ["ann", "bo"]}}
+  },
+  "unseat-the-whole-party": {
+    "requirement": "moving",
+    "input": {"tables": {"1": 3}, "guests": {"ann": "1", "bo": "1", "cy": "1"}, "phones": [[["unseat", "bo"], ["unseat", "ann"]], []], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[], []], "tables": {"1": 3}, "guests": {"ann": null, "bo": null, "cy": "1"}, "conflicts": [], "unseated": [], "parties": {"p": ["ann", "bo"]}}
+  },
+  "swap-party-with-one": {
+    "requirement": "moving",
+    "input": {"tables": {"1": 3, "2": 2}, "guests": {"ann": "1", "bo": "1", "cy": "2"}, "phones": [[["swap", "cy", "bo"]], []], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[], []], "tables": {"1": 3, "2": 2}, "guests": {"ann": "2", "bo": "2", "cy": "1"}, "conflicts": [], "unseated": [], "parties": {"p": ["ann", "bo"]}}
+  },
+  "swap-does-not-fit": {
+    "requirement": "moving",
+    "input": {"tables": {"1": 3, "2": 2, "3": 1}, "guests": {"ann": "1", "bo": "1", "cy": "2", "di": "2", "eve": "3"}, "phones": [[["swap", "cy", "bo"], ["swap", "eve", "ann"], ["swap", "ann", "eve"]], []], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[[1, "table full"], [2, "table full"], [3, "table full"]], []], "tables": {"1": 3, "2": 2, "3": 1}, "guests": {"ann": "1", "bo": "1", "cy": "2", "di": "2", "eve": "3"}, "conflicts": [], "unseated": [], "parties": {"p": ["ann", "bo"]}}
+  },
+  "swap-two-parties": {
+    "requirement": "moving",
+    "input": {"tables": {"1": 3, "2": 3}, "guests": {"ann": "1", "bo": "1", "cy": "1", "di": "2", "eve": "2"}, "phones": [[["swap", "di", "ann"]], []], "parties": {"p": ["ann", "bo", "cy"], "q": ["di", "eve"]}},
+    "expected": {"problems": [[], []], "tables": {"1": 3, "2": 3}, "guests": {"ann": "2", "bo": "2", "cy": "2", "di": "1", "eve": "1"}, "conflicts": [], "unseated": [], "parties": {"p": ["ann", "bo", "cy"], "q": ["di", "eve"]}}
+  },
+  "swap-with-nowhere": {
+    "requirement": "moving",
+    "input": {"tables": {"1": 2, "2": 1}, "guests": {"cy": "1", "ann": null, "bo": null, "di": null}, "phones": [[["swap", "ann", "cy"], ["swap", "di", "bo"]], []], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[], []], "tables": {"1": 2, "2": 1}, "guests": {"ann": null, "bo": null, "cy": null, "di": "1"}, "conflicts": [], "unseated": [], "parties": {"p": ["ann", "bo"]}}
+  },
+  "swap-at-one-table": {
+    "requirement": "moving",
+    "input": {"tables": {"1": 3}, "guests": {"ann": "1", "bo": "1", "cy": "1"}, "phones": [[["swap", "cy", "ann"], ["swap", "ann", "bo"], ["undo"], ["undo"], ["undo"]], []], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[[5, "nothing to undo"]], []], "tables": {"1": 3}, "guests": {"ann": "1", "bo": "1", "cy": "1"}, "conflicts": [], "unseated": [], "parties": {"p": ["ann", "bo"]}}
+  },
+  "party-problems": {
+    "requirement": "party-edits",
+    "input": {"tables": {"1": 4, "2": 2}, "guests": {"ann": "1", "bo": "1", "cy": "1", "di": "2", "eve": null, "fay": null}, "phones": [[["party", "p", ["ann", "zed"]], ["party", "q", ["zed", "ann"]], ["party", "q", ["ann", "di"]], ["party", "q", ["cy", "di"]], ["party", "q", ["cy", "eve"]], ["party", "q", ["fay", "eve"]], ["party", "q", ["cy", "di"]], ["split", "r"], ["split", "p"], ["party", "q", ["ann", "bo"]], ["party", "p", ["ann", "bo", "cy"]]], []], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[[1, "party exists"], [2, "no such guest"], [3, "in a party"], [4, "not together"], [5, "not together"], [7, "party exists"], [8, "no such party"], [10, "party exists"]], []], "tables": {"1": 4, "2": 2}, "guests": {"ann": "1", "bo": "1", "cy": "1", "di": "2", "eve": null, "fay": null}, "conflicts": [], "unseated": [], "parties": {"p": ["ann", "bo", "cy"], "q": ["eve", "fay"]}}
+  },
+  "problems-before-later-guests": {
+    "requirement": "party-edits",
+    "input": {"tables": {"t": 4}, "guests": {"a": "t", "b": "t", "c": "t", "d": "t"}, "parties": {"p": ["b", "c", "d"]}, "phones": [[["party", "q", ["b", "x"]], ["party", "q", ["a", "b"]], ["cancel", "d"]], []]},
+    "expected": {"problems": [[[1, "no such guest"], [2, "in a party"]], []], "tables": {"t": 4}, "guests": {"a": "t", "b": "t", "c": "t"}, "conflicts": [], "unseated": [], "parties": {"p": ["b", "c"]}}
+  },
+  "cancel-leaves-a-pair": {
+    "requirement": "party-edits",
+    "input": {"tables": {"1": 4}, "guests": {"ann": "1", "bo": "1", "cy": "1"}, "phones": [[["cancel", "bo"], ["cancel", "cy"], ["party", "p", ["ann", "cy"]], ["invite", "bo"], ["seat", "bo", "1"], ["party", "p", ["ann", "bo"]]], []], "parties": {"p": ["ann", "bo", "cy"]}},
+    "expected": {"problems": [[[3, "no such guest"]], []], "tables": {"1": 4}, "guests": {"ann": "1", "bo": "1"}, "conflicts": [], "unseated": [], "parties": {"p": ["ann", "bo"]}}
+  },
+  "split-then-move": {
+    "requirement": "party-edits",
+    "input": {"tables": {"1": 4, "2": 1}, "guests": {"ann": "1", "bo": "1"}, "phones": [[["split", "p"], ["seat", "ann", "2"]], []], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[], []], "tables": {"1": 4, "2": 1}, "guests": {"ann": "2", "bo": "1"}, "conflicts": [], "unseated": [], "parties": {}}
+  },
+  "remove-the-table-of-a-party": {
+    "requirement": "moving",
+    "input": {"tables": {"1": 4, "2": 2}, "guests": {"ann": "1", "bo": "1"}, "phones": [[["remove", "1"], ["seat", "bo", "2"]], []], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[], []], "tables": {"2": 2}, "guests": {"ann": "2", "bo": "2"}, "conflicts": [], "unseated": [], "parties": {"p": ["ann", "bo"]}}
+  },
+  "too-small-for-a-party": {
+    "requirement": "moving",
+    "input": {"tables": {"1": 4, "2": 2}, "guests": {"ann": "1", "bo": "1"}, "phones": [[["table", "1", 1], ["table", "2", 1], ["seat", "ann", "2"]], []], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[[1, "too small"], [3, "table full"]], []], "tables": {"1": 4, "2": 1}, "guests": {"ann": "1", "bo": "1"}, "conflicts": [], "unseated": [], "parties": {"p": ["ann", "bo"]}}
+  },
+  "undo-parties": {
+    "requirement": "undo",
+    "input": {"tables": {"1": 4, "2": 4}, "guests": {"ann": "1", "bo": "1", "cy": "1"}, "phones": [[["party", "p", ["ann", "bo"]], ["seat", "ann", "2"], ["cancel", "bo"], ["undo"], ["undo"], ["seat", "cy", "2"], ["undo"], ["undo"], ["seat", "bo", "2"]], []], "parties": {}},
+    "expected": {"problems": [[], []], "tables": {"1": 4, "2": 4}, "guests": {"ann": "1", "bo": "2", "cy": "1"}, "conflicts": [], "unseated": [], "parties": {}}
+  },
+  "undo-a-split": {
+    "requirement": "undo",
+    "input": {"tables": {"1": 4, "2": 4}, "guests": {"ann": "1", "bo": "1"}, "phones": [[["split", "p"], ["undo"], ["seat", "ann", "2"]], []], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[], []], "tables": {"1": 4, "2": 4}, "guests": {"ann": "2", "bo": "2"}, "conflicts": [], "unseated": [], "parties": {"p": ["ann", "bo"]}}
+  },
+  "one-splits-one-moves": {
+    "requirement": "membership",
+    "input": {"tables": {"1": 4, "2": 4}, "guests": {"ann": "1", "bo": "1"}, "phones": [[["split", "p"]], [["seat", "ann", "2"]]], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[], []], "tables": {"1": 4, "2": 4}, "guests": {"ann": "2", "bo": "2"}, "conflicts": [], "unseated": [], "parties": {}}
+  },
+  "same-name-on-both": {
+    "requirement": "membership",
+    "input": {"tables": {"1": 6}, "guests": {"ann": "1", "bo": "1", "cy": "1", "di": "1"}, "phones": [[["party", "p", ["ann", "bo"]]], [["party", "p", ["cy", "di"]]]], "parties": {}},
+    "expected": {"problems": [[], []], "tables": {"1": 6}, "guests": {"ann": "1", "bo": "1", "cy": "1", "di": "1"}, "conflicts": [], "unseated": [], "parties": {"p": ["ann", "bo", "cy", "di"]}}
+  },
+  "two-parties-want-one-guest": {
+    "requirement": "membership",
+    "input": {"tables": {"1": 6}, "guests": {"ann": "1", "bo": "1", "cy": "1", "di": "1"}, "phones": [[["party", "p", ["ann", "bo"]]], [["party", "q", ["bo", "cy", "di"]]]], "parties": {}},
+    "expected": {"problems": [[], []], "tables": {"1": 6}, "guests": {"ann": "1", "bo": "1", "cy": "1", "di": "1"}, "conflicts": [["member", "bo"]], "unseated": [], "parties": {"q": ["cy", "di"]}}
+  },
+  "conflict-ends-a-party": {
+    "requirement": "membership",
+    "input": {"tables": {"1": 6}, "guests": {"ann": "1", "bo": "1", "cy": "1"}, "phones": [[["party", "p", ["ann", "bo"]]], [["party", "q", ["bo", "cy"]]]], "parties": {}},
+    "expected": {"problems": [[], []], "tables": {"1": 6}, "guests": {"ann": "1", "bo": "1", "cy": "1"}, "conflicts": [["member", "bo"]], "unseated": [], "parties": {}}
+  },
+  "old-member-kept-in-a-conflict": {
+    "requirement": "membership",
+    "input": {"tables": {"1": 6}, "guests": {"ann": "1", "bo": "1", "cy": "1", "di": "1"}, "phones": [[["split", "p"], ["party", "q", ["ann", "cy"]]], [["split", "p"], ["party", "r", ["ann", "di"]]]], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[], []], "tables": {"1": 6}, "guests": {"ann": "1", "bo": "1", "cy": "1", "di": "1"}, "conflicts": [["member", "ann"]], "unseated": [], "parties": {}}
+  },
+  "cancelled-on-one-phone": {
+    "requirement": "membership",
+    "input": {"tables": {"1": 6}, "guests": {"ann": "1", "bo": "1", "cy": "1"}, "phones": [[["cancel", "ann"]], [["party", "q", ["bo", "cy"]]]], "parties": {}},
+    "expected": {"problems": [[], []], "tables": {"1": 6}, "guests": {"bo": "1", "cy": "1"}, "conflicts": [], "unseated": [], "parties": {"q": ["bo", "cy"]}}
+  },
+  "gone-guest-is-no-member": {
+    "requirement": "membership",
+    "input": {"tables": {"1": 6}, "guests": {"ann": "1", "bo": "1", "cy": "1"}, "phones": [[["cancel", "ann"]], [["split", "p"], ["party", "q", ["ann", "cy"]]]], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[], []], "tables": {"1": 6}, "guests": {"bo": "1", "cy": "1"}, "conflicts": [], "unseated": [], "parties": {}}
+  },
+  "cancelled-but-kept": {
+    "requirement": "membership",
+    "input": {"tables": {"1": 6, "2": 2}, "guests": {"ann": "1", "bo": "1", "cy": "1"}, "phones": [[["cancel", "ann"]], [["seat", "ann", "2"]]], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[], []], "tables": {"1": 6, "2": 2}, "guests": {"ann": "1", "bo": "2", "cy": "1"}, "conflicts": [["guest", "ann"]], "unseated": [], "parties": {}}
+  },
+  "new-guests-in-a-party": {
+    "requirement": "membership",
+    "input": {"tables": {"1": 6}, "guests": {"ann": "1"}, "phones": [[["invite", "bo"], ["seat", "bo", "1"], ["party", "p", ["ann", "bo"]]], [["invite", "cy"]]], "parties": {}},
+    "expected": {"problems": [[], []], "tables": {"1": 6}, "guests": {"ann": "1", "bo": "1", "cy": null}, "conflicts": [], "unseated": [], "parties": {"p": ["ann", "bo"]}}
+  },
+  "two-parties-torn-apart": {
+    "requirement": "together",
+    "input": {"tables": {"1": 6, "2": 2}, "guests": {"ann": "1", "bo": "1", "cy": "1", "di": "1"}, "phones": [[["party", "zoo", ["ann", "bo"]], ["party", "art", ["cy", "di"]]], [["seat", "bo", "2"], ["seat", "di", "2"]]], "parties": {}},
+    "expected": {"problems": [[], []], "tables": {"1": 6, "2": 2}, "guests": {"ann": null, "bo": null, "cy": null, "di": null}, "conflicts": [["party", "art"], ["party", "zoo"]], "unseated": [["ann", "1"], ["bo", "2"], ["cy", "1"], ["di", "2"]], "parties": {"zoo": ["ann", "bo"], "art": ["cy", "di"]}}
+  },
+  "both-moved-the-party": {
+    "requirement": "together",
+    "input": {"tables": {"1": 2, "2": 2, "3": 2}, "guests": {"ann": "1", "bo": "1"}, "phones": [[["seat", "ann", "2"]], [["seat", "bo", "3"]]], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[], []], "tables": {"1": 2, "2": 2, "3": 2}, "guests": {"ann": "1", "bo": "1"}, "conflicts": [["guest", "ann"], ["guest", "bo"]], "unseated": [], "parties": {"p": ["ann", "bo"]}}
+  },
+  "torn-apart": {
+    "requirement": "together",
+    "input": {"tables": {"1": 4, "2": 2}, "guests": {"ann": "1", "bo": "1", "cy": "1"}, "phones": [[["party", "p", ["ann", "bo"]]], [["seat", "bo", "2"]]], "parties": {}},
+    "expected": {"problems": [[], []], "tables": {"1": 4, "2": 2}, "guests": {"ann": null, "bo": null, "cy": "1"}, "conflicts": [["party", "p"]], "unseated": [["ann", "1"], ["bo", "2"]], "parties": {"p": ["ann", "bo"]}}
+  },
+  "torn-between-table-and-nowhere": {
+    "requirement": "together",
+    "input": {"tables": {"1": 4, "2": 2}, "guests": {"ann": "1", "bo": "1", "cy": "1"}, "phones": [[["party", "p", ["ann", "bo", "cy"]]], [["unseat", "bo"]]], "parties": {}},
+    "expected": {"problems": [[], []], "tables": {"1": 4, "2": 2}, "guests": {"ann": null, "bo": null, "cy": null}, "conflicts": [["party", "p"]], "unseated": [["ann", "1"], ["cy", "1"]], "parties": {"p": ["ann", "bo", "cy"]}}
+  },
+  "grown-party-torn-apart": {
+    "requirement": "together",
+    "input": {"tables": {"1": 4, "2": 3}, "guests": {"ann": "1", "bo": "1", "cy": "1"}, "phones": [[["split", "p"], ["party", "p", ["ann", "bo", "cy"]]], [["seat", "ann", "2"]]], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[], []], "tables": {"1": 4, "2": 3}, "guests": {"ann": null, "bo": null, "cy": null}, "conflicts": [["party", "p"]], "unseated": [["ann", "2"], ["bo", "2"], ["cy", "1"]], "parties": {"p": ["ann", "bo", "cy"]}}
+  },
+  "table-gone-for-all": {
+    "requirement": "together",
+    "input": {"tables": {"1": 4, "2": 3}, "guests": {"ann": "1", "bo": "1"}, "phones": [[["remove", "2"]], [["seat", "ann", "2"]]], "parties": {"p": ["ann", "bo"]}},
+    "expected": {"problems": [[], []], "tables": {"1": 4}, "guests": {"ann": null, "bo": null}, "conflicts": [], "unseated": [["ann", "2"], ["bo", "2"]], "parties": {"p": ["ann", "bo"]}}
+  },
+  "half-of-them-at-a-gone-table": {
+    "requirement": "together",
+    "input": {"tables": {"1": 4, "2": 3}, "guests": {"ann": "1", "bo": "1"}, "phones": [[["remove", "2"], ["party", "p", ["ann", "bo"]]], [["seat", "ann", "2"]]], "parties": {}},
+    "expected": {"problems": [[], []], "tables": {"1": 4}, "guests": {"ann": null, "bo": null}, "conflicts": [["party", "p"]], "unseated": [["ann", "2"], ["bo", "1"]], "parties": {"p": ["ann", "bo"]}}
+  },
+  "party-leaves-as-a-whole": {
+    "requirement": "crowded",
+    "input": {"tables": {"1": 3}, "guests": {"ann": "1", "bo": null, "cy": null, "di": null}, "phones": [[["seat", "bo", "1"]], [["seat", "cy", "1"]]], "parties": {"p": ["cy", "di"]}},
+    "expected": {"problems": [[], []], "tables": {"1": 3}, "guests": {"ann": "1", "bo": "1", "cy": null, "di": null}, "conflicts": [], "unseated": [["cy", "1"], ["di", "1"]], "parties": {"p": ["cy", "di"]}}
+  },
+  "one-newcomer-makes-a-new-party": {
+    "requirement": "crowded",
+    "input": {"tables": {"1": 4}, "guests": {"ann": "1", "bo": "1", "cy": "1", "di": null, "eve": null}, "phones": [[["seat", "di", "1"], ["party", "p", ["ann", "di"]]], [["table", "1", 3]]], "parties": {}},
+    "expected": {"problems": [[], []], "tables": {"1": 3}, "guests": {"ann": null, "bo": "1", "cy": "1", "di": null, "eve": null}, "conflicts": [], "unseated": [["ann", "1"], ["di", "1"]], "parties": {"p": ["ann", "di"]}}
+  },
+  "party-goes-by-its-first-guest": {
+    "requirement": "crowded",
+    "input": {"tables": {"1": 4}, "guests": {"ann": null, "zoe": null, "bo": null, "cy": null}, "phones": [[["seat", "ann", "1"], ["table", "1", 3]], [["seat", "bo", "1"], ["seat", "cy", "1"]]], "parties": {"p": ["ann", "zoe"]}},
+    "expected": {"problems": [[], []], "tables": {"1": 3}, "guests": {"ann": "1", "bo": "1", "cy": null, "zoe": "1"}, "conflicts": [], "unseated": [["cy", "1"]], "parties": {"p": ["ann", "zoe"]}}
+  },
+  "stop-as-soon-as-it-fits": {
+    "requirement": "crowded",
+    "input": {"tables": {"1": 5}, "guests": {"ann": "1", "bo": "1", "cy": "1", "di": "1", "eve": "1"}, "phones": [[["table", "1", 5]], []], "parties": {"p": ["di", "eve"]}},
+    "expected": {"problems": [[], []], "tables": {"1": 5}, "guests": {"ann": "1", "bo": "1", "cy": "1", "di": "1", "eve": "1"}, "conflicts": [], "unseated": [], "parties": {"p": ["di", "eve"]}}
+  },
+  "large-party-frees-too-much": {
+    "requirement": "crowded",
+    "input": {"tables": {"1": 4, "2": 4}, "guests": {"ann": "1", "bo": "1", "cy": "2", "di": "2", "eve": "2", "fay": null}, "phones": [[["seat", "fay", "1"]], [["table", "1", 5], ["seat", "cy", "1"]]], "parties": {"p": ["cy", "di", "eve"]}},
+    "expected": {"problems": [[], []], "tables": {"1": 5, "2": 4}, "guests": {"ann": "1", "bo": "1", "cy": "1", "di": "1", "eve": "1", "fay": null}, "conflicts": [], "unseated": [["fay", "1"]], "parties": {"p": ["cy", "di", "eve"]}}
+  },
+  "parties-listed-even-if-none": {
+    "requirement": "party-edits",
+    "input": {"tables": {"1": 1}, "guests": {"ann": "1"}, "phones": [[], []], "parties": {}},
+    "expected": {"problems": [[], []], "tables": {"1": 1}, "guests": {"ann": "1"}, "conflicts": [], "unseated": [], "parties": {}}
+  }
+}

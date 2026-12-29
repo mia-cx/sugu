@@ -1,0 +1,25 @@
+{
+  "family": "night-market",
+  "kind": "new",
+  "size": "medium",
+  "area": 6,
+  "needs": [],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "buying": {"weight": 2, "outcome": "Payments are accepted and refused by all their rules, and the market fills up again."},
+    "stalls": {"weight": 3, "outcome": "Families and streets are told apart from cards that are neither, also when cards are added."},
+    "points": {"weight": 2, "outcome": "Points go to the right players, with doubling and the owner's share."},
+    "ending": {"weight": 3, "outcome": "The game ends at the right moment, with the bonus and the cards in hand counted."},
+    "places": {"weight": 1, "outcome": "Players are ranked and share places as described."},
+    "fouls": {"weight": 3, "outcome": "The first illegal move is named with the right player and rule."}
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "lanterns": {"weight": 3, "outcome": "Lanterns complete families and streets, and nothing that is neither."},
+      "lantern-costs": {"weight": 2, "outcome": "Buying, paying with, putting down and keeping lanterns are counted as described."}
+    },
+    "replaces": []
+  }
+}

@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -12,5 +12,5 @@
+     def overlaps(self, other):
+-        return self.start < other.end and other.start < self.end
++        return self.start <= other.end and other.start <= self.end
+-
++
+-
++
+ def matching(left, right):

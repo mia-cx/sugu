@@ -1,0 +1,13 @@
+--- a/ledger.py
++++ b/ledger.py
+@@ -78,9 +78,9 @@ class Ledger:
+     # Steps and inspections
+ 
+     def finish_step(self, changes):
++        self.undone.clear()
+         if changes:
+             self.done.append(changes)
+-            self.undone.clear()
+ 
+     def open(self):
+         self.inspections.append([])

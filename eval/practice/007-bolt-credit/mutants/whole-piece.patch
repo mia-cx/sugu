@@ -1,0 +1,8 @@
+--- a/main.py
++++ b/main.py
+@@ -8,4 +8,4 @@
+ def credit(length, tail, rate):
+     """Count half-price centimetres once, full-price ones twice."""
+-    units = 2 * length - min(length, tail)
++    units = length if length <= tail else 2 * length
+     return (units * rate + DENOMINATOR // 2) // DENOMINATOR

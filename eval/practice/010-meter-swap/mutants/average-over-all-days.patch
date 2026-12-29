@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -29,7 +29,7 @@ def bill(plot, price, standing):
+     measured = sum(length for length, used in parts if used is not None)
+     if not measured:
+         return name | {"problem": "nothing to estimate from"}
+-    estimated = round_half_up(litres * (days - measured), measured)
++    estimated = round_half_up(litres * (days - measured), days)
+     litres += estimated
+     result = name | {"litres": litres, "pence": round_half_up(litres * price, 1000) + days * standing}
+     return result | {"estimated": estimated} if measured < days else result

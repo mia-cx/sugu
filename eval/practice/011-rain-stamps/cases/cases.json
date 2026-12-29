@@ -1,0 +1,87 @@
+{
+  "open-ride-finished-twice": {
+    "requirement": "scans",
+    "input": {"stamps":[["t","X"]],"scans":[["board","t"],["finish","t"],["finish","t"]],"closed":[]},
+    "expected": {"scan":3,"reason":"order"}
+  },
+  "credit-twice": {
+    "requirement": "scans",
+    "input": {"stamps":[["t","X"]],"scans":[["credit","t"],["credit","t"]],"closed":[]},
+    "expected": {"scan":2,"reason":"credited"}
+  },
+  "board-after-credit": {
+    "requirement": "scans",
+    "input": {"stamps":[["t","X"]],"scans":[["credit","t"],["board","t"]],"closed":[]},
+    "expected": {"scan":2,"reason":"credited"}
+  },
+  "example-wheel": {
+    "requirement": "aboard",
+    "input": {"stamps":[["c","X"],["a","Y"],["b","X"],["d","X"]],"closed":["X"],"scans":[["board","b"],["board","c"],["finish","c"],["board","a"]]},
+    "expected": ["b","d"]
+  },
+  "example-ticket": {
+    "requirement": "scans",
+    "input": {"stamps":[["c","X"],["a","Y"],["b","X"],["d","X"]],"closed":["X"],"scans":[["board","c"],["finish","b"]]},
+    "expected": {"scan":2,"reason":"order"}
+  },
+  "empty-gates": {
+    "requirement": "unused",
+    "input": {"stamps":[["c","X"],["a","Y"],["b","X"],["d","X"]],"closed":["Y","X"],"scans":[]},
+    "expected": ["c","a","b","d"]
+  },
+  "late-credit": {
+    "requirement": "credit",
+    "input": {"stamps":[["c","X"],["a","Y"],["b","X"],["d","X"]],"closed":["X"],"scans":[["board","b"],["credit","b"],["credit","c"]]},
+    "expected": ["d"]
+  },
+  "after-finish": {
+    "requirement": "credit",
+    "input": {"stamps":[["c","X"],["a","Y"],["b","X"],["d","X"]],"closed":["X","Y"],"scans":[["board","d"],["finish","d"],["credit","d"],["board","a"]]},
+    "expected": ["c","a","b"]
+  },
+  "all-finished": {
+    "requirement": "aboard",
+    "input": {"stamps":[["c","X"],["a","Y"],["b","X"],["d","X"]],"closed":["X"],"scans":[["board","d"],["finish","d"],["board","c"],["finish","c"],["board","b"],["finish","b"]]},
+    "expected": []
+  },
+  "open-ride": {
+    "requirement": "unused",
+    "input": {"stamps":[["c","X"],["a","Y"],["b","X"],["d","X"]],"closed":["Y"],"scans":[["board","c"],["board","a"]]},
+    "expected": ["a"]
+  },
+  "both": {
+    "requirement": "aboard",
+    "input": {"stamps":[["c","X"],["a","Y"],["b","X"],["d","X"]],"closed":["X","Y"],"scans":[["board","d"],["board","c"],["board","b"]]},
+    "expected": ["c","a","b","d"]
+  },
+  "all-open": {
+    "requirement": "unused",
+    "input": {"stamps":[["c","X"],["a","Y"],["b","X"],["d","X"]],"closed":[],"scans":[["board","d"],["board","c"],["board","b"]]},
+    "expected": []
+  },
+  "terminal": {
+    "requirement": "scans",
+    "input": {"stamps":[["c","X"],["a","Y"],["b","X"],["d","X"]],"closed":["X"],"scans":[["board","b"],["credit","b"],["finish","b"],["credit","z"]]},
+    "expected": {"scan":3,"reason":"credited"}
+  },
+  "bad-serial": {
+    "requirement": "scans",
+    "input": {"stamps":[["c","X"],["a","Y"],["b","X"],["d","X"]],"closed":["X"],"scans":[["board","c"],["finish","z"],["board","c"]]},
+    "expected": {"scan":2,"reason":"unknown"}
+  },
+  "double": {
+    "requirement": "scans",
+    "input": {"stamps":[["c","X"],["a","Y"],["b","X"],["d","X"]],"closed":["X"],"scans":[["board","c"],["board","c"]]},
+    "expected": {"scan":2,"reason":"order"}
+  },
+  "reboard": {
+    "requirement": "scans",
+    "input": {"stamps":[["c","X"],["a","Y"],["b","X"],["d","X"]],"closed":["X"],"scans":[["board","c"],["finish","c"],["board","c"]]},
+    "expected": {"scan":3,"reason":"order"}
+  },
+  "none": {
+    "requirement": "unused",
+    "input": {"stamps":[],"closed":["X"],"scans":[]},
+    "expected": []
+  }
+}

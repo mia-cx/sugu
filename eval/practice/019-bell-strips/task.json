@@ -1,0 +1,37 @@
+{
+  "family": "bell-strips",
+  "kind": "new",
+  "size": "small",
+  "area": 2,
+  "needs": [],
+  "input": "text",
+  "output": "text",
+  "requirements": {
+    "decode": {
+      "weight": 3,
+      "outcome": "Quoted names round-trip punctuation, case and spaces."
+    },
+    "runs": {
+      "weight": 2,
+      "outcome": "Adjacent equal calls print in maximal groups of at most nine."
+    },
+    "pause": {
+      "weight": 2,
+      "outcome": "Every pause prints separately and breaks the group."
+    },
+    "invalid": {
+      "weight": 2,
+      "outcome": "Malformed input gives only the first bad field number."
+    }
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "echo": {
+        "weight": 2,
+        "outcome": "An echo repeats the last name across pauses without joining their groups."
+      }
+    },
+    "replaces": ["echo"]
+  }
+}

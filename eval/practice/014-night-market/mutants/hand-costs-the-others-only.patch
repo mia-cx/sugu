@@ -1,0 +1,12 @@
+--- a/main.py
++++ b/main.py
+@@ -63,7 +63,8 @@ class Game:
+             self.finished = True
+         if self.finished:
+             for name, hand in self.hands.items():
+-                self.points[name] -= sum(map(number, hand))
++                if name != player:
++                    self.points[name] -= sum(map(number, hand))
+ 
+     def require(self, player, cards):
+         if len(set(cards)) < len(cards) or not self.hands[player].issuperset(cards):

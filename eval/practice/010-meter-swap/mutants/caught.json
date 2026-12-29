@@ -1,0 +1,6 @@
+{
+  "old-digits-for-new-meter.patch": ["new-meter-starts-higher"],
+  "round-each-gap.patch": ["several-gaps-rounded-once"],
+  "hide-zero-estimate.patch": ["measured-but-dry", "rounds-to-nothing"],
+  "average-over-all-days.patch": ["example-swaps", "seized-last-entry", "several-gaps-rounded-once", "half-litre-goes-up", "average-of-days-not-stretches", "mixed-plots", "heavy-use"]
+}

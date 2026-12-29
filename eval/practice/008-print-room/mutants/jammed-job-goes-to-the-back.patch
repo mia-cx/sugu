@@ -1,0 +1,10 @@
+--- a/room.py
++++ b/room.py
+@@ -118,6 +118,7 @@ class Room:
+         if job:
+             self.stop(printer, now, keeps_pages=False)
+             job.state, job.printer, job.start = "waiting", None, None
++            job.place += len(self.jobs)
+             self.waiting.add(job)
+ 
+     def clear(self, _now, name):

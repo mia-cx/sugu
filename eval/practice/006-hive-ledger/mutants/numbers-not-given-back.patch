@@ -1,0 +1,11 @@
+--- a/ledger.py
++++ b/ledger.py
+@@ -72,8 +72,6 @@ class Ledger:
+                 self.hives[after[0]].pop(after[1])
+             if before:
+                 self.hives[before[0]].insert(before[1], frame)
+-            else:
+-                self.next_number = frame
+ 
+     # Steps and inspections
+ 

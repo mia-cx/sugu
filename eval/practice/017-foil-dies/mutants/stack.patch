@@ -1,0 +1,9 @@
+--- a/paper.py
++++ b/paper.py
+@@ -81,5 +81,5 @@
+             col, row, turns = crease.place(x, y)
+             if turns:
+-                moving[col, row] = [layer.turn() for layer in reversed(stack)]
++                moving[col, row] = [layer.turn() for layer in stack]
+             else:
+                 fixed[col, row] = stack

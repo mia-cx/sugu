@@ -1,0 +1,10 @@
+--- a/paper.py
++++ b/paper.py
+@@ -86,5 +86,5 @@
+         for position, flap in moving.items():
+             base = fixed.get(position, [])
+-            fixed[position] = flap + base if direction == "under" else base + flap
++            fixed[position] = base + flap
+-
++
+         self.width = crease.width

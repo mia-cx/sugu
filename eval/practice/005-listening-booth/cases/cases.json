@@ -1,0 +1,112 @@
+{
+  "case-order": {
+    "requirement": "audit",
+    "input": {"slots":10,"heads":10,"faults":[],"commands":[["begin","a",["r"]],["step","a"],["step","a"],["begin","B",["s"]],["step","B"],["step","B"],["audit"],["shutdown"]]},
+    "expected": [[["begin"]],[["mount","r",1]],[["head",1,1]],[["begin"]],[["mount","s",2]],[["head",2,2]],[["B",[],0],["a",[],0]],[["cancel","B"],["drop",2],["eject",2],["cancel","a"],["drop",1],["eject",1]]]
+  },
+  "example-repeat": {
+    "requirement": "stage",
+    "input": {"slots":1,"heads":1,"faults":[],"commands":[["begin","A",["x","x"]],["step","A"],["step","A"],["step","A"],["audit"],["step","A"],["stop","A"]]},
+    "expected": [[["begin"]],[["mount","x",1]],[["head",1,1]],[["cue",1]],[["A",[],1]],[["cue",1],["live","A"]],[["stop"],["drop",1],["eject",1]]]
+  },
+  "example-abort": {
+    "requirement": "cancel",
+    "input": {"slots":2,"heads":2,"faults":[],"commands":[["begin","A",["x","y"]],["step","A"],["step","A"],["step","A"],["step","A"],["cancel","A"],["audit"]]},
+    "expected": [[["begin"]],[["mount","x",1]],[["head",1,1]],[["cue",1]],[["mount","y",2]],[["cancel"],["eject",2],["drop",1],["eject",1]],[]]
+  },
+  "shared-pending": {
+    "requirement": "share",
+    "input": {"slots":1,"heads":2,"faults":[4],"commands":[["begin","A",["x"]],["begin","B",["x"]],["step","A"],["step","B"],["step","A"],["step","B"],["cancel","A"],["step","B"],["stop","B"]]},
+    "expected": [[["begin"]],[["begin"]],[["mount","x",1]],[["share","x",1]],[["head",1,1]],[["head",1,2]],[["cancel"],["drop",1]],[["cue",2],["live","B"]],[["stop"],["drop",2],["eject",1]]]
+  },
+  "both-live": {
+    "requirement": "share",
+    "input": {"slots":1,"heads":2,"faults":[],"commands":[["begin","A",["x"]],["step","A"],["step","A"],["step","A"],["begin","B",["x"]],["step","B"],["step","B"],["step","B"],["stop","A"],["audit"],["stop","B"]]},
+    "expected": [[["begin"]],[["mount","x",1]],[["head",1,1]],[["cue",1],["live","A"]],[["begin"]],[["share","x",1]],[["head",1,2]],[["cue",2],["live","B"]],[["stop"],["drop",1]],[["B",["x"],null]],[["stop"],["drop",2],["eject",1]]]
+  },
+  "head-pool": {
+    "requirement": "failure",
+    "input": {"slots":2,"heads":1,"faults":[7],"commands":[["begin","A",["x"]],["step","A"],["step","A"],["step","A"],["begin","B",["y"]],["step","B"],["step","B"],["audit"],["stop","A"],["begin","B",["y"]],["step","B"],["step","B"],["step","B"],["shutdown"]]},
+    "expected": [[["begin"]],[["mount","x",1]],[["head",1,1]],[["cue",1],["live","A"]],[["begin"]],[["mount","y",2]],[["full","head"],["eject",2]],[["A",["x"],null]],[["stop"],["drop",1],["eject",1]],[["begin"]],[["mount","y",1]],[["head",1,1]],[["cue",1],["live","B"]],[["stop","B"],["drop",1],["eject",1]]]
+  },
+  "mount-pool": {
+    "requirement": "failure",
+    "input": {"slots":1,"heads":2,"faults":[5],"commands":[["begin","A",["x"]],["step","A"],["step","A"],["begin","B",["y"]],["step","B"],["audit"],["step","A"],["stop","A"]]},
+    "expected": [[["begin"]],[["mount","x",1]],[["head",1,1]],[["begin"]],[["full","mount"]],[["A",[],0]],[["cue",1],["live","A"]],[["stop"],["drop",1],["eject",1]]]
+  },
+  "bad-mount": {
+    "requirement": "failure",
+    "input": {"slots":2,"heads":2,"faults":[5],"commands":[["begin","A",["x","y"]],["step","A"],["step","A"],["step","A"],["step","A"],["audit"],["step","A"],["stop","A"]]},
+    "expected": [[["begin"]],[["mount","x",1]],[["head",1,1]],[["cue",1]],[["fault","mount"],["drop",1],["eject",1]],[],[["idle"]],[["silent"]]]
+  },
+  "bad-head": {
+    "requirement": "failure",
+    "input": {"slots":2,"heads":3,"faults":[6],"commands":[["begin","A",["x","y"]],["step","A"],["step","A"],["step","A"],["step","A"],["step","A"],["audit"],["begin","B",["y"]],["step","B"],["step","B"],["step","B"],["shutdown"]]},
+    "expected": [[["begin"]],[["mount","x",1]],[["head",1,1]],[["cue",1]],[["mount","y",2]],[["fault","head"],["eject",2],["drop",1],["eject",1]],[],[["begin"]],[["mount","y",1]],[["head",1,1]],[["cue",1],["live","B"]],[["stop","B"],["drop",1],["eject",1]]]
+  },
+  "bad-repeat": {
+    "requirement": "failure",
+    "input": {"slots":2,"heads":3,"faults":[8],"commands":[["begin","A",["x","y","x"]],["step","A"],["step","A"],["step","A"],["step","A"],["step","A"],["step","A"],["step","A"],["audit"],["shutdown"]]},
+    "expected": [[["begin"]],[["mount","x",1]],[["head",1,1]],[["cue",1]],[["mount","y",2]],[["head",2,2]],[["cue",2]],[["fault","cue"],["drop",2],["eject",2],["drop",1],["eject",1]],[],[]]
+  },
+  "cancel-mid-head": {
+    "requirement": "cancel",
+    "input": {"slots":3,"heads":3,"faults":[],"commands":[["begin","A",["x","y","z"]],["step","A"],["step","A"],["step","A"],["step","A"],["step","A"],["cancel","A"],["cancel","A"],["shutdown"]]},
+    "expected": [[["begin"]],[["mount","x",1]],[["head",1,1]],[["cue",1]],[["mount","y",2]],[["head",2,2]],[["cancel"],["drop",2],["eject",2],["drop",1],["eject",1]],[["idle"]],[]]
+  },
+  "claim-only": {
+    "requirement": "cancel",
+    "input": {"slots":1,"heads":1,"faults":[],"commands":[["begin","A",["x"]],["step","A"],["cancel","A"],["begin","B",["y"]],["step","B"],["cancel","B"]]},
+    "expected": [[["begin"]],[["mount","x",1]],[["cancel"],["eject",1]],[["begin"]],[["mount","y",1]],[["cancel"],["eject",1]]]
+  },
+  "reel-return": {
+    "requirement": "stage",
+    "input": {"slots":2,"heads":2,"faults":[],"commands":[["begin","A",["x","y","x"]],["step","A"],["step","A"],["step","A"],["step","A"],["step","A"],["step","A"],["step","A"],["audit"],["shutdown"]]},
+    "expected": [[["begin"]],[["mount","x",1]],[["head",1,1]],[["cue",1]],[["mount","y",2]],[["head",2,2]],[["cue",2]],[["cue",1],["live","A"]],[["A",["x","y","x"],null]],[["stop","A"],["drop",2],["eject",2],["drop",1],["eject",1]]]
+  },
+  "replacement": {
+    "requirement": "replace",
+    "input": {"slots":2,"heads":3,"faults":[],"commands":[["begin","A",["x"]],["step","A"],["step","A"],["step","A"],["begin","A",["y","x"]],["step","A"],["step","A"],["step","A"],["step","A"],["step","A"],["audit"],["step","A"],["audit"],["shutdown"]]},
+    "expected": [[["begin"]],[["mount","x",1]],[["head",1,1]],[["cue",1],["live","A"]],[["begin"]],[["mount","y",2]],[["head",2,2]],[["cue",2]],[["share","x",1]],[["head",1,3]],[["A",["x"],1]],[["cue",3],["live","A"],["drop",1]],[["A",["y","x"],null]],[["stop","A"],["drop",3],["eject",1],["drop",2],["eject",2]]]
+  },
+  "replacement-no-room": {
+    "requirement": "replace",
+    "input": {"slots":1,"heads":1,"faults":[],"commands":[["begin","A",["x"]],["step","A"],["step","A"],["step","A"],["begin","A",["x"]],["step","A"],["step","A"],["audit"],["stop","A"]]},
+    "expected": [[["begin"]],[["mount","x",1]],[["head",1,1]],[["cue",1],["live","A"]],[["begin"]],[["share","x",1]],[["full","head"]],[["A",["x"],null]],[["stop"],["drop",1],["eject",1]]]
+  },
+  "failed-change": {
+    "requirement": "replace",
+    "input": {"slots":2,"heads":2,"faults":[8],"commands":[["begin","A",["x"]],["step","A"],["step","A"],["step","A"],["begin","A",["y"]],["step","A"],["step","A"],["step","A"],["audit"],["shutdown"]]},
+    "expected": [[["begin"]],[["mount","x",1]],[["head",1,1]],[["cue",1],["live","A"]],[["begin"]],[["mount","y",2]],[["head",2,2]],[["fault","cue"],["drop",2],["eject",2]],[["A",["x"],null]],[["stop","A"],["drop",1],["eject",1]]]
+  },
+  "two-buttons": {
+    "requirement": "replace",
+    "input": {"slots":2,"heads":2,"faults":[],"commands":[["begin","A",["x"]],["step","A"],["step","A"],["step","A"],["begin","A",["x"]],["step","A"],["stop","A"],["audit"],["step","A"],["step","A"],["begin","A",["y"]],["step","A"],["cancel","A"],["audit"],["shutdown"]]},
+    "expected": [[["begin"]],[["mount","x",1]],[["head",1,1]],[["cue",1],["live","A"]],[["begin"]],[["share","x",1]],[["stop"],["drop",1]],[["A",[],0]],[["head",1,1]],[["cue",1],["live","A"]],[["begin"]],[["mount","y",2]],[["cancel"],["eject",2]],[["A",["x"],null]],[["stop","A"],["drop",1],["eject",1]]]
+  },
+  "busy-and-idle": {
+    "requirement": "audit",
+    "input": {"slots":2,"heads":2,"faults":[],"commands":[["begin","Z",["x"]],["step","Z"],["begin","Z",["y"]],["begin","B",["y"]],["step","B"],["cancel","Q"],["stop","Z"],["step","Q"],["audit"],["cancel","Z"],["audit"],["shutdown"]]},
+    "expected": [[["begin"]],[["mount","x",1]],[["busy"]],[["begin"]],[["mount","y",2]],[["idle"]],[["silent"]],[["idle"]],[["B",[],0],["Z",[],0]],[["cancel"],["eject",1]],[["B",[],0]],[["cancel","B"],["eject",2]]]
+  },
+  "two-passes": {
+    "requirement": "shutdown",
+    "input": {"slots":3,"heads":5,"faults":[],"commands":[["begin","Z",["x"]],["step","Z"],["step","Z"],["step","Z"],["begin","B",["y"]],["step","B"],["step","B"],["step","B"],["begin","Z",["y"]],["step","Z"],["step","Z"],["begin","B",["z"]],["step","B"],["step","B"],["audit"],["shutdown"],["audit"],["begin","C",["y"]],["step","C"],["step","C"],["step","C"],["shutdown"]]},
+    "expected": [[["begin"]],[["mount","x",1]],[["head",1,1]],[["cue",1],["live","Z"]],[["begin"]],[["mount","y",2]],[["head",2,2]],[["cue",2],["live","B"]],[["begin"]],[["share","y",2]],[["head",2,3]],[["begin"]],[["mount","z",3]],[["head",3,4]],[["B",["y"],0],["Z",["x"],0]],[["cancel","B"],["drop",4],["eject",3],["cancel","Z"],["drop",3],["stop","B"],["drop",2],["eject",2],["stop","Z"],["drop",1],["eject",1]],[],[["begin"]],[["mount","y",1]],[["head",1,1]],[["cue",1],["live","C"]],[["stop","C"],["drop",1],["eject",1]]]
+  },
+  "empty": {
+    "requirement": "shutdown",
+    "input": {"slots":1,"heads":1,"faults":[],"commands":[["shutdown"],["audit"],["shutdown"]]},
+    "expected": [[],[],[]]
+  },
+  "slot-hole": {
+    "requirement": "share",
+    "input": {"slots":3,"heads":3,"faults":[],"commands":[["begin","A",["x"]],["begin","B",["y"]],["begin","C",["z"]],["step","A"],["step","B"],["step","C"],["step","A"],["step","B"],["step","C"],["step","A"],["step","B"],["step","C"],["stop","B"],["stop","A"],["begin","C",["x"]],["step","C"],["step","C"],["step","C"],["shutdown"]]},
+    "expected": [[["begin"]],[["begin"]],[["begin"]],[["mount","x",1]],[["mount","y",2]],[["mount","z",3]],[["head",1,1]],[["head",2,2]],[["head",3,3]],[["cue",1],["live","A"]],[["cue",2],["live","B"]],[["cue",3],["live","C"]],[["stop"],["drop",2],["eject",2]],[["stop"],["drop",1],["eject",1]],[["begin"]],[["mount","x",1]],[["head",1,1]],[["cue",1],["live","C"],["drop",3],["eject",3]],[["stop","C"],["drop",1],["eject",1]]]
+  },
+  "silent-input": {
+    "requirement": "audit",
+    "input": {"slots":1,"heads":1,"faults":[],"commands":[]},
+    "expected": []
+  }
+}

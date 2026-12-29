@@ -1,0 +1,9 @@
+--- a/main.py
++++ b/main.py
+@@ -30,5 +30,5 @@
+         eligible += good // CUT * CUT
+         total = credit(eligible, tail, rate)
+-        amounts.append(total - paid)
++        amounts.append(credit(good // CUT * CUT, tail, rate))
+         paid = total
+     return amounts

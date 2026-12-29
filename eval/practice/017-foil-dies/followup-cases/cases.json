@@ -1,0 +1,37 @@
+{
+  "peel-enters-sheet": {
+    "requirement": "peel",
+    "input": {"size":[1,1],"marks":[],"commands":[["peel","T",-1,0,["##"]]]},
+    "expected": {"proofs":[],"final":{"top":["-"],"bottom":["-"],"thickest":[0,0],"marks":[],"waste":[]}}
+  },
+  "bad-peel-symbol": {
+    "requirement": "peel",
+    "input": {"size":[1,1],"marks":[],"commands":[["peel","T",0,0,["?"]]]},
+    "expected": {"command":1,"error":"symbol"}
+  },
+  "foil-returns": {
+    "requirement": "peel",
+    "input": {"size":[4,2],"marks":[["z","B",0,0],["a","T",2,0],["r","B",0,0],["g","T",3,1]],"commands":[["stamp","R","T",0,0,["##..","..##"]],["stamp","G","B",0,0,["#.#.","###."]],["fold","L",2,"over"],["proof"],["peel","T",0,0,["##",".#"]]]},
+    "expected": {"proofs":[{"top":[".G","GG"],"bottom":["G.","G."],"thickest":[2,4],"marks":[],"waste":[[1,4],[2,0]]}],"final":{"top":["..","GR"],"bottom":["G.","G."],"thickest":[2,1],"marks":[["a","T",0,0]],"waste":[[1,3],[2,2]]}}
+  },
+  "peel-under": {
+    "requirement": "peel",
+    "input": {"size":[4,2],"marks":[["z","B",0,0],["a","T",2,0],["r","B",0,0],["g","T",3,1]],"commands":[["stamp","R","T",0,0,["##..","..##"]],["stamp","G","B",0,0,["#.#.","###."]],["fold","L",2,"over"],["fold","B",1,"under"],["peel","B",0,0,["##"]],["proof"],["peel","B",0,0,["#"]]]},
+    "expected": {"proofs":[{"top":[".G"],"bottom":["RR"],"thickest":[3,2],"marks":[],"waste":[[1,2],[2,4]]}],"final":{"top":[".G"],"bottom":["GR"],"thickest":[3,1],"marks":[],"waste":[[1,3],[2,3]]}}
+  },
+  "peel-fold": {
+    "requirement": "peel",
+    "input": {"size":[4,2],"marks":[["z","B",0,0],["a","T",2,0],["r","B",0,0],["g","T",3,1]],"commands":[["stamp","G","B",0,0,["#.#.","###."]],["fold","L",2,"over"],["peel","T",0,0,[".#"]],["fold","T",1,"over"],["peel","T",0,0,["##"]]]},
+    "expected": {"proofs":[],"final":{"top":[".G"],"bottom":["G."],"thickest":[3,1],"marks":[],"waste":[[1,3]]}}
+  },
+  "all-away": {
+    "requirement": "peel",
+    "input": {"size":[1,1],"marks":[],"commands":[["peel","B",-1,0,["##"]],["peel","T",0,0,["#"]]]},
+    "expected": {"proofs":[],"final":{"top":["-"],"bottom":["-"],"thickest":[0,0],"marks":[],"waste":[]}}
+  },
+  "invalid-peel": {
+    "requirement": "peel",
+    "input": {"size":[4,2],"marks":[["z","B",0,0],["a","T",2,0],["r","B",0,0],["g","T",3,1]],"commands":[["fold","L",2,"over"],["peel","T",0,0,["#","xx"]]]},
+    "expected": {"command":2,"error":"shape"}
+  }
+}

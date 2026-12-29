@@ -1,0 +1,7 @@
+{
+  "always-hyphens.patch": ["chord-in-the-first-column", "pulled-apart-between-words", "two-chords-on-one-letter", "spaces-before-hyphens-later"],
+  "chords-not-in-the-width.patch": ["chord-sticks-out-at-the-edge", "pause-chord-at-the-edge"],
+  "chords-may-touch.patch": ["example-chords", "chord-inside-a-word", "chord-in-the-first-column", "pulled-apart-inside-a-word", "two-pulls-at-one-spot", "pulled-apart-between-words", "touching-is-too-close", "two-chords-on-one-letter", "spaces-before-hyphens-later", "pause-chords-in-a-row", "pause-chord-then-close-word", "pulled-apart-past-the-edge", "no-need-to-keep-away-on-a-new-row", "single-word-too-wide", "only-chords-with-a-number", "strange-chord-names"],
+  "chord-bytes.patch": ["above-accents"],
+  "split-at-the-wrong-brackets.patch": ["brackets-that-are-text"]
+}

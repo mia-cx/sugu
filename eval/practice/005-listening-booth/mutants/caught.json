@@ -1,0 +1,6 @@
+{
+  "old-first.patch": ["replacement", "replacement-no-room", "failed-change", "two-buttons", "two-passes", "slot-hole"],
+  "release-order.patch": ["example-abort", "bad-head", "bad-repeat", "cancel-mid-head", "reel-return", "replacement"],
+  "repeat.patch": ["example-repeat", "bad-repeat", "reel-return"],
+  "empty-head.patch": ["example-abort", "head-pool", "bad-head", "claim-only", "replacement-no-room", "two-buttons", "busy-and-idle"]
+}

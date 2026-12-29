@@ -1,0 +1,32 @@
+{
+  "previous-exact": {
+    "requirement": "prior",
+    "input": {"sold":145,"rate":300,"pieces":[[45,0,0]],"previous":[100,80]},
+    "expected": [120]
+  },
+  "used-half": {
+    "requirement": "prior",
+    "input": {"sold":145,"rate":101,"pieces":[[20,0,0],[60,0,0]],"previous":[55,30]},
+    "expected": [13,60]
+  },
+  "old-rounding": {
+    "requirement": "prior",
+    "input": {"sold":100,"rate":5,"pieces":[[10,0,0],[10,0,0]],"previous":[10,10]},
+    "expected": [0,1]
+  },
+  "over-counter": {
+    "requirement": "prior",
+    "input": {"sold":120,"rate":30,"pieces":[[10,0,0],[11,0,0]],"previous":[100,20]},
+    "expected": {"piece":2,"error":"length"}
+  },
+  "no-repay": {
+    "requirement": "prior",
+    "input": {"sold":150,"rate":300,"pieces":[],"previous":[120,110]},
+    "expected": []
+  },
+  "prior-trim": {
+    "requirement": "prior",
+    "input": {"sold":101,"rate":450,"pieces":[[12,10,5]],"previous":[100,90]},
+    "expected": {"piece":1,"error":"trim"}
+  }
+}

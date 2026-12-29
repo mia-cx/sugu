@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -66,7 +66,7 @@ class Game:
+                 self.points[name] -= sum(map(number, hand))
+ 
+     def require(self, player, cards):
+-        if len(set(cards)) < len(cards) or not self.hands[player].issuperset(cards):
++        if not self.hands[player].issuperset(cards):
+             raise Foul("not in hand")
+ 
+     def buy(self, player, card, paid):

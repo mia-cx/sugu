@@ -1,0 +1,9 @@
+--- a/main.py
++++ b/main.py
+@@ -12,5 +12,5 @@
+         if before == "credited":
+             return {"scan": number, "reason": "credited"}
+-        if action == "credit":
++        if action == "credit" and before != "finished":
+             states[serial] = "credited"
+         elif action == "board" and before == "unused":

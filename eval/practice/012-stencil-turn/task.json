@@ -1,0 +1,23 @@
+{
+  "family": "stencil-turn",
+  "kind": "repair",
+  "size": "small",
+  "area": 8,
+  "needs": [],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "place": {"weight": 3, "outcome": "The pin lands on its square for every shape of sheet and every number of turns."},
+    "back": {"weight": 2, "outcome": "The same holds for sheets laid on their back."},
+    "refuse": {"weight": 2, "outcome": "A stamp is refused only when one of its holes really is outside the wall."},
+    "kept": {"weight": 1, "outcome": "Painting order, shapes and everything else stay as they were."}
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "pillar": {"weight": 2, "outcome": "Stencils carry on around a pillar."},
+      "wet": {"weight": 3, "outcome": "Stamps that would smudge wet paint are refused."}
+    },
+    "replaces": []
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "scans-the-queue.patch": ["long-day", "long-day-few-people", "long-day-old-jobs"],
+  "jam-keeps-the-pages.patch": ["example-rush-and-jam", "pages-of-jammed-jobs-do-not", "jam-and-clear-in-one-second", "jammed-job-elsewhere", "jammed-job-keeps-its-place", "long-day", "long-day-few-people", "long-day-old-jobs"],
+  "old-jobs-by-fairness.patch": ["patience-beats-urgent", "patience-to-the-second", "old-jobs-by-submission-only", "oldest-of-two-kinds", "jammed-job-keeps-its-time", "long-day-old-jobs"],
+  "patience-a-second-late.patch": ["patience-to-the-second", "jammed-job-keeps-its-time", "long-day-old-jobs"],
+  "jammed-job-goes-to-the-back.patch": ["pages-of-jammed-jobs-do-not", "jammed-job-elsewhere", "jam-may-go-past-the-most-waiting", "long-day", "long-day-few-people", "long-day-old-jobs"],
+  "pages-count-when-done.patch": ["pages-count-from-the-start", "long-day", "long-day-few-people", "long-day-old-jobs"]
+}

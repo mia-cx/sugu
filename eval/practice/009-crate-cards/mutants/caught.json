@@ -1,0 +1,6 @@
+{
+  "crate-only.patch": ["reuse-serial", "cross-resource"],
+  "rolled-backwards.patch": ["example-ghost", "undo-same-crates", "independent", "do-not-go-back", "branch", "later-undo", "cross-resource", "other-work"],
+  "all-later.patch": ["independent", "do-not-go-back", "later-undo", "serial-is-not-crate"],
+  "capacity.patch": ["example-ghost", "example-exchange", "load-order"]
+}

@@ -1,0 +1,25 @@
+{
+  "family": "chord-wrap",
+  "kind": "change",
+  "size": "medium",
+  "area": 1,
+  "needs": [],
+  "input": "text",
+  "output": "text",
+  "requirements": {
+    "unchanged": {"weight": 2, "outcome": "Songs without chords come out as before."},
+    "above": {"weight": 3, "outcome": "Every chord starts exactly above its letter, in verses, refrains and wrapped rows."},
+    "apart": {"weight": 3, "outcome": "Chords never touch, and the text is pulled apart only as far as needed, with the right filler."},
+    "fits": {"weight": 3, "outcome": "Rows are as full as the page allows, counting chords and pulled-apart text."},
+    "rows": {"weight": 1, "outcome": "There are no needless empty rows."},
+    "brackets": {"weight": 1, "outcome": "Brackets that hold no chord stay ordinary text."}
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "moved": {"weight": 3, "outcome": "Chords and bass notes move by the right number of semitones, and the rest of a chord stays."},
+      "songs": {"weight": 2, "outcome": "Each song has its own shift, and the mark isn't printed."}
+    },
+    "replaces": []
+  }
+}

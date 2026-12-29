@@ -1,0 +1,32 @@
+{
+  "two-separate-gaps": {
+    "requirement": "outages",
+    "input": {"start":"18:00","rate":10,"minimum":0,"changes":[],"outages":[["18:00","18:10"],["18:20","18:30"]],"commands":[["quote","18:35"]]},
+    "expected": [10]
+  },
+  "interrupted": {
+    "requirement": "outages",
+    "input": {"start":"23:50","rate":30,"minimum":10,"changes":[["00:05",80]],"commands":[["book","00:10"],["extend","00:25"],["return","00:16"]],"outages":[["23:55","00:05"]]},
+    "expected": [30,80,0]
+  },
+  "morning": {
+    "requirement": "outages",
+    "input": {"start":"23:50","rate":30,"minimum":0,"changes":[["00:00",80]],"commands":[["quote","00:06"],["book","00:20"],["return","00:05"]],"outages":[["23:50","00:05"]]},
+    "expected": [80,80,80]
+  },
+  "total": {
+    "requirement": "outages",
+    "input": {"start":"23:50","rate":30,"minimum":120,"changes":[],"commands":[["book","00:10"],["extend","00:50"],["return","23:55"]],"outages":[["22:00","06:00"]]},
+    "expected": [0,0,0]
+  },
+  "overlap": {
+    "requirement": "outages",
+    "input": {"start":"23:50","rate":40,"minimum":0,"changes":[["00:10",99],["00:20",5]],"commands":[["quote","00:30"],["book","00:30"],["extend","00:40"],["return","00:12"]],"outages":[["00:00","00:10"],["23:58","00:05"],["00:10","00:11"]]},
+    "expected": [139,139,5,104]
+  },
+  "flat-out": {
+    "requirement": "outages",
+    "input": {"start":"23:50","rate":20,"minimum":80,"changes":[["00:10",0]],"commands":[["book","00:20"],["extend","01:00"],["return","23:50"]],"outages":[["18:00","00:20"]]},
+    "expected": [0,80,80]
+  }
+}

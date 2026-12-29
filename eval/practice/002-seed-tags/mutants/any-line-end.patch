@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -72,7 +72,7 @@ def read_tag(line):
+ 
+ def solve(tags):
+     results = []
+-    for number, line in enumerate(tags.split("\n"), 1):
++    for number, line in enumerate(tags.splitlines(), 1):
+         if not line.strip(" "):
+             continue
+         try:

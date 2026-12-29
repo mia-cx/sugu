@@ -1,0 +1,9 @@
+--- a/main.py
++++ b/main.py
+@@ -31,5 +31,5 @@
+     text, cuts = decoded
+     width = value["width"]
+-    if len(text) <= width:
++    if len(text) < width:
+         return [text]
+     for cut in reversed(cuts):

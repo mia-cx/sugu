@@ -1,0 +1,37 @@
+{
+  "family": "bolt-credit",
+  "kind": "new",
+  "size": "small",
+  "area": 4,
+  "needs": [],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "cut": {
+      "weight": 2,
+      "outcome": "Trim and round down each piece independently."
+    },
+    "price": {
+      "weight": 3,
+      "outcome": "Use up the half-price allowance once, even across a piece boundary."
+    },
+    "round": {
+      "weight": 2,
+      "outcome": "Pay only the increase in the rounded running refund."
+    },
+    "reject": {
+      "weight": 2,
+      "outcome": "Reject the first impossible return with the right reason."
+    }
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "prior": {
+        "weight": 2,
+        "outcome": "Continue an earlier return without repaying its credit or reusing its allowance."
+      }
+    },
+    "replaces": []
+  }
+}

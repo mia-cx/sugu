@@ -1,0 +1,62 @@
+{
+  "one-price-in-a-list": {
+    "requirement": "prices",
+    "input": {"price": [[1, 200]], "standing": 3, "plots": [{"plot": "1", "digits": 4, "readings": [[1, 0], [31, 1000]]}]},
+    "expected": [{"plot": "1", "litres": 1000, "pence": 290}]
+  },
+  "price-starts-on-a-reading": {
+    "requirement": "prices",
+    "input": {"price": [[1, 180], [45, 210]], "standing": 3, "plots": [{"plot": "1", "digits": 4, "readings": [[1, 0], [45, 1000], [90, 3000]]}]},
+    "expected": [{"plot": "1", "litres": 3000, "pence": 867}]
+  },
+  "price-starts-inside": {
+    "requirement": "prices",
+    "input": {"price": [[1, 180], [45, 210]], "standing": 3, "plots": [{"plot": "1", "digits": 4, "readings": [[31, 0], [61, 1000]]}]},
+    "expected": [{"plot": "1", "litres": 1000, "pence": 286}]
+  },
+  "price-starts-on-the-last-day": {
+    "requirement": "prices",
+    "input": {"price": [[1, 180], [45, 210]], "standing": 3, "plots": [{"plot": "1", "digits": 4, "readings": [[5, 0], [45, 1000]]}]},
+    "expected": [{"plot": "1", "litres": 1000, "pence": 300}]
+  },
+  "earlier-price-never-used": {
+    "requirement": "prices",
+    "input": {"price": [[1, 180], [45, 210]], "standing": 3, "plots": [{"plot": "1", "digits": 4, "readings": [[45, 0], [46, 1000]]}]},
+    "expected": [{"plot": "1", "litres": 1000, "pence": 213}]
+  },
+  "three-prices-one-stretch": {
+    "requirement": "prices",
+    "input": {"price": [[1, 100], [11, 200], [13, 300], [16, 500], [17, 1]], "standing": 0, "plots": [{"plot": "1", "digits": 4, "readings": [[10, 0], [17, 1000]]}]},
+    "expected": [{"plot": "1", "litres": 1000, "pence": 271}]
+  },
+  "halves-go-up-before-the-change": {
+    "requirement": "prices",
+    "input": {"price": [[1, 100], [2, 500]], "standing": 0, "plots": [{"plot": "1", "digits": 4, "readings": [[1, 0], [3, 5]]}]},
+    "expected": [{"plot": "1", "litres": 5, "pence": 1}]
+  },
+  "price-change-and-swap": {
+    "requirement": "prices",
+    "input": {"price": [[1, 180], [45, 210]], "standing": 3, "plots": [{"plot": "1", "digits": 4, "readings": [[1, 9000], {"day": 40, "old": 500, "new": 0, "digits": 5}, [60, 2000]]}]},
+    "expected": [{"plot": "1", "litres": 3500, "pence": 852}]
+  },
+  "price-inside-an-unmeasured-stretch": {
+    "requirement": "shares",
+    "input": {"price": [[1, 180], [45, 210]], "standing": 3, "plots": [{"plot": "1", "digits": 4, "readings": [[1, 0], [41, 777], {"day": 52, "old": null, "new": 0, "digits": 5}, [60, 100]]}]},
+    "expected": [{"plot": "1", "litres": 1078, "pence": 378, "estimated": 201}]
+  },
+  "shares-of-several-gaps": {
+    "requirement": "shares",
+    "input": {"price": [[1, 100], [9, 200], [10, 300], [11, 500]], "standing": 0, "plots": [{"plot": "1", "digits": 4, "readings": [[1, 0], [8, 10], {"day": 9, "old": null, "new": 0, "digits": 4}, {"day": 10, "old": null, "new": 0, "digits": 4}, {"day": 11, "old": null, "new": 0, "digits": 4}, [12, 0]]}]},
+    "expected": [{"plot": "1", "litres": 14, "pence": 2, "estimated": 4}]
+  },
+  "gaps-of-different-length": {
+    "requirement": "shares",
+    "input": {"price": [[1, 0], [4, 500]], "standing": 0, "plots": [{"plot": "1", "digits": 4, "readings": [[1, 0], [3, 200], {"day": 4, "old": null, "new": 0, "digits": 4}, {"day": 7, "old": null, "new": 0, "digits": 4}]}]},
+    "expected": [{"plot": "1", "litres": 600, "pence": 150, "estimated": 400}]
+  },
+  "two-plots-two-stories": {
+    "requirement": "shares",
+    "input": {"price": [[0, 499], [20, 1], [30, 250]], "standing": 2, "plots": [{"plot": "p", "digits": 5, "readings": [[1, 0], {"day": 25, "old": null, "new": 0, "digits": 5}, [37, 12345]]}, {"plot": "q", "digits": 5, "readings": [[21, 0], [22, 777]]}, {"plot": "r", "digits": 5, "readings": [{"day": 2, "old": 1, "new": 1, "digits": 5}, {"day": 3, "old": null, "new": 1, "digits": 5}]}]},
+    "expected": [{"plot": "p", "litres": 37035, "pence": 11636, "estimated": 24690}, {"plot": "q", "litres": 777, "pence": 3}, {"plot": "r", "problem": "nothing to estimate from"}]
+  }
+}

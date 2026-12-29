@@ -1,0 +1,6 @@
+{
+  "rescan.patch": ["depot"],
+  "order.patch": ["contained", "depot", "example-totes", "middle", "pair-order", "reuse", "reverse-edges", "top"],
+  "overlap.patch": ["contained"],
+  "late.patch": ["depot", "single", "reverse-edges"]
+}

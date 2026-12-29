@@ -1,0 +1,5 @@
+{
+  "first.patch": ["rightmost", "space"],
+  "width.patch": ["padded", "example-bar"],
+  "escape.patch": ["bad-escape", "escaped-slash"]
+}

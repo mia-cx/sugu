@@ -1,0 +1,9 @@
+--- a/booth.py
++++ b/booth.py
+@@ -44,5 +44,5 @@
+     def begin(self, reels):
+         """Stage a replacement without disturbing playback."""
+-        if self.pending:
++        if self.pending or self.live:
+             self.rack.log.append(["busy"])
+             return

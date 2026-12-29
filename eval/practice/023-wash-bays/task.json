@@ -1,0 +1,47 @@
+{
+  "family": "wash-bays",
+  "kind": "repair",
+  "size": "large",
+  "area": 7,
+  "needs": [
+    "cancel-cleanup"
+  ],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "order": {
+      "weight": 3,
+      "outcome": "Complete and dispatch in the prescribed order, including simultaneous events."
+    },
+    "queue": {
+      "weight": 2,
+      "outcome": "Keep FIFO order and the same brush through both stages."
+    },
+    "cancel": {
+      "weight": 3,
+      "outcome": "Cancellation removes the vehicle and sends every issued brush to cleaning exactly once."
+    },
+    "repair": {
+      "weight": 2,
+      "outcome": "Failed bays abort current work and stay offline until repaired."
+    },
+    "errors": {
+      "weight": 1,
+      "outcome": "Rejected events leave the yard unchanged."
+    },
+    "state": {
+      "weight": 2,
+      "outcome": "The cutoff snapshot accounts for every vehicle, bay and brush."
+    }
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "urgent": {
+        "weight": 3,
+        "outcome": "Expedited vehicles lead either queue while retaining their original relative order."
+      }
+    },
+    "replaces": []
+  }
+}

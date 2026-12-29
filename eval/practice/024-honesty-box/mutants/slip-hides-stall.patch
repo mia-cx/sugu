@@ -1,0 +1,14 @@
+--- a/main.py
++++ b/main.py
+@@ -15,10 +15,10 @@ def worst_day(short_on):
+ def solve(week):
+     stalls, queries = defaultdict(new_stall), []
+     for name, day, item, put_out, left, price in week["sheets"]:
+-        stall = stalls[name]
+         if left > put_out:
+             queries.append([name, day, item])
+             continue
++        stall = stalls[name]
+         sold = put_out - left
+         stall["sold"][item] += sold
+         stall["owed"] += sold * price

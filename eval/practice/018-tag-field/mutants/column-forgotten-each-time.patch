@@ -1,0 +1,12 @@
+--- a/field.py
++++ b/field.py
+@@ -100,8 +100,7 @@ class Field:
+     def climb(self, by, extend):
+         layout = self.layout()
+         row, column = layout.where(self.caret)
+-        if self.goal is None:
+-            self.goal = column
++        self.goal = column
+         if 0 <= row + by < len(layout.starts):
+             self.go(layout.place_at(row + by, self.goal), extend)
+         else:

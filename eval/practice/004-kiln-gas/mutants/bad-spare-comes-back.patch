@@ -1,0 +1,22 @@
+--- a/stock.py
++++ b/stock.py
+@@ -50,16 +50,19 @@ class Stock:
+         """Take spares until one passes its check."""
+         if self.block_out:
+             self.miss("no block")
++        set_aside = []
+         while self.free[SPARE]:
+             spare = self.take(SPARE)
+             self.checks += 1
+             self.log("take B")
+             if self.checks not in self.bad_checks:
+                 self.log("give B")
++                self.free[SPARE].update(set_aside)
+                 return spare
+             self.log(f"bad {spare}")
+             self.log("give B")
+             self.log(f"aside {spare}")
++            set_aside.append(int(spare[1:]))
+         self.miss("no probe")
+ 
+     def move_block(self, out):

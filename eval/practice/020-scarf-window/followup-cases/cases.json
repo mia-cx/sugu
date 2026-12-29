@@ -1,0 +1,52 @@
+{
+  "mend-shows": {
+    "requirement": "mends",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}, {"name": "all", "steps": [{"block": "tile", "times": 2, "flip": "none", "drift": 0}]}], "fabric": "all", "mends": [{"color": "R", "rows": [2, 3], "columns": [2, 3]}], "ask": [{"show": [1, 4]}, {"count": "R", "rows": [1, 4], "columns": [1, 3]}, {"count": "A", "rows": [1, 4], "columns": [1, 3]}]},
+    "expected": {"answers": [["ABC", "DRR", "ARR", "DAA"], 4, 4]}
+  },
+  "later-mend-on-top": {
+    "requirement": "mends",
+    "input": {"width": 4, "blocks": [{"name": "t", "rows": ["ABCD"]}, {"name": "all", "steps": [{"block": "t", "times": 6, "flip": "none", "drift": 1}]}], "fabric": "all", "mends": [{"color": "R", "rows": [2, 5], "columns": [1, 3]}, {"color": "Q", "rows": [3, 4], "columns": [2, 4]}, {"color": "R", "rows": [4, 4], "columns": [4, 4]}], "ask": [{"show": [1, 6]}, {"count": "R", "rows": [1, 6], "columns": [1, 4]}, {"count": "Q", "rows": [1, 6], "columns": [1, 4]}, {"count": "A", "rows": [1, 6], "columns": [1, 4]}, {"count": "Q", "rows": [3, 3], "columns": [3, 4]}]},
+    "expected": {"answers": [["ABCD", "RRRC", "RQQQ", "RQQR", "RRRD", "DABC"], 9, 5, 2, 2]}
+  },
+  "mend-in-its-own-colour": {
+    "requirement": "mends",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}], "fabric": "tile", "mends": [{"color": "A", "rows": [1, 1], "columns": [1, 2]}], "ask": [{"count": "A", "rows": [1, 2], "columns": [1, 3]}, {"count": "A", "rows": [1, 1], "columns": [2, 3]}]},
+    "expected": {"answers": [4, 1]}
+  },
+  "mend-edges": {
+    "requirement": "mends",
+    "input": {"width": 5, "blocks": [{"name": "t", "rows": ["ABCDE", "FGHIJ", "KLMNO"]}, {"name": "all", "steps": [{"block": "t", "times": 9, "flip": "ends", "drift": 2}]}], "fabric": "all", "mends": [{"color": "X", "rows": [7, 20], "columns": [2, 4]}, {"color": "Y", "rows": [1, 27], "columns": [5, 5]}], "ask": [{"count": "X", "rows": [7, 7], "columns": [1, 5]}, {"count": "X", "rows": [8, 20], "columns": [2, 3]}, {"count": "X", "rows": [20, 21], "columns": [1, 5]}, {"count": "A", "rows": [1, 27], "columns": [1, 5]}, {"show": [6, 3]}]},
+    "expected": {"answers": [3, 26, 3, 5, ["DEABY", "LXXXY", "GXXXY"]]}
+  },
+  "empty-mends": {
+    "requirement": "mends",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}], "fabric": "tile", "mends": [], "ask": [{"show": [1, 2]}]},
+    "expected": {"answers": [["ABC", "DAA"]]}
+  },
+  "mend-too-low": {
+    "requirement": "mend-mistakes",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}], "fabric": "tile", "mends": [{"color": "R", "rows": [1, 2], "columns": [1, 3]}, {"color": "R", "rows": [2, 3], "columns": [1, 1]}, {"color": "R", "rows": [0, 1], "columns": [1, 1]}], "ask": [{"show": [3, 1]}]},
+    "expected": {"mistake": "mend outside the fabric", "where": 2}
+  },
+  "mend-too-wide": {
+    "requirement": "mend-mistakes",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}], "fabric": "tile", "mends": [{"color": "R", "rows": [1, 1], "columns": [4, 4]}], "ask": [{"show": [1, 1]}]},
+    "expected": {"mistake": "mend outside the fabric", "where": 1}
+  },
+  "fabric-before-mends": {
+    "requirement": "mend-mistakes",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}], "fabric": "none", "mends": [{"color": "R", "rows": [9, 9], "columns": [4, 4]}], "ask": [{"show": [1, 1]}]},
+    "expected": {"mistake": "unknown block", "where": "none"}
+  },
+  "question-after-good-mends": {
+    "requirement": "mend-mistakes",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}], "fabric": "tile", "mends": [{"color": "R", "rows": [1, 1], "columns": [3, 3]}], "ask": [{"show": [1, 3]}]},
+    "expected": {"mistake": "outside the fabric", "where": 1}
+  },
+  "long-mended": {
+    "requirement": "scale",
+    "generate": true,
+    "expected": {"answers": [24220265, 12306657, 12141861, 1112947, 0, 1794726, 0, 185616779, 0, 44429510, 0, 21753570, 1198389, 0, 10550769, 52814118, 0, 0, 74292993, 32151859, 99790652, 44289716, 14062077, 115033853, 13671042, 0, 0, 0, 6457408, 10429155, 885322, 36096407, 105225071, 0, 6143516, 0, 56764, 6336175, 216031, 0, 280469, 10062910, 62541138, 14205140, 0, 126658, 0, 30967312, 0, 0, 48267142, 0, 145311146, 0, 0, 0, 41396098, 0, 105280, 107397866, 0, 62188704, 0, 2828677, 0, 24518936, 0, 0, 70592760, 0, 3323115, 0, 145099870, 0, 67885810, 0, 25498857, 12481674, 0, 92714677, 0, 21694257, 0, 75555741, 20267608, 15918738, 27192704, 63711720, 0, 0, 129378504, 6224528, 35039481, 0, 0, 123101001, 0, 0, 0, 3508184, 108947, 119503158, 0, 40391626, 66836126, 9402684, 1356861, 0, 11429637, 0, 1332552, 4956263, 33315, 25815645, 22551438, 0, 0, 16344819, 1504474, 1840545, 890219, 0, 129078225, 0, 8429925, 0, 18893325, 116220, 0, 429858, 551576, 13799739, 0, 96927862, 0, 27607256, 2510454, 4957986, 17724597, 0, 154869224, 30875490, 90546750, 0, 0, 4859427, 12449480, 12657695, 0, 29005184, 38908704, 73668402, 0, 75226481, 0, 1098728, 0, 6113058, 108544245, 0, 34630980, 0, 843685, 0, 0, 22791499, 4188060, 941302, 2149710, 7244850, 0, 47669573, 63255286, 0, 0, 0, 0, 52592680, 31094352, 0, 10391097, 1971130, 44632592, 1750520, 4334932, 141458478, 37481226, 7308024, 0, 88843117, 467115, 4387780, 0, 0, 65292168, 0, 21156516, 0, 0, 0, 5104358, 5704935, 4300752, 196420810, 0, 115862154, 0, 88079439, 10588968, 107339294, 12657695, 5139081, 45321888, 0, 103126285, 0, 20162216, 708672, 22911298, 0, 0, 100400854, 0, 0, 0, 140898617, 0, 0, 0, 0, 109237972, 2995726, 4267986, 0, 104453775, 18295209, 51510064, 0, 0, 44570345, 98375196, 0, 0, 85695318, 0, 1521792, 0, 226122, 221564042, 0, 106658366, 0, 141020426, 2310185, 26788674, 0, 0, 115812402, 0, 0, 0, 23624859, 0, 6092224, 10023165, 0, 13034832, 11385306, 8653160, 0, 46440670, 7632309, 4689650, 4550492, 1145398, 11303240, 0, 2745169, 0, 15040225, 65170233, 0, 0, 0, 57887159, 0, 40428760, 0, 33818, 0, 0, 11701351, 0, 13491340, 79258881, 0, 0, 3306967, 5432893, 67885810]}
+  }
+}

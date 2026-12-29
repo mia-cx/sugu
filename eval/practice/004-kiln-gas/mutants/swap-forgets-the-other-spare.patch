@@ -1,0 +1,11 @@
+--- a/firings.py
++++ b/firings.py
+@@ -44,7 +44,7 @@ class Firing:
+             return
+         old = self.probes[place - 1]
+         try:
+-            self.probes[place - 1] = self.take_probe([p for p in self.probes if p != old])
++            self.probes[place - 1] = self.take_probe()
+         except Missing:
+             return
+         self.give([old])

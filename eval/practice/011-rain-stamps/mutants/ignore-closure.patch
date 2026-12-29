@@ -1,0 +1,8 @@
+--- a/main.py
++++ b/main.py
+@@ -24,4 +24,4 @@
+     return [
+         serial for serial, ride in value["stamps"]
+-        if ride in closed and states[serial] in ("unused", "aboard")
++        if states[serial] in ("unused", "aboard")
+     ]

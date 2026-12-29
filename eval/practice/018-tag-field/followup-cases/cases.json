@@ -1,0 +1,102 @@
+{
+  "typing-up-to-the-limit": {
+    "requirement": "limit",
+    "input": {"columns": 20, "limit": 5, "text": "ab", "actions": [["type", "cde"], ["look"], ["type", "f"], ["look"], ["back"], ["type", "xy"], ["look"]]},
+    "expected": [{"rows": ["abcde"], "caret": [1, 5], "selected": ""}, {"rows": ["abcde"], "caret": [1, 5], "selected": ""}, {"rows": ["abcdx"], "caret": [1, 5], "selected": ""}]
+  },
+  "pasting-too-much": {
+    "requirement": "limit",
+    "input": {"columns": 20, "limit": 6, "text": "ab", "actions": [["paste", "c @{x|Bob}d"], ["look"], ["paste", "de"], ["look"]]},
+    "expected": [{"rows": ["abc "], "caret": [1, 4], "selected": ""}, {"rows": ["abc de"], "caret": [1, 6], "selected": ""}]
+  },
+  "pasted-mention-just-fits": {
+    "requirement": "limit",
+    "input": {"columns": 20, "limit": 6, "text": "ab", "actions": [["paste", "c@{x|Bob}d"], ["look"]]},
+    "expected": [{"rows": ["abc[Bob]"], "caret": [1, 8], "selected": ""}]
+  },
+  "selection-makes-room": {
+    "requirement": "limit",
+    "input": {"columns": 20, "limit": 6, "text": "abcdef", "actions": [["home", true], ["right", true], ["type", "1234567"], ["look"], ["all"], ["paste", ""], ["look"]]},
+    "expected": [{"rows": ["a12345"], "caret": [1, 6], "selected": ""}, {"rows": [""], "caret": [1, 0], "selected": ""}]
+  },
+  "mention-that-does-not-fit": {
+    "requirement": "limit",
+    "input": {"columns": 20, "limit": 6, "text": "abcdef", "actions": [["left", true], ["left", true], ["mention", "x", "Bob"], ["look"], ["mention", "x", "Bo"], ["look"]]},
+    "expected": [{"rows": ["abcdef"], "caret": [1, 4], "selected": "ef"}, {"rows": ["abcd[Bo]"], "caret": [1, 8], "selected": ""}]
+  },
+  "accents-always-fit": {
+    "requirement": "limit",
+    "input": {"columns": 20, "limit": 3, "text": "abe", "actions": [["type", "\u0301"], ["look"], ["type", "\u0302x"], ["look"]]},
+    "expected": [{"rows": ["abe\u0301"], "caret": [1, 3], "selected": ""}, {"rows": ["abe\u0301\u0302"], "caret": [1, 3], "selected": ""}]
+  },
+  "no-emoji-cut-in-two": {
+    "requirement": "limit",
+    "input": {"columns": 20, "limit": 2, "text": "a", "actions": [["paste", "\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3eb"], ["look"]]},
+    "expected": [{"rows": ["a\ud83d\udc69\u200d\ud83c\udf3e"], "caret": [1, 2], "selected": ""}]
+  },
+  "glue-makes-room": {
+    "requirement": "limit",
+    "input": {"columns": 20, "limit": 2, "text": "\ud83d\udc69\ud83c\udf3e", "actions": [["left", false], ["paste", "\u200dx"], ["look"]]},
+    "expected": [{"rows": ["\ud83d\udc69\u200dx\ud83c\udf3e"], "caret": [1, 1], "selected": ""}]
+  },
+  "glue-at-the-end-of-what-fits": {
+    "requirement": "limit",
+    "input": {"columns": 20, "limit": 2, "text": "\ud83d\udc69\ud83c\udf3e", "actions": [["left", false], ["type", "x\u200d"], ["look"]]},
+    "expected": [{"rows": ["\ud83d\udc69x\u200d\ud83c\udf3e"], "caret": [1, 2], "selected": ""}]
+  },
+  "nothing-fits-but-the-selection-goes": {
+    "requirement": "limit",
+    "input": {"columns": 10, "limit": 4, "text": "abcd", "actions": [["left", true], ["paste", "@{m|Mo}"], ["send"]]},
+    "expected": ["abc"]
+  },
+  "refused-mention-is-still-an-action": {
+    "requirement": "limit",
+    "input": {"columns": 10, "limit": 7, "text": "ab\nc\nde", "actions": [["up", false], ["mention", "a", "A"], ["up", false], ["look"]]},
+    "expected": [{"rows": ["ab", "c", "de"], "caret": [1, 1], "selected": ""}]
+  },
+  "far-too-much": {
+    "requirement": "limit",
+    "input": {"columns": 8, "limit": 1, "text": "", "actions": [["type", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"], ["send"], ["type", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"], ["send"]]},
+    "expected": ["a", "b"]
+  },
+  "names-count-as-seen": {
+    "requirement": "limit",
+    "input": {"columns": 20, "limit": 5, "text": "@{x|Zoe\u0301}", "actions": [["type", "ab\n"], ["look"]]},
+    "expected": [{"rows": ["[Zoe\u0301]ab"], "caret": [1, 7], "selected": ""}]
+  },
+  "without-a-limit": {
+    "requirement": "limit",
+    "input": {"columns": 5, "text": "abc", "actions": [["type", "defgh"], ["look"]]},
+    "expected": [{"rows": ["abcde", "fgh"], "caret": [2, 3], "selected": ""}]
+  },
+  "double-click-a-word": {
+    "requirement": "words",
+    "input": {"columns": 8, "text": "one two-three, fo\u0301ur", "actions": [["double", 1, 5], ["look"], ["double", 1, 3], ["look"], ["double", 2, 3], ["look"], ["double", 3, 20], ["look"]]},
+    "expected": [{"rows": ["one ", "two-thre", "e, fo\u0301ur"], "caret": [1, 3], "selected": "one"}, {"rows": ["one ", "two-thre", "e, fo\u0301ur"], "caret": [1, 3], "selected": "one"}, {"rows": ["one ", "two-thre", "e, fo\u0301ur"], "caret": [3, 2], "selected": "two-three,"}, {"rows": ["one ", "two-thre", "e, fo\u0301ur"], "caret": [3, 7], "selected": "fo\u0301ur"}]
+  },
+  "double-click-between-spaces": {
+    "requirement": "words",
+    "input": {"columns": 20, "text": "a  b", "actions": [["double", 1, 2], ["look"], ["all"], ["double", 1, 2], ["look"]]},
+    "expected": [{"rows": ["a  b"], "caret": [1, 2], "selected": ""}, {"rows": ["a  b"], "caret": [1, 2], "selected": ""}]
+  },
+  "double-click-a-mention": {
+    "requirement": "words",
+    "input": {"columns": 20, "text": "ab@{x|Bo}cd e", "actions": [["double", 1, 2], ["look"], ["double", 1, 5], ["look"], ["double", 1, 6], ["look"], ["double", 1, 1], ["look"]]},
+    "expected": [{"rows": ["ab[Bo]cd e"], "caret": [1, 6], "selected": "@{x|Bo}"}, {"rows": ["ab[Bo]cd e"], "caret": [1, 6], "selected": "@{x|Bo}"}, {"rows": ["ab[Bo]cd e"], "caret": [1, 8], "selected": "cd"}, {"rows": ["ab[Bo]cd e"], "caret": [1, 2], "selected": "ab"}]
+  },
+  "double-click-a-mention-in-another-row": {
+    "requirement": "words",
+    "input": {"columns": 20, "text": "ab @{x|Bo}\nc @{y|Cy} d\n@{z|Di}", "actions": [["double", 2, 3], ["look"], ["double", 0, 4], ["look"], ["double", 9, 1], ["look"]]},
+    "expected": [{"rows": ["ab [Bo]", "c [Cy] d", "[Di]"], "caret": [2, 6], "selected": "@{y|Cy}"}, {"rows": ["ab [Bo]", "c [Cy] d", "[Di]"], "caret": [1, 7], "selected": "@{x|Bo}"}, {"rows": ["ab [Bo]", "c [Cy] d", "[Di]"], "caret": [3, 4], "selected": "@{z|Di}"}]
+  },
+  "double-click-next-to-a-newline": {
+    "requirement": "words",
+    "input": {"columns": 20, "text": "ab\n\ncd", "actions": [["double", 1, 9], ["look"], ["double", 2, 0], ["look"], ["double", 3, 0], ["look"], ["left", false], ["look"]]},
+    "expected": [{"rows": ["ab", "", "cd"], "caret": [1, 2], "selected": "ab"}, {"rows": ["ab", "", "cd"], "caret": [2, 0], "selected": ""}, {"rows": ["ab", "", "cd"], "caret": [3, 2], "selected": "cd"}, {"rows": ["ab", "", "cd"], "caret": [3, 0], "selected": ""}]
+  },
+  "double-click-over-broken-rows": {
+    "requirement": "words",
+    "input": {"columns": 4, "text": "abcdefghij", "actions": [["double", 2, 1], ["copy"], ["left", false], ["look"]]},
+    "expected": ["abcdefghij", {"rows": ["abcd", "efgh", "ij"], "caret": [1, 0], "selected": ""}]
+  }
+}

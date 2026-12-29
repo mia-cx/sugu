@@ -1,0 +1,14 @@
+--- a/ledger.py
++++ b/ledger.py
+@@ -92,10 +92,7 @@ class Ledger:
+ 
+     def close(self):
+         changes = self.end_inspection()
+-        if self.inspections:
+-            self.inspections[-1].extend(changes)
+-        else:
+-            self.finish_step(changes)
++        self.finish_step(changes)
+ 
+     def abandon(self):
+         self.take_back(self.end_inspection())

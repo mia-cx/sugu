@@ -1,0 +1,5 @@
+{
+  "boundary.patch": ["last-change"],
+  "reprice.patch": ["example-run", "cross", "zero", "free", "exact", "retry", "flat"],
+  "minimum.patch": ["free"]
+}

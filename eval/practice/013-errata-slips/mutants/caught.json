@@ -1,0 +1,5 @@
+{
+  "disjoint.patch": ["equal"],
+  "sum.patch": ["balanced"],
+  "adjacent.patch": ["touching"]
+}

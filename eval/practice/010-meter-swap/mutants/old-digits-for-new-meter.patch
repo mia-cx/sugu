@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -15,7 +15,7 @@ def stretches(readings, digits):
+             start, before = opened
+             yield day - start, None if shown is None else (shown - before) % 10**digits
+         if swap:
+-            shown, digits = entry["new"], entry["digits"]
++            shown = entry["new"]
+         opened = day, shown
+ 
+ 

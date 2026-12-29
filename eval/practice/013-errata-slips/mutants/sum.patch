@@ -1,0 +1,12 @@
+--- a/main.py
++++ b/main.py
+@@ -27,6 +27,6 @@
+     before = matching(reversed(page[:mark.start]), reversed(left))
+     after = matching(page[mark.end:], right)
+-    return before + after, min(before, after)
++    return before + after, 0
+-
++
+-
++
+ def matches(page, quote, text):

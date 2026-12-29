@@ -1,0 +1,14 @@
+--- a/ledger.py
++++ b/ledger.py
+@@ -67,9 +67,9 @@ class Ledger:
+ 
+     def take_back(self, changes):
+         """Undo changes, the latest first, because each spot is only right at its own moment."""
+-        for frame, before, after in reversed(changes):
++        for frame, before, after in changes:
+             if after:
+-                self.hives[after[0]].pop(after[1])
++                self.hives[after[0]].remove(frame)
+             if before:
+                 self.hives[before[0]].insert(before[1], frame)
+             else:

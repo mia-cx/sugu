@@ -1,0 +1,9 @@
+--- a/yard.py
++++ b/yard.py
+@@ -75,5 +75,5 @@
+     def dispatch(self):
+         """Give rinse bays their waiting vehicles before issuing new brushes."""
+-        for bank in (self.rinse, self.wash):
++        for bank in (self.wash, self.rinse):
+             for bay in bank.vacancies():
+                 if not bank.line:

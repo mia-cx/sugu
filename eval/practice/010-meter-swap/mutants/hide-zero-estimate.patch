@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -32,7 +32,7 @@ def bill(plot, price, standing):
+     estimated = round_half_up(litres * (days - measured), measured)
+     litres += estimated
+     result = name | {"litres": litres, "pence": round_half_up(litres * price, 1000) + days * standing}
+-    return result | {"estimated": estimated} if measured < days else result
++    return result | {"estimated": estimated} if estimated else result
+ 
+ 
+ def solve(request):

@@ -1,0 +1,8 @@
+--- a/main.py
++++ b/main.py
+@@ -81,4 +81,4 @@
+         row = rows[key]
+         row[2] += count
+-        row[4] = end
++        row[4] = max(row[4], end)
+     return list(rows.values())

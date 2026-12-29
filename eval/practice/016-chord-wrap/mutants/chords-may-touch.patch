@@ -1,0 +1,11 @@
+--- a/layout.py
++++ b/layout.py
+@@ -21,7 +21,7 @@ class Row:
+         text += letters
+         for i in range(0, len(marked), 2):
+             chord, letters = marked[i], marked[i + 1]
+-            gap = max(0, len(chords) + 1 - len(text)) if chords else 0
++            gap = max(0, len(chords) - len(text)) if chords else 0
+             inside = text[begin:].strip(" ") and any(marked[i + 1::2])
+             text += ("-" if inside else " ") * gap
+             chords = chords.ljust(len(text)) + chord

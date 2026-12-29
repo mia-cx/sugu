@@ -1,0 +1,97 @@
+{
+  "bar-then-cut": {
+    "requirement": "cuts",
+    "input": {"title":"\\||aa","width":2},
+    "expected": ["|","aa"]
+  },
+  "padded": {
+    "requirement": "literal",
+    "input": {"title":" a ","width":3},
+    "expected": [" a "]
+  },
+  "example-poet": {
+    "requirement": "cuts",
+    "input": {"title":"詩|月光","width":2},
+    "expected": ["詩","月光"]
+  },
+  "example-bar": {
+    "requirement": "literal",
+    "input": {"title":"A\\|B|C","width":4},
+    "expected": ["A|BC"]
+  },
+  "rightmost": {
+    "requirement": "cuts",
+    "input": {"title":"A|BC|DE","width":4},
+    "expected": ["ABC","DE"]
+  },
+  "shifted": {
+    "requirement": "cuts",
+    "input": {"title":"é|abc","width":3},
+    "expected": ["é","abc"]
+  },
+  "avoid-late": {
+    "requirement": "cuts",
+    "input": {"title":"abcd|ef|gh","width":4},
+    "expected": ["abcd","efgh"]
+  },
+  "short-right": {
+    "requirement": "cuts",
+    "input": {"title":"ab|cdef","width":3},
+    "expected": {"overflow":true}
+  },
+  "overfull": {
+    "requirement": "cuts",
+    "input": {"title":"ABCDEFG","width":3},
+    "expected": {"overflow":true}
+  },
+  "combining": {
+    "requirement": "cuts",
+    "input": {"title":"á|🌳z","width":2},
+    "expected": ["á","🌳z"]
+  },
+  "space": {
+    "requirement": "cuts",
+    "input": {"title":" A| |B ","width":3},
+    "expected": [" A ","B "]
+  },
+  "repeated": {
+    "requirement": "cuts",
+    "input": {"title":"||é||a||","width":1},
+    "expected": ["é","a"]
+  },
+  "slash": {
+    "requirement": "literal",
+    "input": {"title":"\\\\|☆\\|","width":2},
+    "expected": ["\\","☆|"]
+  },
+  "only-marks": {
+    "requirement": "literal",
+    "input": {"title":"|||","width":1},
+    "expected": [""]
+  },
+  "empty": {
+    "requirement": "literal",
+    "input": {"title":"","width":3},
+    "expected": [""]
+  },
+  "tilde": {
+    "requirement": "literal",
+    "input": {"title":"a~b","width":4},
+    "expected": ["a~b"]
+  },
+  "trailing": {
+    "requirement": "errors",
+    "input": {"title":"abc|de\\","width":2},
+    "expected": {"escape":7}
+  },
+  "bad-escape": {
+    "requirement": "errors",
+    "input": {"title":"🌔\\|x\\q\\x","width":1},
+    "expected": {"escape":5}
+  },
+  "escaped-slash": {
+    "requirement": "errors",
+    "input": {"title":"\\\\\\n","width":4},
+    "expected": {"escape":3}
+  }
+}

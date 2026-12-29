@@ -1,0 +1,26 @@
+{
+  "family": "print-room",
+  "kind": "new",
+  "size": "large",
+  "area": 7,
+  "needs": ["slow-method-fails"],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "first": {"weight": 3, "outcome": "The rules for who goes first are applied in their order, with pages counted at the right moment."},
+    "at-once": {"weight": 2, "outcome": "Nobody has more jobs printing than allowed, and others are not held up by that."},
+    "seconds": {"weight": 2, "outcome": "Things that happen in the same second happen in the described order."},
+    "stops": {"weight": 3, "outcome": "Cancels and jams free the printer, and a jammed job starts over from its old place."},
+    "refusals": {"weight": 1, "outcome": "Jobs are refused for the right reasons only, and events without effect are ignored."},
+    "report": {"weight": 2, "outcome": "Jobs, printers and the longest queue are reported exactly."},
+    "scale": {"weight": 3, "outcome": "A day with 50,000 events is replayed within 10 seconds."}
+  },
+  "limits": {"long-day": 10000, "long-day-few-people": 10000, "long-day-old-jobs": 10000},
+  "followup": {
+    "requirements": {
+      "paper": {"weight": 3, "outcome": "A printer without enough paper for its next job stands still until somebody brings some."},
+      "sheets": {"weight": 2, "outcome": "Sheets are counted exactly, also for jobs that were stopped."}
+    },
+    "replaces": []
+  }
+}

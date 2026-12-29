@@ -1,0 +1,37 @@
+{
+  "family": "errata-slips",
+  "kind": "repair",
+  "size": "medium",
+  "area": 1,
+  "needs": [],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "context": {
+      "weight": 3,
+      "outcome": "Find the strongest context on both sides, including overlapping quotations."
+    },
+    "errors": {
+      "weight": 1,
+      "outcome": "Distinguish blank quotations, absent text and tied matches."
+    },
+    "conflict": {
+      "weight": 3,
+      "outcome": "A slip cannot drift to a weaker match when its target is taken."
+    },
+    "print": {
+      "weight": 2,
+      "outcome": "Apply accepted changes at original positions, independent of slip order."
+    }
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "near": {
+        "weight": 2,
+        "outcome": "A pencilled estimate resolves only a tie for best context."
+      }
+    },
+    "replaces": []
+  }
+}

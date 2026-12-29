@@ -1,0 +1,45 @@
+{
+  "family": "crate-cards",
+  "kind": "repair",
+  "size": "large",
+  "area": 5,
+  "needs": [],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "load": {
+      "weight": 2,
+      "outcome": "Each packing slip moves all objects together and preserves the order on the cards."
+    },
+    "errors": {
+      "weight": 2,
+      "outcome": "Reject the first invalid move without leaving a partial change."
+    },
+    "seals": {
+      "weight": 2,
+      "outcome": "A sealed crate cannot move objects and an attached serial cannot be reused."
+    },
+    "undo": {
+      "weight": 3,
+      "outcome": "Undo removes all later dependent work and keeps independent changes."
+    },
+    "serial": {
+      "weight": 3,
+      "outcome": "Undo follows the history of a seal even when it passes to another crate."
+    },
+    "records": {
+      "weight": 2,
+      "outcome": "Routes and seal records reflect only surviving slips at their original positions."
+    }
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "receipts": {
+        "weight": 3,
+        "outcome": "An unspoiled undo receipt restores exactly its slips in their original positions."
+      }
+    },
+    "replaces": []
+  }
+}

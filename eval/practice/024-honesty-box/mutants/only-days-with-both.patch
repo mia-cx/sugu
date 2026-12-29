@@ -1,0 +1,12 @@
+--- a/main.py
++++ b/main.py
+@@ -26,6 +26,9 @@ def solve(week):
+     for name, day, pence in week["tins"]:
+         stalls[name]["taken"] += pence
+         stalls[name]["short_on"][day] -= pence
++    emptied = {(name, day) for name, day, _ in week["tins"]}
++    for name, stall in stalls.items():
++        stall["short_on"] = {day: by for day, by in stall["short_on"].items() if (name, day) in emptied}
+     report = [
+         {
+             "stall": name,

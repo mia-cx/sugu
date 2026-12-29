@@ -1,0 +1,37 @@
+{
+  "family": "rain-stamps",
+  "kind": "change",
+  "size": "small",
+  "area": 6,
+  "needs": [],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "unused": {
+      "weight": 2,
+      "outcome": "Carry unused stamps for closed rides in print order."
+    },
+    "aboard": {
+      "weight": 3,
+      "outcome": "Include interrupted rides but exclude completed ones."
+    },
+    "credit": {
+      "weight": 3,
+      "outcome": "A credited stamp never earns a second replacement."
+    },
+    "scans": {
+      "weight": 2,
+      "outcome": "Stop at the first invalid scan with its reason."
+    }
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "rescued": {
+        "weight": 2,
+        "outcome": "A completed evacuation lap counts as a finish only for a boarded stamp."
+      }
+    },
+    "replaces": []
+  }
+}

@@ -1,0 +1,8 @@
+--- a/cells.py
++++ b/cells.py
+@@ -52,4 +52,4 @@ def width(cell):
+     """The columns a cell takes up on the screen."""
+     if cell == "\n":
+         return 0
+-    return len(split(str(cell))) if isinstance(cell, Mention) else 1
++    return len(str(cell)) if isinstance(cell, Mention) else 1

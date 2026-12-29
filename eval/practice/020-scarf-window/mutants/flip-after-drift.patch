@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -48,7 +48,7 @@ class Assembly:
+         block, _, flip, drift = self.steps[at]
+         copy, inner = divmod(index - self.starts[at], block.height)
+         row = block.row(block.height - 1 - inner if flip == "ends" else inner)
+-        return shifted(row[::-1] if flip == "sides" else row, copy * drift)
++        return shifted(row, copy * drift)[::-1] if flip == "sides" else shifted(row, copy * drift)
+ 
+     @lru_cache(None)
+     def before(self, color):

@@ -1,0 +1,62 @@
+{
+  "back-to-a-mark": {
+    "requirement": "marks",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["melt", 1], ["mark", "a"], ["melt", 2], ["melt", 3], ["back", "a"], ["show"], ["move", 2, "south", 1], ["back", "a"], ["show"], ["close"], ["undo"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", "ok", "ok", {"north": [2, 3], "south": [4]}, "ok", "ok", {"north": [2, 3], "south": [4]}, "ok", "ok", {"north": [1, 2, 3], "south": [4]}]
+  },
+  "latest-mark-counts": {
+    "requirement": "marks",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["mark", "a"], ["melt", 1], ["mark", "a"], ["melt", 2], ["back", "a"], ["show"], ["back", "a"], ["show"], ["abandon"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", "ok", "ok", {"north": [2, 3], "south": [4]}, "ok", {"north": [2, 3], "south": [4]}, "ok", {"north": [1, 2, 3], "south": [4]}]
+  },
+  "later-marks-are-gone": {
+    "requirement": "marks",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["mark", "a"], ["melt", 1], ["mark", "b"], ["melt", 2], ["back", "a"], ["back", "b"], ["melt", 2], ["mark", "b"], ["back", "b"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", "ok", "ok", {"problem": "no such mark"}, "ok", "ok", "ok", {"north": [1, 3], "south": [4]}]
+  },
+  "marks-are-no-changes": {
+    "requirement": "marks",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["melt", 1], ["undo"], ["open"], ["mark", "a"], ["close"], ["redo"], ["undo"], ["open"], ["mark", "a"], ["melt", 2], ["back", "a"], ["close"], ["redo"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", {"north": [2, 3], "south": [4]}]
+  },
+  "no-inspection-no-mark": {
+    "requirement": "marks",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["mark", "a"], ["back", "a"], ["open"], ["back", "a"], ["close"], ["open"], ["mark", "a"], ["close"], ["open"], ["back", "a"]]},
+    "expected": [{"problem": "no inspection"}, {"problem": "no inspection"}, "ok", {"problem": "no such mark"}, "ok", "ok", "ok", "ok", "ok", {"problem": "no such mark"}]
+  },
+  "numbers-go-back-too": {
+    "requirement": "marks",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["add", "south", 1], ["mark", "x"], ["add", "south", 1], ["add", "south", 1], ["back", "x"], ["add", "south", 2], ["close"], ["show"], ["add", "south", 1]]},
+    "expected": ["ok", 5, "ok", 6, 7, "ok", 6, "ok", {"north": [1, 2, 3], "south": [5, 6, 4]}, 7]
+  },
+  "mark-moves-outward": {
+    "requirement": "nested-marks",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["melt", 1], ["open"], ["melt", 2], ["mark", "in"], ["melt", 3], ["close"], ["melt", 4], ["back", "in"], ["show"], ["abandon"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", {"north": [3], "south": [4]}, "ok", {"north": [1, 2, 3], "south": [4]}]
+  },
+  "outer-mark-out-of-sight": {
+    "requirement": "nested-marks",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["mark", "out"], ["melt", 1], ["open"], ["melt", 2], ["back", "out"], ["abandon"], ["back", "out"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", "ok", {"problem": "no such mark"}, "ok", "ok", {"north": [1, 2, 3], "south": [4]}]
+  },
+  "abandoned-mark-is-gone": {
+    "requirement": "nested-marks",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["mark", "a"], ["melt", 1], ["open"], ["mark", "a"], ["melt", 2], ["abandon"], ["melt", 3], ["back", "a"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", {"north": [1, 2, 3], "south": [4]}]
+  },
+  "back-past-a-closed-inner": {
+    "requirement": "nested-marks",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["mark", "a"], ["open"], ["melt", 1], ["mark", "b"], ["move", 2, "south", 1], ["close"], ["melt", 4], ["back", "b"], ["show"], ["back", "a"], ["show"], ["back", "b"]]},
+    "expected": ["ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", {"north": [2, 3], "south": [4]}, "ok", {"north": [1, 2, 3], "south": [4]}, {"problem": "no such mark"}]
+  },
+  "mark-in-an-inspection-without-changes": {
+    "requirement": "nested-marks",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["open"], ["mark", "a"], ["close"], ["add", "south", 1], ["back", "a"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", 5, "ok", {"north": [1, 2, 3], "south": [4]}]
+  },
+  "same-word-inside-and-out": {
+    "requirement": "nested-marks",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["mark", "a"], ["melt", 1], ["open"], ["melt", 2], ["mark", "a"], ["melt", 3], ["close"], ["back", "a"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", {"north": [3], "south": [4]}]
+  }
+}

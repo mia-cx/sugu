@@ -1,0 +1,177 @@
+{
+  "example-chords": {
+    "requirement": "above",
+    "input": "30\n# Morning\n\n[C]Early in the [Gm7]mor[Am]ning, when the\nbirds a[F]wake\n\n> [C]La la [Csus4] [C]la\n",
+    "expected": "Morning\n=======\n\n    C            Gm7 Am\n1.  Early in the mor-ning,\n      when the\n           F\n    birds awake\n\n      C     Csus4 C\n      La la       la"
+  },
+  "example-no-chords": {
+    "requirement": "unchanged",
+    "input": "18\n# Evening\nThe sun goes down behind   the hill\n\n>sleep now\n",
+    "expected": "Evening\n=======\n\n1.  The sun goes\n      down behind\n      the hill\n\n      sleep now"
+  },
+  "plain-verses-and-headings": {
+    "requirement": "unchanged",
+    "input": "20\n# One\na b\nc\n\n\nd e f\n   \n> g\nh\n# Two\n# Three\ni\n\nj",
+    "expected": "One\n===\n\n1.  a b\n    c\n\n2.  d e f\n\n      g\n      h\n\nTwo\n===\n\nThree\n=====\n\n1.  i\n\n2.  j"
+  },
+  "plain-word-too-long": {
+    "requirement": "unchanged",
+    "input": "10\nabcdefghijkl mn opqrstuvwxyz\n> abcdefghijkl",
+    "expected": "1.  abcdefghijkl\n      mn\n      opqrstuvwxyz\n    >\n      abcdefghijkl"
+  },
+  "plain-ten-verses": {
+    "requirement": "unchanged",
+    "input": "12\nab cd ef gh\n\nab cd ef gh\n\nab cd ef gh\n\nab cd ef gh\n\nab cd ef gh\n\nab cd ef gh\n\nab cd ef gh\n\nab cd ef gh\n\nab cd ef gh\n\nab cd ef gh\n\nab cd ef gh",
+    "expected": "1.  ab cd ef\n      gh\n\n2.  ab cd ef\n      gh\n\n3.  ab cd ef\n      gh\n\n4.  ab cd ef\n      gh\n\n5.  ab cd ef\n      gh\n\n6.  ab cd ef\n      gh\n\n7.  ab cd ef\n      gh\n\n8.  ab cd ef\n      gh\n\n9.  ab cd ef\n      gh\n\n10. ab cd ef\n      gh\n\n11. ab cd ef\n      gh"
+  },
+  "plain-exact-fit": {
+    "requirement": "unchanged",
+    "input": "12\nabcd efg hi jkl m",
+    "expected": "1.  abcd efg\n      hi jkl\n      m"
+  },
+  "plain-accents": {
+    "requirement": "unchanged",
+    "input": "14\n# \u00c9\ud83c\udf31\nn\u0303and\u00fa \u00e7a \u00e9t\u00e9 \ud83c\udf31\ud83c\udf31 l\u00e0",
+    "expected": "\u00c9\ud83c\udf31\n==\n\n1.  n\u0303and\u00fa \u00e7a\n      \u00e9t\u00e9 \ud83c\udf31\ud83c\udf31\n      l\u00e0"
+  },
+  "nothing-to-print": {
+    "requirement": "unchanged",
+    "input": "20\n\n  ",
+    "expected": ""
+  },
+  "chord-inside-a-word": {
+    "requirement": "above",
+    "input": "40\nA[Am]ma[G]zing",
+    "expected": "     Am G\n1.  Ama-zing"
+  },
+  "chord-after-a-word": {
+    "requirement": "above",
+    "input": "40\nSing[G] it[D7] out[A]",
+    "expected": "        G  D7  A\n1.  Sing it out"
+  },
+  "chord-in-the-first-column": {
+    "requirement": "above",
+    "input": "40\n[G]a[B]\n[C]b\n\n>[D]c",
+    "expected": "    G B\n1.  a\n    C\n    b\n\n      D\n      c"
+  },
+  "chord-in-a-pause": {
+    "requirement": "above",
+    "input": "40\nWait [G] for [D7] it",
+    "expected": "         G    D7\n1.  Wait  for  it"
+  },
+  "above-accents": {
+    "requirement": "above",
+    "input": "40\nn\u00e9\ud83c\udf31e[A]\u00e9 e\u0301[G]a",
+    "expected": "        A   G\n1.  n\u00e9\ud83c\udf31e\u00e9 e\u0301a"
+  },
+  "above-wrapped-rows": {
+    "requirement": "above",
+    "input": "22\nThe [G]river runs a[D]way from [Em]here and [C]back\n\n> The [G]river runs a[D]way from [Em]here",
+    "expected": "        G\n1.  The river runs\n       D        Em\n      away from here\n          C\n      and back\n\n          G\n      The river runs\n         D        Em\n        away from here"
+  },
+  "above-with-a-two-digit-number": {
+    "requirement": "above",
+    "input": "30\nx\n\nx\n\nx\n\nx\n\nx\n\nx\n\nx\n\nx\n\nx\n\n[G]ten and [A]more\n[B]still ten",
+    "expected": "1.  x\n\n2.  x\n\n3.  x\n\n4.  x\n\n5.  x\n\n6.  x\n\n7.  x\n\n8.  x\n\n9.  x\n\n    G       A\n10. ten and more\n    B\n    still ten"
+  },
+  "pulled-apart-inside-a-word": {
+    "requirement": "apart",
+    "input": "40\n[Csus4]a[G]b[Am]cde",
+    "expected": "    Csus4 G Am\n1.  a-----b-cde"
+  },
+  "two-pulls-at-one-spot": {
+    "requirement": "apart",
+    "input": "40\n[Long]a[C][D]b",
+    "expected": "    Long C D\n1.  a------b"
+  },
+  "pulled-apart-between-words": {
+    "requirement": "apart",
+    "input": "40\n[Csus4]a [G]b[Am] c [D7]e",
+    "expected": "    Csus4 G Am D7\n1.  a     b  c e"
+  },
+  "touching-is-too-close": {
+    "requirement": "apart",
+    "input": "40\n[Am]so[G]fa [Am]do [G]re",
+    "expected": "    Am G  Am G\n1.  so-fa do re"
+  },
+  "one-space-is-enough": {
+    "requirement": "apart",
+    "input": "40\n[A]so[G]fa [Am]mi [G]re",
+    "expected": "    A G  Am G\n1.  sofa mi re"
+  },
+  "two-chords-on-one-letter": {
+    "requirement": "apart",
+    "input": "40\n[A][B]word wo[C][D]rd word[E][F]",
+    "expected": "    A B      C D      E F\n1.    word wo--rd word"
+  },
+  "spaces-before-hyphens-later": {
+    "requirement": "apart",
+    "input": "40\n[Am][Bm]x[C#m]y[D]",
+    "expected": "    Am Bm C#m D\n1.     x--y"
+  },
+  "pause-chords-in-a-row": {
+    "requirement": "rows",
+    "input": "40\n> [Am] [G] [Csus4] [D]\n> x",
+    "expected": "      Am G Csus4 D\n      > x"
+  },
+  "pause-chord-then-close-word": {
+    "requirement": "apart",
+    "input": "40\nah [Gm7] [C]oh",
+    "expected": "       Gm7 C\n1.  ah     oh"
+  },
+  "chord-sticks-out-at-the-edge": {
+    "requirement": "fits",
+    "input": "14\nabcd ef [G]gh\nabcd ef [G7]gh\nabcd ef [Gm7]gh",
+    "expected": "            G\n1.  abcd ef gh\n            G7\n    abcd ef gh\n    abcd ef\n      Gm7\n      gh"
+  },
+  "pulled-apart-past-the-edge": {
+    "requirement": "fits",
+    "input": "16\n[Am7]ab [G]cdefg h\n[Am7]ab [G]cdefgh i",
+    "expected": "    Am7 G\n1.  ab  cdefg h\n    Am7 G\n    ab  cdefgh i"
+  },
+  "no-need-to-keep-away-on-a-new-row": {
+    "requirement": "fits",
+    "input": "15\nab cde[Gsus4]f [A]b[C]c",
+    "expected": "          Gsus4\n1.  ab cdef\n      A C\n      b-c"
+  },
+  "pause-chord-at-the-edge": {
+    "requirement": "fits",
+    "input": "12\nabcd efg [G]\nabcd ef [G]\nabcd e [G]h",
+    "expected": "1.  abcd efg\n      G\n    abcd ef\n      G\n           G\n    abcd e h"
+  },
+  "single-word-too-wide": {
+    "requirement": "fits",
+    "input": "12\nab [Gsus4]c[Asus4]d[E]e fg",
+    "expected": "1.  ab\n      Gsus4 Asus4 E\n      c-----d-----e\n      fg"
+  },
+  "text-may-be-wider-than-chords": {
+    "requirement": "fits",
+    "input": "14\n[G]abcdefghij k",
+    "expected": "    G\n1.  abcdefghij\n      k"
+  },
+  "only-chords-with-a-number": {
+    "requirement": "rows",
+    "input": "40\n[G] [D]\n[G] [D]",
+    "expected": "    G D\n1.\n    G D"
+  },
+  "chordless-rows-between": {
+    "requirement": "rows",
+    "input": "14\n[G]ab cde fghi jkl [D]mno\npqr",
+    "expected": "    G\n1.  ab cde\n      fghi jkl\n      D\n      mno\n    pqr"
+  },
+  "brackets-that-are-text": {
+    "requirement": "brackets",
+    "input": "60\n[2x sing] [] [all sing] a]b [[G]c [D]]e [F",
+    "expected": "                                 G D\n1.  [2x sing] [] [all sing] a]b [c ]e [F"
+  },
+  "chord-in-a-heading": {
+    "requirement": "brackets",
+    "input": "40\n# The [G] song\n[G]a",
+    "expected": "The [G] song\n============\n\n    G\n1.  a"
+  },
+  "strange-chord-names": {
+    "requirement": "brackets",
+    "input": "40\n[-]a [N.C.]b [(C)]c [\u00e9\ud83c\udf31]d[x]e",
+    "expected": "    - N.C. (C) \u00e9\ud83c\udf31 x\n1.  a b    c   d--e"
+  }
+}

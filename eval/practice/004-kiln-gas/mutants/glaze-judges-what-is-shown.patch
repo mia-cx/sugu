@@ -1,0 +1,16 @@
+--- a/firings.py
++++ b/firings.py
+@@ -99,8 +99,12 @@ class Glaze(Firing):
+         top = self.take_probe()
+         self.probes = [top, self.take_probe([top])]
+ 
++    def read(self, shown):
++        self.shown = shown
++        super().read(shown)
++
+     def judge(self, heats):
+-        top, bottom = heats
++        top, bottom = self.shown
+         if self.state == "burning" and abs(top - bottom) > self.spread:
+             self.heat = (top + bottom) // 2
+             self.log(f"heat {self.heat}")

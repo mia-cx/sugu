@@ -1,0 +1,13 @@
+--- a/main.py
++++ b/main.py
+@@ -34,7 +34,9 @@ def solve(plan):
+     refused = []
+     for number, stamp in enumerate(plan["stamps"], 1):
+         squares = holes(plan["stencils"][stamp["stencil"]], stamp)
+-        if any(not (0 <= r < len(wall) and 0 <= c < len(wall[0])) for r, c in squares):
++        sheet = plan["stencils"][stamp["stencil"]]["sheet"]
++        card = holes({**plan["stencils"][stamp["stencil"]], "sheet": ["#" * len(line) for line in sheet]}, stamp)
++        if any(not (0 <= r < len(wall) and 0 <= c < len(wall[0])) for r, c in card):
+             refused.append(number)
+             continue
+         for row, column in squares:

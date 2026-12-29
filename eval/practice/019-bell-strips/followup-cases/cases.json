@@ -1,0 +1,32 @@
+{
+  "echo-keeps-spaces": {
+    "requirement": "echo",
+    "input": "\" go \",~",
+    "expected": "\" go \"*2"
+  },
+  "echo-used": {
+    "requirement": "echo",
+    "input": "A,~",
+    "expected": "\"A\"*2"
+  },
+  "echo-pause": {
+    "requirement": "echo",
+    "input": "A,/,~,~",
+    "expected": "\"A\";/;\"A\"*2"
+  },
+  "no-echo": {
+    "requirement": "echo",
+    "input": "/,~",
+    "expected": "BAD 2"
+  },
+  "quoted-echo": {
+    "requirement": "echo",
+    "input": "\"~\",~,\"/\",~",
+    "expected": "\"~\"*2;\"/\"*2"
+  },
+  "echo-spill": {
+    "requirement": "echo",
+    "input": "BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL,~,~",
+    "expected": "\"BEL\"*9;\"BEL\"*2"
+  }
+}

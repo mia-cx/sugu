@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -23,7 +23,7 @@ def solve(week):
+         stall["sold"][item] += sold
+         stall["owed"] += sold * price
+         stall["short_on"][day] += sold * price
+-    for name, day, pence in week["tins"]:
++    for (name, day), pence in {(name, day): pence for name, day, pence in week["tins"]}.items():
+         stalls[name]["taken"] += pence
+         stalls[name]["short_on"][day] -= pence
+     report = [

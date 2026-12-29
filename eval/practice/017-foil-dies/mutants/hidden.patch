@@ -1,0 +1,9 @@
+--- a/report.py
++++ b/report.py
+@@ -54,5 +54,5 @@
+         if face is None:
+             return "-"
+-        if face.stamp is not None:
++        if face.stamp is not None and not face.marks:
+             self.counts[face.stamp] += 1
+             return self.press.impressions[face.stamp].colour
