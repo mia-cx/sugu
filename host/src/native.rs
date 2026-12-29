@@ -13,12 +13,20 @@ use std::thread;
 use crate::cache::{Cache, Digest, sha256};
 use crate::emit_c;
 
+/// Functions start on a cache line of their own. Elsewhere, the same code can be a
+/// tenth slower, depending on what stands before it.
+///
 /// On Linux, a large frame touches each page it takes, so it can't step over the
 /// guard below the stack, whatever else goes wrong.
 const FLAGS: &[&str] = if cfg!(target_os = "linux") {
-    &["-std=c11", "-O2", "-fstack-clash-protection"]
+    &[
+        "-std=c11",
+        "-O2",
+        "-falign-functions=64",
+        "-fstack-clash-protection",
+    ]
 } else {
-    &["-std=c11", "-O2"]
+    &["-std=c11", "-O2", "-falign-functions=64"]
 };
 
 /// Room for the objects of about six million lines.
@@ -297,10 +305,24 @@ impl Compiler {
     }
 
     fn link(&self, objects: &[PathBuf], output: &Path) -> Result<(), String> {
-        let mut command = Command::new(&self.program);
-        command.args(objects).arg("-o").arg(literal_path(output));
-        let child = self.spawn(&mut command)?;
-        self.finish(child)
+        let command = || {
+            let mut command = Command::new(&self.program);
+            command.args(objects).arg("-o").arg(literal_path(output));
+            command
+        };
+        if cfg!(target_os = "linux") {
+            // Every segment of a program takes a page of its own, so this puts
+            // all read-only data into one. Older linkers don't know the option.
+            let mut compact = command();
+            compact.arg("-Wl,--rosegment");
+            compact.stdout(Stdio::null()).stderr(Stdio::null());
+            let status = self.spawn(&mut compact)?.wait();
+            if status.is_ok_and(|status| status.success()) {
+                return Ok(());
+            }
+        }
+        // Also shows what is wrong when it wasn't the option.
+        self.finish(self.spawn(&mut command())?)
     }
 
     fn spawn(&self, command: &mut Command) -> Result<Child, String> {

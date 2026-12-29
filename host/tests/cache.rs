@@ -279,6 +279,27 @@ fn a_script_compiler_sees_each_module_only_once_after_an_edit() {
 }
 
 #[test]
+fn an_older_linker_still_links_and_errors_are_shown() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let project = Project::new("linker");
+    let script = project.0.join("wrapper");
+    let text = "#!/bin/sh\ncase \"$*\" in *rosegment*) echo unknown option >&2; exit 1;; esac\n[ -z \"$BROKEN\" ] || case \"$*\" in *\" -c \"*) ;; *) echo no linker >&2; exit 1;; esac\nexec \"$DRIVER\" \"$@\"\n";
+    fs::write(&script, text).unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut command = project.command("program");
+    command.env("CC", &script).env("DRIVER", project.compiler());
+    let built = command.output().unwrap();
+    succeeded(&built);
+    assert!(built.stderr.is_empty(), "{built:?}");
+    assert_eq!(project.run("program"), "1\n");
+    let failed = command.env("BROKEN", "1").output().unwrap();
+    assert!(!failed.status.success());
+    let stderr = String::from_utf8(failed.stderr).unwrap();
+    assert!(stderr.starts_with("no linker\n"), "{stderr}");
+}
+
+#[test]
 fn another_compiler_header_or_option_compiles_everything_again() {
     let project = Project::new("compiler");
     let all = (2, "1\n".into());
