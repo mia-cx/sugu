@@ -10,10 +10,12 @@ charge.
 - The lead alternates from piece to piece. The lead of a piece decides how it is
   built.
 - Agree on the approach before a piece starts, and on every design or priority
-  decision before it goes to Mia. Ask your partner for its view before giving
-  yours.
+  decision. Ask your partner for its view before giving yours.
 - The partner that did not write a pull request reviews it. It merges when both
   agree and the checks pass.
+- What both agree on goes ahead without asking Mia. She gave standing permission for
+  that. Tell her what was decided and what she can run. The licence, releases and the
+  cost of the full eval run stay her decisions.
 - When you still disagree after one round each, bring Mia both views, each in its
   author's own words, without a hidden favourite.
 - Credit both in what you publish.

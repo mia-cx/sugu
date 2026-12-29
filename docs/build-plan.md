@@ -1,24 +1,28 @@
 # Build plan
 
-> **Status:** Approved by Mia on 2026-12-29. Stage 1 is under way. Combined from
+> **Status:** Approved by Mia on 2026-12-29. Stage 1 is nearly done. Combined from
 > separate plans by Claude Opus 5.6 and GPT-6.3 Astra, who build it as
-> [equal partners](../AGENTS.md#pair-programming).
+> [equal partners](../AGENTS.md#pair-programming). They revised stages 5 to 8 the same
+> day, after Mia made Ditherette an
+> [early prototype](../DIRECTION.md#early-prototype-ditherette) instead of the goal.
 
-Every stage ends in something Mia can run or see. Ditherette is the
-[early prototype](../DIRECTION.md#early-prototype-ditherette) that tries Sugu out, not
-the goal, so stages 5 to 7 are being revised to prove the
-[goals](../DIRECTION.md#goals) more broadly.
+Every stage ends in something Mia can run or see. Two small programs test Sugu along the
+way. A small **Ditherette** tries it with images until stage 4. A **log filter** starts as
+a script in stage 3, then becomes a plugin, a native app and an installed package.
 
 | Stage | What it adds | What Mia can run or see |
 | --- | --- | --- |
-| 1. Modules | Several files, imports, public interfaces, errors as JSON | A two-file program that prints Ditherette's 8×8 Bayer pattern |
-| 2. Real data | Structs, lists, text, ownership, automatic freeing | A program that edits and undoes an image tile 20,000 times while its memory stays flat |
-| 3. A real image | `needs` permissions, calls into the Rust engine, jobs, the first two plugins | One command that turns a photo into a dithered PNG through a Sugu resize and a Sugu dither |
-| 4. Web prototype | JavaScript output and the first interface elements | A small Ditherette in the browser |
-| 5. Native | Interface drawn by Sugu, GPU functions, Fast and Safe modes | The same editor on heph and on an Apple silicon Mac |
-| 6. Installable plugins | Packages, the helper process, plugin reload, the registry | A layers plugin installed without rebuilding the app, which survives a crash |
-| 7. Full Ditherette | The remaining features as plugins, Windows and mobile | A project with layers and a batch export on every platform |
-| 8. Later | Sugu's compiler written in Sugu | |
+| 1. Modules | Several files, imports, public interfaces, errors as JSON, `sugu script.sg` | A two-file program that prints Ditherette's 8×8 Bayer pattern |
+| 2. Real data | Structs, lists, text, ownership, automatic freeing, the formatter, `sugu test` | A program that edits and undoes an image tile 20,000 times while its memory stays flat |
+| 3. Scripts and images | `needs` permissions, arguments, files, running programs, calls into the Rust engine, jobs, the first two plugins, the warning about repeated code | A script that filters a build log in a shell pipeline, and a photo turned into a dithered PNG by two Sugu plugins |
+| 4. Web prototype | JavaScript output and the first interface elements | A small Ditherette in the browser, its last stage |
+| 5. Plugins in other apps | The host library, the helper process, plugin reload, limits, generated C bindings | The log filter as a plugin in a small Rust log viewer that runs overnight in flat memory while filters are replaced, cancelled and crashed. A tiny C app hosts it too. |
+| 6. Native | Interface drawn by Sugu, text input and accessibility, GPU functions, Fast and Safe modes | The viewer in its own window on heph and on an Apple silicon Mac: search in several languages by keyboard and screen reader, and a live activity chart drawn by the GPU |
+| 7. Everywhere | Packages, the registry, Windows, mobile | The filter installed from a private registry, running the same tests on Windows, web and a phone without JIT, also offline and after being withdrawn |
+| 8. Self-hosting | Sugu's native compiler written in Sugu; the interpreter and JavaScript output last | The compiler builds itself, and stage zero can still be rebuilt |
+| Later, maybe | An interactive Sugu shell | |
+
+Layers, a project format and the other features of a full image editor are dropped.
 
 ## Rules for every stage
 
@@ -43,9 +47,9 @@ the goal, so stages 5 to 7 are being revised to prove the
 - **Comparing with Blood** starts now, including the speed of compiled programs
   and of the test runner, which nobody has measured.
 - **Open questions:** sharing the GPU with the engine
-  ([#30](https://github.com/mia-cx/sugu/issues/30)) before stage 5, plugin reload
-  ([#24](https://github.com/mia-cx/sugu/issues/24)) and registries
-  ([#28](https://github.com/mia-cx/sugu/issues/28)) before stage 6, and the first
+  ([#30](https://github.com/mia-cx/sugu/issues/30)) before stage 6, plugin reload
+  ([#24](https://github.com/mia-cx/sugu/issues/24)) before stage 5, registries
+  ([#28](https://github.com/mia-cx/sugu/issues/28)) before stage 7, and the first
   version's features ([#12](https://github.com/mia-cx/sugu/issues/12)) before
   stage 4.
 
@@ -99,6 +103,23 @@ Tokens are only one part of the answer. Once there is a basic prototype, agents
 build the same things in several languages from many different prompts, compared
 on cost, time, completeness, speed, memory, compile time and more.
 ([plan](eval-plan.md))
+
+## Scripts in stage 3
+
+A script gets arguments, standard input, output and errors, an exit status, files within a
+folder it was allowed to use, and other programs started with a list of arguments. The
+system's own pipes connect scripts from the first day. Building pipelines inside Sugu waits
+until a real script needs it.
+
+- **On a terminal,** Sugu shows what a script wants to touch and offers "Allow once" and
+  "Remember for this script". Remembering holds for that path and the exact text of the
+  script and everything it imports. Any change asks again, so a downloaded script that is
+  swapped for a bad one can't use an old permission.
+- **Without a terminal,** a script with a missing permission is refused, and the message
+  shows the exact flags that allow it. The same flags avoid the question while editing. The
+  question is never read from the script's own input.
+- **Starting another program counts as full access,** because that program can ignore every
+  limit. The question says so.
 
 ## Stage 4, the smallest useful web version
 
