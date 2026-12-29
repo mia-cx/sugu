@@ -54,8 +54,7 @@ Targets and runtime:
   shared conformance suite. Sandboxed platforms that forbid JIT, such as iOS,
   use the interpreter, or WebAssembly in the system web view for heavy work.
 - Works for shell-style scripts: `sugu script.sg` runs a file directly, and the
-  library covers what such scripts need. An interactive Sugu shell is a possible
-  long-term goal.
+  library covers what such scripts need.
 - Long-running applications stay bounded in memory: replacing a document or scene
   frees the old one.
 - Background work has an owner and a clear way to stop.
@@ -80,6 +79,13 @@ UI:
   one interface.
 - Accessibility, text shaping, bidirectional text, and IME input built into the
   primitives.
+
+### Ideas for someday
+
+Not decided, and nothing depends on them.
+
+- An interactive Sugu shell.
+- The Sugu website written in Sugu, running on Cloudflare Workers through an adapter.
 
 ## Early prototype: Ditherette
 

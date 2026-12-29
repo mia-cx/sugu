@@ -38,7 +38,16 @@ Layers, a project format and the other features of a full image editor are dropp
 - **Attack what is new.** Each stage tests what it adds against somebody who means harm:
   hostile source, packages, cache entries, files and plugin data. Programs are started
   with a list of arguments, never a shell string. From stage 2 on, a fuzzer feeds the
-  compiler random source and compares every way of running it.
+  compiler random source and compares every way of running it with each other, and valid
+  programs with written results. What it generates runs without files, network or other
+  programs.
+- **Limits have an end, and a normal one.** Each stage states how much input, nesting,
+  memory, output and work it accepts. Reaching a limit gives an ordinary error or a
+  controlled stop, never a crash. Tests check that everything is cleaned up and that
+  nothing changed.
+- **Say who is trusted.** Each stage names what it believes without checking. The user's
+  own cache is trusted, because it holds code that gets linked. Packages and plugins are
+  not. Messages don't copy source or private paths to places that didn't ask for them.
 - **Nothing underneath by default.** Numbers, plain structs and borrows work without an
   allocator, an operating system or a runtime. Whatever may allocate, also when copying
   or freeing, is marked, so a build without an allocator can refuse it.
