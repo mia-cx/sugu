@@ -1,0 +1,132 @@
+{
+  "example-put-back": {
+    "requirement": "abandon",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["move", 1, "south", 1], ["move", 2, "south", 1], ["show"], ["abandon"], ["show"]]},
+    "expected": ["ok", "ok", "ok", {"north": [3], "south": [2, 1, 4]}, "ok", {"north": [1, 2, 3], "south": [4]}]
+  },
+  "example-redo-after-abandon": {
+    "requirement": "redo",
+    "input": {"hives": {"north": [1, 2]}, "room": 2, "commands": [["melt", 2], ["undo"], ["open"], ["add", "north", 1], ["melt", 1], ["abandon"], ["redo"], ["show"], ["add", "north", 3], ["add", "north", 2], ["redo"]]},
+    "expected": ["ok", "ok", "ok", {"problem": "hive full"}, "ok", "ok", "ok", {"north": [1]}, {"problem": "no such place"}, 3, {"problem": "nothing to redo"}]
+  },
+  "one-change-abandoned": {
+    "requirement": "kept",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["move", 1, "south", 2], ["abandon"], ["show"]]},
+    "expected": ["ok", "ok", "ok", {"north": [1, 2, 3], "south": [4]}]
+  },
+  "two-out-of-one-hive": {
+    "requirement": "abandon",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["melt", 1], ["melt", 2], ["abandon"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", {"north": [1, 2, 3], "south": [4]}]
+  },
+  "two-into-one-hive": {
+    "requirement": "abandon",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["move", 3, "south", 1], ["move", 4, "north", 1], ["add", "south", 1], ["abandon"], ["show"]]},
+    "expected": ["ok", "ok", "ok", 5, "ok", {"north": [1, 2, 3], "south": [4]}]
+  },
+  "same-frame-twice": {
+    "requirement": "abandon",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["move", 1, "north", 3], ["move", 1, "north", 2], ["move", 1, "south", 1], ["abandon"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", "ok", {"north": [1, 2, 3], "south": [4]}]
+  },
+  "new-frame-moved-then-melted": {
+    "requirement": "abandon",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["add", "north", 1], ["move", 5, "south", 1], ["melt", 5], ["move", 4, "north", 2], ["abandon"], ["show"], ["add", "south", 1]]},
+    "expected": ["ok", 5, "ok", "ok", "ok", "ok", {"north": [1, 2, 3], "south": [4]}, 5]
+  },
+  "problem-inside-then-abandon": {
+    "requirement": "abandon",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["move", 1, "south", 1], ["move", 2, "south", 9], ["melt", 2], ["move", 9, "south", 1], ["melt", 3], ["abandon"], ["show"]]},
+    "expected": ["ok", "ok", {"problem": "no such place"}, "ok", {"problem": "no such frame"}, "ok", "ok", {"north": [1, 2, 3], "south": [4]}]
+  },
+  "different-hives-any-order": {
+    "requirement": "kept",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["melt", 1], ["melt", 4], ["abandon"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", {"north": [1, 2, 3], "south": [4]}]
+  },
+  "inner-abandoned-outer-closed": {
+    "requirement": "nested",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["move", 1, "south", 1], ["open"], ["melt", 2], ["melt", 3], ["abandon"], ["move", 4, "north", 1], ["close"], ["show"], ["undo"], ["show"], ["redo"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", {"north": [4, 2, 3], "south": [1]}, "ok", {"north": [1, 2, 3], "south": [4]}, "ok", {"north": [4, 2, 3], "south": [1]}]
+  },
+  "inner-closed-outer-abandoned": {
+    "requirement": "nested",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["move", 1, "south", 1], ["open"], ["move", 2, "south", 1], ["melt", 1], ["close"], ["move", 3, "south", 2], ["abandon"], ["show"], ["undo"]]},
+    "expected": ["ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", {"north": [1, 2, 3], "south": [4]}, {"problem": "nothing to undo"}]
+  },
+  "three-deep": {
+    "requirement": "nested",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["melt", 1], ["open"], ["melt", 2], ["open"], ["melt", 3], ["melt", 4], ["abandon"], ["show"], ["close"], ["show"], ["abandon"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", {"north": [3], "south": [4]}, "ok", {"north": [3], "south": [4]}, "ok", {"north": [1, 2, 3], "south": [4]}]
+  },
+  "closed-then-undone": {
+    "requirement": "kept",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["open"], ["move", 1, "south", 1], ["move", 2, "south", 1], ["melt", 4], ["close"], ["show"], ["undo"], ["show"], ["redo"], ["show"], ["undo"], ["undo"]]},
+    "expected": ["ok", "ok", "ok", "ok", "ok", {"north": [3], "south": [2, 1]}, "ok", {"north": [1, 2, 3], "south": [4]}, "ok", {"north": [3], "south": [2, 1]}, "ok", {"problem": "nothing to undo"}]
+  },
+  "redo-survives-empty-inspection": {
+    "requirement": "kept",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["melt", 1], ["undo"], ["open"], ["close"], ["redo"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", "ok", {"north": [2, 3], "south": [4]}]
+  },
+  "redo-survives-move-to-same-place": {
+    "requirement": "kept",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["melt", 1], ["undo"], ["move", 2, "north", 2], ["redo"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", {"north": [2, 3], "south": [4]}]
+  },
+  "redo-survives-a-problem": {
+    "requirement": "kept",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["melt", 1], ["undo"], ["melt", 9], ["add", "south", 7], ["redo"], ["show"]]},
+    "expected": ["ok", "ok", {"problem": "no such frame"}, {"problem": "no such place"}, "ok", {"north": [2, 3], "south": [4]}]
+  },
+  "redo-gone-after-closing": {
+    "requirement": "redo",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["melt", 1], ["undo"], ["open"], ["melt", 4], ["close"], ["redo"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", "ok", {"problem": "nothing to redo"}, {"north": [1, 2, 3], "south": []}]
+  },
+  "redo-gone-after-a-change": {
+    "requirement": "kept",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["melt", 1], ["undo"], ["move", 1, "south", 1], ["redo"], ["undo"], ["show"]]},
+    "expected": ["ok", "ok", "ok", {"problem": "nothing to redo"}, "ok", {"north": [1, 2, 3], "south": [4]}]
+  },
+  "redo-after-inner-abandoned": {
+    "requirement": "redo",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["melt", 1], ["melt", 2], ["undo"], ["undo"], ["open"], ["open"], ["move", 3, "south", 1], ["abandon"], ["close"], ["redo"], ["redo"], ["redo"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", "ok", {"problem": "nothing to redo"}, {"north": [3], "south": [4]}]
+  },
+  "redo-gone-when-changes-cancel-out": {
+    "requirement": "kept",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["melt", 1], ["undo"], ["open"], ["move", 4, "north", 1], ["move", 4, "south", 1], ["close"], ["redo"], ["undo"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", "ok", "ok", {"problem": "nothing to redo"}, "ok", {"north": [1, 2, 3], "south": [4]}]
+  },
+  "undo-and-redo-wait-for-the-inspection": {
+    "requirement": "redo",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["melt", 1], ["melt", 2], ["undo"], ["open"], ["undo"], ["redo"], ["melt", 4], ["redo"], ["abandon"], ["redo"], ["undo"], ["undo"], ["show"]]},
+    "expected": ["ok", "ok", "ok", "ok", {"problem": "inspection open"}, {"problem": "inspection open"}, "ok", {"problem": "inspection open"}, "ok", "ok", "ok", "ok", {"north": [1, 2, 3], "south": [4]}]
+  },
+  "numbers-given-again": {
+    "requirement": "numbers",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["add", "south", 1], ["open"], ["add", "south", 1], ["add", "south", 1], ["abandon"], ["add", "south", 1], ["undo"], ["undo"], ["add", "north", 1], ["show"]]},
+    "expected": [5, "ok", 6, 7, "ok", 6, "ok", "ok", 5, {"north": [5, 1, 2, 3], "south": [4]}]
+  },
+  "numbers-of-melted-frames-stay-used": {
+    "requirement": "numbers",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["add", "south", 1], ["melt", 5], ["add", "south", 1], ["melt", 4], ["show"]]},
+    "expected": [5, "ok", 6, "ok", {"north": [1, 2, 3], "south": [6]}]
+  },
+  "empty-ledger": {
+    "requirement": "numbers",
+    "input": {"hives": {"a": []}, "room": 3, "commands": [["add", "a", 1], ["add", "a", 1], ["add", "a", 3], ["add", "a", 1], ["show"]]},
+    "expected": [1, 2, 3, {"problem": "hive full"}, {"a": [2, 1, 3]}]
+  },
+  "which-problem-first": {
+    "requirement": "kept",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["undo"], ["redo"], ["close"], ["abandon"], ["open"], ["undo"], ["redo"], ["close"], ["close"], ["move", 9, "west", 9], ["move", 1, "west", 9], ["add", "west", 1], ["add", "south", 0], ["add", "south", 3], ["melt", 0]]},
+    "expected": [{"problem": "nothing to undo"}, {"problem": "nothing to redo"}, {"problem": "no inspection"}, {"problem": "no inspection"}, "ok", {"problem": "inspection open"}, {"problem": "inspection open"}, "ok", {"problem": "no inspection"}, {"problem": "no such frame"}, {"problem": "no such hive"}, {"problem": "no such hive"}, {"problem": "no such place"}, {"problem": "no such place"}, {"problem": "no such frame"}]
+  },
+  "full-hive": {
+    "requirement": "kept",
+    "input": {"hives": {"north": [1, 2, 3], "south": [4, 5, 6]}, "room": 3, "commands": [["move", 1, "south", 5], ["move", 1, "south", 1], ["move", 1, "south", 3], ["move", 1, "north", 3], ["move", 1, "north", 4], ["add", "north", 9], ["show"]]},
+    "expected": [{"problem": "hive full"}, {"problem": "hive full"}, {"problem": "hive full"}, "ok", {"problem": "no such place"}, {"problem": "hive full"}, {"north": [2, 3, 1], "south": [4, 5, 6]}]
+  }
+}
