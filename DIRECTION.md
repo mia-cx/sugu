@@ -159,6 +159,24 @@ Mia settled these on 2026-12-29. Each links to the research behind it.
   alone, so a private edit rechecks one module. An exported type says `move` when
   it holds something that can't be copied. The words `export` and `opaque` are
   placeholders. ([research](docs/research/module-interface.md))
+- **Builds.** Development builds use Sugu's own machine-code generator, straight
+  into memory. Release builds emit one C file per module, compiled by Clang. If
+  the generator doesn't pass every test against the interpreter on both amd64 and
+  Apple silicon by the time structs and cleanup work, Cranelift replaces it.
+  ([research](docs/research/codegen.md))
+- **Failure and background work.** A plugin edits a private draft, and the app
+  publishes it in one step once the whole edit succeeds. A panic, cancellation or
+  used-up budget releases what the plugin held and returns a reason to the app.
+  The app owns background jobs, started with `jobs#start(run:, with:, then:)`.
+  There is no `async` or `await`. Jobs that use many cores at once are designed
+  later. ([research](docs/research/failure.md))
+- **Plugin packages.** One `.sugupkg` works on every platform. The app checks it
+  and compiles or interprets it locally. Packages carry source at first. Whether
+  readable source or a particular licence is required is each host's policy, so a
+  form without readable source must be possible later. Desktop plugins share one
+  helper process outside the app. ([research](docs/research/plugin-format.md))
+- **Licence.** Sugu has no licence, so all rights are reserved until Mia decides.
+  MIT and the Unlicense are the likely choices.
 - **Native interop.** Other languages connect through the C ABI with generated
   wrappers, Rust and C first. ([research](docs/research/native-interop.md))
 - **Ditherette's core.** Every image feature is a plugin. Plugin loading, the
@@ -175,6 +193,30 @@ Mia settled these on 2026-12-29. Each links to the research behind it.
   is Fast. ([research](docs/research/gpu-execution.md))
 - **Interface.** One set of elements, using browser elements on web and drawn by
   Sugu in native apps. ([research](docs/research/ui-model.md))
+
+## Speed and memory limits
+
+**Blood or better,** measured on the same machine, and again when Blood improves.
+No change may break these limits. They are for a 50,000-line project on heph
+(Linux amd64). Apple silicon gets its own once it is measured.
+
+| | Limit | Blood 0.0.26 |
+| --- | ---: | ---: |
+| Check everything | 150 ms | 429 ms |
+| Check after a one-line edit | 10 ms | 46 ms |
+| Development build of everything | 200 ms | 1,249 ms |
+| Development build after a one-line edit | 25 ms | 343 ms |
+| Release build of everything | 2.5 s | 2.65 s |
+| Release build after a one-line edit | 500 ms | 578 ms |
+| Compiler peak memory | 64 MB | 294 MB |
+| Compiler size | 2 MB | not measured |
+| Smallest release program | 32 KB | 103 KB |
+| Its start time | 0.5 ms | 0.51 ms |
+| Its private memory | 104 KB | 104 KB |
+| Its resident memory | 1.7 MB | 1.7 MB |
+
+The speed of compiled programs and of the test runner has not been compared with
+Blood yet. ([measurements](docs/research/codegen.md#baselines))
 
 ## Design constraints
 

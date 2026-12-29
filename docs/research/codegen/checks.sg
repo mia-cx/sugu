@@ -1,0 +1,17 @@
+// Panics, short-circuit logic, strings, negative division. Ends in a panic.
+fn half(n: Int, by: Int) -> Int {
+    return n / by
+}
+
+fn main() {
+    print("text")
+    print(half(0 - 7, 2))
+    print((0 - 7) % 3)
+    let ok = 1 < 2 and not (3 == 4)
+    print(ok)
+    let big = 2147483646
+    while true {
+        print(big)
+        big = big + 1
+    }
+}
