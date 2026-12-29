@@ -1,7 +1,8 @@
 # Chasm
 
 Chasm is a readable, statically typed, data-oriented language for applications,
-with one core semantic model across interpreted, native, and JavaScript execution.
+with one core semantic model across interpreted, JIT, native, WebAssembly, and
+JavaScript execution.
 Runtime scripting and plugins are core use cases: applications must be able to
 load and execute Chasm source through an embedded runtime.
 It separates data from behavior and makes borrowing and caller-visible mutation
@@ -11,6 +12,46 @@ deterministic resource cleanup, without a tracing collector.
 Agents are the primary authors and readers. Human readability and unambiguous
 semantics remain requirements. Measure efficiency as tokens per correct change,
 including context, diagnostics, and repairs. Character count alone is insufficient.
+
+Chasm is a working name; Mia intends to rename the language.
+
+## Goals
+
+Language:
+
+- Token-efficient, self-evident, and easy to read for humans and agents.
+- Memory safe with inferred lifetimes: no lifetime annotations and no tracing
+  collector.
+
+Toolchain:
+
+- A tiny compiler that checks very fast in very little memory. Compiled programs
+  have a minimal memory footprint.
+- Diagnostics agents can act on: stable codes, machine-readable output, and
+  suggested fixes. One canonical formatter.
+- The checker warns when new code resembles code already in the codebase and
+  points to the existing version.
+- The test library makes useless and incorrect tests hard to write.
+
+Targets and runtime:
+
+- Native on every platform, with a small porting surface for new ones. Web
+  output as HTML and JavaScript, WebAssembly, and canvas with WebGL or WebGPU.
+- Compiled, interpreted, and JIT-compiled from one semantic model, checked by a
+  shared conformance suite. Platforms that forbid JIT, such as iOS, run
+  interpreted.
+- Plugins receive only host-granted capabilities and run under memory and CPU
+  limits.
+- Hot reload preserves running state.
+
+UI:
+
+- Built-in primitives modelled on HTML and CSS, as a base for UI frameworks and
+  component libraries.
+- Hardware-accelerated rendering that mixes CPU- and GPU-rendered components in
+  one interface.
+- Accessibility, text shaping, bidirectional text, and IME input built into the
+  primitives.
 
 ## Current state
 
@@ -32,8 +73,9 @@ Make the existing interpreter embeddable for runtime scripts and plugins before
 self-hosting. Hosts need to load and check source, register typed host functions,
 call Chasm functions, and receive values and diagnostics without terminating the
 host process. Runtime execution must work without an external C compiler.
-Interpretation is the initial execution strategy; a JIT is a later optimization
-subject to measured need and the same semantic conformance gates.
+Interpretation is the initial execution strategy. JIT compilation is a goal on
+platforms that allow it; it follows the interpreter and passes the same semantic
+conformance gates.
 
 Extend the working scalar core toward the bootstrap subset in thin slices.
 Resolve copying versus resource ownership, borrow validity during storage changes,
