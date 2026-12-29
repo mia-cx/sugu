@@ -1,0 +1,49 @@
+{
+  "family": "foil-dies",
+  "kind": "change",
+  "size": "large",
+  "area": 8,
+  "needs": [],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "flat": {
+      "weight": 2,
+      "outcome": "Clip stamps and punches on the correct face, preserving blank paper and holes."
+    },
+    "fold": {
+      "weight": 3,
+      "outcome": "Move the correct strip, reflect it and shrink the sheet after each fold."
+    },
+    "layers": {
+      "weight": 3,
+      "outcome": "Reverse stack and face order together and handle over and under folds."
+    },
+    "marks": {
+      "weight": 2,
+      "outcome": "Locate all uncovered registration marks in original list order."
+    },
+    "waste": {
+      "weight": 3,
+      "outcome": "Reconcile each stamp against foil visible on either outer face."
+    },
+    "proof": {
+      "weight": 2,
+      "outcome": "Intermediate proofs preserve the images and maximum thickness at that point."
+    },
+    "errors": {
+      "weight": 1,
+      "outcome": "Report the earliest invalid mark or die or impossible fold alone."
+    }
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "peel": {
+        "weight": 3,
+        "outcome": "Remove exactly one layer from the requested face, exposing the next surface."
+      }
+    },
+    "replaces": []
+  }
+}

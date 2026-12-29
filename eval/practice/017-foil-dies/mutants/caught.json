@@ -1,0 +1,6 @@
+{
+  "stack.patch": ["turn-stack", "under-twice", "quarter", "three-high", "fold-then-die"],
+  "under.patch": ["under-twice", "hole-under", "quarter", "three-high", "fold-then-die"],
+  "clipped.patch": ["example-proof", "same-colour", "fold-then-die", "empty"],
+  "hidden.patch": ["front-back", "same-colour", "under-twice", "quarter"]
+}
