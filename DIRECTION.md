@@ -1,6 +1,6 @@
-# Chasm
+# Sugu
 
-Chasm is a readable, statically typed, data-oriented language for applications,
+Sugu is a readable, statically typed, data-oriented language for applications,
 with one core semantic model across interpreted, JIT, native, WebAssembly, and
 JavaScript execution.
 Runtime scripting and plugins are core use cases: applications must be able to
@@ -13,7 +13,9 @@ Agents are the primary authors and readers. Human readability and unambiguous
 semantics remain requirements. Measure efficiency as tokens per correct change,
 including context, diagnostics, and repairs. Character count alone is insufficient.
 
-Chasm is a working name; Mia intends to rename the language.
+The language is named Sugu (formerly Chasm), with the command `sugu` and the
+source extension `.sg`. Code, commands, and file extensions still say Chasm
+until the rename lands.
 
 ## Goals
 

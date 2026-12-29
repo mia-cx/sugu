@@ -1,8 +1,22 @@
-# Chasm
+# Sugu
 
 > Status: `0.1.0-alpha.1` — a scalar compiler alpha alongside the language proposal.
 
-Chasm is a statically typed, data-oriented programming language with one semantic model across interpreted and compiled execution.
+Sugu is a statically typed, data-oriented programming language with one semantic model across interpreted and compiled execution.
+
+## Name
+
+Sugu comes from Japanese すぐ, "immediately; straight", and the classical 挿ぐ,
+"to affix one thing to another": a fast compiler, straightforward code, and
+plugins that attach to a host. The language was previously called Chasm. The
+compiler, the `chasm` command, and `.chasm` files keep that name until the
+rename lands.
+
+Reserved for Sugu:
+
+- Repository: [github.com/mia-cx/sugu](https://github.com/mia-cx/sugu)
+- Command: `sugu`
+- Source file extension: `.sg`
 
 ## Try the alpha
 
