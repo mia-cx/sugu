@@ -1,0 +1,11 @@
+--- a/plan.py
++++ b/plan.py
+@@ -63,7 +63,7 @@ class Plan:
+         self.need_table(table)
+         group = self.together(guest)
+         others = set(self.at(table)) - set(group)
+-        if len(others) + len(group) > self.tables[table]:
++        if len(others) >= self.tables[table]:
+             raise Problem("table full")
+         self.place(group, table)
+ 

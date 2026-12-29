@@ -1,0 +1,10 @@
+--- a/plan.py
++++ b/plan.py
+@@ -56,7 +56,6 @@ class Plan:
+         self.need_guest(guest)
+         del self.guests[guest]
+         self.members.pop(guest, None)
+-        self.drop_single_members()
+ 
+     def seat(self, guest, table):
+         self.need_guest(guest)

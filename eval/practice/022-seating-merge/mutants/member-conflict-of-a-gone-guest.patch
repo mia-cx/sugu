@@ -1,0 +1,11 @@
+--- a/merge.py
++++ b/merge.py
+@@ -37,7 +37,7 @@ class Merge:
+         self.conflicts = [
+             *(["table", name] for name in table_conflicts),
+             *(["guest", name] for name in guest_conflicts),
+-            *(["member", name] for name in member_conflicts if name in guests),
++            *(["member", name] for name in member_conflicts),
+         ]
+         self.leave_missing_tables()
+         self.keep_parties_together()

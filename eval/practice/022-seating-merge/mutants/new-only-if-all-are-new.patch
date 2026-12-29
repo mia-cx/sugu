@@ -1,0 +1,11 @@
+--- a/merge.py
++++ b/merge.py
+@@ -64,7 +64,7 @@ class Merge:
+         groups = {tuple(self.plan.together(guest)) for guest in self.plan.at(table)}
+ 
+         def is_new(group):
+-            return any(self.base.guests.get(guest) != table for guest in group)
++            return all(self.base.guests.get(guest) != table for guest in group)
+ 
+         for group in sorted(groups, key=lambda group: (is_new(group), group), reverse=True):
+             if len(self.plan.at(table)) <= seats:

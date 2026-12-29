@@ -7,8 +7,8 @@ on it.
 ## Printers and jobs
 
 Each printer has a `name`, a list of `kinds` of paper it can print (`"plain"`, `"color"`, `"large"`),
-and a `pace`, the whole seconds it needs per page. A job belongs to a person, has a number of
-pages and needs one kind of paper. Printing takes pages times pace, and a printer prints one
+and a `pace`, the whole seconds it needs per page, 1 or more. A job belongs to a person, has a number of
+pages, 1 or more, and needs one kind of paper. Printing takes pages times pace, and a printer prints one
 job at a time.
 
 The day is given as `events` in order of time. Times are whole seconds, and several events can
@@ -24,8 +24,9 @@ have the same time.
 
 A submitted job is **refused** if it has more than `most_pages` pages, if no printer has its kind of
 paper (a jammed one still counts), or if the person already has `most_waiting` jobs waiting.
-Events that can't have an effect are ignored: rushing or cancelling a job that was refused, is
-done or was cancelled, jamming a jammed printer, clearing one that isn't jammed.
+A job that a jam sends back is never refused, but it counts as waiting. Events that can't have an
+effect are ignored: rushing or cancelling a job that was refused, is done, was cancelled or
+hasn't been submitted yet, jamming a jammed printer, clearing one that isn't jammed.
 
 ## Who goes first
 
@@ -62,7 +63,7 @@ therefore done. After the last event the day goes on until nothing is printing a
 
 ## Size
 
-There are up to 30 printers, 3,000 people, 80,000 events and 50 job numbers in `ask`. Times, and
+There are up to 30 printers, 3,000 people, 50,000 events and 50 job numbers in `ask`. Times, and
 the pages of one person, stay below 2,000,000,000. The whole day has to be replayed within 10
 seconds, even if nearly all jobs are waiting at the same time.
 

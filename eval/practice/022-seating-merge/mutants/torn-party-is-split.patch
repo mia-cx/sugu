@@ -1,0 +1,12 @@
+--- a/merge.py
++++ b/merge.py
+@@ -57,7 +57,8 @@ class Merge:
+         for name, guests in sorted(self.plan.parties().items()):
+             if len({self.plan.guests[guest] for guest in guests}) > 1:
+                 self.conflicts.append(["party", name])
+-                self.unseat(guests)
++                for guest in guests:
++                    del self.plan.members[guest]
+ 
+     def make_fit(self, table, seats):
+         """Unseat parties and single guests until the others fit."""

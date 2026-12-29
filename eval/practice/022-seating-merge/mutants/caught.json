@@ -1,0 +1,9 @@
+{
+  "room-for-one-is-enough.patch": ["no-room-for-all", "too-small-for-a-party"],
+  "member-conflict-of-a-gone-guest.patch": ["gone-guest-is-no-member"],
+  "torn-party-is-split.patch": ["torn-apart", "torn-between-table-and-nowhere", "grown-party-torn-apart", "half-of-them-at-a-gone-table"],
+  "crowd-of-single-guests.patch": ["party-leaves-as-a-whole", "one-newcomer-makes-a-new-party", "party-goes-by-its-first-guest"],
+  "new-only-if-all-are-new.patch": ["one-newcomer-makes-a-new-party"],
+  "party-of-one-stays.patch": ["cancel-leaves-a-pair"],
+  "swap-single-guests.patch": ["example-parties", "swap-party-with-one", "swap-does-not-fit", "swap-two-parties", "swap-with-nowhere"]
+}

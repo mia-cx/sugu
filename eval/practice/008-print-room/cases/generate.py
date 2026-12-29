@@ -1,4 +1,4 @@
-"""Days with up to 80,000 events on which most jobs have to wait."""
+"""Days with up to 50,000 events on which most jobs have to wait."""
 
 
 def generate(case_id):
@@ -16,7 +16,7 @@ def generate(case_id):
         for i in range(30)
     ]
     events, time, jobs = [], 0, 0
-    while len(events) < 79_900:
+    while len(events) < 49_900:
         time += pick(2)
         turn = pick(100)
         if turn < 88:
