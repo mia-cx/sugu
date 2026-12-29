@@ -40,7 +40,8 @@ and there are no party edits.
 A party has two guests or more, and nobody is in two parties. At the start, all guests of a party
 are at the same place. Two new edits:
 
-- `["party", name, guests]` makes a party. Problems, in this order: `party exists`, `no such guest`,
+- `["party", name, guests]` makes a party. It always names at least two different guests.
+  Problems, in this order: `party exists`, `no such guest`,
   `in a party` if one of the guests is in one already, `not together` if they aren't all at the
   same place. "No seat" counts as the same place.
 - `["split", name]` ends a party. Everybody stays where they are. Problem: `no such party`.
@@ -67,8 +68,8 @@ than two guests left is gone too, without a conflict. After that:
    the party is listed as `["party", name]`. Those who had a seat until then are listed in
    `unseated` too.
 3. If there are too many at a table, a party loses its seats as a whole. A party didn't sit
-   there at the start if any of its guests didn't, and it goes by the name of the first of its
-   guests. So go through the parties and single guests in the order described above until the
+   there at the start if any of its guests didn't, and it goes by the name of its
+   alphabetically first guest. So go through the parties and single guests in the order described above until the
    others fit.
 
 `conflicts` has the tables first, then the guests, then the members, then the parties, each sorted by
