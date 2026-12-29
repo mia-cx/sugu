@@ -255,8 +255,9 @@ fn main() {
 - Assigning a new value to the whole variable makes it usable again. After
   an `if`, every branch that continues must leave a value before you can use it.
   The right side of `and` or `or` might run, so a move there counts too.
-- A loop that moves an outer variable must restore it on every path back to
-  the condition. A move in the condition also counts on the path out of the loop.
+- Every outer variable that has a value when the loop starts must have one
+  again on every path back to the condition. A move in the condition also
+  counts on the path out of the loop.
 
 ### Grammar
 

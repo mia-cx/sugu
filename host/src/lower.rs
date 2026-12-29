@@ -601,7 +601,7 @@ impl<'a> FnLower<'a> {
                 looped.extend(self.block(body)?);
                 if !always_returns(body) {
                     for (&id, &at) in &self.moved {
-                        if entry.get(&id) != Some(&at) {
+                        if !entry.contains_key(&id) {
                             let name = &self.locals[id].name;
                             let message =
                                 format!("assign a new value to `{name}` before the next iteration");
@@ -997,6 +997,25 @@ impl<'a> FnLower<'a> {
         Ok(())
     }
 
+    fn movable(&self, id: LocalId, span: Span) -> LResult<()> {
+        let name = &self.locals[id].name;
+        if matches!(self.sig.modes.get(id), Some(Mode::Mut | Mode::Read)) {
+            return Err(error(
+                Code::InvalidMove,
+                span,
+                format!("cannot move the borrowed parameter `{name}`"),
+            ));
+        }
+        if self.reservations.iter().any(|(place, _)| place.root == id) {
+            return Err(error(
+                Code::BorrowConflict,
+                span,
+                format!("`{name}` is reserved by an earlier argument"),
+            ));
+        }
+        Ok(())
+    }
+
     fn check_mode(arg: &Arg, expected: Mode, param: &str) -> LResult<()> {
         if arg.mode == expected {
             return Ok(());
@@ -1201,20 +1220,7 @@ impl<'a> FnLower<'a> {
                         format!("{ty} copies by value, so write `{name}` without `move`"),
                     ));
                 }
-                if matches!(self.sig.modes.get(id), Some(Mode::Mut | Mode::Read)) {
-                    return Err(error(
-                        Code::InvalidMove,
-                        span,
-                        format!("cannot move the borrowed parameter `{name}`"),
-                    ));
-                }
-                if self.reservations.iter().any(|(place, _)| place.root == id) {
-                    return Err(error(
-                        Code::BorrowConflict,
-                        span,
-                        format!("`{name}` is reserved by an earlier argument"),
-                    ));
-                }
+                self.movable(id, span)?;
                 self.moved.insert(id, span);
                 (Rvalue::Use(Operand::Take(id)), ty.clone())
             }
@@ -1222,13 +1228,7 @@ impl<'a> FnLower<'a> {
                 let id = self.variable(name, span)?;
                 let ty = &self.locals[id].ty;
                 if ty.move_only() {
-                    if matches!(self.sig.modes.get(id), Some(Mode::Mut | Mode::Read)) {
-                        return Err(error(
-                            Code::InvalidMove,
-                            span,
-                            format!("cannot take ownership of borrowed `{name}`"),
-                        ));
-                    }
+                    self.movable(id, span)?;
                     let message =
                         format!("{ty} cannot be copied. Write `move {name}` to transfer it");
                     return Err(Some(Box::new(Diagnostic::needs_move(span, *byte, message))));

@@ -21,7 +21,6 @@ fn check(body: &str) -> Vec<sugu::Diagnostic> {
 fn transfers_take_effect_in_source_order_and_only_on_whole_owners() {
     use Code::*;
     for (body, code) in [
-        ("pair(&t, move t)", BorrowConflict),
         ("pair(b: move t, a: &t)", MovedValue),
         ("let b = Box(t: move t)\nlet other = move b.t", InvalidMove),
         ("let b = Box(t: move t)\nlet other = b.t", InvalidMove),
@@ -43,6 +42,15 @@ fn transfers_take_effect_in_source_order_and_only_on_whole_owners() {
             Some(code),
             "{body}: {errors:?}"
         );
+    }
+}
+
+#[test]
+fn an_earlier_borrow_rules_out_both_a_move_and_a_move_fix() {
+    for body in ["pair(&t, t)", "pair(&t, move t)"] {
+        let errors = check(body);
+        assert_eq!(errors[0].code, Code::BorrowConflict, "{body}");
+        assert_eq!(errors[0].fix, None, "{body}");
     }
 }
 
@@ -72,6 +80,7 @@ fn only_paths_that_continue_need_to_leave_the_owner_initialized() {
         "while true { let x = T(x: 1)\ntake(move x) }",
         "while true { if true { take(move t)\nreturn } }",
         "while true { take(move t)\nt = T(x: 2) }",
+        "take(move t)\nlet i = 0\nwhile i < 2 { t = T(x: i)\ntake(move t)\ni = i + 1 }",
         "let u = move t\nwhile false {}\nt = move u\nprint(t.x)",
     ] {
         assert!(check(body).is_empty(), "{body}");
