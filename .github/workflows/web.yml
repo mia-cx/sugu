@@ -44,13 +44,13 @@ jobs:
           BEFORE: ${{ github.event.before }}
         run: |
           now="$(jq -r .version apps/web/package.json)"
-          before="$(git show "$BEFORE:apps/web/package.json" | jq -r .version)"
+          before="$(git show "$BEFORE:apps/web/package.json" | jq -r .version)" || true
           # Without an earlier version to compare with, this isn't a release.
           if [ -n "$before" ] && [ "$now" != "$before" ]; then echo "version=$now" >> "$GITHUB_OUTPUT"; fi
 
   production:
     name: Production
-    needs: release
+    needs: [staging, release]
     if: needs.release.outputs.version != ''
     uses: ./.github/workflows/web-deploy.yml
     with:
