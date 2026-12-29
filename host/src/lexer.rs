@@ -71,6 +71,14 @@ const RESERVED: [&str; 13] = [
     "trait", "mut",
 ];
 
+/// A single identifier, including no whitespace, comments or reserved words.
+pub fn is_identifier(name: &str) -> bool {
+    matches!(
+        lex(name).as_slice(),
+        [ident, end] if ident.tok == Tok::Ident(name.into()) && end.tok == Tok::Eof
+    )
+}
+
 /// Lexes the whole file. The returned list always ends in `Eof` or `Invalid`.
 pub fn lex(src: &str) -> Vec<Token> {
     let mut lexer = Lexer {

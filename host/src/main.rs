@@ -2,14 +2,13 @@
 //! `docs/alpha.md` specifies the commands and language it accepts.
 
 use std::ffi::OsString;
-use std::fs;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
 
 use sugu::interp::{self, Trap};
-use sugu::{CompileError, diag, emit_c, ir, native};
+use sugu::{emit_c, ir, native, package};
 
 const USAGE: &str = "\
 Usage:
@@ -20,8 +19,8 @@ Usage:
   sugu help                   show this help
   sugu --version              show the version
 
-PATH is a single .sg source file. `build` runs the C compiler named by $CC,
-or `cc`, without a shell.
+PATH is a .sg file. `check` and `run` also accept a folder with main.sg.
+`build` runs the C compiler named by $CC, or `cc`, without a shell.
 
 Exit status: 0 success, 1 program or build error, 2 usage error,
 70 internal compiler error, 101 runtime panic.";
@@ -66,22 +65,22 @@ fn execute(args: &[OsString]) -> ExitCode {
     match cli {
         Cli::Help => write_stdout(format!("{USAGE}\n").as_bytes()),
         Cli::Version => write_stdout(format!("sugu {}\n", env!("CARGO_PKG_VERSION")).as_bytes()),
-        Cli::Check(path) => match compile(&path) {
+        Cli::Check(path) => match package::check(&path) {
             Ok(_) => ExitCode::SUCCESS,
-            Err(code) => code,
+            Err(error) => report(error),
         },
-        Cli::Run(path) => match compile(&path) {
+        Cli::Run(path) => match package::compile(&path) {
             Ok(program) => run(program, &path),
-            Err(code) => code,
+            Err(error) => report(error),
         },
-        Cli::EmitC(path) => match compile(&path) {
+        Cli::EmitC(path) => match package::compile_file(&path) {
             Ok(program) => {
                 let c = emit_c::emit(&program, &path.to_string_lossy());
                 write_stdout(c.as_bytes())
             }
-            Err(code) => code,
+            Err(error) => report(error),
         },
-        Cli::Build { source, output } => match compile(&source) {
+        Cli::Build { source, output } => match package::compile_file(&source) {
             Ok(program) => {
                 let c = emit_c::emit(&program, &source.to_string_lossy());
                 match native::build(&c, &source, &output) {
@@ -89,7 +88,7 @@ fn execute(args: &[OsString]) -> ExitCode {
                     Err(message) => fail(&message),
                 }
             }
-            Err(code) => code,
+            Err(error) => report(error),
         },
     }
 }
@@ -167,46 +166,20 @@ fn is_option(arg: &OsString) -> bool {
     arg.to_string_lossy().starts_with('-')
 }
 
-/// Reads, checks, and lowers one source file, printing any diagnostics.
-fn compile(path: &Path) -> Result<ir::Program, ExitCode> {
-    let shown = path.to_string_lossy();
-    let bytes = fs::read(path).map_err(|error| fail(&format!("cannot read `{shown}`: {error}")))?;
-    let report = |diagnostics: &[diag::Diagnostic]| {
-        for diagnostic in diagnostics {
-            eprintln!("{}", diagnostic.render(&shown));
+fn report(error: package::Error) -> ExitCode {
+    match error {
+        package::Error::Input(message) => fail(&message),
+        package::Error::Source(path, diagnostics) => {
+            for diagnostic in diagnostics {
+                eprintln!("{}", diagnostic.render(&path.to_string_lossy()));
+            }
+            ExitCode::from(PROGRAM_ERROR)
         }
-        ExitCode::from(PROGRAM_ERROR)
-    };
-    let source = String::from_utf8(bytes).map_err(|error| {
-        let prefix = &error.as_bytes()[..error.utf8_error().valid_up_to()];
-        let prefix = std::str::from_utf8(prefix).expect("UTF-8 error identifies a valid prefix");
-        let span = prefix
-            .chars()
-            .fold(diag::Span { line: 1, col: 1 }, |span, c| {
-                if c == '\n' {
-                    diag::Span {
-                        line: span.line + 1,
-                        col: 1,
-                    }
-                } else {
-                    diag::Span {
-                        col: span.col + 1,
-                        ..span
-                    }
-                }
-            });
-        report(&[diag::Diagnostic::new(
-            span,
-            "source is not valid UTF-8 text",
-        )])
-    })?;
-    sugu::compile(&source, &[], true).map_err(|error| match error {
-        CompileError::Source(diagnostics) => report(&diagnostics),
-        CompileError::Internal(_) => {
-            eprintln!("sugu: {error}");
+        package::Error::Internal(message) => {
+            eprintln!("sugu: {}", sugu::CompileError::Internal(message));
             ExitCode::from(INTERNAL_ERROR)
         }
-    })
+    }
 }
 
 fn run(program: ir::Program, path: &Path) -> ExitCode {
@@ -215,10 +188,10 @@ fn run(program: ir::Program, path: &Path) -> ExitCode {
     // Flush before reporting a panic so stdout output precedes it.
     let flushed = out.flush();
     match (result, flushed) {
-        (Err((_, Trap::Panic { message, span })), _) => {
+        (Err((module, Trap::Panic { message, span })), _) => {
             eprintln!(
                 "panic: {message}\n  at {}:{}:{}",
-                path.to_string_lossy(),
+                package::source_path(path, &module).to_string_lossy(),
                 span.line,
                 span.col
             );

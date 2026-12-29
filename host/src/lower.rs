@@ -10,81 +10,50 @@ use std::rc::Rc;
 
 use crate::ast::{self, Arg, Expr, ExprKind, FnDecl, TypeName};
 use crate::diag::{Diagnostic, Span};
+use crate::interface::{Interface, Signature};
 use crate::ir::{
-    BinOp, Callee, Function, HostSig, Local, LocalId, Module, Offset, Operand, Program, Rvalue,
-    Stmt, Symbol, Ty,
+    BinOp, Callee, Function, HostSig, Local, LocalId, Module, Offset, Operand, Rvalue, Stmt,
+    Symbol, Ty,
 };
 
 type LResult<T> = Result<T, Diagnostic>;
 
-pub(crate) struct Sig {
-    name: Rc<str>,
-    pub params: Vec<(String, Ty)>,
-    pub ret: Option<Ty>,
+/// All names in scope for the functions of one file. An imported module
+/// contributes only its interface, even if its source is available.
+struct Scope<'a> {
+    path: &'a Rc<str>,
+    imports: BTreeMap<&'a str, (&'a Rc<str>, &'a Interface)>,
+    functions: BTreeMap<Rc<str>, Signature>,
+    hosts: Vec<(&'a str, Signature)>,
 }
 
-/// Checks the source and lowers it. `hosts` are the host functions it may
-/// call. A program needs `fn main()`; a library (`require_main` false) is a
-/// set of functions for an embedding application to call by name.
-///
-/// Reports every signature error, or else the first error in each function
-/// body.
-pub fn lower(
-    decls: &[FnDecl],
+/// Checks one module independently of all other bodies.
+pub fn module(
+    path: &Rc<str>,
+    file: &ast::File,
+    interfaces: &BTreeMap<Rc<str>, Interface>,
     hosts: &[HostSig],
     require_main: bool,
-) -> Result<Program, Vec<Diagnostic>> {
+) -> Result<Module, Vec<Diagnostic>> {
+    let decls = &file.functions;
     let mut errors = Vec::new();
-    let mut sigs = Vec::new();
+    let mut imports = BTreeMap::new();
+    for import in &file.imports {
+        let target = import.path.join("::");
+        if let Some(pair) = interfaces.get_key_value(target.as_str()) {
+            imports.insert(import.name.as_str(), pair);
+        } else {
+            errors.push(Diagnostic::new(
+                import.span,
+                format!("no module named `{target}`"),
+            ));
+        }
+    }
+    let mut sigs = BTreeMap::new();
     for (index, decl) in decls.iter().enumerate() {
         match signature(decl, &decls[..index], hosts) {
-            Ok(sig) => sigs.push(sig),
-            Err(error) => errors.push(error),
-        }
-    }
-    if !errors.is_empty() {
-        return Err(errors);
-    }
-
-    let path: Rc<str> = "".into();
-    let main = match sigs.iter().position(|s| s.name.as_ref() == "main") {
-        // A library has no entry point, so `main` is an ordinary name there.
-        _ if !require_main => None,
-        None => {
-            let start = Span { line: 1, col: 1 };
-            return Err(vec![Diagnostic::new(
-                start,
-                "the program has no `fn main()`",
-            )]);
-        }
-        Some(main) if !sigs[main].params.is_empty() || sigs[main].ret.is_some() => {
-            let message = "`main` must take no parameters and return no value";
-            return Err(vec![Diagnostic::new(decls[main].span, message)]);
-        }
-        Some(main) => Some(Symbol {
-            module: path.clone(),
-            name: sigs[main].name.clone(),
-        }),
-    };
-
-    // Host parameters have no names, so calls fill them by position.
-    let host_sigs: Vec<Sig> = hosts
-        .iter()
-        .map(|host| Sig {
-            name: host.name.as_str().into(),
-            params: (1..)
-                .zip(&host.params)
-                .map(|(position, ty)| (format!("#{position}"), *ty))
-                .collect(),
-            ret: host.ret,
-        })
-        .collect();
-    let mut strings = Vec::new();
-    let mut functions = BTreeMap::new();
-    for (decl, sig) in decls.iter().zip(&sigs) {
-        match lower_function(&path, decl, sig, &sigs, &host_sigs, &mut strings) {
-            Ok(function) => {
-                functions.insert(sig.name.clone(), function);
+            Ok(sig) => {
+                sigs.insert(Rc::from(decl.name.as_str()), sig);
             }
             Err(error) => errors.push(error),
         }
@@ -92,14 +61,65 @@ pub fn lower(
     if !errors.is_empty() {
         return Err(errors);
     }
-    Ok(Program {
-        modules: BTreeMap::from([(path, Module { functions, strings })]),
-        hosts: hosts.to_vec(),
-        main,
-    })
+
+    if require_main {
+        let Some(main) = decls.iter().find(|f| f.name == "main") else {
+            let start = Span { line: 1, col: 1 };
+            return Err(vec![Diagnostic::new(
+                start,
+                "the program has no `fn main()`",
+            )]);
+        };
+        if !main.params.is_empty() || main.ret.is_some() {
+            let message = "`main` must take no parameters and return no value";
+            return Err(vec![Diagnostic::new(main.span, message)]);
+        }
+    }
+
+    // Host parameters have no names, so calls fill them by position.
+    let hosts = hosts
+        .iter()
+        .map(|host| {
+            (
+                host.name.as_str(),
+                Signature {
+                    params: (1..)
+                        .zip(&host.params)
+                        .map(|(position, ty)| (format!("#{position}"), *ty))
+                        .collect(),
+                    ret: host.ret,
+                },
+            )
+        })
+        .collect();
+    let scope = Scope {
+        path,
+        imports,
+        functions: sigs,
+        hosts,
+    };
+    let mut strings = Vec::new();
+    let mut functions = BTreeMap::new();
+    for decl in decls {
+        let (name, sig) = scope.functions.get_key_value(decl.name.as_str()).unwrap();
+        match lower_function(&scope, decl, sig, &mut strings) {
+            Ok(function) => {
+                functions.insert(name.clone(), function);
+            }
+            Err(error) => errors.push(error),
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    Ok(Module { functions, strings })
 }
 
-pub(crate) fn signature(decl: &FnDecl, earlier: &[FnDecl], hosts: &[HostSig]) -> LResult<Sig> {
+pub(crate) fn signature(
+    decl: &FnDecl,
+    earlier: &[FnDecl],
+    hosts: &[HostSig],
+) -> LResult<Signature> {
     if decl.name == "print" {
         let message = "`print` is a prelude function and cannot be redefined";
         return Err(Diagnostic::new(decl.span, message));
@@ -124,11 +144,7 @@ pub(crate) fn signature(decl: &FnDecl, earlier: &[FnDecl], hosts: &[HostSig]) ->
         params.push((param.name.clone(), resolve_type(&param.ty)?));
     }
     let ret = decl.ret.as_ref().map(resolve_type).transpose()?;
-    Ok(Sig {
-        name: decl.name.as_str().into(),
-        params,
-        ret,
-    })
+    Ok(Signature { params, ret })
 }
 
 fn resolve_type(ty: &TypeName) -> LResult<Ty> {
@@ -144,19 +160,16 @@ fn resolve_type(ty: &TypeName) -> LResult<Ty> {
 }
 
 fn lower_function(
-    path: &Rc<str>,
+    scope: &Scope,
     decl: &FnDecl,
-    sig: &Sig,
-    sigs: &[Sig],
-    hosts: &[Sig],
+    sig: &Signature,
     strings: &mut Vec<Rc<str>>,
 ) -> LResult<Function> {
     let mut lower = FnLower {
-        path,
+        scope,
         origin: decl.span,
+        name: &decl.name,
         sig,
-        sigs,
-        hosts,
         strings,
         callees: Vec::new(),
         locals: Vec::new(),
@@ -169,7 +182,7 @@ fn lower_function(
     if sig.ret.is_some() && !always_returns(&decl.body) {
         let message = format!(
             "`{}` can reach the end of its body without returning a value",
-            sig.name
+            decl.name
         );
         return Err(Diagnostic::new(decl.span, message));
     }
@@ -201,11 +214,10 @@ fn always_returns(stmts: &[ast::Stmt]) -> bool {
 }
 
 struct FnLower<'a> {
-    path: &'a Rc<str>,
+    scope: &'a Scope<'a>,
     origin: Span,
-    sig: &'a Sig,
-    sigs: &'a [Sig],
-    hosts: &'a [Sig],
+    name: &'a str,
+    sig: &'a Signature,
     strings: &'a mut Vec<Rc<str>>,
     callees: Vec<Symbol>,
     locals: Vec<Local>,
@@ -295,7 +307,7 @@ impl<'a> FnLower<'a> {
                 out.push(Stmt::Loop(looped));
             }
             ast::Stmt::Return { span, value } => {
-                let name = &self.sig.name;
+                let name = self.name;
                 let value = match (value, self.sig.ret) {
                     (None, None) => None,
                     (Some(value), Some(ret)) => {
@@ -356,14 +368,14 @@ impl<'a> FnLower<'a> {
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<()> {
-        let callee = unqualified(callee)?;
-        if callee == "print" {
+        if callee.qualifier.is_none() && callee.name == "print" {
             let values = self.print_arguments(args, span, out)?;
             out.push(Stmt::Print(values));
             return Ok(());
         }
-        let (callee, sig) = self.function(callee, span)?;
-        let args = self.arguments(sig, args, span, out)?;
+        let (target, sig) = self.function(callee)?;
+        let args = self.arguments(&callee.name, sig, args, span, out)?;
+        let callee = target;
         let span = Offset::between(self.origin, span);
         out.push(Stmt::Call { callee, args, span });
         Ok(())
@@ -399,31 +411,46 @@ impl<'a> FnLower<'a> {
         Ok(values)
     }
 
-    /// Program functions and host functions share one namespace; `signature`
-    /// rejects a program function that reuses a host function's name.
-    fn function(&mut self, name: &str, span: Span) -> LResult<(Callee, &'a Sig)> {
-        if let Some(sig) = self.sigs.iter().find(|sig| sig.name.as_ref() == name) {
-            let symbol = Symbol {
-                module: self.path.clone(),
-                name: sig.name.clone(),
+    fn function(&mut self, callee: &ast::Callee) -> LResult<(Callee, &'a Signature)> {
+        let name = callee.name.as_str();
+        let (module, name, sig) = if let Some((alias, at)) = &callee.qualifier {
+            let Some(&(path, interface)) = self.scope.imports.get(alias.as_str()) else {
+                return Err(Diagnostic::new(
+                    *at,
+                    format!("no import names a module `{alias}`"),
+                ));
             };
-            let index = self.callees.len();
-            self.callees.push(symbol);
-            return Ok((Callee::Fn(index), sig));
-        }
-        self.hosts
-            .iter()
-            .enumerate()
-            .find(|(_, sig)| sig.name.as_ref() == name)
-            .map(|(id, sig)| (Callee::Host(id), sig))
-            .ok_or_else(|| Diagnostic::new(span, format!("unknown function `{name}`")))
+            let Some(export) = interface.export(name) else {
+                let message = format!("module `{path}` does not export `{name}`");
+                return Err(Diagnostic::new(callee.span, message));
+            };
+            (path, Rc::from(name), &export.signature)
+        } else if let Some((name, sig)) = self.scope.functions.get_key_value(name) {
+            (self.scope.path, name.clone(), sig)
+        } else {
+            return self
+                .scope
+                .hosts
+                .iter()
+                .enumerate()
+                .find(|(_, (host, _))| *host == name)
+                .map(|(id, (_, sig))| (Callee::Host(id), sig))
+                .ok_or_else(|| Diagnostic::new(callee.span, format!("unknown function `{name}`")));
+        };
+        let index = self.callees.len();
+        self.callees.push(Symbol {
+            module: module.clone(),
+            name,
+        });
+        Ok((Callee::Fn(index), sig))
     }
 
     /// Evaluates arguments in the order written and returns them in
     /// parameter order.
     fn arguments(
         &mut self,
-        sig: &Sig,
+        function: &str,
+        sig: &Signature,
         args: &[Arg],
         span: Span,
         out: &mut Vec<Stmt>,
@@ -435,14 +462,14 @@ impl<'a> FnLower<'a> {
                 None => {
                     let message = format!(
                         "`{}` takes {} argument(s), but more were given",
-                        sig.name,
+                        function,
                         sig.params.len()
                     );
                     return Err(Diagnostic::new(arg.value.span, message));
                 }
                 Some((name, name_span)) => {
                     let Some(index) = sig.params.iter().position(|(p, _)| p == name) else {
-                        let message = format!("`{}` has no parameter named `{name}`", sig.name);
+                        let message = format!("`{}` has no parameter named `{name}`", function);
                         return Err(Diagnostic::new(*name_span, message));
                     };
                     if slots[index].is_some() {
@@ -457,7 +484,7 @@ impl<'a> FnLower<'a> {
             if ty != *param_ty {
                 let message = format!(
                     "argument `{param}` of `{}` expects {}, found {}",
-                    sig.name,
+                    function,
                     param_ty.name(),
                     ty.name()
                 );
@@ -470,7 +497,7 @@ impl<'a> FnLower<'a> {
             .zip(&sig.params)
             .map(|(slot, (param, _))| {
                 slot.ok_or_else(|| {
-                    let message = format!("missing argument `{param}` in call to `{}`", sig.name);
+                    let message = format!("missing argument `{param}` in call to `{}`", function);
                     Diagnostic::new(span, message)
                 })
             })
@@ -521,15 +548,15 @@ impl<'a> FnLower<'a> {
             }
             ExprKind::Binary(op, lhs, rhs) => self.binary(*op, lhs, rhs, span, out)?,
             ExprKind::Call { callee, args } => {
-                let name = unqualified(callee)?;
-                if name == "print" {
+                let name = &callee.name;
+                if callee.qualifier.is_none() && name == "print" {
                     return Err(Diagnostic::new(
                         span,
                         "`print` returns no value, so its result cannot be used",
                     ));
                 }
-                let (callee, sig) = self.function(name, span)?;
-                let args = self.arguments(sig, args, span, out)?;
+                let (callee, sig) = self.function(callee)?;
+                let args = self.arguments(name, sig, args, span, out)?;
                 let Some(ty) = sig.ret else {
                     let message =
                         format!("`{name}` returns no value, so its result cannot be used");
@@ -674,18 +701,6 @@ impl<'a> FnLower<'a> {
             ty,
         });
         self.locals.len() - 1
-    }
-}
-
-/// The name of a callee in this module. Files with imports stop before
-/// lowering, so any qualifier that arrives here names nothing.
-fn unqualified(callee: &ast::Callee) -> LResult<&str> {
-    match &callee.qualifier {
-        None => Ok(&callee.name),
-        Some((module, span)) => Err(Diagnostic::new(
-            *span,
-            format!("no import names a module `{module}`"),
-        )),
     }
 }
 

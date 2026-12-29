@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use crate::diag::{Diagnostic, Span};
 use crate::interp::{self, Env, Trap};
 use crate::ir::{HostSig, Ty};
-use crate::lexer::{self, Tok};
+use crate::lexer::is_identifier;
 
 /// Fuel for each call unless the host sets a budget: one unit per IR
 /// statement executed and per loop iteration.
@@ -238,15 +238,6 @@ impl Runtime {
     pub fn take_output(&mut self) -> String {
         String::from_utf8(std::mem::take(&mut self.output)).expect("`print` writes UTF-8 text")
     }
-}
-
-/// Whether scripts can call a function by this name: a single identifier,
-/// not a keyword or reserved word.
-fn is_identifier(name: &str) -> bool {
-    matches!(
-        lexer::lex(name).as_slice(),
-        [ident, end] if ident.tok == Tok::Ident(name.into()) && end.tok == Tok::Eof
-    )
 }
 
 mod sealed {
