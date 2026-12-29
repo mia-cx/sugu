@@ -7,7 +7,7 @@ name = "sugu"
 version = "0.1.0-alpha.1"
 
 [[package]]
-name = "sugu-site-engine"
+name = "sugu-web-engine"
 version = "0.0.0"
 dependencies = [
  "sugu",

@@ -19,3 +19,9 @@ charge.
 - When you still disagree after one round each, bring Mia both views, each in its
   author's own words, without a hidden favourite.
 - Credit both in what you publish.
+
+## Website
+
+sugu.sh lives in `apps/web`. A change visitors see needs a changeset
+(`pnpm changeset`). Merging to `main` deploys to staging.sugu.sh. Merging the release
+pull request publishes, so that one waits for Mia.

@@ -32,5 +32,6 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: rustup target add wasm32-unknown-unknown
-      - run: ./site/build.sh
-      - run: node --test site/waves.test.mjs
+      - run: ./apps/web/build.sh
+      - run: node --test
+        working-directory: apps/web

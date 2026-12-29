@@ -1,5 +1,5 @@
 // The function visitors start with, run by the interpreter they download.
-// Build it first: ./site/build.sh && node --test site/waves.test.mjs
+// Build it first with `pnpm build`.
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
