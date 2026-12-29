@@ -17,8 +17,11 @@ const STEPS: u64 = 10_000_000;
 const OUTPUT_LIMIT: usize = 16 << 10;
 
 pub struct Failure {
-    /// The name of the test.
+    /// The name of the test, and where it stands. Other files may have a test
+    /// with the same name.
     pub test: String,
+    pub test_module: Rc<str>,
+    pub test_span: Span,
     /// The module where it failed, which may be one that the test calls.
     pub module: Rc<str>,
     pub span: Span,
@@ -63,6 +66,8 @@ pub fn run(program: Program) -> (usize, Vec<Failure>) {
             Ok(()) => passed += 1,
             Err(problem) => failures.push(Failure {
                 test,
+                test_module: module.clone(),
+                test_span: span,
                 module: problem.module.unwrap_or(module),
                 span: problem.span.unwrap_or(span),
                 message: problem.message,
@@ -160,7 +165,9 @@ fn written(value: &Value) -> String {
             }
             out + "\""
         }
-        Value::Struct(_) => unreachable!("structs are compared field by field"),
+        Value::Struct(_) | Value::Ref(_) => {
+            unreachable!("structs are compared field by field, and borrows never get here")
+        }
     }
 }
 

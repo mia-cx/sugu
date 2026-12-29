@@ -182,6 +182,7 @@ pub fn module(
     }
     let nothing = Signature {
         params: Vec::new(),
+        modes: Vec::new(),
         ret: None,
     };
     for test in file.tests.iter().filter(|_| tests) {
@@ -718,6 +719,7 @@ impl<'a> FnLower<'a> {
                 let message = "`expect` takes the actual value and the expected one";
                 return Err(error(Code::TooManyArguments, arg.value.span, message));
             };
+            Self::check_mode(arg, Mode::Value, ["actual", "expected"][slot])?;
             if value.replace(&arg.value).is_some() {
                 let message = "`expect` has two values for one parameter";
                 return Err(error(Code::DuplicateArgument, arg.value.span, message));
@@ -779,7 +781,9 @@ impl<'a> FnLower<'a> {
         self.strings.push(field.into());
         out.push(Stmt::Call {
             callee: Callee::Host(host),
-            args: vec![actual, expected, Operand::Str(self.strings.len() - 1)],
+            args: [actual, expected, Operand::Str(self.strings.len() - 1)]
+                .map(Argument::Value)
+                .into(),
             span: Offset::between(self.origin, span),
         });
     }

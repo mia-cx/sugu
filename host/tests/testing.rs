@@ -86,6 +86,7 @@ fn every_test_runs_and_each_failure_says_where_and_why() {
     | made 1
 ./main.sg:6:23: failed: "wrong number": expected -2, got 2
 ./lib.sg:9:42: failed: "panics elsewhere": panic: division by zero
+    the test is at ./main.sg:7:6
 ./main.sg:9:6: failed: "never gets there": it finished without reaching an `expect`
 ./main.sg:12:6: failed: "never ends": stopped after 10000000 steps
 2 passed, 5 failed
@@ -101,7 +102,7 @@ fn json_gives_tools_the_same_and_errors_too() {
         dir.stdout(&["test", "--json", "good.sg"]),
         (
             Some(1),
-            r#"{"errors":[],"passed":1,"failed":[{"test":"b","file":"good.sg","line":4,"column":1,"message":"expected 2, got 1","expected":"2","actual":"1","output":"5\u000a"}]}
+            r#"{"errors":[],"passed":1,"failed":[{"test":"b","test_file":"good.sg","test_line":3,"file":"good.sg","line":4,"column":1,"message":"expected 2, got 1","expected":"2","actual":"1","output":"5\u000a"}]}
 "#
             .into()
         )
@@ -152,4 +153,22 @@ fn a_flood_of_output_is_cut_off() {
     assert_eq!(status, Some(1));
     assert!(text.len() < 50_000, "{}", text.len());
     assert!(text.contains("more bytes"));
+}
+
+#[test]
+fn expect_keeps_the_value_a_later_borrow_changes() {
+    let source = "fn bump(n: &mut Int) -> Int { n = n + 1\nreturn n }\ntest \"t\" { let n = 1\nexpect(n + bump(&mut n), 3)\nexpect(bump(&mut n), 3)\nexpect(n, 3) }";
+    let dir = Folder::new("borrow", &[("a.sg", source)]);
+    assert_eq!(
+        dir.stdout(&["test", "a.sg"]),
+        (Some(0), "1 passed, 0 failed\n".into())
+    );
+    fs::write(
+        dir.0.join("a.sg"),
+        source.replace("expect(n, 3)", "expect(&n, 3)"),
+    )
+    .unwrap();
+    let refused = dir.sugu(&["test", "a.sg"]);
+    let stderr = String::from_utf8(refused.stderr).unwrap();
+    assert!(stderr.contains("pass `actual` by value"), "{stderr}");
 }

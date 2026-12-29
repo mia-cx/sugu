@@ -285,11 +285,12 @@ only tested needs no `main`.
 - `check` also checks tests. `run`, `build`, `emit c`, `interface` and embedded scripts
   leave them out.
 - `test` is special only at the top level, before a string. The names of the tests in a
-  file must differ. `expect` can't be the name of anything else.
+  file must differ. No function or struct can be called `expect`.
 
 `test --json` prints one object: `errors` is the list `check --json` gives, `passed` is a
-number, and `failed` lists the failures with `test`, `file`, `line`, `column`, `message`,
-`expected`, `actual` and `output`. The two values are written as in Sugu, and `null` when
+number, and `failed` lists the failures with `test`, `test_file`, `test_line`, `file`,
+`line`, `column`, `message`, `expected`, `actual` and `output`. The first two places are
+where the test stands, the others where it failed, which can be in code it calls. The two values are written as in Sugu, and `null` when
 no `expect` failed.
 
 ### Packages

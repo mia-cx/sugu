@@ -353,13 +353,14 @@ fn report_json(error: package::Error, before: &str, after: &str) -> ExitCode {
 
 fn test(program: ir::Program, root: &Path, json: bool) -> ExitCode {
     let (passed, failures) = testing::run(program);
-    let path = |failure: &Failure| {
-        let path = package::source_path(root, &failure.module);
+    let path = |module: &str| {
+        let path = package::source_path(root, module);
         path.to_string_lossy().into_owned()
     };
     let mut text = String::new();
     if json {
-        let entries: Vec<_> = failures.iter().map(|f| failure_json(f, &path(f))).collect();
+        let entry = |f: &Failure| failure_json(f, &path(&f.module), &path(&f.test_module));
+        let entries: Vec<_> = failures.iter().map(entry).collect();
         let entries = entries.join(",\n");
         text = format!(r#"{{"errors":[],"passed":{passed},"failed":[{entries}]}}"#) + "\n";
     } else {
@@ -370,8 +371,13 @@ fn test(program: ir::Program, root: &Path, json: bool) -> ExitCode {
                 test,
                 ..
             } = failure;
-            let (path, line, col) = (path(failure), span.line, span.col);
-            text += &format!("{path}:{line}:{col}: failed: {test:?}: {message}\n");
+            let (file, line, col) = (path(&failure.module), span.line, span.col);
+            text += &format!("{file}:{line}:{col}: failed: {test:?}: {message}\n");
+            // In its own file, the name says enough.
+            if failure.module != failure.test_module {
+                let (file, place) = (path(&failure.test_module), failure.test_span);
+                text += &format!("    the test is at {file}:{}:{}\n", place.line, place.col);
+            }
             for line in failure.output.lines() {
                 text += &format!("    | {line}\n");
             }
@@ -385,12 +391,14 @@ fn test(program: ir::Program, root: &Path, json: bool) -> ExitCode {
     }
 }
 
-fn failure_json(failure: &Failure, path: &str) -> String {
+fn failure_json(failure: &Failure, path: &str, test_path: &str) -> String {
     let text = |value: Option<&String>| value.map_or("null".into(), |value| json_string(value));
     let difference = failure.difference.as_ref();
     format!(
-        r#"{{"test":{},"file":{},"line":{},"column":{},"message":{},"expected":{},"actual":{},"output":{}}}"#,
+        r#"{{"test":{},"test_file":{},"test_line":{},"file":{},"line":{},"column":{},"message":{},"expected":{},"actual":{},"output":{}}}"#,
         json_string(&failure.test),
+        json_string(test_path),
+        failure.test_span.line,
         json_string(path),
         failure.span.line,
         failure.span.col,
