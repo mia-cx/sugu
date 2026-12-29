@@ -76,8 +76,9 @@ impl ObjectCache {
         })
     }
 
-    fn key(&self, unit: &str) -> Digest {
-        sha256(&[&self.compiler, unit.as_bytes()])
+    /// Takes a digest, so that finding an object doesn't need the C text itself.
+    fn key(&self, unit: &Digest) -> Digest {
+        sha256(&[&self.compiler, unit])
     }
 }
 
@@ -182,7 +183,7 @@ impl Compiler {
         let Some(cache) = cache else {
             return self.compile(unit, output);
         };
-        let key = cache.key(unit);
+        let key = cache.key(&sha256(&[unit.as_bytes()]));
         // Links a private copy, so nothing can change the bytes after the check.
         if let Some(object) = cache.files.load(&key)
             && fs::write(output, object).is_ok()
