@@ -152,6 +152,17 @@ fn another_compiler_header_or_option_compiles_everything_again() {
     assert_eq!(project.build(with_option), all);
     assert_eq!(project.build(with_option).0, 0);
 
+    // An option may name a file that means something to the compiler.
+    let list = project.0.join("a list");
+    let with_file = |command: &mut Command| {
+        command.env("HIDDEN_OPTION", format!("-DLIST={}", list.display()));
+    };
+    for text in ["one", "another"] {
+        fs::write(&list, text).unwrap();
+        assert_eq!(project.build(with_file), all, "list of {text}");
+        assert_eq!(project.build(with_file).0, 0);
+    }
+
     let compiler = fs::File::options()
         .append(true)
         .open(project.compiler())

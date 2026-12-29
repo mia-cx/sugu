@@ -138,7 +138,8 @@ impl Compiler {
             return None;
         }
 
-        let files = format!("{:?} {parts:?}", file_facts(&program)?);
+        let named = named_files(&String::from_utf8_lossy(&commands.stderr));
+        let files = format!("{:?} {parts:?} {named:?}", file_facts(&program)?);
         // Hashed one by one, so nothing can move from one fact to the next.
         let [files, commands, headers] =
             [files.as_bytes(), &commands.stderr, &headers.stdout].map(|fact| sha256(&[fact]));
@@ -253,6 +254,25 @@ fn is_executable(path: &Path) -> bool {
         return false;
     }
     metadata.is_file()
+}
+
+/// The facts of every file that commands mention, on its own or as in
+/// `-fprofile-list=FILE`. An option can take its meaning from such a file.
+fn named_files(commands: &str) -> Vec<String> {
+    // Clang quotes every argument, GCC only some of them.
+    let arguments = commands.split('"').chain(commands.split_whitespace());
+    arguments
+        .flat_map(|argument| {
+            [
+                Some(argument),
+                argument.split_once('=').map(|(_, value)| value),
+            ]
+        })
+        .flatten()
+        .map(Path::new)
+        .filter(|path| path.is_file())
+        .filter_map(file_facts)
+        .collect()
 }
 
 /// Text that changes when the file is replaced or edited.
