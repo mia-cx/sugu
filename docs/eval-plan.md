@@ -109,6 +109,12 @@ task runs twice: once with the language rule it needs in the prompt, and once wi
 ordinary reference. The difference points to better documentation, a better error message or
 a simpler rule. It doesn't prove which.
 
+A second practice test shows which examples belong in Sugu's reference. The same model does
+the same task with no worked programs in the prompt, and with three that are unrelated to
+it. If three help, one and ten are tried too. The examples' tokens count towards the cost,
+also in failed attempts. A gain says that the examples teach that model Sugu. It says
+nothing about other languages, which would need matching examples of their own.
+
 ## Who writes the eval set
 
 Two agents that don't work on Sugu, one on Claude Opus and one on GPT-6.3 Astra, in a
