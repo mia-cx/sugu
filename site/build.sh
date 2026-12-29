@@ -5,4 +5,4 @@ cd "$(dirname "$0")/.."
 # The checker recurses, and wasm's default 1 MB stack is smaller than a native one.
 RUSTFLAGS="-C link-arg=-zstack-size=4194304" \
   cargo build --locked -p sugu-site-engine --profile site --target wasm32-unknown-unknown
-cp target/wasm32-unknown-unknown/site/sugu_site_engine.wasm site/public/sugu.wasm
+cp "${CARGO_TARGET_DIR:-target}"/wasm32-unknown-unknown/site/sugu_site_engine.wasm site/public/sugu.wasm

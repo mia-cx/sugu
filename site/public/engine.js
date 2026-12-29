@@ -8,6 +8,7 @@ export async function loadSugu(module) {
     if (!ok) throw new Error(new TextDecoder().decode(new Uint8Array(sugu.memory.buffer, sugu.error(), sugu.error_len())))
   }
   return {
+    memory: sugu.memory,
     /** Throws the compiler's errors, one `line:column: message` per line. */
     compile(source) {
       const bytes = new TextEncoder().encode(source)

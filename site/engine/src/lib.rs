@@ -66,7 +66,10 @@ pub extern "C" fn move_rows(count: i32, t: i32) -> bool {
         state.rows.clear();
         for y in 0..count {
             let args = [0.into(), y.into(), t.into()];
-            match state.runtime.call(script, "pixel", &args) {
+            let result = state.runtime.call(script, "pixel", &args);
+            // The page has nowhere to show what a script prints.
+            state.runtime.take_output();
+            match result {
                 Ok(Some(Value::Int(shift))) => state.rows.push(shift),
                 Ok(_) => {
                     state.error = "`pixel` must return an Int".into();

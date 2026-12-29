@@ -13,7 +13,7 @@
 <meta property="og:image:alt" content="The word Sugu beside a red sun setting over a mountain lake">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preload" href="dm-sans.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Ccircle cx='20' cy='19' r='17' fill='%23f3401e'/%3E%3Cpath d='M0 26H40M0 33H40' stroke='%23f8f2e3' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3ClinearGradient id='a' x2='0' y2='1'%3E%3Cstop offset='.35' stop-color='%23eb3919'/%3E%3Cstop offset='.96' stop-color='%23eb3919' stop-opacity='0'/%3E%3C/linearGradient%3E%3Ccircle cx='20' cy='20' r='19' fill='url(%23a)'/%3E%3C/svg%3E">
 <style>
 @font-face{font-family:DM;src:url(dm-sans.woff2) format("woff2");font-weight:100 1000}
 @font-face{font-family:Zen;src:url(zen-kaku-gothic.ttf) format("truetype");font-weight:700}
@@ -36,7 +36,7 @@ header,.brand,nav,a,button,.actions,.tools{display:flex;align-items:center}
 header{height:clamp(84px,7.6vw,128px);justify-content:space-between}
 .brand{font-weight:850;font-size:26px;letter-spacing:-.072em;gap:12px}
 .brand:hover{text-decoration:none}
-.crest{width:45px;height:auto}
+.sun{width:36px;aspect-ratio:1;flex-shrink:0;border-radius:50%;background:linear-gradient(var(--sun) 35%,transparent 96%)}
 nav,.actions{gap:clamp(25px,3vw,54px);font-size:clamp(16px,1.17vw,21px);letter-spacing:-.03em;font-weight:650}
 nav a,.actions a{min-height:44px;gap:6px}
 .out{width:1em;height:1em}
@@ -90,7 +90,7 @@ textarea,pre{font:inherit;tab-size:2;letter-spacing:inherit;white-space:inherit}
  header{height:76px}
  nav{gap:22px}
  .brand{font-size:23px;gap:8px}
- .crest{width:37px}
+ .sun{width:32px}
  .seal{font-size:clamp(20px,5.4vw,32px)}
  .pause{right:5%;bottom:18px}
  .editor{top:-21px;background:linear-gradient(var(--paper) 70%,#f8f2e3b8);font-size:clamp(13px,3.54vw,17px)}
@@ -117,8 +117,7 @@ h2{font-size:clamp(48px,5.25vw,90px);line-height:1.01;font-weight:720;letter-spa
 .snippet i{font-style:normal;color:#a6d9e8}
 #goals .plan{max-width:22em}
 .plan p{max-width:20em}
-.plan figure{width:66%;margin-top:3em}
-.plan svg{width:100%;height:auto}
+.plan .sun{display:block;width:60%;margin-top:3em}
 h3{font-size:1.42em;letter-spacing:-.045em;line-height:1.2;font-weight:680;margin-bottom:.42em}
 .topics article+article{margin-top:1.55em;padding-top:1.55em;border-top:1px solid var(--rule)}
 .topics code{font:540 .86em var(--mono);color:var(--rust);letter-spacing:-.03em;white-space:nowrap}
@@ -131,7 +130,7 @@ footer a{gap:.4em;min-height:44px;font-weight:650;flex-shrink:0}
  h2{font-size:clamp(43px,8.2vw,63px)}
  .snippet,.topics{margin-top:2.2em}
  .snippet pre{font-size:clamp(15px,3.8vw,19px)}
- .plan figure{display:none}
+ .plan .sun{display:none}
  h3{text-wrap:balance;font-size:1.31em}
  .plan p{max-width:none}
  footer{flex-wrap:wrap;font-size:16px;justify-content:flex-start;gap:16px 36px}
@@ -143,10 +142,6 @@ footer a{gap:.4em;min-height:44px;font-weight:650;flex-shrink:0}
 <body>
 <svg width="0" height="0" aria-hidden="true" style="position:absolute">
  <symbol id="out" viewBox="0 0 18 18"><path d="M3 15 15 3M4 3H15V14" fill="none" stroke="currentColor" stroke-width="1.8"/></symbol>
- <symbol id="mark" viewBox="0 0 48 44">
-  <path d="M6 22a18 18 0 0 1 36 0" fill="#ee3918"/>
-  <path d="M1 27c8 0 10-4 18-2s9 4 17 2 7-2 11-2M3 33c8 0 10-4 18-2s9 4 17 2l7-2M9 39c7-3 10-3 16-1s11 2 15 0" stroke="currentColor" stroke-width="3.3" fill="none"/>
- </symbol>
 </svg>
 <main>
 <section class="hero" id="top" aria-label="Sugu">
@@ -156,7 +151,7 @@ footer a{gap:.4em;min-height:44px;font-weight:650;flex-shrink:0}
   <img src="shore-1440.webp" srcset="shore-1440.webp 1440w, shore-2160.webp 2160w, shore-2880.webp 2880w" sizes="(max-width: 850px) 200vw, 100vw" alt="">
  </figure>
  <header class="wrap">
-  <a class="brand" href="#top" aria-label="Sugu home"><svg class="crest" viewBox="0 0 48 44" aria-hidden="true"><use href="#mark"/></svg><span>sugu.sh</span></a>
+  <a class="brand" href="#top" aria-label="Sugu home"><i class="sun"></i><span>sugu.sh</span></a>
   <nav aria-label="Main"><a href="#language">Language</a><a href="#goals">Goals</a><a href="https://github.com/mia-cx/sugu">GitHub <svg class="out" aria-hidden="true"><use href="#out"/></svg></a></nav>
  </header>
  <div class="opening">
@@ -200,7 +195,7 @@ footer a{gap:.4em;min-height:44px;font-weight:650;flex-shrink:0}
   <div>
    <h2>Sugu today</h2>
    <p>The waves run on Sugu. The interpreter calls <code>pixel</code> once per row of water. Its return value moves that strip of the reflection sideways.</p>
-   <p>The compiler checks files and packages, emits C and builds native programs. You can also embed the interpreter in a Rust app, give scripts access to your functions and limit how long they run.</p>
+   <p>The compiler checks files and packages, emits C and builds native programs. You can also embed the interpreter in a Rust app, give scripts access to your functions and limit how many steps they take.</p>
    <a href="https://github.com/mia-cx/sugu#try-the-alpha">Run Sugu locally <svg class="out" aria-hidden="true"><use href="#out"/></svg></a>
   </div>
   <div class="snippet">
@@ -213,20 +208,7 @@ footer a{gap:.4em;min-height:44px;font-weight:650;flex-shrink:0}
  <div class="plan">
   <h2>Goals</h2>
   <p>None of this is finished, and any of it may change.</p>
-  <figure aria-hidden="true">
-   <svg viewBox="0 0 320 350" fill="none">
-    <defs>
-     <pattern id="dots" width="4" height="4" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.56" fill="var(--sun)"/></pattern>
-     <clipPath id="sky"><path d="M44 145a116 116 0 0 1 232 0Z"/></clipPath>
-    </defs>
-    <g clip-path="url(#sky)"><path fill="url(#dots)" d="M40 0h240v146H40Z"/><path fill="var(--sun)" d="M40 0h240v105H40Z"/></g>
-    <g fill="currentColor">
-     <path d="M10 155q52-17 118-2t122 1l61-6q-66 37-170 12t-131-5ZM26 181q62-23 128-5t142-2q-75 31-151 10t-119-3Z"/>
-     <path d="M39 201Q95 185 157 199T279 199Q234 226 150 206T39 201ZM55 223Q104 211 156 224T258 221Q211 244 150 230T55 223ZM73 248Q113 234 155 246T241 244Q201 264 149 253T73 248Z"/>
-     <path d="M102 270Q129 261 153 269T217 269Q181 284 148 275T102 270ZM128 294Q148 291 162 294T194 293Q179 303 158 298T128 294ZM91 56Q105 52 117 62Q122 49 143 43Q125 53 119 66Q109 58 91 56ZM28 93Q39 92 45 97Q51 91 66 91Q52 94 45 101Q40 96 28 93Z"/>
-    </g>
-   </svg>
-  </figure>
+  <i class="sun"></i>
  </div>
  <div class="topics">
   <article><h3>Fit the whole language in one prompt</h3>
@@ -239,7 +221,7 @@ footer a{gap:.4em;min-height:44px;font-weight:650;flex-shrink:0}
    <p>Check code very quickly, in very little memory, with errors that agents can act on. Make memory safe without a garbage collector or lifetime annotations.</p>
   </article>
   <article><h3>Run the same code everywhere</h3>
-   <p>Compile, interpret or JIT it with the same results, natively on every platform and on the web. Work with Rust and C.</p>
+   <p>Write apps, plugins and shell scripts in one language. Compile, interpret or JIT them with the same results, natively on every platform and on the web. Work with Rust and C.</p>
   </article>
   <article><h3>Make plugins easy to add</h3>
    <p>Let any app support plugins with very little work, as Lua does. Let each app decide what a plugin can access, and let anyone publish one.</p>
@@ -252,7 +234,7 @@ footer a{gap:.4em;min-height:44px;font-weight:650;flex-shrink:0}
 </section>
 </main>
 <footer class="wrap">
- <a class="brand" href="#top" aria-label="Sugu, back to top"><svg class="crest" viewBox="0 0 48 44" aria-hidden="true"><use href="#mark"/></svg>sugu.sh</a>
+ <a class="brand" href="#top" aria-label="Sugu, back to top"><i class="sun"></i>sugu.sh</a>
  <p>Say "SOO-goo". In Japanese, <span lang="ja">すぐ</span> means "immediately" or "straight". The older <span lang="ja">挿ぐ</span> means "to affix one thing to another".</p>
  <a href="https://github.com/mia-cx/sugu">GitHub <svg class="out" aria-hidden="true"><use href="#out"/></svg></a>
 </footer>
@@ -264,6 +246,7 @@ const canvas=$('canvas'),lake=$('#lake'),motion=$('.pause'),ctx=canvas.getContex
 const water=document.createElement('canvas')
 water.width=canvas.width;water.height=canvas.height
 let engine
+const offline="The waves didn't load. Reload the page to try again."
 let worker,active=false,playing=!reduced.matches,frame=0,last=0,raf,timeout,pending=false,ready=false,revision=0,queued
 function draw(rows){
  const w=water.width
@@ -315,7 +298,7 @@ function compile(){
    if(motion.disabled)message()
    schedule()
  }
- worker.onerror=e=>{message(e.message);clearTimeout(timeout);worker.terminate();worker=null}
+ worker.onerror=e=>{message(e.message||offline);clearTimeout(timeout);worker.terminate();worker=null}
  worker.postMessage({module:engine,source:source.value,rows:water.height,t:frame})
 }
 function setPlaying(value){
@@ -350,12 +333,19 @@ Promise.all([WebAssembly.compileStreaming(fetch('sugu.wasm')),printPixels()]).th
  engine=module
  ready=true
  visible()
-}).catch(()=>message("The waves didn't load. Reload the page to try again."))
+}).catch(()=>message(offline))
+const words=/\b(fn|return|if|else|let|while|and|or|not|Int|Bool|String|true|false|\d+)\b/
+// Every second part of the split is one of the words.
+const colored=()=>source.value.split(words).map((part,i)=>{
+ if(i%2===0)return part
+ const word=document.createElement(/^[A-Z0-9]/.test(part)?'i':'b')
+ word.textContent=part
+ return word
+})
 function colorize(){
- const html=source.value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
- $('.code pre').innerHTML=html.replace(/\b(fn|return|if|else|let|while|and|or|not|Int|Bool|String|true|false|\d+)\b/g,s=>/^[A-Z0-9]/.test(s)?'<i>'+s+'</i>':'<b>'+s+'</b>')+'\n'
+ $('.code pre').replaceChildren(...colored(),'\n')
  source.onscroll()
- $('.snippet pre').innerHTML=$('.code pre').innerHTML
+ $('.snippet pre').replaceChildren(...colored())
 }
 source.onscroll=()=>{ $('.code pre').scrollTo(source.scrollLeft,source.scrollTop) }
 let debounce
