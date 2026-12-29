@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -77,7 +77,7 @@ class Assembly:
+             return counts[::-1] if flip == "sides" else counts
+ 
+         copies, rest = divmod(height, block.height)
+-        cycle = self.width // gcd(self.width, drift)  # copies until the drift comes round
++        cycle = copies + 1
+         rounds, extra = divmod(copies, cycle)
+         whole = one_copy(block.height)
+         parts = [shifted(one_copy(rest), copies * drift)] if rest else []

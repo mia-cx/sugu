@@ -39,7 +39,10 @@ NNN-short-name/
   followup-oracle/    the same after the follow-up
   start/python/       changes and repairs: the code to begin with
   mutants/            plausible wrong solutions, and which cases catch each
+  solve.md            how the fresh solve went, and what changed because of it
 ```
+
+[The exact format](#the-exact-format) is below.
 
 - **The brief names no language,** library or language feature, and says nothing that only
   makes sense in one. It gives two or three examples and everything a solution must do. A
@@ -69,6 +72,77 @@ NNN-short-name/
   was built to be extended. The brief never hints at which.
 - **Tasks that share an idea share a `family`** in `task.json`. A family stays within one
   set and counts as one task in the results.
+
+## The exact format
+
+[`check.py`](practice/check.py) enforces all of this. `check.py --tasks DIR` checks tasks
+that live elsewhere.
+
+**`task.json`**
+
+```json
+{
+  "family": "pickup-slate",
+  "kind": "change",
+  "size": "medium",
+  "area": 10,
+  "needs": ["shared-callers"],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "breath": {"weight": 3, "outcome": "Click selects the whole breath and respects every break."}
+  },
+  "limits": {"full-depot": 3000},
+  "followup": {
+    "requirements": {
+      "actor": {"weight": 3, "outcome": "Next follows the focused actor."}
+    },
+    "replaces": ["cast-change"]
+  }
+}
+```
+
+- `needs` is any of `shared-callers`, `cancel-cleanup`, `non-ascii-malformed` and
+  `slow-method-fails`. `input` and `output` are each `json` or `text`.
+- `limits` gives a case a limit in milliseconds. The brief states the same limit and how
+  big the input gets. The reference solution needs less than a quarter of it. The slow
+  method has to be hopeless in a compiled language too, not only in Python. Starting up and
+  reading the input don't count.
+- `replaces` lists the old cases that no longer apply after the follow-up.
+
+**`cases/cases.json`** and **`followup-cases/cases.json`** hold one object, keyed by the
+name of the case. A follow-up case can check an old requirement or a new one.
+
+```json
+{
+  "quarter-second": {"requirement": "breath", "input": {"lines": []}, "expected": []}
+}
+```
+
+- Text input and output are JSON strings.
+- A case whose name starts with `example-` is an example from the brief. Its input and its
+  expected output each stand in the brief as a whole fenced block. There are at least two.
+- For a big input, `"generate": true` replaces `input`, and `generate(name)` in
+  `generate.py` beside the cases returns it. It uses arithmetic instead of a random module,
+  so it never changes. The expected output stays short and is written out.
+
+**Python solutions** (`oracle/`, `followup-oracle/` and `start/python/`) have a `main.py`
+with `solve(value)`, which takes the decoded input and returns the output. They print
+nothing. Bad input is answered in the way the brief describes, so an exception always fails
+the case.
+
+**`contract.md`** has one line that a script can read. The starter fails exactly these cases:
+
+```text
+fails = ["quarter-second", "cast-change"]
+```
+
+**`mutants/`** holds one patch per wrong solution, made against `oracle/`, and `caught.json`,
+which lists every case each patch fails: `{"strict-gap.patch": ["quarter-second"]}`.
+
+**Everything a language could decide differently** is settled by the brief: what a character
+is when text isn't plain ASCII, how to order equal items, how to round, and which problem to
+report when there are several.
 
 ## The mix
 

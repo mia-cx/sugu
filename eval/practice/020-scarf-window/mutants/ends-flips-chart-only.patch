@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -47,7 +47,7 @@ class Assembly:
+         at = bisect_right(self.starts, index) - 1
+         block, _, flip, drift = self.steps[at]
+         copy, inner = divmod(index - self.starts[at], block.height)
+-        row = block.row(block.height - 1 - inner if flip == "ends" else inner)
++        row = block.row(block.height - 1 - inner if flip == "ends" and isinstance(block, Chart) else inner)
+         return shifted(row[::-1] if flip == "sides" else row, copy * drift)
+ 
+     @lru_cache(None)

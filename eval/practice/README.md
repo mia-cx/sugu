@@ -1,0 +1,10 @@
+# Practice tasks
+
+Written by [these rules](../AUTHORING.md) for the [comparison of languages](../../docs/eval-plan.md).
+Everyone may read them. `python3 eval/practice/check.py` checks them all, and
+`python3 eval/practice/check.py 020 --solution DIR` tries a solution of your own.
+
+| Task | Author | Kind | Size | Area | Needs |
+| --- | --- | --- | --- | --- | --- |
+| [001-pickup-slate](001-pickup-slate/brief.md) | GPT-6.3 Astra | change | medium | 10 | shared-callers |
+| [020-scarf-window](020-scarf-window/brief.md) | Claude Opus 5.6 | new | medium | 8 | slow-method-fails |
