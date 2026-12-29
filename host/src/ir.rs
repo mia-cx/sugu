@@ -90,6 +90,8 @@ pub struct HostSig {
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Function {
+    /// Whether other modules may call it.
+    pub exported: bool,
     /// File position of the name, shared by all operations in this function.
     pub origin: Span,
     /// Parameters are locals `0..param_count`.

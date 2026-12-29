@@ -187,6 +187,7 @@ fn lower_function(
         return Err(Diagnostic::new(decl.span, message));
     }
     Ok(Function {
+        exported: decl.export.is_some(),
         origin: decl.span,
         param_count: sig.params.len(),
         locals: lower.locals,

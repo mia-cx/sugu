@@ -5,53 +5,71 @@
 //! overflow builtins. Program text only ever appears inside escaped string
 //! literals and is never used as a format string.
 
+use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use crate::ir::{
-    BinOp, Callee, Function, MAX_CALL_DEPTH, Operand, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO,
-    PANIC_OVERFLOW, Program, Rvalue, Stmt, Ty,
+    BinOp, Callee, Function, MAX_CALL_DEPTH, Module, Offset, Operand, PANIC_CALL_DEPTH,
+    PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, Program, Rvalue, Stmt, Ty,
 };
 
-/// Generates a complete C translation unit. `source_path` appears in panic
-/// locations.
-pub fn emit(program: &Program, source_path: &str) -> String {
-    let mut c = String::new();
-    c.push_str(&runtime(source_path));
-    for (path, module) in &program.modules {
-        let prefix = module_prefix(path);
-        for (name, function) in &module.functions {
-            let _ = writeln!(c, "{};", signature(&prefix, name, function));
-        }
+/// Generates a complete C translation unit per module, in path order. A unit
+/// depends on other modules only through the signatures of the functions it
+/// calls, so units compile separately. `source_path` gives the file a module
+/// came from, for panic locations.
+pub fn emit(program: &Program, source_path: impl Fn(&str) -> String) -> Vec<String> {
+    let modules = program.modules.iter();
+    modules
+        .map(|(path, module)| unit(program, path, module, &source_path(path)))
+        .collect()
+}
+
+fn unit(program: &Program, path: &str, module: &Module, source_path: &str) -> String {
+    let mut c = runtime(source_path);
+    let imported: BTreeSet<_> = module
+        .functions
+        .values()
+        .flat_map(|function| &function.callees)
+        .filter(|callee| *callee.module != *path)
+        .map(|callee| (&callee.module, &callee.name))
+        .collect();
+    for (module, name) in imported {
+        let function = &program.modules[module].functions[name];
+        let signature = signature(&module_prefix(module), name, function);
+        let _ = writeln!(c, "{signature};");
     }
-    for (path, module) in &program.modules {
-        let prefix = module_prefix(path);
-        if !module.strings.is_empty() {
-            let _ = writeln!(c, "\nstatic const sugu_str sugu_strings{prefix}[] = {{");
-            for text in &module.strings {
-                let _ = writeln!(
-                    c,
-                    "    {{ {}, {} }},",
-                    string_literal(text.as_bytes()),
-                    text.len()
-                );
-            }
-            c.push_str("};\n");
+    let prefix = module_prefix(path);
+    for (name, function) in &module.functions {
+        let signature = signature(&prefix, name, function);
+        let _ = writeln!(c, "{}{signature};", linkage(function));
+    }
+    if !module.strings.is_empty() {
+        c.push_str("\nstatic const sugu_str sugu_strings[] = {\n");
+        for text in &module.strings {
+            let _ = writeln!(
+                c,
+                "    {{ {}, {} }},",
+                string_literal(text.as_bytes()),
+                text.len()
+            );
         }
-        for (name, function) in &module.functions {
-            c.push('\n');
-            emit_function(&mut c, &prefix, name, function);
-        }
+        c.push_str("};\n");
+    }
+    for (name, function) in &module.functions {
+        c.push('\n');
+        emit_function(&mut c, &prefix, name, function);
     }
     let main = program
         .main
         .as_ref()
         .expect("the CLI compiles programs with `main`");
-    let _ = write!(
-        c,
-        "\nint main(void) {{\n    sugu_fn_{}{}();\n    return 0;\n}}\n",
-        module_prefix(&main.module),
-        main.name
-    );
+    if *main.module == *path {
+        let _ = write!(
+            c,
+            "\nint main(void) {{\n    sugu_fn_{prefix}{}(1);\n    return 0;\n}}\n",
+            main.name
+        );
+    }
     c
 }
 
@@ -72,7 +90,6 @@ fn runtime(source_path: &str) -> String {
 typedef struct {{ const char *ptr; size_t len; }} sugu_str;
 
 static const char sugu_source_path[] = {path};
-static uint32_t sugu_depth = 1;
 
 static _Noreturn void sugu_panic(const char *message, int line, int col) {{
     fflush(stdout);
@@ -116,9 +133,11 @@ static inline int32_t sugu_neg(int32_t a, int line, int col) {{
     return -a;
 }}
 
-static inline void sugu_enter(int line, int col) {{
-    if (sugu_depth >= {MAX_CALL_DEPTH}u) sugu_panic({call_depth}, line, col);
-    sugu_depth++;
+/* The number of active calls travels as an argument, which costs a register
+   instead of a write to memory on every call. */
+static inline uint32_t sugu_enter(uint32_t depth, int line, int col) {{
+    if (depth >= {MAX_CALL_DEPTH}u) sugu_panic({call_depth}, line, col);
+    return depth + 1;
 }}
 
 static inline void sugu_print_int(int32_t value) {{
@@ -149,21 +168,22 @@ fn module_prefix(path: &str) -> String {
 
 fn signature(prefix: &str, name: &str, function: &Function) -> String {
     let ret = function.ret.map_or("void", c_type);
-    let params: Vec<String> = function.locals[..function.param_count]
-        .iter()
-        .enumerate()
-        .map(|(id, local)| format!("{} l{id}", c_type(local.ty)))
-        .collect();
-    let params = if params.is_empty() {
-        "void".to_string()
-    } else {
-        params.join(", ")
-    };
-    format!("static {ret} sugu_fn_{prefix}{name}({params})")
+    let mut params = String::new();
+    for (id, local) in function.locals[..function.param_count].iter().enumerate() {
+        let _ = write!(params, "{} l{id}, ", c_type(local.ty));
+    }
+    format!("{ret} sugu_fn_{prefix}{name}({params}uint32_t depth)")
+}
+
+/// Keeps private functions out of the linker's sight, which also lets the C
+/// compiler inline or drop them.
+fn linkage(function: &Function) -> &'static str {
+    if function.exported { "" } else { "static " }
 }
 
 fn emit_function(c: &mut String, prefix: &str, name: &str, function: &Function) {
-    let _ = writeln!(c, "{} {{", signature(prefix, name, function));
+    let signature = signature(prefix, name, function);
+    let _ = writeln!(c, "{}{signature} {{", linkage(function));
     for (id, local) in function.locals.iter().enumerate() {
         if id >= function.param_count {
             let zero = match local.ty {
@@ -181,18 +201,14 @@ fn emit_function(c: &mut String, prefix: &str, name: &str, function: &Function) 
         // Keeps -Wunused warnings quiet for variables the program never reads.
         let _ = writeln!(c, "    (void)l{id};");
     }
-    let mut emitter = Emitter {
-        c,
-        prefix,
-        function,
-    };
+    c.push_str("    (void)depth;\n");
+    let mut emitter = Emitter { c, function };
     emitter.block(&function.body, 1);
     emitter.c.push_str("}\n");
 }
 
 struct Emitter<'a> {
     c: &'a mut String,
-    prefix: &'a str,
     function: &'a Function,
 }
 
@@ -217,22 +233,16 @@ impl Emitter<'_> {
                 dst,
                 value: Rvalue::Call { callee, args, span },
             } => {
-                let call = self.call(callee, args);
-                let span = span.at(self.function.origin);
-                self.line(depth, &format!("sugu_enter({}, {});", span.line, span.col));
+                let call = self.call(callee, args, *span);
                 self.line(depth, &format!("l{dst} = {call};"));
-                self.line(depth, "sugu_depth--;");
             }
             Stmt::Assign { dst, value } => {
                 let value = self.rvalue(value);
                 self.line(depth, &format!("l{dst} = {value};"));
             }
             Stmt::Call { callee, args, span } => {
-                let call = self.call(callee, args);
-                let span = span.at(self.function.origin);
-                self.line(depth, &format!("sugu_enter({}, {});", span.line, span.col));
+                let call = self.call(callee, args, *span);
                 self.line(depth, &format!("{call};"));
-                self.line(depth, "sugu_depth--;");
             }
             Stmt::Print(values) => {
                 for (i, operand) in values.iter().enumerate() {
@@ -309,21 +319,28 @@ impl Emitter<'_> {
                 )
             }
             Rvalue::Not(operand) => format!("!{}", self.operand(*operand)),
-            Rvalue::Call { callee, args, .. } => self.call(callee, args),
+            Rvalue::Call { callee, args, span } => self.call(callee, args, *span),
         }
     }
 
-    fn call(&self, callee: &Callee, args: &[Operand]) -> String {
+    /// Arguments are operands without side effects, so checking the depth among
+    /// them is the same as checking it before the call.
+    fn call(&self, callee: &Callee, args: &[Operand], span: Offset) -> String {
         let Callee::Fn(index) = callee else {
             unreachable!("the CLI registers no host functions")
         };
         let func = &self.function.callees[*index];
-        let args: Vec<String> = args.iter().map(|arg| self.operand(*arg)).collect();
+        let mut arguments = String::new();
+        for arg in args {
+            let _ = write!(arguments, "{}, ", self.operand(*arg));
+        }
+        let span = span.at(self.function.origin);
         format!(
-            "sugu_fn_{}{}({})",
+            "sugu_fn_{}{}({arguments}sugu_enter(depth, {}, {}))",
             module_prefix(&func.module),
             func.name,
-            args.join(", ")
+            span.line,
+            span.col
         )
     }
 
@@ -334,7 +351,7 @@ impl Emitter<'_> {
             Operand::Int(n) if n < 0 => format!("({n})"),
             Operand::Int(n) => n.to_string(),
             Operand::Bool(b) => b.to_string(),
-            Operand::Str(id) => format!("sugu_strings{}[{id}]", self.prefix),
+            Operand::Str(id) => format!("sugu_strings[{id}]"),
         }
     }
 }

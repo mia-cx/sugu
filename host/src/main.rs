@@ -75,15 +75,17 @@ fn execute(args: &[OsString]) -> ExitCode {
         },
         Cli::EmitC(path) => match package::compile_file(&path) {
             Ok(program) => {
-                let c = emit_c::emit(&program, &path.to_string_lossy());
-                write_stdout(c.as_bytes())
+                let shown = path.to_string_lossy();
+                let units = emit_c::emit(&program, |_| shown.to_string());
+                write_stdout(units.join("\n").as_bytes())
             }
             Err(error) => report(error),
         },
         Cli::Build { source, output } => match package::compile_file(&source) {
             Ok(program) => {
-                let c = emit_c::emit(&program, &source.to_string_lossy());
-                match native::build(&c, &source, &output) {
+                let shown = source.to_string_lossy();
+                let units = emit_c::emit(&program, |_| shown.to_string());
+                match native::build(&units, std::slice::from_ref(&source), &output) {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(message) => fail(&message),
                 }
