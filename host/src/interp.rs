@@ -246,6 +246,15 @@ pub(crate) fn trace(
         ran: vec![false; if watch { program.functions.len() } else { 0 }],
         stack: 0,
     };
+    if func.size > STACK {
+        // Not even one call fits, so nothing runs.
+        let error = panic(PANIC_STACK, func.code.origin);
+        return Traced {
+            returned: Err((func.path.clone(), error)),
+            fuel: interp.env.fuel,
+            ran: interp.ran,
+        };
+    }
     let base = interp.enter(func, None);
     for (slot, arg) in interp.locals[base..].iter_mut().zip(args) {
         *slot = arg;
