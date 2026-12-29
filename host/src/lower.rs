@@ -10,8 +10,8 @@ use crate::ast::{self, Arg, Expr, ExprKind, FnDecl, TypeName};
 use crate::diag::{Code, Diagnostic, Span};
 use crate::interface::{Interface, Signature};
 use crate::ir::{
-    Argument, BinOp, Callee, Function, HostSig, Local, LocalId, Mode, Module, Offset, Operand,
-    Place, Rvalue, Stmt, Struct, Symbol, Ty,
+    Argument, BinOp, Callee, Function, HostSig, Local, LocalId, MAX_FRAME, MAX_STRUCT, Mode,
+    Module, Offset, Operand, Place, Rvalue, Stmt, Struct, Symbol, Ty,
 };
 
 /// Boxed, because every nested expression keeps room for one on the stack.
@@ -321,14 +321,14 @@ impl<'a> Types<'a> {
                     ));
                 }
             }
-            local.insert(
-                name.clone(),
-                Rc::new(Struct {
-                    module: path.clone(),
-                    name: name.clone(),
-                    fields,
-                }),
-            );
+            let def = Struct::new(path.clone(), name.clone(), fields);
+            let size = def.layout().size();
+            if size > MAX_STRUCT {
+                let message =
+                    format!("`{name}` takes {size} bytes, and a struct at most {MAX_STRUCT}");
+                errors.push(Diagnostic::new(Code::TooLarge, decl.span, message));
+            }
+            local.insert(name.clone(), Rc::new(def));
         }
         if !errors.is_empty() {
             return Err(errors);
@@ -439,6 +439,7 @@ fn lower_function(
         locals: Vec::new(),
         scopes: vec![Vec::new()],
         reservations: Vec::new(),
+        discards: Vec::new(),
     };
     for (name, ty) in &sig.params {
         lower.declare(name, ty.clone());
@@ -451,7 +452,7 @@ fn lower_function(
         );
         return Err(error(Code::MissingReturn, decl.span, message));
     }
-    Ok(Function {
+    let function = Function {
         exported: decl.export.is_some(),
         origin: decl.span,
         param_modes: sig.modes.clone(),
@@ -459,7 +460,16 @@ fn lower_function(
         callees: lower.callees,
         ret: sig.ret.clone(),
         body,
-    })
+    };
+    let frame = function.frame();
+    if frame > MAX_FRAME {
+        let message = format!(
+            "`{}` keeps {frame} bytes in variables, and a function at most {MAX_FRAME}",
+            decl.name
+        );
+        return Err(error(Code::TooLarge, decl.span, message));
+    }
+    Ok(function)
 }
 
 /// A structural check: a block returns when it contains a `return`, or an
@@ -513,6 +523,8 @@ struct FnLower<'a> {
     scopes: Vec<Vec<(String, LocalId)>>,
     /// Borrows in arguments already evaluated, including enclosing calls.
     reservations: Vec<(Place, bool)>,
+    /// Locals that take results nobody looks at, one for each type.
+    discards: Vec<LocalId>,
 }
 
 impl<'a> FnLower<'a> {
@@ -685,12 +697,36 @@ impl<'a> FnLower<'a> {
         let (target, sig) = self.function(callee)?;
         let args = self.arguments(callee, &sig.params, &sig.modes, args, span, out)?;
         let span = Offset::between(self.origin, span);
-        out.push(Stmt::Call {
-            callee: target,
-            args,
-            span,
+        // A native call needs room for a struct it returns, also when nobody
+        // looks at it. As a variable it counts towards the size of the function.
+        let ignored = sig.ret.clone().filter(|ty| matches!(ty, Ty::Struct(_)));
+        out.push(match ignored {
+            Some(ty) => Stmt::Assign {
+                dst: self.discard(ty),
+                value: Rvalue::Call {
+                    callee: target,
+                    args,
+                    span,
+                },
+            },
+            None => Stmt::Call {
+                callee: target,
+                args,
+                span,
+            },
         });
         Ok(())
+    }
+
+    /// Nothing reads these, so calls with the same type of result share one.
+    fn discard(&mut self, ty: Ty) -> LocalId {
+        let known = self.discards.iter().find(|id| self.locals[**id].ty == ty);
+        if let Some(id) = known {
+            return *id;
+        }
+        let id = self.temp(ty);
+        self.discards.push(id);
+        id
     }
 
     /// `expect(actual, expected)`. Both are evaluated once, and a struct is then
