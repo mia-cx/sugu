@@ -69,10 +69,14 @@ impl Project {
     }
 
     fn command(&self, output: &str) -> Command {
+        self.command_for("package", output)
+    }
+
+    fn command_for(&self, package: &str, output: &str) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_sugu"));
         command
             .arg("build")
-            .arg(self.0.join("package"))
+            .arg(self.0.join(package))
             .arg("-o")
             .arg(self.0.join(output))
             .env("CC", self.compiler())
@@ -126,6 +130,74 @@ fn only_the_changed_module_is_compiled_again() {
     // Going back finds the first version again.
     project.write("lib.sg", "export fn number() -> Int { return 1 }");
     assert_eq!(project.build(|_| ()), (0, "1\n".into()));
+}
+
+#[test]
+fn a_warm_build_follows_imports_and_rechecks_callers_after_layout_changes() {
+    let project = Project::new("layout");
+    let main = "import lib\nfn main() { print(lib#make(n: 7).r) }";
+    let lib = "import main\nexport struct Pixel { r: Int\n g: Int }\nexport fn make(n: Int) -> Pixel { return Pixel(r: n, g: 3) }";
+    project.write("main.sg", main);
+    project.write("lib.sg", lib);
+    let check = Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .arg("check")
+        .arg(project.0.join("package"))
+        .env("XDG_CACHE_HOME", project.0.join("caches"))
+        .output()
+        .unwrap();
+    succeeded(&check);
+    project.write("unreachable.sg", "fn invalid(");
+    assert_eq!(project.build(|_| ()), (2, "7\n".into()));
+    assert_eq!(project.build(|_| ()), (0, "7\n".into()));
+    // Generate the caller's prototype from the cached interface alone.
+    project.write("main.sg", &main.replace("n: 7", "n: 8"));
+    assert_eq!(project.build(|_| ()), (1, "8\n".into()));
+    project.write("lib.sg", &lib.replace("r: Int\n g: Int", "g: Int\n r: Int"));
+    assert_eq!(project.build(|_| ()), (2, "8\n".into()));
+
+    let same_error = || {
+        let cached = project.command("program").output().unwrap();
+        let fresh = project
+            .command("program")
+            .arg("--no-cache")
+            .output()
+            .unwrap();
+        assert_eq!(fresh.status.code(), Some(1));
+        assert_eq!(cached, fresh);
+    };
+    project.write(
+        "lib.sg",
+        &lib.replace("n: Int", "x: Int").replace("r: n", "r: x"),
+    );
+    same_error();
+    fs::remove_file(project.0.join("package/lib.sg")).unwrap();
+    same_error();
+    project.write("main.sg", "fn main() { print(9) }");
+    assert_eq!(project.build(|_| ()), (1, "9\n".into()));
+}
+
+#[test]
+fn cached_objects_preserve_source_paths_for_panics_and_overwrite_checks() {
+    let project = Project::new("paths");
+    let source = "export fn number() -> Int { return 1 / 0 }";
+    project.write("lib.sg", source);
+    let panic = |package| {
+        succeeded(&project.command_for(package, "program").output().unwrap());
+        let output = Command::new(project.0.join("program")).output().unwrap();
+        assert_eq!(output.status.code(), Some(101));
+        String::from_utf8(output.stderr).unwrap()
+    };
+    let first = panic("package");
+    assert!(first.contains("/package/lib.sg:"));
+    assert_eq!(first, panic("package"));
+    let file = project.0.join("package/lib.sg");
+    fs::hard_link(&file, project.0.join("alias")).unwrap();
+    let blocked = project.command("alias").output().unwrap();
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("refusing to overwrite"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), source);
+
+    fs::rename(project.0.join("package"), project.0.join("moved")).unwrap();
+    assert_eq!(panic("moved"), first.replace("/package/", "/moved/"));
 }
 
 #[test]
@@ -256,6 +328,7 @@ fn no_cache_neither_reads_nor_writes() {
     };
     assert_eq!(project.build(without_cache).0, 2);
     assert!(project.entries().is_empty());
+    assert!(!project.0.join("caches/sugu/check").exists());
     assert_eq!(project.build(|_| ()).0, 2);
     assert_eq!(project.build(without_cache).0, 2);
 }

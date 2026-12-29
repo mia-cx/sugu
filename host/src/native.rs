@@ -18,39 +18,75 @@ const FLAGS: [&str; 2] = ["-std=c11", "-O2"];
 /// Room for the objects of about six million lines.
 const CACHE_LIMIT: u64 = 256 << 20;
 
-/// Compiles each unit with `$CC` (default `cc`), several at a time, and links
-/// them into `output`. Refuses to overwrite any of `sources`, or any other
-/// `.sg` file, which the program may just not import yet. The compiler
-/// runs directly, never through a shell, so neither `CC` nor the paths are
-/// interpreted as shell syntax. With `reuse`, takes the objects of units that
-/// were compiled before from the user's cache.
-pub fn build(
-    units: &[String],
-    sources: &[PathBuf],
-    output: &Path,
-    reuse: bool,
-) -> Result<(), String> {
-    let source = sources.iter().find(|source| same_file(source, output));
-    if let Some(source) = source.cloned().or_else(|| existing_source(output)) {
-        return Err(format!(
-            "refusing to overwrite the source file `{}` with the executable",
-            source.display()
-        ));
+/// A build owns the same compiler identity from the first cache lookup
+/// through linking. A verified object stays in memory even if it is evicted.
+pub struct Build {
+    compiler: Compiler,
+    cache: Option<ObjectCache>,
+}
+
+/// A module ready for the C compiler or ready to link.
+pub enum Unit {
+    Source(String),
+    Object(Vec<u8>),
+}
+
+impl Build {
+    /// Uses the compiler named by `CC`, or `cc`, directly without a shell.
+    pub fn new(reuse: bool) -> Self {
+        let compiler = Compiler::from_env();
+        let cache = reuse.then(|| ObjectCache::open(&compiler)).flatten();
+        Self { compiler, cache }
     }
-    let compiler = Compiler::from_env();
-    let objects = TempDir::new().map_err(|error| format!("cannot store object files: {error}"))?;
-    let paths: Vec<PathBuf> = (0..units.len())
-        .map(|index| objects.0.join(format!("{index}.o")))
-        .collect();
-    let cache = reuse.then(|| ObjectCache::open(&compiler)).flatten();
-    let built = compiler
-        .compile_all(units, &paths, cache.as_ref())
-        .and_then(|()| compiler.link(&paths, output));
-    // Also after a failure, which may have stored some objects first.
-    if let Some(cache) = cache {
-        cache.files.trim();
+
+    #[cfg(test)]
+    pub(crate) fn isolated(files: Cache) -> Self {
+        Self {
+            compiler: Compiler::from_env(),
+            cache: Some(ObjectCache {
+                files,
+                compiler: Digest::default(),
+            }),
+        }
     }
-    built
+
+    pub(crate) fn object(&self, digest: &Digest) -> Option<Vec<u8>> {
+        let cache = self.cache.as_ref()?;
+        cache.files.load(&cache.key(digest))
+    }
+
+    pub(crate) fn reusable(&self) -> bool {
+        self.cache.is_some()
+    }
+
+    /// Compiles missing objects and links every unit in module order.
+    /// Refuses to overwrite any source, even one whose object came from cache.
+    pub fn link(self, units: &[(PathBuf, Unit)], output: &Path) -> Result<(), String> {
+        let source = units
+            .iter()
+            .map(|(path, _)| path)
+            .find(|path| same_file(path, output));
+        if let Some(source) = source.cloned().or_else(|| existing_source(output)) {
+            return Err(format!(
+                "refusing to overwrite the source file `{}` with the executable",
+                source.display()
+            ));
+        }
+        let objects =
+            TempDir::new().map_err(|error| format!("cannot store object files: {error}"))?;
+        let paths: Vec<PathBuf> = (0..units.len())
+            .map(|index| objects.0.join(format!("{index}.o")))
+            .collect();
+        let built = self
+            .compiler
+            .compile_all(units, &paths, self.cache.as_ref())
+            .and_then(|()| self.compiler.link(&paths, output));
+        // Also after a failure, which may have stored some objects first.
+        if let Some(cache) = self.cache {
+            cache.files.trim();
+        }
+        built
+    }
 }
 
 struct ObjectCache {
@@ -159,7 +195,7 @@ impl Compiler {
     /// Starts no new unit after one fails.
     fn compile_all(
         &self,
-        units: &[String],
+        units: &[(PathBuf, Unit)],
         objects: &[PathBuf],
         cache: Option<&ObjectCache>,
     ) -> Result<(), String> {
@@ -168,7 +204,7 @@ impl Compiler {
         let work = || {
             loop {
                 let index = next.fetch_add(1, Ordering::Relaxed);
-                let Some(unit) = units.get(index) else {
+                let Some((_, unit)) = units.get(index) else {
                     return;
                 };
                 if let Err(error) = self.object(unit, &objects[index], cache) {
@@ -190,7 +226,19 @@ impl Compiler {
     }
 
     /// Writes the object file of one unit, from the cache if it is there.
-    fn object(&self, unit: &str, output: &Path, cache: Option<&ObjectCache>) -> Result<(), String> {
+    fn object(
+        &self,
+        unit: &Unit,
+        output: &Path,
+        cache: Option<&ObjectCache>,
+    ) -> Result<(), String> {
+        let unit = match unit {
+            Unit::Object(bytes) => {
+                return fs::write(output, bytes)
+                    .map_err(|error| format!("cannot write object: {error}"));
+            }
+            Unit::Source(text) => text,
+        };
         let Some(cache) = cache else {
             return self.compile(unit, output);
         };

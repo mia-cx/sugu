@@ -50,6 +50,11 @@ including through a symlink.
 (`~/Library/Caches/sugu/objects` on macOS), and reuses those of modules that haven't
 changed. A new compiler, option or system header compiles everything again. The folder
 holds up to 256 MB, drops what was unused for longest, and can be deleted at any time.
+On a package build, Sugu follows imports from `main.sg`. When a module's check
+is current and its object is intact, Sugu links the object without checking the
+module or generating its C again. A missing object triggers an ordinary compile.
+`build --no-cache` bypasses both caches.
+
 A `CC` that is a script gets no cache. If yours is another kind of wrapper that changes
 its own options, pass `--no-cache`.
 

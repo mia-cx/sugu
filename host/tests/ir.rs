@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use sugu::ir::Program;
-use sugu::{Span, compile, emit_c, interp, native, package};
+use sugu::{Span, compile, interp, native, package};
 
 #[test]
 fn inserting_a_function_does_not_change_calls_to_existing_functions() {
@@ -71,8 +71,9 @@ impl Package {
 
     fn run_native(&self) -> Output {
         let exe = self.0.join("program");
-        let units = emit_c::emit(&self.compile(), |module| format!("{module}.sg"));
-        native::build(&units, &[], &exe, false).unwrap();
+        let build = native::Build::new(false);
+        let inputs = package::build_inputs(&self.0, &build).unwrap();
+        build.link(&inputs, &exe).unwrap();
         Command::new(exe).output().unwrap()
     }
 }
@@ -143,6 +144,9 @@ fn the_call_depth_limit_counts_across_modules() {
     assert_eq!(output.status.code(), Some(101));
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
-        format!("panic: {message}\n  at a::b.sg:4:10\n")
+        format!(
+            "panic: {message}\n  at {}:4:10\n",
+            package.0.join("a/b.sg").display()
+        )
     );
 }

@@ -7,10 +7,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use crate::cache::Digest;
+use crate::cache::{Digest, sha256};
+use crate::emit_c;
 use crate::incremental::{self, Checks};
 use crate::interface::Interface;
 use crate::ir::{Program, Symbol};
+use crate::native::{Build, Unit};
 use crate::{Code, CompileError, Diagnostic, Span, ast, lexer, lower, parser, validate};
 
 /// Everything wrong with a program, or a compiler bug.
@@ -60,7 +62,7 @@ pub fn source_path(root: &Path, module: &str) -> PathBuf {
 pub fn check(path: &Path, reuse: bool) -> Result<(), Error> {
     if path.is_dir() {
         let checks = reuse.then(Checks::open).flatten();
-        package(path, true, checks.as_ref())?;
+        package(path, true, checks.as_ref(), None)?;
     } else {
         compile_file(path)?;
     }
@@ -70,10 +72,29 @@ pub fn check(path: &Path, reuse: bool) -> Result<(), Error> {
 /// Compiles a single file or the modules reachable from a package's main.sg.
 pub fn compile(path: &Path) -> Result<Program, Error> {
     if path.is_dir() {
-        package(path, false, None)
+        Ok(package(path, false, None, None)?.program)
     } else {
         compile_file(path)
     }
+}
+
+/// Prepares all reachable modules in link order. A checked module still
+/// needs lowering if its object is missing for this C compiler.
+pub fn build_inputs(path: &Path, build: &Build) -> Result<Vec<(PathBuf, Unit)>, Error> {
+    if !path.is_dir() {
+        let program = compile_file(path)?;
+        let c = emit_c::unit(
+            &program,
+            &Default::default(),
+            "",
+            &program.modules[""],
+            &path.to_string_lossy(),
+        );
+        return Ok(vec![(path.to_owned(), Unit::Source(c))]);
+    }
+    let checks = build.reusable().then(Checks::open).flatten();
+    let compiled = package(path, false, checks.as_ref(), Some(build))?;
+    Ok(compiled.into_inputs(path))
 }
 
 /// Compiles a standalone file without resolving any imports.
@@ -87,7 +108,7 @@ pub fn interfaces(path: &Path) -> Result<Vec<(PathBuf, Interface)>, Error> {
         let interface = crate::publish("", &read(path)?).map_err(|error| in_file(path, error))?;
         return Ok(vec![(path.to_owned(), interface)]);
     }
-    let loaded = load(path, true, None)?;
+    let loaded = load(path, true, None, None)?;
     if !loaded.problems.is_empty() {
         return Err(Error::Program(loaded.problems));
     }
@@ -112,6 +133,7 @@ struct Loaded {
     files: BTreeMap<Rc<str>, ast::File>,
     interfaces: lower::Interfaces,
     keys: BTreeMap<Rc<str>, Digest>,
+    units: BTreeMap<Rc<str>, Unit>,
     problems: Vec<Problem>,
 }
 
@@ -119,6 +141,7 @@ struct Hit {
     name: Rc<str>,
     source: String,
     record: incremental::Record,
+    object: Option<Vec<u8>>,
 }
 
 struct Input {
@@ -126,15 +149,21 @@ struct Input {
     path: PathBuf,
     source: String,
     checked: Option<(Digest, Option<incremental::Record>)>,
+    object: Option<Vec<u8>>,
 }
 
 /// Reading and hashing the whole package costs most of a warm check. Use a
 /// few workers for independent lookups, leaving small batches on this thread.
-fn lookup(checks: &Checks, inputs: &mut [Input]) {
+fn lookup(checks: &Checks, build: Option<&Build>, inputs: &mut [Input]) {
     let fill = |chunk: &mut [Input]| {
         for input in chunk {
             let key = checks.key(&input.path, &input.name, &input.source);
-            input.checked = Some((key, checks.load(&key)));
+            let record = checks.load(&key).filter(|record| {
+                let Some(build) = build else { return true };
+                input.object = record.c_digest.and_then(|digest| build.object(&digest));
+                input.object.is_some()
+            });
+            input.checked = Some((key, record));
         }
     };
     if inputs.len() < 8 {
@@ -154,7 +183,12 @@ fn lookup(checks: &Checks, inputs: &mut [Input]) {
     });
 }
 
-fn load(root: &Path, all: bool, checks: Option<&Checks>) -> Result<Loaded, Error> {
+fn load(
+    root: &Path,
+    all: bool,
+    checks: Option<&Checks>,
+    build: Option<&Build>,
+) -> Result<Loaded, Error> {
     let mut pending = BTreeSet::new();
     let mut cached = Vec::new();
     let mut loaded = Loaded::default();
@@ -185,6 +219,7 @@ fn load(root: &Path, all: bool, checks: Option<&Checks>) -> Result<Loaded, Error
                     path,
                     source,
                     checked: None,
+                    object: None,
                 }),
                 Err(problem) => {
                     loaded.interfaces.insert(name.into(), None);
@@ -193,19 +228,23 @@ fn load(root: &Path, all: bool, checks: Option<&Checks>) -> Result<Loaded, Error
             }
         }
         if let Some(checks) = checks {
-            lookup(checks, &mut inputs);
+            lookup(checks, build, &mut inputs);
         }
         for input in inputs {
             let name: Rc<str> = input.name.into();
             if let Some((key, record)) = input.checked {
                 loaded.keys.insert(name.clone(), key);
                 if let Some(record) = record {
+                    if !all {
+                        pending.extend(record.imports.iter().cloned());
+                    }
                     // Reserve its name until we know who needs the interface.
                     loaded.interfaces.insert(name.clone(), None);
                     cached.push(Hit {
                         name,
                         source: input.source,
                         record,
+                        object: input.object,
                     });
                     continue;
                 }
@@ -237,7 +276,7 @@ fn load(root: &Path, all: bool, checks: Option<&Checks>) -> Result<Loaded, Error
     }
     if !cached.is_empty() && reuse(&mut loaded, cached).is_none() {
         // An unreadable cached interface is a miss, never a source error.
-        return load(root, all, None);
+        return load(root, all, None, None);
     }
     // A folder that can't be listed may well hold what is imported from it.
     let imports = loaded.files.values().flat_map(|file| &file.imports);
@@ -284,7 +323,11 @@ fn reuse(loaded: &mut Loaded, cached: Vec<Hit>) -> Option<()> {
         .map(|import| import.path.join("::"))
         .collect();
     for hit in cached {
-        if loaded.files.contains_key(&hit.name) || needed.contains(hit.name.as_ref()) {
+        let stale = loaded.files.contains_key(&hit.name);
+        if !stale && let Some(object) = hit.object {
+            loaded.units.insert(hit.name.clone(), Unit::Object(object));
+        }
+        if stale || needed.contains(hit.name.as_ref()) {
             let interface = Interface::parse(&hit.name, &hit.record.interface).ok()?;
             loaded.interfaces.insert(hit.name, Some(interface));
         }
@@ -292,13 +335,33 @@ fn reuse(loaded: &mut Loaded, cached: Vec<Hit>) -> Option<()> {
     Some(())
 }
 
-fn package(root: &Path, check_all: bool, checks: Option<&Checks>) -> Result<Program, Error> {
+struct Compiled {
+    program: Program,
+    units: BTreeMap<Rc<str>, Unit>,
+}
+
+impl Compiled {
+    fn into_inputs(self, root: &Path) -> Vec<(PathBuf, Unit)> {
+        self.units
+            .into_iter()
+            .map(|(name, unit)| (source_path(root, &name), unit))
+            .collect()
+    }
+}
+
+fn package(
+    root: &Path,
+    check_all: bool,
+    checks: Option<&Checks>,
+    build: Option<&Build>,
+) -> Result<Compiled, Error> {
     let Loaded {
         files,
         interfaces,
         keys,
+        mut units,
         mut problems,
-    } = load(root, check_all, checks)?;
+    } = load(root, check_all, checks, build)?;
     if !interfaces.contains_key("main") {
         problems.push(Problem::File {
             code: Code::MissingMainFile,
@@ -331,9 +394,27 @@ fn package(root: &Path, check_all: bool, checks: Option<&Checks>) -> Result<Prog
         hosts: Vec::new(),
     };
     validate::partial(&program, &interfaces).map_err(Error::Internal)?;
+    if build.is_some() && problems.is_empty() {
+        for (name, module) in &program.modules {
+            let path = source_path(root, name);
+            let c = emit_c::unit(&program, &interfaces, name, module, &path.to_string_lossy());
+            units.insert(name.clone(), Unit::Source(c));
+        }
+    }
     if let Some(checks) = checks {
         for (name, key, imports) in entries {
-            checks.store(key, &name, &imports, &program.modules[&name], &interfaces);
+            let digest = match units.get(&name) {
+                Some(Unit::Source(c)) => Some(sha256(&[c.as_bytes()])),
+                _ => None,
+            };
+            checks.store(
+                key,
+                &name,
+                &imports,
+                &program.modules[&name],
+                &interfaces,
+                digest,
+            );
         }
         checks.trim();
     }
@@ -342,7 +423,7 @@ fn package(root: &Path, check_all: bool, checks: Option<&Checks>) -> Result<Prog
         problems.sort_by(|a, b| a.path().cmp(b.path()));
         return Err(Error::Program(problems));
     }
-    Ok(program)
+    Ok(Compiled { program, units })
 }
 
 type Directory = BTreeMap<OsString, fs::FileType>;
@@ -477,13 +558,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_private_edit_only_needs_ir_and_c_for_the_changed_module() {
+        let root = std::env::temp_dir().join(format!("sugu-units-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let cache = |kind| crate::cache::Cache::at(root.join(kind), 1 << 20).unwrap();
+        let checks = Checks::new(cache(".checks")).unwrap();
+        let build = || Build::isolated(cache(".objects"));
+        let prepare = |build: &Build| package(&root, false, Some(&checks), Some(build)).unwrap();
+        fs::write(
+            root.join("main.sg"),
+            "import lib\nfn main() { print(lib#f()) }",
+        )
+        .unwrap();
+        let lib = root.join("lib.sg");
+        fs::write(&lib, "export fn f() -> Int { return 1 }").unwrap();
+        let first = build();
+        let inputs = prepare(&first).into_inputs(&root);
+        first.link(&inputs, &root.join("program")).unwrap();
+        let warm = prepare(&build());
+        assert!(warm.program.modules.is_empty());
+        assert_eq!(warm.units.len(), 2);
+        assert!(
+            warm.units
+                .values()
+                .all(|unit| matches!(unit, Unit::Object(_)))
+        );
+        fs::write(&lib, "export fn f() -> Int { return 2 }").unwrap();
+        let edited = prepare(&build());
+        assert_eq!(edited.program.modules.len(), 1);
+        assert!(matches!(edited.units["lib"], Unit::Source(_)));
+        assert!(matches!(edited.units["main"], Unit::Object(_)));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_changed_export_rechecks_only_its_callers() {
         let root = std::env::temp_dir().join(format!("sugu-callers-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let cache = crate::cache::Cache::at(root.join(".cache"), 1 << 20).unwrap();
         let checks = Checks::new(cache).unwrap();
         let checked = || {
-            let program = package(&root, true, Some(&checks)).unwrap();
+            let program = package(&root, true, Some(&checks), None).unwrap().program;
             program
                 .modules
                 .keys()
@@ -523,10 +638,10 @@ mod tests {
             .unwrap();
         }
         assert!(matches!(
-            package(&root, true, Some(&checks)),
+            package(&root, true, Some(&checks), None),
             Err(Error::Program(_))
         ));
-        let loaded = load(&root, true, Some(&checks)).unwrap();
+        let loaded = load(&root, true, Some(&checks), None).unwrap();
         assert_eq!(
             loaded
                 .files

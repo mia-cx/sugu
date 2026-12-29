@@ -109,10 +109,7 @@ fn execute(args: &[OsString]) -> ExitCode {
             source,
             output,
             reuse,
-        } => match package::compile(&source) {
-            Ok(program) => build(&program, &source, &output, reuse),
-            Err(error) => report(error),
-        },
+        } => build(&source, &output, reuse),
     }
 }
 
@@ -238,12 +235,13 @@ fn units(program: &ir::Program, root: &Path) -> Vec<String> {
     })
 }
 
-fn build(program: &ir::Program, root: &Path, output: &Path, reuse: bool) -> ExitCode {
-    let modules = program.modules.keys();
-    let sources: Vec<_> = modules
-        .map(|module| package::source_path(root, module))
-        .collect();
-    match native::build(&units(program, root), &sources, output, reuse) {
+fn build(root: &Path, output: &Path, reuse: bool) -> ExitCode {
+    let build = native::Build::new(reuse);
+    let inputs = match package::build_inputs(root, &build) {
+        Ok(inputs) => inputs,
+        Err(error) => return report(error),
+    };
+    match build.link(&inputs, output) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => fail(&message),
     }
