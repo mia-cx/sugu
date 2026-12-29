@@ -112,6 +112,51 @@ fn exported_signatures_keep_the_defining_module_through_a_cycle() {
 }
 
 #[test]
+fn modules_can_contain_each_others_types_until_a_field_would_contain_itself() {
+    let dir = Package::new("nested-cycle");
+    dir.write(
+        "main.sg",
+        "import shape\nfn main() { print(shape#make().line.to.x) }",
+    );
+    let shape = "import geom::point as p\nexport struct Drawing { line: Line }\nexport struct Line { to: p::Point }\nexport fn make() -> Drawing { return Drawing(line: Line(to: p::Point(x: 7))) }";
+    dir.write("shape.sg", shape);
+    dir.write(
+        "geom/point.sg",
+        "import shape\nexport struct Point { x: Int }\nexport struct Other { d: shape::Drawing }",
+    );
+    let run = sugu("run", &dir.0);
+    assert_eq!(run.stdout, b"7\n", "{run:?}");
+    let modules = sugu::package::interfaces(&dir.0).unwrap();
+    let get = |path| &modules.iter().find(|(_, i)| i.path == path).unwrap().1;
+    let drawing = get("shape");
+    let text = drawing.to_string();
+    assert!(
+        text.contains("line: Line") && text.contains("to: p::Point"),
+        "{text}"
+    );
+    let read =
+        sugu::interface::Interface::parse_with("shape", &text, &[get("geom::point")]).unwrap();
+    assert_eq!(read.structs, drawing.structs);
+
+    dir.write(
+        "geom/point.sg",
+        "import shape\nexport struct Point { x: shape::Drawing }",
+    );
+    let failed = sugu("check", &dir.0);
+    let error = String::from_utf8(failed.stderr).unwrap();
+    assert!(error.contains("contain itself"), "{error}");
+
+    dir.write("geom/point.sg", "export struct Point { x: Int }");
+    dir.write(
+        "shape.sg",
+        &shape.replace("export struct Line", "struct Line"),
+    );
+    let failed = sugu("interface", &dir.0);
+    let error = String::from_utf8(failed.stderr).unwrap();
+    assert!(error.contains("export the struct `Line`"), "{error}");
+}
+
+#[test]
 fn a_missing_module_in_a_public_signature_is_reported_once() {
     let dir = Package::new("missing-public");
     dir.write(

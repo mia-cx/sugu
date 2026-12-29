@@ -1,0 +1,7 @@
+struct Point { x: Int }
+struct Line { to: Point }
+fn see(p: &Point, x: &mut Int) {}
+fn main() {
+    let line = Line(to: Point(x: 1))
+    see(&line.to, &mut line.to.x)
+}

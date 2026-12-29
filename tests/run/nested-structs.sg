@@ -1,0 +1,36 @@
+struct Line {
+    from: Point
+    to: Point
+}
+
+struct Point {
+    x: Int
+    y: Int
+}
+
+fn swap(a: &mut Int, b: &mut Int) {
+    let save = a
+    a = b
+    b = save
+}
+
+fn rotate(p: &mut Point) {
+    swap(&mut p.x, &mut p.y)
+}
+
+fn adjust(line: &mut Line) {
+    rotate(&mut line.from)
+    swap(&mut line.from.x, &mut line.to.x)
+    line.to.y = line.to.y + 10
+}
+
+fn main() {
+    let p = Point(x: 1, y: 2)
+    let line = Line(from: p, to: Point(x: 3, y: 4))
+    let copy = line
+    adjust(&mut line)
+    print(line.from.x, line.from.y, line.to.x, line.to.y)
+    line.to = line.from
+    line.from.x = 9
+    print(line.to.x, line.from.x, copy.from.x, copy.to.y, p.x)
+}

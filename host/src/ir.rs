@@ -46,6 +46,8 @@ pub struct Struct {
     pub name: String,
     pub fields: Vec<(String, Ty)>,
     layout: Layout,
+    pub depth: usize,
+    pub fingerprint: crate::interface::Fingerprint,
 }
 
 impl Struct {
@@ -57,11 +59,22 @@ impl Struct {
                 .0
         };
         let layout = fields.iter().fold(empty, add).pad_to_align();
+        let mut depth = 1;
+        let mut key = format!("{module}::{name}").into_bytes();
+        for (field, ty) in &fields {
+            key.extend_from_slice(format!(" {field}: {ty}").as_bytes());
+            if let Ty::Struct(child) = ty {
+                depth = depth.max(child.depth + 1);
+                key.extend_from_slice(&child.fingerprint);
+            }
+        }
         Struct {
             module,
             name,
             fields,
             layout,
+            depth,
+            fingerprint: crate::cache::sha256(&[&key]),
         }
     }
 
@@ -123,6 +136,8 @@ pub struct Program {
 /// A checked file with its own function definitions and literal pool.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Module {
+    /// Includes unused declarations whose imported fields must stay valid.
+    pub structs: BTreeMap<String, Rc<Struct>>,
     pub functions: BTreeMap<Rc<str>, Function>,
     /// String literal contents, indexed by `StrId`. Shared so a running
     /// program can hand a literal around without copying it.
@@ -202,32 +217,32 @@ impl Mode {
     }
 }
 
-/// A local or one of its scalar fields. Only call arguments can borrow it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A local followed by field indices, from the owner to the selected value.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
     pub root: LocalId,
-    pub field: Option<usize>,
+    pub path: Vec<usize>,
 }
 
 impl Place {
-    pub fn overlaps(self, other: Self) -> bool {
+    pub fn overlaps(&self, other: &Self) -> bool {
         self.root == other.root
-            && (self.field.is_none() || other.field.is_none() || self.field == other.field)
+            && (self.path.starts_with(&other.path) || other.path.starts_with(&self.path))
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Argument {
     Value(Operand),
     Borrow { place: Place, mutable: bool },
 }
 
 impl Argument {
-    pub fn value(self) -> Operand {
+    pub fn value(&self) -> Operand {
         let Self::Value(value) = self else {
             unreachable!("constructors and hosts only receive values")
         };
-        value
+        *value
     }
 }
 
@@ -238,10 +253,7 @@ pub enum Rvalue {
         def: Rc<Struct>,
         fields: Vec<Operand>,
     },
-    Field {
-        base: LocalId,
-        index: usize,
-    },
+    Field(Place),
     Binary {
         op: BinOp,
         lhs: Operand,
@@ -267,8 +279,7 @@ pub enum Stmt {
         value: Rvalue,
     },
     SetField {
-        base: LocalId,
-        index: usize,
+        place: Place,
         value: Operand,
     },
     /// A call whose result, if any, is discarded.

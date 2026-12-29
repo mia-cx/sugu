@@ -187,6 +187,7 @@ struct Call<'a> {
     function: &'a LinkedFunction,
     locals_base: usize,
     control_base: usize,
+    stack_base: usize,
     /// Absolute slot in the caller, or `None` when the result is discarded.
     dst: Option<usize>,
 }
@@ -215,6 +216,7 @@ impl<'a> Interp<'a, '_> {
     /// start.
     fn enter(&mut self, function: &'a LinkedFunction, dst: Option<usize>) -> usize {
         let locals_base = self.locals.len();
+        let stack_base = self.stack;
         self.stack += function.size;
         self.locals
             .extend(function.code.locals.iter().map(|local| match local.ty {
@@ -227,6 +229,7 @@ impl<'a> Interp<'a, '_> {
             function,
             locals_base,
             control_base: self.control.len(),
+            stack_base,
             dst,
         });
         self.control.push(Block {
@@ -241,7 +244,7 @@ impl<'a> Interp<'a, '_> {
     /// receives it: the entry call's result, or a discarded one.
     fn leave(&mut self, value: Option<Value>) -> Option<Value> {
         let call = self.calls.pop().expect("an active call");
-        self.stack -= call.function.size;
+        self.stack = call.stack_base;
         // Return skips all pending branches and loops in this call, while its
         // caller's cursor already points to the statement after the call.
         self.control.truncate(call.control_base);
@@ -292,16 +295,10 @@ impl<'a> Interp<'a, '_> {
                 Stmt::Assign { dst, value } => {
                     *slot_mut(&mut self.locals, base + *dst) = rvalue(locals, value, origin)?;
                 }
-                Stmt::SetField {
-                    base: id,
-                    index,
-                    value,
-                } => {
+                Stmt::SetField { place, value } => {
                     let value = read(locals, *value);
-                    let Value::Struct(fields) = slot_mut(&mut self.locals, base + id) else {
-                        unreachable!("validated struct assignment")
-                    };
-                    fields[*index] = value;
+                    let root = slot_mut(&mut self.locals, base + place.root);
+                    *root.project_mut(&place.path) = value;
                 }
                 Stmt::Call { callee, args, span } => {
                     self.invoke(callee, args, span.at(origin), None)?
@@ -383,10 +380,25 @@ impl<'a> Interp<'a, '_> {
         match callee {
             Callee::Fn(index) => {
                 let target = &self.program.functions[caller.function.targets[*index]];
-                if self.stack + target.size > STACK {
+                // A reborrow keeps the full path back to the original owner.
+                let path_bytes: usize = args
+                    .iter()
+                    .map(|arg| {
+                        let Argument::Borrow { place, .. } = arg else {
+                            return 0;
+                        };
+                        let inherited = match &self.locals[caller_base + place.root] {
+                            Value::Ref(owner) => owner.path.len(),
+                            _ => 0,
+                        };
+                        (inherited + place.path.len()) * size_of::<usize>()
+                    })
+                    .sum();
+                if self.stack + target.size + path_bytes > STACK {
                     return Err(panic(PANIC_STACK, span));
                 }
                 let callee_base = self.enter(target, dst);
+                self.stack += path_bytes;
                 // Arguments are already lowered operands. Read caller slots
                 // even when growing the shared vector relocated it.
                 for (index, arg) in args.iter().enumerate() {
@@ -395,13 +407,16 @@ impl<'a> Interp<'a, '_> {
                         base: caller_base,
                         strings,
                     };
-                    self.locals[callee_base + index] = match *arg {
-                        Argument::Value(value) => read(caller, value),
+                    self.locals[callee_base + index] = match arg {
+                        Argument::Value(value) => read(caller, *value),
                         Argument::Borrow { place, .. } => {
-                            let mut owner = resolve(caller.locals, caller_base + place.root);
-                            // Fields are scalar, so at most one projection is possible.
-                            owner.field = owner.field.or(place.field);
-                            Value::Ref(owner)
+                            let slot = caller_base + place.root;
+                            let (root, prefix) = match &caller.locals[slot] {
+                                Value::Ref(owner) => (owner.root, owner.path.as_slice()),
+                                _ => (slot, &[][..]),
+                            };
+                            let path = [prefix, &place.path].concat();
+                            Value::Ref(Place { root, path })
                         }
                     };
                 }
@@ -446,12 +461,7 @@ fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
         Rvalue::Struct { fields, .. } => {
             Value::Struct(fields.iter().map(|arg| read(locals, *arg)).collect())
         }
-        Rvalue::Field { base, index } => {
-            let Value::Struct(fields) = locals.get(*base) else {
-                unreachable!("validated struct access")
-            };
-            fields[*index].clone()
-        }
+        Rvalue::Field(place) => locals.get(place.root).project(&place.path).clone(),
         Rvalue::Binary { op, lhs, rhs, span } => binary(
             *op,
             &read(locals, *lhs),
@@ -501,33 +511,46 @@ struct Slots<'s> {
     strings: &'s [Rc<str>],
 }
 
-fn resolve(locals: &[Value], root: usize) -> Place {
-    match locals[root] {
-        Value::Ref(owner) => owner,
-        _ => Place { root, field: None },
+impl Value {
+    fn project(&self, path: &[usize]) -> &Self {
+        let mut value = self;
+        for &index in path {
+            let Value::Struct(fields) = value else {
+                unreachable!("validated field path")
+            };
+            value = &fields[index];
+        }
+        value
+    }
+
+    fn project_mut(&mut self, path: &[usize]) -> &mut Self {
+        let mut value = self;
+        for &index in path {
+            let Value::Struct(fields) = value else {
+                unreachable!("validated field path")
+            };
+            value = &mut fields[index];
+        }
+        value
     }
 }
 
 impl Slots<'_> {
     fn get(&self, id: LocalId) -> &Value {
-        let Place { root, field } = resolve(self.locals, self.base + id);
-        let value = &self.locals[root];
-        let Some(index) = field else { return value };
-        let Value::Struct(fields) = value else {
-            unreachable!("validated field borrow")
-        };
-        &fields[index]
+        match &self.locals[self.base + id] {
+            Value::Ref(owner) => self.locals[owner.root].project(&owner.path),
+            value => value,
+        }
     }
 }
 
 fn slot_mut(locals: &mut [Value], id: usize) -> &mut Value {
-    let Place { root, field } = resolve(locals, id);
-    let value = &mut locals[root];
-    let Some(index) = field else { return value };
-    let Value::Struct(fields) = value else {
-        unreachable!("validated field borrow")
-    };
-    &mut fields[index]
+    // A reference always points into an earlier frame.
+    let (owners, slots) = locals.split_at_mut(id);
+    match &mut slots[0] {
+        Value::Ref(owner) => owners[owner.root].project_mut(&owner.path),
+        value => value,
+    }
 }
 
 fn read(slots: Slots, operand: Operand) -> Value {

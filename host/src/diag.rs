@@ -178,6 +178,8 @@ codes! {
     PrivateType "private-type" "A type in an exported signature must itself be exported."
     TooLarge "too-large" "A struct takes at most 4,096 bytes, and the variables of one function 65,536. A number takes 4 bytes and a text 16. Split it up, or pass large structs with `&`."
     EmptyStruct "empty-struct" "A struct needs at least one field."
+    RecursiveStruct "recursive-struct" "A struct cannot contain itself, even through other structs."
+    StructDepth "struct-depth" "Structs can nest at most 32 levels deep."
     UnknownField "unknown-field" "This type has no field with that name."
     MissingField "missing-field" "Give a value for every field when creating a struct."
     DuplicateField "duplicate-field" "Give each field a value only once."

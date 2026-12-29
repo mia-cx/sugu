@@ -11,6 +11,7 @@ mod incremental;
 mod lexer;
 mod lower;
 mod parser;
+mod structs;
 mod validate;
 
 // Compiler internals the `sugu` CLI uses. They are not a stable API.
