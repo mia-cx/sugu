@@ -80,9 +80,9 @@ one column. An encoding error points to the first invalid byte, with its column
 counted after the valid characters before it. The lexer and parser stop at the
 first error in the file, and the other files of a package are still checked. When
 a module has syntax or signature errors, calls into it from other modules are
-checked once those are fixed. The checker first checks function signatures and the
-entry point. Once those are valid, it reports at most one body error per
-function, visiting functions in source order.
+checked once those are fixed. The checker reports unknown imports, function
+signatures and the entry point first. If all signatures in the file are valid, it
+also reports at most one body error per function, in source order.
 
 ## Language
 

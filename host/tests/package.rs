@@ -196,6 +196,28 @@ fn interface_prints_the_exports_of_a_file_or_of_every_module() {
 
 #[test]
 #[cfg(unix)]
+fn a_folder_that_cannot_be_listed_is_the_only_error_about_its_modules() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = Package::new("closed");
+    dir.write(
+        "main.sg",
+        "import closed::lib\nfn main() { lib#go() }\nfn a() { print(missing) }",
+    );
+    dir.write("closed/lib.sg", "export fn go() { }");
+    let closed = dir.0.join("closed");
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    let check = sugu("check", &dir.0);
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o700)).unwrap();
+    let stderr = String::from_utf8(check.stderr).unwrap();
+    let lines: Vec<_> = stderr.lines().collect();
+    assert_eq!(lines.len(), 2, "{stderr}");
+    assert!(lines[0].contains("cannot read"), "{stderr}");
+    assert!(lines[1].contains("main.sg:3:16: error"), "{stderr}");
+}
+
+#[test]
+#[cfg(unix)]
 fn run_does_not_open_unrelated_directories() {
     use std::os::unix::fs::PermissionsExt;
 

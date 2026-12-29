@@ -71,7 +71,7 @@ fn every_code_names_the_mistake_it_describes() {
         (Code::NeedsPackage, "import lib\nfn main() { }"),
         (Code::MissingMain, "fn other() { }"),
         (Code::InvalidMain, "fn main(n: Int) { }"),
-        (Code::DuplicateName, "fn print() { }"),
+        (Code::DuplicateName, "fn main() { }\nfn print() { }"),
         (Code::DuplicateName, "fn main() {\nlet a = 1\nlet a = 2\n}"),
         (Code::UnknownVariable, "fn main() { print(a) }"),
         (Code::UnknownFunction, "fn main() { a() }"),
@@ -254,5 +254,24 @@ fn a_file_that_cannot_be_loaded_hides_no_other_error() {
             ("unknown-function", "DIR/lib.sg"),
             ("missing-main-file", "DIR/main.sg"),
         ]
+    );
+}
+
+#[test]
+fn an_unknown_import_or_a_missing_main_stops_nothing_else() {
+    let (_, json) = check_json(
+        "rest",
+        &[(
+            "main.sg",
+            b"import nothing\nfn a() { nothing#go() }\nfn b() { print(missing) }",
+        )],
+    );
+    let codes: Vec<_> = json
+        .lines()
+        .map(|line| line.split('"').nth(3).unwrap())
+        .collect();
+    assert_eq!(
+        codes,
+        ["unknown-module", "missing-main", "unknown-variable"]
     );
 }
