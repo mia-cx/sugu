@@ -1,0 +1,510 @@
+Hand-written programs and the verdict each must get. Written before the checker.
+Format: `=== name | ok` or `=== name | CODE module:line, ...`, then one `--- module` block per module.
+Line numbers count from the line after the `---` marker.
+
+=== scalar call with default and named argument | ok
+--- app::math
+export fn scale(value: Int, by: Int = 2) -> Int {
+    return value * by
+}
+--- app::main
+import app::math
+export fn run() -> Int {
+    return math#scale(3) + math#scale(value: 3, by: 4)
+}
+
+=== read and mutable borrows of an opaque buffer | ok
+--- app::pixels
+export opaque move struct Pixels { data: Array<Int> }
+export fn blank(size: Int) -> Pixels {
+    let data: Array<Int> = []
+    let i = 0
+    while i < size {
+        Array#push(&mut data, 0)
+        i = i + 1
+    }
+    return Pixels(data: data)
+}
+export fn invert(tile: &mut Pixels) {
+    tile.data[0] = 255 - tile.data[0]
+}
+export fn sum(tile: &Pixels) -> Int {
+    return tile.data[0]
+}
+export fn compress(tile: Pixels) -> Int {
+    return sum(&tile)
+}
+--- app::main
+import app::pixels
+export fn run() -> Int {
+    let tile = pixels#blank(4)
+    pixels#invert(&mut tile)
+    let total = pixels#sum(&tile)
+    return total + pixels#compress(move tile)
+}
+
+=== fresh move-only result needs no move | ok
+--- app::pixels
+export opaque move struct Pixels { size: Int }
+export fn blank(size: Int) -> Pixels { return Pixels(size: size) }
+export fn compress(tile: Pixels) -> Int { return tile.size }
+--- app::main
+import app::pixels
+export fn run() -> Int { return pixels#compress(pixels#blank(4)) }
+
+=== reassignment restores a moved owner | ok
+--- app::pixels
+export opaque move struct Pixels { size: Int }
+export fn blank(size: Int) -> Pixels { return Pixels(size: size) }
+export fn drop(tile: Pixels) {}
+--- app::main
+import app::pixels
+export fn run() {
+    let tile = pixels#blank(4)
+    pixels#drop(move tile)
+    tile = pixels#blank(5)
+    pixels#drop(move tile)
+}
+
+=== a copyable struct snapshots, even beside its own mutable borrow | ok
+--- app::config
+export struct Config {
+    width: Int
+    label: String = "none"
+}
+export fn widen(target: &mut Config, saved: Config) { target.width = saved.width + 1 }
+--- app::main
+import app::config
+export fn run() -> Int {
+    let c = config::Config(width: 1)
+    config#widen(target: &mut c, saved: c)
+    return c.width
+}
+
+=== disjoint fields may be borrowed together | ok
+--- app::pair
+export struct Pair { a: Int, b: Int }
+export fn swap(x: &mut Int, y: &mut Int) {
+    let old = x
+    x = y
+    y = old
+}
+--- app::main
+import app::pair
+export fn run() {
+    let p = pair::Pair(a: 1, b: 2)
+    pair#swap(&mut p.a, &mut p.b)
+}
+
+=== reading a reserved array while pushing to it | ok
+--- app::lists
+export fn first(xs: &Array<Int>) -> Int { return xs[0] }
+--- app::main
+import app::lists
+export fn run() {
+    let xs: Array<Int> = [1]
+    Array#push(&mut xs, xs[0])
+    Array#push(&mut xs, lists#first(&xs))
+}
+
+=== declared permission is forwarded through a private helper | ok
+--- app::files
+export fn read(name: String) -> String needs {FileRead} { return name }
+--- app::main
+import app::files
+fn load(name: String) -> String { return files#read(name) }
+export fn open(name: String) -> String needs {FileRead} { return load(name) }
+
+=== mutually recursive private helpers reach a fixed point | ok
+--- app::log
+export fn write(text: String) needs {Log} { print(text) }
+--- app::main
+import app::log
+fn even(n: Int) -> Bool {
+    if n == 0 { return true }
+    return odd(n - 1)
+}
+fn odd(n: Int) -> Bool {
+    log#write("odd")
+    if n == 0 { return false }
+    return even(n - 1)
+}
+export fn run() -> Bool needs {Log} { return even(4) }
+
+=== a pure function passed where a permission is allowed | ok
+--- app::each
+export fn apply(value: Int, f: fn(Int) -> Int needs {Log}) -> Int needs {Log} { return f(value) }
+--- app::main
+import app::each
+fn double(x: Int) -> Int { return x * 2 }
+export fn run() -> Int needs {Log} { return each#apply(2, double) }
+
+=== a pure callback leaves a permission variable empty | ok
+--- app::each
+export fn twice(value: Int, f: fn(Int) -> Int needs E) -> Int needs E { return f(f(value)) }
+--- app::math
+export fn negate(x: Int) -> Int { return 0 - x }
+--- app::main
+import app::each
+import app::math
+export fn run() -> Int { return each#twice(2, math#negate) }
+
+=== a logging callback passes its permission to the caller | ok
+--- app::each
+export fn twice(value: Int, f: fn(Int) -> Int needs E) -> Int needs E { return f(f(value)) }
+--- app::main
+import app::each
+fn loud(x: Int) -> Int {
+    print(x)
+    return x
+}
+export fn run() -> Int needs {Log} { return each#twice(2, loud) }
+
+=== a handler takes mutable state and a value | ok
+--- app::ui
+export struct Slider { value: Int, label: String = "" }
+export fn dispatch(slider: Slider, count: &mut Int, change: fn(&mut Int, Int)) { change(&mut count, slider.value) }
+--- app::main
+import app::ui
+fn setCount(count: &mut Int, value: Int) { count = value }
+export fn run() -> Int {
+    let count = 0
+    ui#dispatch(ui::Slider(value: 7), &mut count, change: setCount)
+    return count
+}
+
+=== a type from a module the caller never imports | ok
+--- app::pixels
+export opaque move struct Pixels { size: Int }
+export fn blank() -> Pixels { return Pixels(size: 1) }
+--- app::store
+import app::pixels as px
+export fn fetch() -> px::Pixels { return px#blank() }
+export fn save(tile: px::Pixels) {}
+--- app::main
+import app::store
+export fn run() {
+    let tile = store#fetch()
+    store#save(move tile)
+}
+
+=== modules may import each other | ok
+--- app::a
+import app::b
+export struct Node { depth: Int }
+export fn down(n: Int) -> Int { return b#up(Node(depth: n)) }
+--- app::b
+import app::a
+export fn up(node: a::Node) -> Int {
+    if node.depth == 0 { return 0 }
+    return a#down(node.depth - 1)
+}
+
+=== a moved owner is live again on the branch that returned | ok
+--- app::pixels
+export opaque move struct Pixels { size: Int }
+export fn blank() -> Pixels { return Pixels(size: 1) }
+export fn drop(tile: Pixels) {}
+--- app::main
+import app::pixels
+export fn run(early: Bool) {
+    let tile = pixels#blank()
+    if early {
+        pixels#drop(move tile)
+        return
+    }
+    pixels#drop(move tile)
+}
+
+=== a documented example uses only the public interface | ok
+--- app::math
+/// Doubles a value.
+/// ```
+/// let four = math#double(2)
+/// ```
+export fn double(x: Int) -> Int { return shift(x) }
+fn shift(x: Int) -> Int { return x + x }
+
+=== a default may call an exported function | ok
+--- app::theme
+export fn accent() -> Int { return 7 }
+export fn paint(color: Int = accent()) -> Int { return color }
+--- app::main
+import app::theme
+export fn run() -> Int { return theme#paint() }
+
+=== missing argument | A001 app::main:2
+--- app::math
+export fn scale(value: Int, by: Int) -> Int { return value * by }
+--- app::main
+import app::math
+export fn run() -> Int { return math#scale(3) }
+
+=== renamed parameter | A001 app::main:2
+--- app::math
+export fn scale(value: Int, factor: Int = 2) -> Int { return value * factor }
+--- app::main
+import app::math
+export fn run() -> Int { return math#scale(3, by: 4) }
+
+=== reordered parameters change a positional call | T001 app::main:2, T001 app::main:2
+--- app::text
+export fn pad(width: Int, text: String) -> String { return text }
+--- app::main
+import app::text
+export fn run() -> String { return text#pad("a", 4) }
+
+=== wrong argument type | T001 app::main:2
+--- app::math
+export fn double(x: Int) -> Int { return x * 2 }
+--- app::main
+import app::math
+export fn run() -> Int { return math#double("2") }
+
+=== wrong result type | T001 app::main:3
+--- app::math
+export fn double(x: Int) -> Int { return x * 2 }
+--- app::main
+import app::math
+export fn run() {
+    let text: String = math#double(2)
+}
+
+=== a private function is not visible | N001 app::main:2
+--- app::math
+fn hidden(x: Int) -> Int { return x }
+--- app::main
+import app::math
+export fn run() -> Int { return math#hidden(2) }
+
+=== an unknown module | N002 app::main:1
+--- app::main
+import app::missing
+export fn run() {}
+
+=== a private type in an exported signature | I001 app::math:2
+--- app::math
+struct Secret { x: Int }
+export fn leak() -> Secret { return Secret(x: 1) }
+
+=== a default that calls a private function | I002 app::theme:2
+--- app::theme
+fn hidden() -> Int { return 7 }
+export fn paint(color: Int = hidden()) -> Int { return color }
+
+=== copying a move-only value | O001 app::main:4
+--- app::pixels
+export opaque move struct Pixels { size: Int }
+export fn blank() -> Pixels { return Pixels(size: 1) }
+--- app::main
+import app::pixels
+export fn run() {
+    let a = pixels#blank()
+    let b = a
+}
+
+=== copying an array of move-only values | O001 app::main:5
+--- app::pixels
+export opaque move struct Pixels { size: Int }
+--- app::main
+import app::pixels
+export fn count(xs: &Array<pixels::Pixels>) -> Int { return Array#length(&xs) }
+export fn run() {
+    let xs: Array<pixels::Pixels> = []
+    let ys = xs
+    count(&xs)
+}
+
+=== use after move | O002 app::main:5
+--- app::pixels
+export opaque move struct Pixels { size: Int }
+export fn blank() -> Pixels { return Pixels(size: 1) }
+export fn drop(tile: Pixels) {}
+export fn sum(tile: &Pixels) -> Int { return tile.size }
+--- app::main
+import app::pixels
+export fn run() -> Int {
+    let tile = pixels#blank()
+    pixels#drop(move tile)
+    return pixels#sum(&tile)
+}
+
+=== move inside a loop | O002 app::main:6
+--- app::pixels
+export opaque move struct Pixels { size: Int }
+export fn blank() -> Pixels { return Pixels(size: 1) }
+export fn drop(tile: Pixels) {}
+--- app::main
+import app::pixels
+export fn run() {
+    let tile = pixels#blank()
+    let i = 0
+    while i < 2 {
+        pixels#drop(move tile)
+        i = i + 1
+    }
+}
+
+=== overlapping borrows in one call | O003 app::main:4
+--- app::pair
+export fn mix(x: &mut Int, y: &Int) { x = x + y }
+--- app::main
+import app::pair
+export fn run() {
+    let a = 1
+    pair#mix(&mut a, &a)
+}
+
+=== two elements of one array | O003 app::main:4
+--- app::pair
+export fn swap(x: &mut Int, y: &mut Int) {}
+--- app::main
+import app::pair
+export fn run() {
+    let xs: Array<Int> = [1, 2]
+    pair#swap(&mut xs[0], &mut xs[1])
+}
+
+=== a later argument mutates a reserved place | O003 app::main:5
+--- app::pair
+export fn set(x: &mut Int, y: Int) { x = y }
+export fn grow(xs: &mut Array<Int>) -> Int { return 1 }
+--- app::main
+import app::pair
+export fn run() {
+    let xs: Array<Int> = [1, 2]
+    pair#set(&mut xs[1], 3)
+    pair#set(&mut xs[0], pair#grow(&mut xs))
+}
+
+=== a read borrow where a mutable one is required | O004 app::main:4
+--- app::edit
+export fn bump(x: &mut Int) { x = x + 1 }
+--- app::main
+import app::edit
+export fn run() {
+    let a = 1
+    edit#bump(&a)
+}
+
+=== a value where a borrow is required | O004 app::main:4
+--- app::edit
+export fn show(x: &Int) -> Int { return x }
+--- app::main
+import app::edit
+export fn run() -> Int {
+    let a = 1
+    return edit#show(a)
+}
+
+=== a read borrow cannot become mutable | O004 app::main:2
+--- app::edit
+export fn bump(x: &mut Int) { x = x + 1 }
+--- app::main
+import app::edit
+export fn run(a: &Int) { edit#bump(&mut a) }
+
+=== an exported struct hides that it is move-only | O005 app::doc:2
+--- app::doc
+import app::pixels
+export struct Document { tile: pixels::Pixels }
+--- app::pixels
+export opaque move struct Pixels { size: Int }
+
+=== a private field makes an opaque struct move-only | O005 app::doc:2
+--- app::doc
+import app::pixels
+export opaque struct Document { tile: pixels::Pixels }
+--- app::pixels
+export opaque move struct Pixels { size: Int }
+
+=== constructing an opaque struct from outside | V001 app::main:2
+--- app::pixels
+export opaque move struct Pixels { size: Int }
+--- app::main
+import app::pixels
+export fn run() -> pixels::Pixels { return pixels::Pixels(size: 1) }
+
+=== reading a field of an opaque struct | V001 app::main:2
+--- app::pixels
+export opaque move struct Pixels { size: Int }
+--- app::main
+import app::pixels
+export fn run(tile: &pixels::Pixels) -> Int { return tile.size }
+
+=== an unknown field | N001 app::main:2
+--- app::config
+export struct Config { width: Int }
+--- app::main
+import app::config
+export fn run(c: &config::Config) -> Int { return c.height }
+
+=== a struct field without a default is required | A001 app::main:2
+--- app::config
+export struct Config { width: Int, label: String = "" }
+--- app::main
+import app::config
+export fn run() -> config::Config { return config::Config(label: "x") }
+
+=== an undeclared permission in an export | P001 app::main:2
+--- app::files
+export fn read(name: String) -> String needs {FileRead} { return name }
+--- app::main
+import app::files
+export fn open(name: String) -> String { return files#read(name) }
+
+=== an undeclared permission through private helpers | P001 app::main:4
+--- app::files
+export fn read(name: String) -> String needs {FileRead} { return name }
+--- app::main
+import app::files
+fn inner(name: String) -> String { return files#read(name) }
+fn outer(name: String) -> String { return inner(name) }
+export fn open(name: String) -> String { return outer(name) }
+
+=== a permission inside a default argument | P001 app::files:2
+--- app::files
+export fn read(name: String) -> String needs {FileRead} { return name }
+export fn show(text: String = read("a")) -> String { return text }
+
+=== a callback hides a permission | P001 app::main:6
+--- app::each
+export fn apply(value: Int, f: fn(Int) -> Int) -> Int { return f(value) }
+--- app::main
+import app::each
+fn loud(x: Int) -> Int {
+    print(x)
+    return x
+}
+export fn run() -> Int needs {Log} { return each#apply(2, loud) }
+
+=== a permission variable carries a callback's permission | P001 app::main:6
+--- app::each
+export fn twice(value: Int, f: fn(Int) -> Int needs E) -> Int needs E { return f(f(value)) }
+--- app::main
+import app::each
+fn loud(x: Int) -> Int {
+    print(x)
+    return x
+}
+export fn run() -> Int { return each#twice(2, loud) }
+
+=== a callback with the wrong mode | T001 app::main:5
+--- app::ui
+export fn dispatch(count: &mut Int, change: fn(&mut Int, Int)) { change(&mut count, 1) }
+--- app::main
+import app::ui
+fn show(count: &Int, value: Int) {}
+export fn run() {
+    let count = 0
+    ui#dispatch(&mut count, show)
+}
+
+=== a documented example reaches private code | N001 app::math:1
+--- app::math
+/// Doubles a value.
+/// ```
+/// let four = math#shift(2)
+/// ```
+export fn double(x: Int) -> Int { return shift(x) }
+fn shift(x: Int) -> Int { return x + x }
