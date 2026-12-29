@@ -9,7 +9,6 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::thread;
-use std::time::UNIX_EPOCH;
 
 use crate::cache::{Cache, Digest, sha256};
 use crate::emit_c;
@@ -104,12 +103,18 @@ impl Compiler {
         if &start == b"#!" {
             return None;
         }
-        let metadata = fs::metadata(&program).ok()?;
-        let modified = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+        // GCC does its work in separate programs, which can be replaced on
+        // their own. Clang answers with a name when the program is built in.
+        let parts = ["cc1", "as"].map(|part| {
+            let mut command = Command::new(&self.program);
+            let output = command.arg(format!("-print-prog-name={part}")).output();
+            let name = String::from_utf8(output.ok()?.stdout).ok()?;
+            Some(file_facts(&resolve(OsStr::new(name.trim_end()))?))
+        });
         let variables = COMPILER_VARIABLES.map(|name| (name, env::var_os(name)));
         let facts = format!(
-            "{program:?} {} {modified:?} {FLAGS:?} {variables:?}",
-            metadata.len()
+            "{:?} {parts:?} {FLAGS:?} {variables:?}",
+            file_facts(&program)?
         );
 
         // Prints the text of every header with all macros, including those that
@@ -231,6 +236,24 @@ impl std::fmt::Display for Compiler {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(&self.program.to_string_lossy())
     }
+}
+
+/// Text that changes when the file is replaced or edited.
+fn file_facts(path: &Path) -> Option<String> {
+    let metadata = fs::metadata(path).ok()?;
+    let mut facts = format!(
+        "{path:?} {} {:?}",
+        metadata.len(),
+        metadata.modified().ok()?
+    );
+    // Copying a file can keep its modification time, but not these.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let changed = (metadata.ctime(), metadata.ctime_nsec());
+        facts += &format!(" {} {} {changed:?}", metadata.dev(), metadata.ino());
+    }
+    Some(facts)
 }
 
 /// The file that running `program` starts, through `PATH` and symlinks.
