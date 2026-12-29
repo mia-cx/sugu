@@ -7,19 +7,24 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
 
+use sugu::diag::json_entry;
+use sugu::interface::Interface;
 use sugu::interp::{self, Trap};
-use sugu::{emit_c, ir, native, package};
+use sugu::package::{self, Problem};
+use sugu::{emit_c, ir, native};
 
 const USAGE: &str = "\
 Usage:
-  sugu check PATH             check a program
+  sugu check [--json] PATH    check a program
   sugu run PATH               check, then interpret a program
+  sugu interface PATH         print what a file or package exports
   sugu emit c PATH            print the generated C to stdout
   sugu build PATH -o OUTPUT   compile a program to a native executable
   sugu help                   show this help
   sugu --version              show the version
 
 PATH is a .sg file, or a folder with main.sg.
+`interface --no-docs` leaves out the documentation.
 `build` runs the C compiler named by $CC, or `cc`, without a shell.
 
 Exit status: 0 success, 1 program or build error, 2 usage error,
@@ -35,8 +40,9 @@ const PANIC_STATUS: u8 = 101;
 const STACK_BYTES: usize = 512 << 20;
 
 enum Cli {
-    Check(PathBuf),
+    Check { source: PathBuf, json: bool },
     Run(PathBuf),
+    Interface { source: PathBuf, docs: bool },
     EmitC(PathBuf),
     Build { source: PathBuf, output: PathBuf },
     Help,
@@ -65,12 +71,18 @@ fn execute(args: &[OsString]) -> ExitCode {
     match cli {
         Cli::Help => write_stdout(format!("{USAGE}\n").as_bytes()),
         Cli::Version => write_stdout(format!("sugu {}\n", env!("CARGO_PKG_VERSION")).as_bytes()),
-        Cli::Check(path) => match package::check(&path) {
-            Ok(_) => ExitCode::SUCCESS,
-            Err(error) => report(error),
+        Cli::Check { source, json } => match (package::check(&source), json) {
+            (Ok(()), false) => ExitCode::SUCCESS,
+            (Ok(()), true) => write_stdout(b"[]\n"),
+            (Err(error), false) => report(error),
+            (Err(error), true) => report_json(error),
         },
         Cli::Run(path) => match package::compile(&path) {
             Ok(program) => run(program, &path),
+            Err(error) => report(error),
+        },
+        Cli::Interface { source, docs } => match package::interfaces(&source) {
+            Ok(interfaces) => write_stdout(interface_text(interfaces, docs).as_bytes()),
             Err(error) => report(error),
         },
         Cli::EmitC(path) => match package::compile(&path) {
@@ -96,8 +108,18 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
             "`{}` takes no arguments",
             command.to_string_lossy()
         )),
-        Some("check") => Ok(Cli::Check(single_path("check", &rest)?)),
+        Some("check") => {
+            let (json, source) = flag_and_path("check", "--json", &rest)?;
+            Ok(Cli::Check { source, json })
+        }
         Some("run") => Ok(Cli::Run(single_path("run", &rest)?)),
+        Some("interface") => {
+            let (no_docs, source) = flag_and_path("interface", "--no-docs", &rest)?;
+            Ok(Cli::Interface {
+                source,
+                docs: !no_docs,
+            })
+        }
         Some("emit") => match rest.split_first() {
             Some((target, rest)) if target.to_str() == Some("c") => {
                 Ok(Cli::EmitC(single_path("emit c", rest)?))
@@ -122,6 +144,12 @@ fn single_path(command: &str, rest: &[&OsString]) -> Result<PathBuf, String> {
         )),
         _ => Err(format!("`{command}` takes exactly one PATH")),
     }
+}
+
+/// Accepts one PATH, with `flag` before or after it.
+fn flag_and_path(command: &str, flag: &str, rest: &[&OsString]) -> Result<(bool, PathBuf), String> {
+    let (flags, paths): (Vec<_>, Vec<_>) = rest.iter().partition(|arg| **arg == flag);
+    Ok((!flags.is_empty(), single_path(command, &paths)?))
 }
 
 /// Accepts `PATH -o OUTPUT` with the option before or after the path.
@@ -157,6 +185,18 @@ fn is_option(arg: &OsString) -> bool {
     arg.to_string_lossy().starts_with('-')
 }
 
+/// Each module under a comment with its file, so the text of several modules
+/// stays valid Sugu that an agent can tell apart.
+fn interface_text(interfaces: Vec<(PathBuf, Interface)>, docs: bool) -> String {
+    let texts = interfaces.into_iter().map(|(path, mut interface)| {
+        if !docs {
+            interface.exports.iter_mut().for_each(|e| e.docs = None);
+        }
+        format!("// {}\n{interface}", path.display())
+    });
+    texts.collect::<Vec<_>>().join("\n")
+}
+
 fn units(program: &ir::Program, root: &Path) -> Vec<String> {
     emit_c::emit(program, |module| {
         let path = package::source_path(root, module);
@@ -176,18 +216,52 @@ fn build(program: &ir::Program, root: &Path, output: &Path) -> ExitCode {
 }
 
 fn report(error: package::Error) -> ExitCode {
-    match error {
-        package::Error::Input(message) => fail(&message),
-        package::Error::Source(path, diagnostics) => {
-            for diagnostic in diagnostics {
-                eprintln!("{}", diagnostic.render(&path.to_string_lossy()));
-            }
-            ExitCode::from(PROGRAM_ERROR)
-        }
+    let problems = match error {
+        package::Error::Program(problems) => problems,
         package::Error::Internal(message) => {
             eprintln!("sugu: {}", sugu::CompileError::Internal(message));
-            ExitCode::from(INTERNAL_ERROR)
+            return ExitCode::from(INTERNAL_ERROR);
         }
+    };
+    for problem in problems {
+        match problem {
+            Problem::File { message, .. } => eprintln!("sugu: error: {message}"),
+            Problem::Source(path, errors) => {
+                for error in errors {
+                    eprintln!("{}", error.render(&path.to_string_lossy()));
+                }
+            }
+        }
+    }
+    ExitCode::from(PROGRAM_ERROR)
+}
+
+/// Prints an array with one error per line.
+fn report_json(error: package::Error) -> ExitCode {
+    let package::Error::Program(problems) = error else {
+        return report(error);
+    };
+    let entries = problems.iter().flat_map(|problem| match problem {
+        Problem::File {
+            code,
+            path,
+            message,
+        } => vec![json_entry(
+            *code,
+            &path.to_string_lossy(),
+            None,
+            message,
+            None,
+        )],
+        Problem::Source(path, errors) => {
+            let path = path.to_string_lossy();
+            errors.iter().map(|error| error.json(&path)).collect()
+        }
+    });
+    let text = format!("[{}]\n", entries.collect::<Vec<_>>().join(",\n"));
+    match write_stdout(text.as_bytes()) {
+        ExitCode::SUCCESS => ExitCode::from(PROGRAM_ERROR),
+        failure => failure,
     }
 }
 

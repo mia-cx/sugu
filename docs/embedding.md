@@ -79,8 +79,8 @@ type is fixed by Rust.
 ### Errors
 
 `CompileError::Source` holds the diagnostics the CLI would print, each with a
-`span` (1-based line and column) and a `message`. `CompileError::Internal`
-reports a compiler bug.
+[`code`](errors.md), a `span` (1-based line and column), a `message`, and a `fix`
+when there is one certain edit. `CompileError::Internal` reports a compiler bug.
 
 `CallError` variants:
 

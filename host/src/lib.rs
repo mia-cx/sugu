@@ -27,7 +27,7 @@ pub mod native;
 #[doc(hidden)]
 pub mod package;
 
-pub use diag::{Diagnostic, Span};
+pub use diag::{Code, Diagnostic, Fix, Span};
 pub use embed::{
     CallError, CompileError, HostFn, HostReturn, RegisterError, Runtime, Script, ScriptType, Value,
 };
@@ -41,9 +41,10 @@ pub fn compile(
     require_main: bool,
 ) -> Result<ir::Program, CompileError> {
     let file =
-        parser::parse(lexer::lex(source)).map_err(|error| CompileError::Source(vec![error]))?;
+        parser::parse(lexer::lex(source)).map_err(|error| CompileError::Source(vec![*error]))?;
     if let Some(span) = module_syntax(&file) {
         let error = Diagnostic::new(
+            Code::NeedsPackage,
             span,
             "imports and exports need a package directory, not a single file",
         );
@@ -70,7 +71,7 @@ pub fn compile(
 #[doc(hidden)]
 pub fn publish(path: &str, source: &str) -> Result<interface::Interface, CompileError> {
     let file =
-        parser::parse(lexer::lex(source)).map_err(|error| CompileError::Source(vec![error]))?;
+        parser::parse(lexer::lex(source)).map_err(|error| CompileError::Source(vec![*error]))?;
     interface::Interface::publish(path, &file).map_err(CompileError::Source)
 }
 

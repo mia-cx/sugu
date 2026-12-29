@@ -12,8 +12,9 @@ Anything it does not list is rejected with a diagnostic.
 ## Commands
 
 ```text
-sugu check PATH                 check a program; print nothing on success
+sugu check [--json] PATH        check a program; print nothing on success
 sugu run PATH                   check, then interpret the program
+sugu interface PATH             print what a file or package exports
 sugu emit c PATH                check, then print the generated C to stdout
 sugu build PATH -o OUTPUT       check, generate C, and compile it to a native executable
 sugu help                       print usage (also -h, --help)
@@ -22,6 +23,11 @@ sugu --version                  print the version (also -V)
 
 `PATH` can be a single source file with any extension, or a
 [package directory](#packages). Try `cargo run -- run examples/bayer`.
+
+`interface` prints exported functions as `fn` lines without their bodies, each
+module under a `// PATH` comment. `--no-docs` leaves out the documentation. It
+reports syntax errors and mistakes in exported signatures, and leaves the rest to
+`check`.
 
 Each module becomes one C file. `build` compiles them in parallel and links
 them. The C goes to the compiler on standard input, and object files live in a
@@ -55,12 +61,28 @@ Compile errors go to stderr, one per line:
 PATH:LINE:COLUMN: error: MESSAGE
 ```
 
+`check --json` prints a JSON array to stdout instead, and `[]` on success. The exit
+status stays the same. Each error has these fields:
+
+| Field | Value |
+| --- | --- |
+| `code` | what kind of mistake it is, from the [list of codes](errors.md) |
+| `file` | the path of the file |
+| `line`, `column` | the position, or `null` when the error is about a whole file |
+| `message` | the same text as without `--json` |
+| `fix` | `null`, or an edit that is certain to be right: `start` and `end` are byte offsets in the file, counted from 0 with `end` excluded, and `replacement` is the new text for that range |
+
+Apply one fix per file, then check again. An internal compiler error prints to stderr
+only.
+
 Lines and columns start at 1. Columns count Unicode scalar values, so a tab is
 one column. An encoding error points to the first invalid byte, with its column
 counted after the valid characters before it. The lexer and parser stop at the
-first error in the file. The checker first checks function signatures and the
-entry point. Once those are valid, it reports at most one body error per
-function, visiting functions in source order.
+first error in the file, and the other files of a package are still checked. When
+a module has syntax or signature errors, calls into it from other modules are
+checked once those are fixed. The checker reports unknown imports, function
+signatures and the entry point first. If all signatures in the file are valid, it
+also reports at most one body error per function, in source order.
 
 ## Language
 
@@ -165,7 +187,7 @@ expressions with `let`.
 
 A package is a directory with `main.sg` as its entry point. Every regular
 `.sg` file under it defines a module. The compiler ignores symbolic links
-inside the directory. Each directory name and the file name without `.sg`
+inside the directory, and files and directories whose names start with a dot. Each directory name and the file name without `.sg`
 must be a Sugu identifier. Names are case-sensitive.
 
 ```sugu

@@ -1,0 +1,47 @@
+# Error codes
+
+Every error that `sugu check --json` prints has one of these codes. A code keeps its
+meaning between versions; messages can change.
+
+<!-- Written from the list in host/src/diag.rs by `UPDATE_DOCS=1 cargo test`. -->
+
+| Code | What it means |
+| --- | --- |
+| `unreadable-file` | The file or folder doesn't exist or can't be opened. |
+| `missing-main-file` | A package needs a `main.sg` in its top folder. |
+| `invalid-module-path` | Folder and file names become module names, so each must be a Sugu name such as `color_mix`. |
+| `invalid-utf8` | Source files are UTF-8 text. Save the file in that encoding. |
+| `unexpected-character` | This character means nothing in Sugu outside strings and comments. Names use ASCII letters, digits and `_`. |
+| `unexpected-token` | The code doesn't fit the grammar here. The message says what was expected. |
+| `unsupported-feature` | This version of Sugu doesn't have the feature yet. |
+| `word-operator` | Logic is written with the words `and`, `or` and `not`. |
+| `semicolon` | A newline ends a statement. Remove the semicolon. |
+| `misplaced-else` | `else` goes on the same line as the `}` before it. |
+| `chained-comparison` | `a < b < c` isn't allowed. Write `a < b and b < c`. |
+| `nesting-too-deep` | Blocks and expressions can nest 200 levels. Split the code into functions or variables. |
+| `stray-docs` | `///` documents the function below it. Use `//` for other comments. |
+| `invalid-integer` | Whole numbers are written with digits only, without a leading zero. |
+| `integer-range` | Int holds -2147483648 to 2147483647. |
+| `unterminated-string` | A string ends with `"` on the line where it starts. |
+| `invalid-string` | The string has an unknown escape or a NUL character. |
+| `late-import` | Imports go above every function. |
+| `unknown-module` | No file in the package matches the import. `net::http` is `net/http.sg`, with the same capitals. |
+| `unimported-module` | Import the module at the top of the file, then call it by its last name, such as `http#get()`. |
+| `not-exported` | The module has no `export fn` with this name. |
+| `needs-package` | Imports and exports work only in a folder with `main.sg`. Pass the folder instead of the file. |
+| `missing-main` | A program needs `fn main()`. |
+| `invalid-main` | `main` takes no parameters and returns no value. |
+| `duplicate-name` | The name is already taken here. Choose another. |
+| `unknown-variable` | No variable with this name is visible here. |
+| `unknown-function` | This file has no function with this name. |
+| `unknown-type` | No type has this name. |
+| `type-mismatch` | The value has another type than this place needs. |
+| `no-value` | The function returns nothing, so its result can't be used. |
+| `return-value` | `return` needs a value exactly when the function declares a return type. |
+| `missing-return` | The function declares a return type, but some path reaches its end without `return`. |
+| `missing-argument` | The call leaves out a parameter. Every parameter needs a value. |
+| `too-many-arguments` | The call has more values than the function has parameters. |
+| `unknown-argument` | The function has no parameter with this name. |
+| `named-argument` | Several values for `print` go in order, without names. |
+| `duplicate-argument` | The call gives one parameter two values. |
+| `positional-after-named` | Arguments without a name come before named ones. |

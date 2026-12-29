@@ -9,29 +9,36 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::ast::{self, Arg, Expr, ExprKind, FnDecl, TypeName};
-use crate::diag::{Diagnostic, Span};
+use crate::diag::{Code, Diagnostic, Span};
 use crate::interface::{Interface, Signature};
 use crate::ir::{
     BinOp, Callee, Function, HostSig, Local, LocalId, Module, Offset, Operand, Rvalue, Stmt,
     Symbol, Ty,
 };
 
-type LResult<T> = Result<T, Diagnostic>;
+/// Boxed, because every nested expression keeps room for one on the stack.
+/// `None` means a call into a module that has errors of its own, which can't be
+/// checked and isn't a mistake here.
+type LResult<T> = Result<T, Option<Box<Diagnostic>>>;
+
+/// What each module publishes, or `None` when its errors keep it from publishing.
+pub type Interfaces = BTreeMap<Rc<str>, Option<Interface>>;
 
 /// All names in scope for the functions of one file. An imported module
 /// contributes only its interface, even if its source is available.
 struct Scope<'a> {
     path: &'a Rc<str>,
-    imports: BTreeMap<&'a str, (&'a Rc<str>, &'a Interface)>,
+    imports: BTreeMap<&'a str, (&'a Rc<str>, &'a Option<Interface>)>,
     functions: BTreeMap<Rc<str>, Signature>,
     hosts: Vec<(&'a str, Signature)>,
 }
 
-/// Checks one module independently of all other bodies.
+/// Checks one module independently of all other bodies. The list of errors is
+/// empty when all that keeps it from compiling is a broken import.
 pub fn module(
     path: &Rc<str>,
     file: &ast::File,
-    interfaces: &BTreeMap<Rc<str>, Interface>,
+    interfaces: &Interfaces,
     hosts: &[HostSig],
     require_main: bool,
 ) -> Result<Module, Vec<Diagnostic>> {
@@ -44,36 +51,43 @@ pub fn module(
             imports.insert(import.name.as_str(), pair);
         } else {
             errors.push(Diagnostic::new(
+                Code::UnknownModule,
                 import.span,
                 format!("no module named `{target}`"),
             ));
+            // Calls into it add nothing to this error. The rest is checked.
+            imports.insert(import.name.as_str(), (path, &None));
         }
     }
+    let mut valid = true;
     let mut sigs = BTreeMap::new();
     for (index, decl) in decls.iter().enumerate() {
         match signature(decl, &decls[..index], hosts) {
             Ok(sig) => {
                 sigs.insert(Rc::from(decl.name.as_str()), sig);
             }
-            Err(error) => errors.push(error),
+            Err(error) => {
+                valid = false;
+                errors.extend(error.map(|error| *error));
+            }
         }
     }
-    if !errors.is_empty() {
-        return Err(errors);
-    }
-
     if require_main {
-        let Some(main) = decls.iter().find(|f| f.name == "main") else {
-            let start = Span { line: 1, col: 1 };
-            return Err(vec![Diagnostic::new(
-                start,
-                "the program has no `fn main()`",
-            )]);
-        };
-        if !main.params.is_empty() || main.ret.is_some() {
-            let message = "`main` must take no parameters and return no value";
-            return Err(vec![Diagnostic::new(main.span, message)]);
+        match decls.iter().find(|f| f.name == "main") {
+            None => {
+                let start = Span { line: 1, col: 1 };
+                let message = "the program has no `fn main()`";
+                errors.push(Diagnostic::new(Code::MissingMain, start, message));
+            }
+            Some(main) if !main.params.is_empty() || main.ret.is_some() => {
+                let message = "`main` must take no parameters and return no value";
+                errors.push(Diagnostic::new(Code::InvalidMain, main.span, message));
+            }
+            Some(_) => {}
         }
+    }
+    if !valid {
+        return Err(errors);
     }
 
     // Host parameters have no names, so calls fill them by position.
@@ -100,16 +114,20 @@ pub fn module(
     };
     let mut strings = Vec::new();
     let mut functions = BTreeMap::new();
+    let mut complete = true;
     for decl in decls {
         let (name, sig) = scope.functions.get_key_value(decl.name.as_str()).unwrap();
         match lower_function(&scope, decl, sig, &mut strings) {
             Ok(function) => {
                 functions.insert(name.clone(), function);
             }
-            Err(error) => errors.push(error),
+            Err(error) => {
+                complete = false;
+                errors.extend(error.map(|error| *error));
+            }
         }
     }
-    if !errors.is_empty() {
+    if !complete || !errors.is_empty() {
         return Err(errors);
     }
     Ok(Module { functions, strings })
@@ -122,24 +140,24 @@ pub(crate) fn signature(
 ) -> LResult<Signature> {
     if decl.name == "print" {
         let message = "`print` is a prelude function and cannot be redefined";
-        return Err(Diagnostic::new(decl.span, message));
+        return Err(error(Code::DuplicateName, decl.span, message));
     }
     if hosts.iter().any(|host| host.name == decl.name) {
         let message = format!("`{}` is a host function and cannot be redefined", decl.name);
-        return Err(Diagnostic::new(decl.span, message));
+        return Err(error(Code::DuplicateName, decl.span, message));
     }
     if let Some(first) = earlier.iter().find(|d| d.name == decl.name) {
         let message = format!(
             "function `{}` is already defined on line {}",
             decl.name, first.span.line
         );
-        return Err(Diagnostic::new(decl.span, message));
+        return Err(error(Code::DuplicateName, decl.span, message));
     }
     let mut params: Vec<(String, Ty)> = Vec::new();
     for param in &decl.params {
         if params.iter().any(|(name, _)| *name == param.name) {
             let message = format!("parameter `{}` is declared twice", param.name);
-            return Err(Diagnostic::new(param.span, message));
+            return Err(error(Code::DuplicateName, param.span, message));
         }
         params.push((param.name.clone(), resolve_type(&param.ty)?));
     }
@@ -152,7 +170,8 @@ fn resolve_type(ty: &TypeName) -> LResult<Ty> {
         "Int" => Ok(Ty::Int),
         "Bool" => Ok(Ty::Bool),
         "String" => Ok(Ty::String),
-        other => Err(Diagnostic::new(
+        other => Err(error(
+            Code::UnknownType,
             ty.span,
             format!("unknown type `{other}`; this alpha supports Int, Bool, and String"),
         )),
@@ -184,7 +203,7 @@ fn lower_function(
             "`{}` can reach the end of its body without returning a value",
             decl.name
         );
-        return Err(Diagnostic::new(decl.span, message));
+        return Err(error(Code::MissingReturn, decl.span, message));
     }
     Ok(Function {
         exported: decl.export.is_some(),
@@ -247,7 +266,7 @@ impl<'a> FnLower<'a> {
             } => {
                 if self.lookup(name).is_some() {
                     let message = format!("a variable named `{name}` is already visible here");
-                    return Err(Diagnostic::new(*span, message));
+                    return Err(error(Code::DuplicateName, *span, message));
                 }
                 let declared_ty = ty.as_ref().map(resolve_type).transpose()?;
                 let (rvalue, value_ty) = self.rvalue(value, out)?;
@@ -259,7 +278,7 @@ impl<'a> FnLower<'a> {
                         declared.name(),
                         value_ty.name()
                     );
-                    return Err(Diagnostic::new(value.span, message));
+                    return Err(error(Code::TypeMismatch, value.span, message));
                 }
                 let dst = self.declare(name, value_ty);
                 out.push(Stmt::Assign { dst, value: rvalue });
@@ -276,7 +295,7 @@ impl<'a> FnLower<'a> {
                         value_ty.name(),
                         ty.name()
                     );
-                    return Err(Diagnostic::new(value.span, message));
+                    return Err(error(Code::TypeMismatch, value.span, message));
                 }
                 out.push(Stmt::Assign { dst, value: rvalue });
             }
@@ -319,19 +338,19 @@ impl<'a> FnLower<'a> {
                                 ret.name(),
                                 ty.name()
                             );
-                            return Err(Diagnostic::new(value.span, message));
+                            return Err(error(Code::TypeMismatch, value.span, message));
                         }
                         Some(operand)
                     }
                     (Some(value), None) => {
                         let message =
                             format!("`{name}` returns no value, but this `return` has one");
-                        return Err(Diagnostic::new(value.span, message));
+                        return Err(error(Code::ReturnValue, value.span, message));
                     }
                     (None, Some(ret)) => {
                         let message =
                             format!("`{name}` returns {}, so `return` needs a value", ret.name());
-                        return Err(Diagnostic::new(*span, message));
+                        return Err(error(Code::ReturnValue, *span, message));
                     }
                 };
                 out.push(Stmt::Return(value));
@@ -356,7 +375,7 @@ impl<'a> FnLower<'a> {
         let (operand, ty) = self.operand(cond, out)?;
         if ty != Ty::Bool {
             let message = format!("`{keyword}` condition must be Bool, found {}", ty.name());
-            return Err(Diagnostic::new(cond.span, message));
+            return Err(error(Code::TypeMismatch, cond.span, message));
         }
         Ok(operand)
     }
@@ -392,13 +411,18 @@ impl<'a> FnLower<'a> {
         out: &mut Vec<Stmt>,
     ) -> LResult<Vec<Operand>> {
         if args.is_empty() {
-            return Err(Diagnostic::new(span, "`print` needs at least one argument"));
+            return Err(error(
+                Code::MissingArgument,
+                span,
+                "`print` needs at least one argument",
+            ));
         }
         let mut values = Vec::with_capacity(args.len());
         for arg in args {
             if let Some((name, at)) = &arg.name {
                 if args.len() > 1 {
-                    return Err(Diagnostic::new(
+                    return Err(error(
+                        Code::NamedArgument,
                         *at,
                         "pass multiple values to `print` by position",
                     ));
@@ -407,7 +431,7 @@ impl<'a> FnLower<'a> {
                     let message = format!(
                         "`print` has no parameter named `{name}`; its parameter is `value`"
                     );
-                    return Err(Diagnostic::new(*at, message));
+                    return Err(error(Code::UnknownArgument, *at, message));
                 }
             }
             values.push(self.operand(&arg.value, out)?.0);
@@ -419,14 +443,16 @@ impl<'a> FnLower<'a> {
         let name = callee.name.as_str();
         let (module, name, sig) = if let Some((alias, at)) = &callee.qualifier {
             let Some(&(path, interface)) = self.scope.imports.get(alias.as_str()) else {
-                return Err(Diagnostic::new(
+                return Err(error(
+                    Code::UnimportedModule,
                     *at,
                     format!("no import names a module `{alias}`"),
                 ));
             };
-            let Some(export) = interface.export(name) else {
+            let export = interface.as_ref().ok_or(None)?.export(name);
+            let Some(export) = export else {
                 let message = format!("module `{path}` does not export `{name}`");
-                return Err(Diagnostic::new(callee.span, message));
+                return Err(error(Code::NotExported, callee.span, message));
             };
             (path, Rc::from(name), &export.signature)
         } else if let Some((name, sig)) = self.scope.functions.get_key_value(name) {
@@ -439,7 +465,13 @@ impl<'a> FnLower<'a> {
                 .enumerate()
                 .find(|(_, (host, _))| *host == name)
                 .map(|(id, (_, sig))| (Callee::Host(id), sig))
-                .ok_or_else(|| Diagnostic::new(callee.span, format!("unknown function `{name}`")));
+                .ok_or_else(|| {
+                    error(
+                        Code::UnknownFunction,
+                        callee.span,
+                        format!("unknown function `{name}`"),
+                    )
+                });
         };
         let index = self.callees.len();
         self.callees.push(Symbol {
@@ -469,16 +501,16 @@ impl<'a> FnLower<'a> {
                         function,
                         sig.params.len()
                     );
-                    return Err(Diagnostic::new(arg.value.span, message));
+                    return Err(error(Code::TooManyArguments, arg.value.span, message));
                 }
                 Some((name, name_span)) => {
                     let Some(index) = sig.params.iter().position(|(p, _)| p == name) else {
                         let message = format!("`{}` has no parameter named `{name}`", function);
-                        return Err(Diagnostic::new(*name_span, message));
+                        return Err(error(Code::UnknownArgument, *name_span, message));
                     };
                     if slots[index].is_some() {
                         let message = format!("argument `{name}` is given more than once");
-                        return Err(Diagnostic::new(*name_span, message));
+                        return Err(error(Code::DuplicateArgument, *name_span, message));
                     }
                     index
                 }
@@ -492,7 +524,7 @@ impl<'a> FnLower<'a> {
                     param_ty.name(),
                     ty.name()
                 );
-                return Err(Diagnostic::new(arg.value.span, message));
+                return Err(error(Code::TypeMismatch, arg.value.span, message));
             }
             slots[index] = Some(operand);
         }
@@ -502,7 +534,7 @@ impl<'a> FnLower<'a> {
             .map(|(slot, (param, _))| {
                 slot.ok_or_else(|| {
                     let message = format!("missing argument `{param}` in call to `{}`", function);
-                    Diagnostic::new(span, message)
+                    error(Code::MissingArgument, span, message)
                 })
             })
             .collect()
@@ -554,7 +586,8 @@ impl<'a> FnLower<'a> {
             ExprKind::Call { callee, args } => {
                 let name = &callee.name;
                 if callee.qualifier.is_none() && name == "print" {
-                    return Err(Diagnostic::new(
+                    return Err(error(
+                        Code::NoValue,
                         span,
                         "`print` returns no value, so its result cannot be used",
                     ));
@@ -564,7 +597,7 @@ impl<'a> FnLower<'a> {
                 let Some(ty) = sig.ret else {
                     let message =
                         format!("`{name}` returns no value, so its result cannot be used");
-                    return Err(Diagnostic::new(span, message));
+                    return Err(error(Code::NoValue, span, message));
                 };
                 let span = Offset::between(self.origin, span);
                 (Rvalue::Call { callee, args, span }, ty)
@@ -641,7 +674,13 @@ impl<'a> FnLower<'a> {
             lhs_ty == Ty::Int && rhs_ty == Ty::Int
         };
         if !valid {
-            let message = if equality && lhs_ty == Ty::String && rhs_ty == Ty::String {
+            let strings = equality && lhs_ty == Ty::String && rhs_ty == Ty::String;
+            let code = if strings {
+                Code::UnsupportedFeature
+            } else {
+                Code::TypeMismatch
+            };
+            let message = if strings {
                 format!("`{symbol}` on String is not supported in this alpha")
             } else if equality {
                 format!(
@@ -656,7 +695,7 @@ impl<'a> FnLower<'a> {
                     rhs_ty.name()
                 )
             };
-            return Err(Diagnostic::new(span, message));
+            return Err(error(code, span, message));
         }
         let span = Offset::between(self.origin, span);
         Ok((Rvalue::Binary { op, lhs, rhs, span }, ty))
@@ -672,7 +711,7 @@ impl<'a> FnLower<'a> {
         let (operand, ty) = self.operand(expr, out)?;
         if ty != expected {
             let message = format!("{what} expects {}, found {}", expected.name(), ty.name());
-            return Err(Diagnostic::new(expr.span, message));
+            return Err(error(Code::TypeMismatch, expr.span, message));
         }
         Ok(operand)
     }
@@ -708,6 +747,14 @@ impl<'a> FnLower<'a> {
     }
 }
 
-fn unknown_variable(name: &str, span: Span) -> Diagnostic {
-    Diagnostic::new(span, format!("unknown variable `{name}`"))
+fn error(code: Code, span: Span, message: impl Into<String>) -> Option<Box<Diagnostic>> {
+    Some(Box::new(Diagnostic::new(code, span, message)))
+}
+
+fn unknown_variable(name: &str, span: Span) -> Option<Box<Diagnostic>> {
+    error(
+        Code::UnknownVariable,
+        span,
+        format!("unknown variable `{name}`"),
+    )
 }

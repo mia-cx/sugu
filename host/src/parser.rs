@@ -1,14 +1,15 @@
 //! Recursive-descent parser. Stops at the first syntax error.
 
 use crate::ast::{Arg, BinOp, Callee, Expr, ExprKind, File, FnDecl, Import, Param, Stmt, TypeName};
-use crate::diag::{Diagnostic, Span};
+use crate::diag::{Code, Diagnostic, Span};
 use crate::lexer::{EXPORT, MAX_LITERAL_MAGNITUDE, Tok, Token};
 
 /// Deepest nesting of blocks and expressions; keeps the recursive passes off
 /// the end of the host stack.
 const MAX_NESTING: u32 = 200;
 
-type PResult<T> = Result<T, Diagnostic>;
+/// Boxed, because every nested expression keeps room for one on the stack.
+type PResult<T> = Result<T, Box<Diagnostic>>;
 
 pub fn parse(tokens: Vec<Token>) -> PResult<File> {
     let mut parser = Parser::new(tokens);
@@ -72,9 +73,10 @@ impl Parser {
                     "import"
                 }
                 Tok::Import => {
-                    return Err(
-                        self.error("imports go at the top of the file, before any function")
-                    );
+                    return Err(self.error(
+                        Code::LateImport,
+                        "imports go at the top of the file, before any function",
+                    ));
                 }
                 Tok::Fn | Tok::Export => {
                     functions.push(self.fn_decl(docs)?);
@@ -82,7 +84,7 @@ impl Parser {
                 }
                 Tok::Let => {
                     return Err(self.error(
-                        "module-level `let` is not supported in this alpha; only functions may appear at the top level",
+                        Code::UnsupportedFeature, "module-level `let` is not supported in this alpha; only functions may appear at the top level",
                     ));
                 }
                 _ => return Err(self.unexpected("`fn`")),
@@ -112,7 +114,7 @@ impl Parser {
         // Text the lexer rejected gets its own, more useful message.
         if !matches!(self.peek(), Tok::Fn | Tok::Export | Tok::Invalid(_)) {
             let message = "`///` documents the function below it, and there is none; use `//` for other comments";
-            return Err(Diagnostic::new(start, message));
+            return Err(error_at(Code::StrayDocs, start, message));
         }
         Ok(Some(lines.join("\n")))
     }
@@ -144,7 +146,7 @@ impl Parser {
                 "`{name}` already names the import on line {}; choose another name with `as`",
                 earlier.name_span.line
             );
-            return Err(Diagnostic::new(name_span, message));
+            return Err(error_at(Code::DuplicateName, name_span, message));
         }
         Ok(Import {
             path,
@@ -160,7 +162,7 @@ impl Parser {
         if self.imports.iter().any(|import| import.name == name) {
             let message =
                 format!("`{name}` is an imported module; rename this, or the import with `as`");
-            return Err(Diagnostic::new(span, message));
+            return Err(error_at(Code::DuplicateName, span, message));
         }
         Ok((name, span))
     }
@@ -192,7 +194,10 @@ impl Parser {
             self.expect(Tok::Colon, "`:` and a parameter type")?;
             let ty = self.type_name()?;
             if *self.peek() == Tok::Assign {
-                return Err(self.error("default parameter values are not supported in this alpha"));
+                return Err(self.error(
+                    Code::UnsupportedFeature,
+                    "default parameter values are not supported in this alpha",
+                ));
             }
             params.push(Param { name, span, ty });
             if !self.eat(&Tok::Comma) && *self.peek() != Tok::RParen {
@@ -276,10 +281,10 @@ impl Parser {
                 };
                 Ok(Stmt::Return { span, value })
             }
-            Tok::Else => {
-                Err(self
-                    .error("`else` must be on the same line as the `}` that closes the `if` block"))
-            }
+            Tok::Else => Err(self.error(
+                Code::MisplacedElse,
+                "`else` must be on the same line as the `}` that closes the `if` block",
+            )),
             Tok::Ident(name) if self.peek_at(1) == &Tok::Assign => {
                 let name = name.clone();
                 let span = self.span();
@@ -356,7 +361,10 @@ impl Parser {
         };
         let expr = self.binary(lhs, op, Self::sum)?;
         if comparison(self.peek()).is_some() {
-            return Err(self.error("comparisons cannot be chained; combine them with `and`"));
+            return Err(self.error(
+                Code::ChainedComparison,
+                "comparisons cannot be chained; combine them with `and`",
+            ));
         }
         Ok(expr)
     }
@@ -426,9 +434,10 @@ impl Parser {
         let kind = match self.peek().clone() {
             Tok::Int(magnitude) => {
                 if magnitude == MAX_LITERAL_MAGNITUDE {
-                    return Err(self.error(format!(
-                        "integer literal `{magnitude}` is out of range for Int"
-                    )));
+                    return Err(self.error(
+                        Code::IntegerRange,
+                        format!("integer literal `{magnitude}` is out of range for Int"),
+                    ));
                 }
                 ExprKind::Int(magnitude.try_into().expect("checked against 2^31"))
             }
@@ -474,7 +483,10 @@ impl Parser {
                 _ => None,
             };
             if name.is_none() && args.iter().any(|a| a.name.is_some()) {
-                return Err(self.error("positional arguments must come before named arguments"));
+                return Err(self.error(
+                    Code::PositionalAfterNamed,
+                    "positional arguments must come before named arguments",
+                ));
             }
             let value = self.expr()?;
             args.push(Arg { name, value });
@@ -490,7 +502,7 @@ impl Parser {
         let (first, first_span) = self.ident("a function name")?;
         if *self.peek() == Tok::ColonColon {
             return Err(self.error(
-                "this alpha reaches other modules only through an import; write `import a::b` at the top of the file, then `b#name(...)`",
+                Code::UnimportedModule, "this alpha reaches other modules only through an import; write `import a::b` at the top of the file, then `b#name(...)`",
             ));
         }
         if !self.eat(&Tok::Hash) {
@@ -561,9 +573,10 @@ impl Parser {
 
     fn check_nesting(&self, depth: u32) -> PResult<()> {
         if depth > MAX_NESTING {
-            return Err(self.error(format!(
-                "nesting is too deep; the limit is {MAX_NESTING} levels"
-            )));
+            return Err(self.error(
+                Code::NestingTooDeep,
+                format!("nesting is too deep; the limit is {MAX_NESTING} levels"),
+            ));
         }
         Ok(())
     }
@@ -594,15 +607,15 @@ impl Parser {
         }
     }
 
-    fn error(&self, message: impl Into<String>) -> Diagnostic {
-        Diagnostic::new(self.span(), message)
+    fn error(&self, code: Code, message: impl Into<String>) -> Box<Diagnostic> {
+        error_at(code, self.span(), message)
     }
 
     /// Reports the token at the cursor. An `Invalid` token reports the lexer's
-    /// message, since no rule can accept it.
-    fn unexpected(&self, expected: &str) -> Diagnostic {
+    /// error, since no rule can accept it.
+    fn unexpected(&self, expected: &str) -> Box<Diagnostic> {
         let found = match self.peek() {
-            Tok::Invalid(message) => return self.error(message.clone()),
+            Tok::Invalid(error) => return error.clone(),
             Tok::Ident(name) => format!("`{name}`"),
             Tok::Int(n) => format!("`{n}`"),
             Tok::Str(_) => "a string literal".into(),
@@ -611,8 +624,15 @@ impl Parser {
             Tok::Eof => "the end of the file".into(),
             tok => format!("`{}`", keyword_or_symbol(tok)),
         };
-        self.error(format!("expected {expected}, found {found}"))
+        self.error(
+            Code::UnexpectedToken,
+            format!("expected {expected}, found {found}"),
+        )
     }
+}
+
+fn error_at(code: Code, span: Span, message: impl Into<String>) -> Box<Diagnostic> {
+    Box::new(Diagnostic::new(code, span, message))
 }
 
 fn comparison(tok: &Tok) -> Option<BinOp> {

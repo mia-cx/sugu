@@ -1,5 +1,7 @@
 //! Source locations and compile-time diagnostics.
 
+use std::fmt::{self, Write};
+
 /// A 1-based line and column within a source file. Columns count Unicode
 /// scalar values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,30 +13,177 @@ pub struct Span {
 /// One compile error, rendered as `PATH:LINE:COLUMN: error: MESSAGE`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Diagnostic {
+    pub code: Code,
     pub span: Span,
     pub message: String,
+    /// Present only when the edit is certain to be what was meant.
+    pub fix: Option<Fix>,
+}
+
+/// Replaces the bytes from `start` up to `end` of the same file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fix {
+    pub start: usize,
+    pub end: usize,
+    pub replacement: String,
 }
 
 impl Diagnostic {
-    pub fn new(span: Span, message: impl Into<String>) -> Self {
+    pub fn new(code: Code, span: Span, message: impl Into<String>) -> Self {
         Diagnostic {
+            code,
             span,
             message: message.into(),
+            fix: None,
+        }
+    }
+
+    pub(crate) fn with_fix(self, fix: Fix) -> Self {
+        Diagnostic {
+            fix: Some(fix),
+            ..self
         }
     }
 
     pub fn render(&self, path: &str) -> String {
         format!("{path}:{self}")
     }
+
+    /// One entry of `sugu check --json`.
+    pub fn json(&self, path: &str) -> String {
+        json_entry(
+            self.code,
+            path,
+            Some(self.span),
+            &self.message,
+            self.fix.as_ref(),
+        )
+    }
 }
 
 /// `LINE:COLUMN: error: MESSAGE`, for source without a path.
-impl std::fmt::Display for Diagnostic {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+impl fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         write!(
             f,
             "{}:{}: error: {}",
             self.span.line, self.span.col, self.message
         )
     }
+}
+
+/// An error entry for a tool. Errors about a file as a whole have no span.
+pub fn json_entry(
+    code: Code,
+    path: &str,
+    span: Option<Span>,
+    message: &str,
+    fix: Option<&Fix>,
+) -> String {
+    let (line, column) = match span {
+        Some(Span { line, col }) => (line.to_string(), col.to_string()),
+        None => ("null".into(), "null".into()),
+    };
+    let fix = match fix {
+        Some(fix) => format!(
+            r#"{{"start":{},"end":{},"replacement":{}}}"#,
+            fix.start,
+            fix.end,
+            json_string(&fix.replacement)
+        ),
+        None => "null".into(),
+    };
+    format!(
+        r#"{{"code":"{}","file":{},"line":{line},"column":{column},"message":{},"fix":{fix}}}"#,
+        code.as_str(),
+        json_string(path),
+        json_string(message),
+    )
+}
+
+fn json_string(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c < ' ' => write!(out, "\\u{:04x}", u32::from(c)).expect("a string accepts text"),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+macro_rules! codes {
+    ($($name:ident $text:literal $explanation:literal)*) => {
+        /// What kind of mistake an error is about. Tools may rely on the text
+        /// of a code; messages may change at any time.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[non_exhaustive]
+        pub enum Code {
+            $(#[doc = $explanation] $name,)*
+        }
+
+        impl Code {
+            pub const ALL: &[Code] = &[$(Code::$name),*];
+
+            pub fn as_str(self) -> &'static str {
+                match self { $(Code::$name => $text),* }
+            }
+
+            /// One line about the cause and what to do.
+            pub fn explanation(self) -> &'static str {
+                match self { $(Code::$name => $explanation),* }
+            }
+        }
+    };
+}
+
+// `docs/errors.md` is written from this list, in this order.
+codes! {
+    UnreadableFile "unreadable-file" "The file or folder doesn't exist or can't be opened."
+    MissingMainFile "missing-main-file" "A package needs a `main.sg` in its top folder."
+    InvalidModulePath "invalid-module-path" "Folder and file names become module names, so each must be a Sugu name such as `color_mix`."
+    InvalidUtf8 "invalid-utf8" "Source files are UTF-8 text. Save the file in that encoding."
+
+    UnexpectedCharacter "unexpected-character" "This character means nothing in Sugu outside strings and comments. Names use ASCII letters, digits and `_`."
+    UnexpectedToken "unexpected-token" "The code doesn't fit the grammar here. The message says what was expected."
+    UnsupportedFeature "unsupported-feature" "This version of Sugu doesn't have the feature yet."
+    WordOperator "word-operator" "Logic is written with the words `and`, `or` and `not`."
+    Semicolon "semicolon" "A newline ends a statement. Remove the semicolon."
+    MisplacedElse "misplaced-else" "`else` goes on the same line as the `}` before it."
+    ChainedComparison "chained-comparison" "`a < b < c` isn't allowed. Write `a < b and b < c`."
+    NestingTooDeep "nesting-too-deep" "Blocks and expressions can nest 200 levels. Split the code into functions or variables."
+    StrayDocs "stray-docs" "`///` documents the function below it. Use `//` for other comments."
+
+    InvalidInteger "invalid-integer" "Whole numbers are written with digits only, without a leading zero."
+    IntegerRange "integer-range" "Int holds -2147483648 to 2147483647."
+    UnterminatedString "unterminated-string" "A string ends with `\"` on the line where it starts."
+    InvalidString "invalid-string" "The string has an unknown escape or a NUL character."
+
+    LateImport "late-import" "Imports go above every function."
+    UnknownModule "unknown-module" "No file in the package matches the import. `net::http` is `net/http.sg`, with the same capitals."
+    UnimportedModule "unimported-module" "Import the module at the top of the file, then call it by its last name, such as `http#get()`."
+    NotExported "not-exported" "The module has no `export fn` with this name."
+    NeedsPackage "needs-package" "Imports and exports work only in a folder with `main.sg`. Pass the folder instead of the file."
+
+    MissingMain "missing-main" "A program needs `fn main()`."
+    InvalidMain "invalid-main" "`main` takes no parameters and returns no value."
+    DuplicateName "duplicate-name" "The name is already taken here. Choose another."
+    UnknownVariable "unknown-variable" "No variable with this name is visible here."
+    UnknownFunction "unknown-function" "This file has no function with this name."
+    UnknownType "unknown-type" "No type has this name."
+
+    TypeMismatch "type-mismatch" "The value has another type than this place needs."
+    NoValue "no-value" "The function returns nothing, so its result can't be used."
+    ReturnValue "return-value" "`return` needs a value exactly when the function declares a return type."
+    MissingReturn "missing-return" "The function declares a return type, but some path reaches its end without `return`."
+
+    MissingArgument "missing-argument" "The call leaves out a parameter. Every parameter needs a value."
+    TooManyArguments "too-many-arguments" "The call has more values than the function has parameters."
+    UnknownArgument "unknown-argument" "The function has no parameter with this name."
+    NamedArgument "named-argument" "Several values for `print` go in order, without names."
+    DuplicateArgument "duplicate-argument" "The call gives one parameter two values."
+    PositionalAfterNamed "positional-after-named" "Arguments without a name come before named ones."
 }
