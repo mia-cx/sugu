@@ -322,11 +322,6 @@ fn package(root: &Path, check_all: bool, checks: Option<&Checks>) -> Result<Prog
             Err(errors) => problems.push(Problem::Source(source_path(root, &name), errors)),
         }
     }
-    if !problems.is_empty() {
-        // By path, so the order doesn't depend on what kind of error comes first.
-        problems.sort_by(|a, b| a.path().cmp(b.path()));
-        return Err(Error::Program(problems));
-    }
     let program = Program {
         main: modules.contains_key("main").then(|| Symbol {
             module: "main".into(),
@@ -342,38 +337,15 @@ fn package(root: &Path, check_all: bool, checks: Option<&Checks>) -> Result<Prog
         }
         checks.trim();
     }
+    if !problems.is_empty() {
+        // Keep successful checks even when another module needs fixing.
+        problems.sort_by(|a, b| a.path().cmp(b.path()));
+        return Err(Error::Program(problems));
+    }
     Ok(program)
 }
 
 type Directory = BTreeMap<OsString, fs::FileType>;
-
-#[test]
-fn a_changed_export_rechecks_only_its_callers() {
-    let root = std::env::temp_dir().join(format!("sugu-callers-{}", std::process::id()));
-    fs::create_dir(&root).unwrap();
-    let cache = crate::cache::Cache::at(root.join(".cache"), 1 << 20).unwrap();
-    let checks = Checks::new(cache).unwrap();
-    let checked = || {
-        let program = package(&root, true, Some(&checks)).unwrap();
-        program
-            .modules
-            .keys()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-    };
-    fs::write(root.join("main.sg"), "import lib\nfn main() { lib#f(1) }").unwrap();
-    fs::write(root.join("other.sg"), "import lib\nfn use_g() { lib#g() }").unwrap();
-    let library = root.join("lib.sg");
-    let original = "export fn f(x: Int) {}\nexport fn g() {}";
-    fs::write(&library, original).unwrap();
-    assert_eq!(checked(), ["lib", "main", "other"]);
-    assert!(checked().is_empty());
-    fs::write(&library, format!("{original}\nfn private() {{}}")).unwrap();
-    assert_eq!(checked(), ["lib"]);
-    fs::write(&library, original.replace("x: Int", "y: Int")).unwrap();
-    assert_eq!(checked(), ["lib", "main"]);
-    fs::remove_dir_all(root).unwrap();
-}
 
 fn entries(dir: &Path) -> Result<Directory, Problem> {
     let problem = |error| unreadable(dir, error);
@@ -498,4 +470,71 @@ fn read(path: &Path) -> Result<String, Problem> {
         let error = Diagnostic::new(Code::InvalidUtf8, span, "source is not valid UTF-8 text");
         Problem::Source(path.into(), vec![error])
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_changed_export_rechecks_only_its_callers() {
+        let root = std::env::temp_dir().join(format!("sugu-callers-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let cache = crate::cache::Cache::at(root.join(".cache"), 1 << 20).unwrap();
+        let checks = Checks::new(cache).unwrap();
+        let checked = || {
+            let program = package(&root, true, Some(&checks)).unwrap();
+            program
+                .modules
+                .keys()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        };
+        fs::write(root.join("main.sg"), "import lib\nfn main() { lib#f(1) }").unwrap();
+        fs::write(root.join("other.sg"), "import lib\nfn use_g() { lib#g() }").unwrap();
+        let library = root.join("lib.sg");
+        let original = "export fn f(x: Int) {}\nexport fn g() {}";
+        fs::write(&library, original).unwrap();
+        assert_eq!(checked(), ["lib", "main", "other"]);
+        assert!(checked().is_empty());
+        fs::write(&library, format!("{original}\nfn private() {{}}")).unwrap();
+        assert_eq!(checked(), ["lib"]);
+        fs::write(&library, original.replace("x: Int", "y: Int")).unwrap();
+        assert_eq!(checked(), ["lib", "main"]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_broken_main_still_caches_its_correct_neighbors() {
+        let root = std::env::temp_dir().join(format!("sugu-broken-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let cache = crate::cache::Cache::at(root.join(".cache"), 1 << 20).unwrap();
+        let checks = Checks::new(cache).unwrap();
+        fs::write(
+            root.join("main.sg"),
+            "export fn f() {}\nfn main() { missing() }",
+        )
+        .unwrap();
+        for name in ["a", "b", "c", "d"] {
+            fs::write(
+                root.join(format!("{name}.sg")),
+                "import main\nfn test() { main#f() }",
+            )
+            .unwrap();
+        }
+        assert!(matches!(
+            package(&root, true, Some(&checks)),
+            Err(Error::Program(_))
+        ));
+        let loaded = load(&root, true, Some(&checks)).unwrap();
+        assert_eq!(
+            loaded
+                .files
+                .keys()
+                .map(AsRef::as_ref)
+                .collect::<Vec<&str>>(),
+            ["main"]
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
 }
