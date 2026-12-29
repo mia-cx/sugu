@@ -1,0 +1,22 @@
+struct Item {
+    label: String
+    active: Bool
+    value: Int
+}
+
+fn mark(n: Int) -> Int {
+    print(n)
+    return n
+}
+
+fn enabled(n: Int) -> Bool { return n == 2 }
+
+fn main() {
+    let item = Item(value: mark(1), active: enabled(mark(2)), label: "first")
+    let copy = item
+    copy.label = "second"
+    copy.active = false
+    copy.value = mark(3)
+    print(item.label, item.active, item.value)
+    print(copy.label, copy.active, copy.value)
+}

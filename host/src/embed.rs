@@ -42,6 +42,7 @@ impl Value {
 
     fn from_interp(value: interp::Value) -> Self {
         match value {
+            interp::Value::Struct(_) => unreachable!("the embedding boundary accepts only scalars"),
             interp::Value::Int(n) => Value::Int(n),
             interp::Value::Bool(b) => Value::Bool(b),
             interp::Value::Str(text) => Value::String(text.to_string()),
@@ -189,6 +190,11 @@ impl Runtime {
         let Some(func) = program.function("", name) else {
             return Err(CallError::UnknownFunction(name.into()));
         };
+        if matches!(func.code.ret, Some(Ty::Struct(_))) {
+            return Err(CallError::Arguments(format!(
+                "`{name}` returns a struct, but the host accepts only scalar results"
+            )));
+        }
         let params = &func.code.locals[..func.code.param_count];
         if args.len() != params.len() {
             return Err(CallError::Arguments(format!(
@@ -386,7 +392,7 @@ pub enum CompileError {
 pub enum CallError {
     /// The script has no function by this name. Nothing ran.
     UnknownFunction(String),
-    /// The arguments do not match the function's parameters. Nothing ran.
+    /// Arguments do not match, or the host cannot receive the result. Nothing ran.
     Arguments(String),
     /// The script was compiled by a different runtime. Nothing ran.
     ForeignScript,

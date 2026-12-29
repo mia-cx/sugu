@@ -7,7 +7,7 @@
   </picture>
 </a>
 
-> Status: `0.1.0-alpha.1` — a scalar compiler alpha alongside the language proposal.
+> Status: `0.1.0-alpha.1` — a compiler alpha alongside the language proposal.
 
 Sugu is a statically typed, data-oriented programming language with one semantic model across interpreted and compiled execution.
 
@@ -32,13 +32,14 @@ Rust toolchain; native builds use `cc`, or the program named by `CC`.
 ```sh
 cargo run -- run examples/hello.sg
 cargo run -- run examples/bayer
+cargo run -- run examples/pixel
 cargo run -- check examples/factorial.sg
 cargo run -- build examples/factorial.sg -o factorial
 ./factorial
 ```
 
-The alpha checks and runs single files and packages. C output and native
-builds take one file. It supports typed functions, mutable locals, `if`/`else`,
+The alpha checks, runs and builds single files and packages. It supports
+plain structs, typed functions, mutable locals, `if`/`else`,
 `while`, recursion, named arguments, checked 32-bit integers, booleans, and
 string literals. See the [alpha contract](docs/alpha.md) for the implemented
 syntax, commands, and limits, and [examples/](examples/) for runnable programs.
@@ -60,7 +61,7 @@ This proposal is the entry point for the language. The detailed design notes in 
 
 ## Implementation research
 
-The alpha implements an initial scalar slice. These proposals define the work
+The alpha implements scalars, modules and plain structs. These proposals define the work
 toward the bootstrap subset; their additional language rules remain recommendations.
 
 - [Compiler plan](docs/compiler-plan.md): bootstrap host, execution backends, milestones, and self-hosting.

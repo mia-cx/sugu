@@ -51,7 +51,24 @@ fn every_code_names_the_mistake_it_describes() {
     let in_one_file: &[(Code, &str)] = &[
         (Code::UnexpectedCharacter, "fn main() { print(1 ? 2) }"),
         (Code::UnexpectedToken, "fn main( { }"),
-        (Code::UnsupportedFeature, "struct Pixel"),
+        (Code::UnsupportedFeature, "enum Pixel"),
+        (Code::EmptyStruct, "struct Pixel {}\nfn main() {}"),
+        (
+            Code::UnknownField,
+            "struct Pixel { r: Int }\nfn main() { Pixel(g: 1) }",
+        ),
+        (
+            Code::MissingField,
+            "struct Pixel { r: Int }\nfn main() { Pixel() }",
+        ),
+        (
+            Code::DuplicateField,
+            "struct Pixel { r: Int }\nfn main() { Pixel(r: 1, r: 2) }",
+        ),
+        (
+            Code::UnnamedField,
+            "struct Pixel { r: Int }\nfn main() { Pixel(1) }",
+        ),
         (
             Code::UnsupportedFeature,
             "fn main() { print(\"a\" == \"b\") }",
@@ -111,8 +128,27 @@ fn every_code_names_the_mistake_it_describes() {
             &[("main.sg", b"fn main() { }"), ("not-a-name.sg", b"")],
         ),
         (Code::InvalidUtf8, &[("main.sg", b"\xff")]),
+        (
+            Code::PrivateType,
+            &[
+                main,
+                ("lib.sg", b"struct P { x: Int }\nexport fn go(p: P) {}"),
+            ],
+        ),
+        (
+            Code::UnsupportedFeature,
+            &[
+                main,
+                ("lib.sg", b"import color\nexport fn go(p: color::Pixel) {}"),
+                ("color.sg", b"export struct Pixel { r: Int }"),
+            ],
+        ),
         (Code::UnknownModule, &[main]),
         (Code::NotExported, &[main, ("lib.sg", b"fn go() { }")]),
+        (
+            Code::WrongExportKind,
+            &[main, ("lib.sg", b"export struct go { x: Int }")],
+        ),
     ];
     for (code, files) in in_a_package {
         let (status, json) = check_json(code.as_str(), files);
@@ -133,6 +169,36 @@ fn every_code_names_the_mistake_it_describes() {
             code.as_str()
         );
     }
+}
+
+#[test]
+fn a_bad_struct_does_not_hide_a_missing_import() {
+    for visibility in ["", "export "] {
+        let source = format!("import missing\n{visibility}struct Pixel {{}}\nfn main() {{}}");
+        let (_, json) = check_json("imports", &[("main.sg", source.as_bytes())]);
+        assert!(json.contains("\"unknown-module\""), "{json}");
+        assert!(json.contains("\"empty-struct\""), "{json}");
+        assert_eq!(json.lines().count(), 2, "{json}");
+    }
+}
+
+#[test]
+fn confused_import_separators_show_the_correct_call_with_the_local_alias() {
+    let (_, json) = check_json(
+        "separators",
+        &[
+            (
+                "main.sg",
+                b"import color as c\nfn main() { c::invert() }\nfn other() { c#Pixel(r: 1) }",
+            ),
+            (
+                "color.sg",
+                b"export struct Pixel { r: Int }\nexport fn invert() {}",
+            ),
+        ],
+    );
+    assert!(json.contains("`c#invert(...)`"), "{json}");
+    assert!(json.contains("`c::Pixel(...)`"), "{json}");
 }
 
 #[test]

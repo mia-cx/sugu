@@ -1,0 +1,9 @@
+status 1
+--- stderr
+{program}:2:15: error: missing ...`r`...
+{program}:3:29: error: ...`r` is given more than once
+{program}:4:22: error: ...no ...named `x`
+{program}:5:26: error: ...expects Int, found Bool
+{program}:6:22: error: give each field by name
+{program}:7:37: error: Pixel has no field `x`
+{program}:8:28: error: field `r` expects Int, found String

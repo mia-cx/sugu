@@ -3,7 +3,7 @@ name = "sugu"
 version = "0.1.0-alpha.1"
 edition = "2024"
 rust-version = "1.97"
-description = "Stage-zero Sugu compiler: interpreter and C backend for the scalar alpha"
+description = "Stage-zero Sugu compiler: interpreter and C backend for the Sugu alpha"
 publish = false
 
 [[bin]]
