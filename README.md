@@ -31,13 +31,14 @@ Rust toolchain; native builds use `cc`, or the program named by `CC`.
 
 ```sh
 cargo run -- run examples/hello.sg
+cargo run -- run examples/bayer
 cargo run -- check examples/factorial.sg
 cargo run -- build examples/factorial.sg -o factorial
 ./factorial
 ```
 
-The alpha checks, interprets, emits C, and builds native executables from a
-single source file. It supports typed functions, mutable locals, `if`/`else`,
+The alpha checks and runs single files and packages. C output and native
+builds take one file. It supports typed functions, mutable locals, `if`/`else`,
 `while`, recursion, named arguments, checked 32-bit integers, booleans, and
 string literals. See the [alpha contract](docs/alpha.md) for the implemented
 syntax, commands, and limits, and [examples/](examples/) for runnable programs.
@@ -48,7 +49,7 @@ Rust applications can also run Sugu functions in-process; see
 cargo test --workspace
 ```
 
-Borrowing, regions, resources, modules, JavaScript, and self-hosting remain
+Borrowing, regions, resources, JavaScript, and self-hosting remain
 future work. The sections below describe the broader language proposal.
 
 ## Language proposal

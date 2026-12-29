@@ -154,9 +154,10 @@ pub fn module_name(root: &Path, path: &Path) -> Result<String, Error> {
         ))
     };
     let relative = path.strip_prefix(root).map_err(|_| invalid())?;
-    let Some(stem) = relative.file_stem() else {
+    if relative.extension().is_none_or(|ext| ext != "sg") {
         return Err(invalid());
-    };
+    }
+    let stem = relative.file_stem().ok_or_else(invalid)?;
     let mut parts = Vec::new();
     for part in relative.parent().unwrap().iter().chain([stem]) {
         let Some(name) = part.to_str().filter(|name| lexer::is_identifier(name)) else {

@@ -375,9 +375,12 @@ impl<'a> FnLower<'a> {
         }
         let (target, sig) = self.function(callee)?;
         let args = self.arguments(&callee.name, sig, args, span, out)?;
-        let callee = target;
         let span = Offset::between(self.origin, span);
-        out.push(Stmt::Call { callee, args, span });
+        out.push(Stmt::Call {
+            callee: target,
+            args,
+            span,
+        });
         Ok(())
     }
 
