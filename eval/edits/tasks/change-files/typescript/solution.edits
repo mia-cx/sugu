@@ -1,0 +1,21 @@
+FILE src/palette_files.ts
+<<<<<<< SEARCH
+  readonly badLines: number[];
+}
+=======
+  readonly badLines: number[];
+  /** Whether the file does not exist. */
+  readonly missing: boolean;
+}
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+  return parse(files.read(name), name);
+=======
+  const text = files.read(name);
+  return { ...parse(text ?? "", name), missing: text === undefined };
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+  return { palette, badLines };
+=======
+  return { palette, badLines, missing: false };
+>>>>>>> REPLACE

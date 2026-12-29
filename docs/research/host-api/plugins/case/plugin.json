@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "demo/case",
+  "version": "1.0.0",
+  "kind": "code",
+  "author": "Demo",
+  "host": "editor@1",
+  "language": "sugu@1",
+  "needs": [],
+  "contributions": [
+    {
+      "point": "command",
+      "id": "upper",
+      "title": "Make the line upper case",
+      "entry": "upper"
+    }
+  ]
+}

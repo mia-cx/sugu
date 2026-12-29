@@ -1,0 +1,25 @@
+load (11.62744140625, 10.61181640625, 7.75439453125)
+code lines: minimal.rs 20 | minimal_sugu.c 22 | minimal_lua.c 24
+code lines: kilo hooks 19, shared 77, sugu 58, lua 315
+code lines: kibi hooks 34, shared 96, sugu 35, lua 265
+code lines: editor.sg 7 | library {'c.rs': 271, 'helper.rs': 289, 'interface.rs': 151, 'lib.rs': 743, 'wire.rs': 94}
+names used from the Lua C API: 38
+names used from the Sugu C API: 11
+size kilo-original: 27808 (+0)
+size kilo-off: 27808 (+0)
+size kilo-lua: 196232 (+168424)
+size kilo-sugu: 706424 (+678616)
+size kibi-original: 434152 (+0)
+size kibi-off: 434152 (+0)
+size kibi-lua: 764032 (+329880)
+size kibi-sugu: 660200 (+226048)
+KB kilo-original off: private written 104, proportional 147  runs [[104, 147], [104, 145], [108, 150], [104, 147], [108, 150]]
+KB kilo-lua off: private written 128, proportional 329  runs [[128, 338], [132, 320], [132, 342], [128, 304], [128, 329]]
+KB kilo-lua one on: private written 160, proportional 373  runs [[164, 378], [160, 373], [160, 371], [160, 374], [160, 372]]
+KB kilo-sugu off: private written 164, proportional 788  runs [[164, 788], [164, 788], [164, 788], [160, 784], [164, 801]]
+KB kilo-sugu one on: private written 324, proportional 989  runs [[324, 977], [324, 977], [324, 996], [320, 989], [320, 989]]
+KB kibi-original off: private written 136, proportional 485  runs [[136, 547], [136, 480], [136, 549], [136, 485], [136, 484]]
+KB kibi-lua off: private written 152, proportional 772  runs [[148, 777], [152, 772], [152, 758], [152, 760], [152, 797]]
+KB kibi-lua one on: private written 184, proportional 867  runs [[184, 891], [184, 867], [188, 819], [184, 904], [188, 857]]
+KB kibi-sugu off: private written 164, proportional 736  runs [[164, 736], [164, 723], [168, 748], [164, 736], [164, 772]]
+KB kibi-sugu one on: private written 336, proportional 1001  runs [[332, 927], [332, 944], [336, 1025], [336, 1001], [336, 1025]]

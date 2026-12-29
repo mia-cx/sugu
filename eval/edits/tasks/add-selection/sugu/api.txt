@@ -1,0 +1,5 @@
+type `Selection`
+`lift(image, x, y, width, height)` returns a `Selection`
+`mirror(selection)`
+`area(selection)` returns a number
+`drop(selection, image, x, y)`

@@ -1,0 +1,46 @@
+import ditherette::contact
+import ditherette::pixels
+
+fn digest(image: &pixels::Pixels) -> Int {
+    let size = pixels#size(&image)
+    let sum = size.width
+    let y = 0
+    while y < size.height {
+        let x = 0
+        while x < size.width {
+            let channel = 0
+            while channel < 4 {
+                sum = (sum * 31 + pixels#read(&image, x, y, channel)) % 1000003
+                channel = channel + 1
+            }
+            x = x + 1
+        }
+        y = y + 1
+    }
+    return sum
+}
+
+fn exercise(widths: Array<Int>, heights: Array<Int>, names: Array<String>, size: pixels::Size) {
+    let images: Array<pixels::Pixels> = []
+    let at = 0
+    while at < Array#length(&widths) {
+        let tile = pixels::Size(width: widths[at], height: heights[at])
+        Array#push(&mut images, pixels#create(tile, red: at * 40 + 10))
+        at = at + 1
+    }
+    let sheet = contact#contactSheet(&images, names, size)
+    print(sheet.skipped)
+    print(pixels#size(&sheet.image).height)
+    print(digest(&sheet.image))
+    let label = 0
+    while label < Array#length(&sheet.labels) {
+        print(sheet.labels[label])
+        label = label + 1
+    }
+}
+
+export fn run() needs {Log} {
+    exercise([4, 5, 3], [3, 2, 4], ["cat", "dog", "owl"], pixels::Size(width: 12, height: 20))
+    exercise([4, 30, 6, 2, 9], [3, 1, 2, 9, 2], ["a", "wide", "b", "tall", "c"], pixels::Size(width: 10, height: 9))
+    exercise([], [], [], pixels::Size(width: 3, height: 3))
+}

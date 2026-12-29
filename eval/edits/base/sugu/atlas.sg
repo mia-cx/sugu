@@ -1,0 +1,82 @@
+import ditherette::pixels
+
+/// Where one tile ended up on a sheet.
+export struct Region {
+    tag: String
+    x: Int
+    y: Int
+    size: pixels::Size
+}
+
+/// A sheet that is being filled, from left to right in shelves. `seal` finishes it.
+export opaque move struct Atlas {
+    image: pixels::Pixels
+    regions: Array<Region>
+    gap: Int
+    x: Int
+    y: Int
+    shelf: Int
+}
+
+/// A finished sheet.
+export opaque move struct Sheet {
+    image: pixels::Pixels
+    regions: Array<Region>
+}
+
+/// Starts an empty, transparent sheet. `gap` is the space kept between neighbouring tiles.
+export fn open(size: pixels::Size, gap: Int = 1) -> Atlas {
+    return Atlas(image: pixels#create(size, alpha: 0), regions: [], gap: gap, x: 0, y: 0, shelf: 0)
+}
+
+/// Copies a tile to the next free spot, on a new shelf when the current one is full.
+/// Returns false and changes nothing when the tile does not fit.
+export fn place(atlas: &mut Atlas, tile: &pixels::Pixels, tag: String) -> Bool {
+    let size = pixels#size(&tile)
+    let sheet = pixels#size(&atlas.image)
+    let x = atlas.x
+    let y = atlas.y
+    let shelf = atlas.shelf
+    if x + size.width > sheet.width {
+        x = 0
+        y = y + shelf + atlas.gap
+        shelf = 0
+    }
+    if size.width > sheet.width or y + size.height > sheet.height {
+        return false
+    }
+    pixels#paste(&mut atlas.image, &tile, x, y)
+    Array#push(&mut atlas.regions, Region(tag: tag, x: x, y: y, size: size))
+    atlas.x = x + size.width + atlas.gap
+    atlas.y = y
+    atlas.shelf = larger(shelf, size.height)
+    return true
+}
+
+/// Finishes the sheet and cuts off the unused rows at the bottom.
+export fn seal(atlas: Atlas) -> Sheet {
+    let full = pixels#size(&atlas.image)
+    let height = larger(atlas.y + atlas.shelf, 1)
+    let image = pixels#create(pixels::Size(width: full.width, height: height), alpha: 0)
+    pixels#paste(&mut image, &atlas.image, 0, 0)
+    return Sheet(image: move image, regions: atlas.regions)
+}
+
+/// Calls `visit` with every region, in the order the tiles were placed. `state` is handed to each call.
+export fn eachRegion(sheet: &Sheet, state: &mut Array<String>, visit: fn(&mut Array<String>, Region) needs E) needs E {
+    let at = 0
+    while at < Array#length(&sheet.regions) {
+        visit(&mut state, sheet.regions[at])
+        at = at + 1
+    }
+}
+
+/// Gives up the sheet and keeps its image.
+export fn intoImage(sheet: Sheet) -> pixels::Pixels {
+    return pixels#duplicate(&sheet.image)
+}
+
+fn larger(a: Int, b: Int) -> Int {
+    if a > b { return a }
+    return b
+}

@@ -186,10 +186,11 @@ impl Runtime {
             return Err(CallError::ForeignScript);
         }
         let program = &script.program;
-        let Some(func) = program.functions.iter().position(|f| f.name == name) else {
+        let module = &program.modules[""];
+        let Some(func) = module.functions.get(name) else {
             return Err(CallError::UnknownFunction(name.into()));
         };
-        let params = &program.functions[func].locals[..program.functions[func].param_count];
+        let params = &func.locals[..func.param_count];
         if args.len() != params.len() {
             return Err(CallError::Arguments(format!(
                 "`{name}` takes {} argument(s), but {} were given",
@@ -216,7 +217,7 @@ impl Runtime {
             host: &mut host,
             fuel: Some(self.fuel),
         };
-        match interp::call(program, func, args, env) {
+        match interp::call(program, module, func, args, env) {
             Ok(value) => Ok(value.map(Value::from_interp)),
             Err(Trap::Panic { message, span }) => Err(CallError::Panic { message, span }),
             Err(Trap::OutOfFuel) => Err(CallError::OutOfFuel),

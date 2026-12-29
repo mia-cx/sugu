@@ -1,0 +1,6 @@
+FILE src/history.ts
+<<<<<<< SEARCH
+this.#done.shift();
+=======
+this.#done.pop();
+>>>>>>> REPLACE

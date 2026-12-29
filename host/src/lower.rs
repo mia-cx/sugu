@@ -5,18 +5,20 @@
 //! that is sound only because no expression can assign a variable, so nothing
 //! evaluated in between can change it.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::ast::{self, Arg, Expr, ExprKind, FnDecl, TypeName};
 use crate::diag::{Diagnostic, Span};
 use crate::ir::{
-    BinOp, Callee, Function, HostSig, Local, LocalId, Offset, Operand, Program, Rvalue, Stmt, Ty,
+    BinOp, Callee, Function, HostSig, Local, LocalId, Module, Offset, Operand, Program, Rvalue,
+    Stmt, Symbol, Ty,
 };
 
 type LResult<T> = Result<T, Diagnostic>;
 
 struct Sig {
-    name: String,
+    name: Rc<str>,
     params: Vec<(String, Ty)>,
     ret: Option<Ty>,
 }
@@ -44,7 +46,8 @@ pub fn lower(
         return Err(errors);
     }
 
-    let main = match sigs.iter().position(|s| s.name == "main") {
+    let path: Rc<str> = "".into();
+    let main = match sigs.iter().position(|s| s.name.as_ref() == "main") {
         // A library has no entry point, so `main` is an ordinary name there.
         _ if !require_main => None,
         None => {
@@ -58,14 +61,17 @@ pub fn lower(
             let message = "`main` must take no parameters and return no value";
             return Err(vec![Diagnostic::new(decls[main].span, message)]);
         }
-        Some(main) => Some(main),
+        Some(main) => Some(Symbol {
+            module: path.clone(),
+            name: sigs[main].name.clone(),
+        }),
     };
 
     // Host parameters have no names, so calls fill them by position.
     let host_sigs: Vec<Sig> = hosts
         .iter()
         .map(|host| Sig {
-            name: host.name.clone(),
+            name: host.name.as_str().into(),
             params: (1..)
                 .zip(&host.params)
                 .map(|(position, ty)| (format!("#{position}"), *ty))
@@ -74,10 +80,12 @@ pub fn lower(
         })
         .collect();
     let mut strings = Vec::new();
-    let mut functions = Vec::new();
+    let mut functions = BTreeMap::new();
     for (decl, sig) in decls.iter().zip(&sigs) {
-        match lower_function(decl, sig, &sigs, &host_sigs, &mut strings) {
-            Ok(function) => functions.push(function),
+        match lower_function(&path, decl, sig, &sigs, &host_sigs, &mut strings) {
+            Ok(function) => {
+                functions.insert(sig.name.clone(), function);
+            }
             Err(error) => errors.push(error),
         }
     }
@@ -85,9 +93,8 @@ pub fn lower(
         return Err(errors);
     }
     Ok(Program {
-        functions,
+        modules: BTreeMap::from([(path, Module { functions, strings })]),
         hosts: hosts.to_vec(),
-        strings,
         main,
     })
 }
@@ -118,7 +125,7 @@ fn signature(decl: &FnDecl, earlier: &[FnDecl], hosts: &[HostSig]) -> LResult<Si
     }
     let ret = decl.ret.as_ref().map(resolve_type).transpose()?;
     Ok(Sig {
-        name: decl.name.clone(),
+        name: decl.name.as_str().into(),
         params,
         ret,
     })
@@ -137,6 +144,7 @@ fn resolve_type(ty: &TypeName) -> LResult<Ty> {
 }
 
 fn lower_function(
+    path: &Rc<str>,
     decl: &FnDecl,
     sig: &Sig,
     sigs: &[Sig],
@@ -144,6 +152,7 @@ fn lower_function(
     strings: &mut Vec<Rc<str>>,
 ) -> LResult<Function> {
     let mut lower = FnLower {
+        path,
         origin: decl.span,
         sig,
         sigs,
@@ -164,7 +173,6 @@ fn lower_function(
         return Err(Diagnostic::new(decl.span, message));
     }
     Ok(Function {
-        name: sig.name.clone(),
         origin: decl.span,
         param_count: sig.params.len(),
         locals: lower.locals,
@@ -191,6 +199,7 @@ fn always_returns(stmts: &[ast::Stmt]) -> bool {
 }
 
 struct FnLower<'a> {
+    path: &'a Rc<str>,
     origin: Span,
     sig: &'a Sig,
     sigs: &'a [Sig],
@@ -350,8 +359,8 @@ impl<'a> FnLower<'a> {
             out.push(Stmt::Print(value));
             return Ok(());
         }
-        let callee = self.function(callee, span)?;
-        let args = self.arguments(callee, args, span, out)?;
+        let (callee, sig) = self.function(callee, span)?;
+        let args = self.arguments(sig, args, span, out)?;
         let span = Offset::between(self.origin, span);
         out.push(Stmt::Call { callee, args, span });
         Ok(())
@@ -378,31 +387,31 @@ impl<'a> FnLower<'a> {
 
     /// Program functions and host functions share one namespace; `signature`
     /// rejects a program function that reuses a host function's name.
-    fn function(&self, name: &str, span: Span) -> LResult<Callee> {
-        let position = |sigs: &[Sig]| sigs.iter().position(|s| s.name == name);
-        position(self.sigs)
-            .map(Callee::Fn)
-            .or_else(|| position(self.hosts).map(Callee::Host))
-            .ok_or_else(|| Diagnostic::new(span, format!("unknown function `{name}`")))
-    }
-
-    fn sig(&self, callee: Callee) -> &'a Sig {
-        match callee {
-            Callee::Fn(id) => &self.sigs[id],
-            Callee::Host(id) => &self.hosts[id],
+    fn function(&self, name: &str, span: Span) -> LResult<(Callee, &'a Sig)> {
+        if let Some(sig) = self.sigs.iter().find(|sig| sig.name.as_ref() == name) {
+            let symbol = Symbol {
+                module: self.path.clone(),
+                name: sig.name.clone(),
+            };
+            return Ok((Callee::Fn(symbol), sig));
         }
+        self.hosts
+            .iter()
+            .enumerate()
+            .find(|(_, sig)| sig.name.as_ref() == name)
+            .map(|(id, sig)| (Callee::Host(id), sig))
+            .ok_or_else(|| Diagnostic::new(span, format!("unknown function `{name}`")))
     }
 
     /// Evaluates arguments in the order written and returns them in
     /// parameter order.
     fn arguments(
         &mut self,
-        callee: Callee,
+        sig: &Sig,
         args: &[Arg],
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<Vec<Operand>> {
-        let sig = self.sig(callee);
         let mut slots: Vec<Option<Operand>> = vec![None; sig.params.len()];
         for (position, arg) in args.iter().enumerate() {
             let index = match &arg.name {
@@ -503,9 +512,9 @@ impl<'a> FnLower<'a> {
                         "`print` returns no value, so its result cannot be used",
                     ));
                 }
-                let callee = self.function(name, span)?;
-                let args = self.arguments(callee, args, span, out)?;
-                let Some(ty) = self.sig(callee).ret else {
+                let (callee, sig) = self.function(name, span)?;
+                let args = self.arguments(sig, args, span, out)?;
+                let Some(ty) = sig.ret else {
                     let message =
                         format!("`{name}` returns no value, so its result cannot be used");
                     return Err(Diagnostic::new(span, message));

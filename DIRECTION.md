@@ -174,8 +174,26 @@ Mia settled these on 2026-12-29. Each links to the research behind it.
   readable source or a particular licence is required is each host's policy, so a
   form without readable source must be possible later. Desktop plugins share one
   helper process outside the app. ([research](docs/research/plugin-format.md))
+- **Adding plugins to an app.** The host describes its extension points in one
+  small Sugu file, binds the functions plugins may call, and calls plugins by
+  name. The library brings the list, consent, limits, failures and unloading.
+  Third-party plugins are off until enabled, and one that fails three times in
+  five minutes is turned off. The helper is a small separate program, started
+  only when needed. A call into it costs about 20 µs, so interfaces pass whole
+  values or batches, never one item at a time. Running plugins inside the app is
+  considered only if batching misses a measured limit.
+  ([research](docs/research/host-api.md))
 - **Licence.** Sugu has no licence, so all rights are reserved until Mia decides.
   MIT and the Unlicense are the likely choices.
+- **Reading other modules.** Files import a module and then call
+  `fs#readFile(...)`. Writing the full path in a call, as in
+  `std::fs#readFile(...)`, is tested with agents before Sugu commits to both.
+- **Marks at a call.** `&x`, `&mut x` and `move x` are always written, because a
+  bare `x` can mean a copy. The compiler suggests a missing mark.
+- **Tokens.** Sugu costs more tokens than Rust or TypeScript today. The
+  [build plan](docs/build-plan.md#does-sugu-save-tokens) says when that is measured
+  again, and what result means the goal has failed.
+  ([research](docs/research/agent-tokens.md))
 - **Native interop.** Other languages connect through the C ABI with generated
   wrappers, Rust and C first. ([research](docs/research/native-interop.md))
 - **Ditherette's core.** Every image feature is a plugin. Plugin loading, the
@@ -206,7 +224,7 @@ No change may break these limits. They are for a 50,000-line project on heph
 | Development build of everything | 200 ms | 1,249 ms |
 | Development build after a one-line edit | 25 ms | 343 ms |
 | Release build of everything | 2.5 s | 2.65 s |
-| Release build after a one-line edit | 500 ms | 578 ms |
+| Release build after a one-line edit | 360 ms | 363 ms |
 | Compiler peak memory | 64 MB | 294 MB |
 | Compiler size | 2 MB | not measured |
 | Smallest release program | 32 KB | 103 KB |

@@ -1,0 +1,85 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 80d78cb..aa752f2 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -28,0 +29,7 @@ unicode-width = "0.2.2"
++sugu-host = { path = "../library", optional = true }
++mlua = { version = "=0.12.3", features = ["lua54", "vendored"], optional = true }
++
++[features]
++plugins = []
++sugu = ["plugins", "dep:sugu-host"]
++lua = ["plugins", "dep:mlua"]
+diff --git a/src/editor.rs b/src/editor.rs
+index 1fca971..12c4e39 100644
+--- a/src/editor.rs
++++ b/src/editor.rs
+@@ -22,0 +23,2 @@ const TOGGLE_COMMENT: u8 = 31;
++#[cfg(feature = "plugins")]
++const PLUGINS: u8 = ctrl_key(b'P');
+@@ -28,0 +31,6 @@ const HELP_MESSAGE: &str = "^S save | ^Q quit | ^F find | ^G go to | ^D duplicat
++#[cfg(feature = "plugins")]
++#[path = "app.rs"]
++mod app;
++#[cfg(feature = "plugins")]
++pub use app::Draft;
++
+@@ -124,0 +133,6 @@ pub struct Editor {
++    #[cfg(feature = "plugins")]
++    plugins: Option<crate::engine::Plugins>,
++    #[cfg(feature = "plugins")]
++    plugin_status: String,
++    #[cfg(feature = "plugins")]
++    overlay: Option<String>,
+@@ -565,0 +580,2 @@ impl Editor {
++        #[cfg(feature = "plugins")]
++        left.push_str(&self.plugin_status);
+@@ -590,0 +607,8 @@ impl Editor {
++        #[cfg(feature = "plugins")]
++        {
++            if let Some(text) = &self.overlay {
++                print!("\x1b[2J\x1b[H{}\r\nPress a key", text.replace('\n', "\r\n"));
++                return io::stdout().flush().map_err(Error::from);
++            }
++            self.plugins_status();
++        }
+@@ -618,0 +643,2 @@ impl Editor {
++            #[cfg(feature = "plugins")]
++            _ if self.overlay.take().is_some() => (),
+@@ -646,0 +673,4 @@ impl Editor {
++            #[cfg(feature = "plugins")]
++            Key::Char(SAVE) if !self.plugins_before_save() => (),
++            #[cfg(feature = "plugins")]
++            Key::Char(PLUGINS) => prompt_mode = Some(PromptMode::Plugins(String::new())),
+@@ -714,0 +745,2 @@ impl Editor {
++        #[cfg(feature = "plugins")]
++        self.plugins_file_opened();
+@@ -775,0 +808,2 @@ enum PromptMode {
++    #[cfg(feature = "plugins")]
++    Plugins(String),
+@@ -787,0 +822,2 @@ impl PromptMode {
++            #[cfg(feature = "plugins")]
++            Self::Plugins(buffer) => format!("Command (or: plugins): {buffer}"),
+@@ -842,0 +879,6 @@ impl PromptMode {
++            #[cfg(feature = "plugins")]
++            Self::Plugins(b) => match process_prompt_keypress(b, key) {
++                PromptState::Active(b) => return Some(Self::Plugins(b)),
++                PromptState::Cancelled => (),
++                PromptState::Completed(b) => ed.plugins_prompt(&b),
++            },
+diff --git a/src/lib.rs b/src/lib.rs
+index a369b70..18a7f09 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -9,0 +10,4 @@ mod editor;
++#[cfg(feature = "plugins")]
++#[cfg_attr(feature = "lua", path = "plugins_lua.rs")]
++#[cfg_attr(feature = "sugu", path = "plugins_sugu.rs")]
++mod engine;
+diff --git a/src/main.rs b/src/main.rs
+index e5a2a7c..634c065 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -12,0 +13,2 @@ fn main() -> Result<(), Error> {
++    #[cfg(feature = "sugu")]
++    sugu_host::helper();

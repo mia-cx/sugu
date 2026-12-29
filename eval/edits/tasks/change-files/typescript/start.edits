@@ -1,0 +1,14 @@
+FILE src/files.ts
+<<<<<<< SEARCH
+/** Reads a whole text file. A missing file reads as empty text. */
+export function read(name: string): string {
+  return files.get(name) ?? "";
+}
+=======
+/** Reads a whole text file, or returns `undefined` and logs the name of a missing one. */
+export function read(name: string): string | undefined {
+  const text = files.get(name);
+  if (text === undefined) console.log(name);
+  return text;
+}
+>>>>>>> REPLACE

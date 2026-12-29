@@ -1,0 +1,29 @@
+FILE src/contact.rs
+<<<<<<< SEARCH
+=======
+use crate::atlas::Atlas;
+use crate::pixels::{Pixels, Size};
+
+/// Several images on one sheet.
+pub struct Contact {
+    pub image: Pixels,
+    /// Such as `cat@12,0`, for each image that was placed.
+    pub labels: Vec<String>,
+    pub skipped: usize,
+}
+
+/// Lays out images in order on a sheet of the given size.
+pub fn contact_sheet(images: &[Pixels], names: &[&str], size: Size) -> Contact {
+    let mut atlas = Atlas::open(size, 2);
+    let mut skipped = 0;
+    for (image, name) in images.iter().zip(names) {
+        if !atlas.place(image, name) {
+            skipped += 1;
+        }
+    }
+    let sheet = atlas.seal();
+    let mut labels = vec![];
+    sheet.each_region(|r| labels.push(format!("{}@{},{}", r.tag, r.x, r.y)));
+    Contact { image: sheet.into_image(), labels, skipped }
+}
+>>>>>>> REPLACE

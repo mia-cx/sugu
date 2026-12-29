@@ -4,29 +4,41 @@
 //! placement, and returns on every path. They catch some lowering mistakes;
 //! they do not show that lowering preserved the source program's meaning.
 
-use crate::ir::{BinOp, Callee, Function, Operand, Program, Rvalue, Stmt, Ty};
+use crate::ir::{BinOp, Callee, Function, Module, Operand, Program, Rvalue, Stmt, Symbol, Ty};
+
+fn resolve<'a>(program: &'a Program, symbol: &Symbol) -> Result<&'a Function, String> {
+    program
+        .modules
+        .get(&symbol.module)
+        .and_then(|module| module.functions.get(&symbol.name))
+        .ok_or_else(|| format!("unknown function `{}#{}`", symbol.module, symbol.name))
+}
 
 pub fn validate(program: &Program) -> Result<(), String> {
-    if let Some(main) = program.main {
-        let main = program
-            .functions
-            .get(main)
-            .ok_or("`main` index is out of range")?;
+    if let Some(main) = &program.main {
+        let main = resolve(program, main)?;
         if main.param_count != 0 || main.ret.is_some() {
             return Err("`main` must take no parameters and return no value".into());
         }
     }
-    for function in &program.functions {
-        let check = Checker { program, function };
-        check
-            .function()
-            .map_err(|error| format!("in `{}`: {error}", function.name))?;
+    for (path, module) in &program.modules {
+        for (name, function) in &module.functions {
+            let check = Checker {
+                program,
+                module,
+                function,
+            };
+            check
+                .function()
+                .map_err(|error| format!("in `{path}#{name}`: {error}"))?;
+        }
     }
     Ok(())
 }
 
 struct Checker<'a> {
     program: &'a Program,
+    module: &'a Module,
     function: &'a Function,
 }
 
@@ -56,7 +68,7 @@ impl Checker<'_> {
                 let value_ty = self.rvalue(value)?;
                 expect(dst_ty, value_ty, "assignment")
             }
-            Stmt::Call { callee, args, .. } => self.call(*callee, args).map(|_| ()),
+            Stmt::Call { callee, args, .. } => self.call(callee, args).map(|_| ()),
             Stmt::Print(operand) => self.operand(*operand).map(|_| ()),
             Stmt::If {
                 cond,
@@ -116,28 +128,24 @@ impl Checker<'_> {
                 Ok(Ty::Bool)
             }
             Rvalue::Call { callee, args, .. } => self
-                .call(*callee, args)?
+                .call(callee, args)?
                 .ok_or_else(|| "using the result of a call that returns no value".into()),
         }
     }
 
-    fn call(&self, callee: Callee, args: &[Operand]) -> Result<Option<Ty>, String> {
-        let (name, params, ret): (_, Vec<Ty>, _) = match callee {
-            Callee::Fn(id) => {
-                let function = self
-                    .program
-                    .functions
-                    .get(id)
-                    .ok_or("call to an unknown function index")?;
+    fn call(&self, callee: &Callee, args: &[Operand]) -> Result<Option<Ty>, String> {
+        let (name, params, ret): (&str, Vec<Ty>, _) = match callee {
+            Callee::Fn(symbol) => {
+                let function = resolve(self.program, symbol)?;
                 let params = function.locals.iter().take(function.param_count);
                 let params = params.map(|local| local.ty).collect();
-                (&function.name, params, function.ret)
+                (&symbol.name, params, function.ret)
             }
             Callee::Host(id) => {
                 let host = self
                     .program
                     .hosts
-                    .get(id)
+                    .get(*id)
                     .ok_or("call to an unknown host function index")?;
                 (&host.name, host.params.clone(), host.ret)
             }
@@ -156,7 +164,7 @@ impl Checker<'_> {
             Operand::Local(id) => self.local(id),
             Operand::Int(_) => Ok(Ty::Int),
             Operand::Bool(_) => Ok(Ty::Bool),
-            Operand::Str(id) if id < self.program.strings.len() => Ok(Ty::String),
+            Operand::Str(id) if id < self.module.strings.len() => Ok(Ty::String),
             Operand::Str(id) => Err(format!("string {id} is out of range")),
         }
     }

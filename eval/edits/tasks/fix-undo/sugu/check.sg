@@ -1,0 +1,47 @@
+import ditherette::history
+import ditherette::pixels
+
+fn tile(red: Int) -> pixels::Pixels {
+    return pixels#create(pixels::Size(width: 2, height: 1), red: red)
+}
+
+fn paint(steps: &mut history::History, tiles: &mut Array<pixels::Pixels>, red: Int) {
+    let before = pixels#duplicate(&tiles[0])
+    tiles[0] = tile(red)
+    history#record(&mut steps, history::Change(tile: 0, before: move before))
+}
+
+fn show(steps: &history::History, tiles: &Array<pixels::Pixels>) {
+    print(pixels#read(&tiles[0], 1, 0, 0))
+    print(history#canUndo(&steps))
+    print(history#canRedo(&steps))
+    print(history#storedPixels(&steps))
+}
+
+fn exercise(limit: Int, edits: Int) {
+    let steps = history#create(limit: limit)
+    let tiles = [tile(0), tile(9)]
+    let edit = 1
+    while edit <= edits {
+        paint(&mut steps, &mut tiles, edit * 10)
+        edit = edit + 1
+    }
+    show(&steps, &tiles)
+    let times = 0
+    while times < edits {
+        history#undo(&mut steps, &mut tiles)
+        show(&steps, &tiles)
+        times = times + 1
+    }
+    history#redo(&mut steps, &mut tiles)
+    show(&steps, &tiles)
+    paint(&mut steps, &mut tiles, 77)
+    show(&steps, &tiles)
+}
+
+export fn run() needs {Log} {
+    exercise(3, 4)
+    exercise(3, 7)
+    exercise(1, 2)
+    exercise(5, 2)
+}

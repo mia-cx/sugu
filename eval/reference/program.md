@@ -1,0 +1,1 @@
+- A program is one file of functions with `fn main() { }`.

@@ -1,0 +1,16 @@
+fn crash(line: String) -> String {
+    setLine(0, "HALF DONE")
+    return intText(1 / (textLength(line) - textLength(line)))
+}
+
+fn spin(line: String) -> String {
+    while true {
+    }
+    return line
+}
+
+fn greedy(line: String) -> String {
+    let more = append(append(append(line, 120), 120), 120)
+    let most = append(append(append(more, 120), 120), 120)
+    return greedy(most)
+}

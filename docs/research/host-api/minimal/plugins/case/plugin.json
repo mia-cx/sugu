@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "id": "demo/case",
+  "version": "1.0.0",
+  "kind": "code",
+  "author": "Demo",
+  "host": "shout@1",
+  "language": "sugu@1",
+  "needs": [],
+  "contributions": [
+    {
+      "point": "filter",
+      "id": "upper",
+      "title": "Make text upper case",
+      "entry": "upper"
+    }
+  ]
+}

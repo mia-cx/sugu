@@ -1,0 +1,5 @@
+import ditherette::selection
+
+export fn run() -> selection::Selection {
+    return selection::Selection()
+}

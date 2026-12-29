@@ -1,0 +1,37 @@
+FILE src/ditherette/contact.sg
+<<<<<<< SEARCH
+=======
+import ditherette::atlas
+import ditherette::pixels
+import std::text
+
+/// Several images on one sheet.
+export move struct Contact {
+    image: pixels::Pixels
+    /// Such as `cat@12,0`, for each image that was placed.
+    labels: Array<String>
+    skipped: Int
+}
+
+/// Lays out images in order on a sheet of the given size.
+export fn contactSheet(images: &Array<pixels::Pixels>, names: Array<String>, size: pixels::Size) -> Contact {
+    let sheet = atlas#open(size, gap: 2)
+    let skipped = 0
+    let at = 0
+    while at < Array#length(&images) {
+        if not atlas#place(&mut sheet, &images[at], names[at]) {
+            skipped = skipped + 1
+        }
+        at = at + 1
+    }
+    let finished = atlas#seal(move sheet)
+    let labels: Array<String> = []
+    atlas#eachRegion(&finished, &mut labels, addLabel)
+    return Contact(image: atlas#intoImage(move finished), labels: labels, skipped: skipped)
+}
+
+fn addLabel(labels: &mut Array<String>, region: atlas::Region) {
+    let position = text#join(text#fromInt(region.x), text#join(",", text#fromInt(region.y)))
+    Array#push(&mut labels, text#join(region.tag, text#join("@", position)))
+}
+>>>>>>> REPLACE

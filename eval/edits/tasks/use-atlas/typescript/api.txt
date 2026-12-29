@@ -1,0 +1,2 @@
+type `Contact` with the public fields `image`, `labels` (strings) and `skipped` (a number)
+`contactSheet(images, names, size)` returns a `Contact`

@@ -1,0 +1,63 @@
+FILE src/pixels.rs
+<<<<<<< SEARCH
+/// An image as rows of RGBA values from 0 to 255.
+=======
+/// A position, counted from the top left corner.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+    pub x: i32,
+    pub y: i32,
+}
+
+/// The value of one pixel, from 0 to 255 each.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rgba {
+    pub red: i32,
+    pub green: i32,
+    pub blue: i32,
+    pub alpha: i32,
+}
+
+/// An image as rows of RGBA values from 0 to 255.
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+    /// One channel of one pixel: 0 red, 1 green, 2 blue, 3 alpha. Outside the image it reads the nearest edge.
+    pub fn read(&self, x: i32, y: i32, channel: usize) -> i32 {
+        let column = x.clamp(0, self.size.width - 1);
+        let row = y.clamp(0, self.size.height - 1);
+        self.channels[self.offset(column, row) + channel]
+    }
+
+    /// Sets one channel, clamped to 0 to 255. Outside the image it does nothing.
+    pub fn write(&mut self, x: i32, y: i32, channel: usize, value: i32) {
+        if !self.contains(x, y) {
+            return;
+        }
+        let at = self.offset(x, y) + channel;
+        self.channels[at] = value.clamp(0, 255);
+    }
+=======
+    /// One pixel. Outside the image it reads the nearest edge.
+    pub fn read(&self, at: Point) -> Rgba {
+        let column = at.x.clamp(0, self.size.width - 1);
+        let row = at.y.clamp(0, self.size.height - 1);
+        let from = self.offset(column, row);
+        Rgba {
+            red: self.channels[from],
+            green: self.channels[from + 1],
+            blue: self.channels[from + 2],
+            alpha: self.channels[from + 3],
+        }
+    }
+
+    /// Sets one pixel, with each value clamped to 0 to 255. Returns whether it lies inside the image.
+    pub fn write(&mut self, at: Point, value: Rgba) -> bool {
+        if !self.contains(at.x, at.y) {
+            return false;
+        }
+        let to = self.offset(at.x, at.y);
+        let values = [value.red, value.green, value.blue, value.alpha];
+        self.channels[to..to + 4].copy_from_slice(&values.map(|v| v.clamp(0, 255)));
+        true
+    }
+>>>>>>> REPLACE
