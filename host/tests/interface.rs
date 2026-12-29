@@ -1,0 +1,134 @@
+//! What a module publishes to its callers, and when that changes.
+
+use sugu::interface::{Fingerprint, Interface};
+use sugu::{CompileError, publish};
+
+const PATTERN: &str = "\
+import grid
+
+/// The rank of a cell in the 8 by 8 pattern, from 0 to 63.
+///
+/// Coordinates wrap, so any cell works.
+export fn rank(x: Int, y: Int) -> Int {
+    return spread(x % 8, grid#row(y))
+}
+
+/// Mixes two coordinates.
+fn spread(x: Int, y: Int) -> Int {
+    /// Not documentation, because it is inside a body.
+    return x * 8 + y
+}
+
+export fn show(name: String, loud: Bool) {
+    print(name)
+}
+";
+
+fn interface(source: &str) -> Interface {
+    publish("dither::pattern", source).expect("the module publishes")
+}
+
+fn error(source: &str) -> String {
+    match publish("m", source) {
+        Err(CompileError::Source(errors)) => errors
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n"),
+        other => panic!("expected a source error, got {other:?}"),
+    }
+}
+
+/// Replaces `from`, which must be there, and returns `rank`'s fingerprint.
+fn edited(from: &str, to: &str) -> Fingerprint {
+    assert!(PATTERN.contains(from), "nothing to edit: {from}");
+    let interface = interface(&PATTERN.replace(from, to));
+    interface.export("rank").unwrap().fingerprint
+}
+
+#[test]
+fn an_interface_is_the_exported_declarations_and_their_documentation() {
+    assert_eq!(
+        interface(PATTERN).to_string(),
+        "\
+/// The rank of a cell in the 8 by 8 pattern, from 0 to 63.
+///
+/// Coordinates wrap, so any cell works.
+fn rank(x: Int, y: Int) -> Int
+
+fn show(name: String, loud: Bool)
+"
+    );
+}
+
+#[test]
+fn reading_an_interface_back_gives_the_same_facts() {
+    let published = interface(PATTERN);
+    let mut read = Interface::parse("dither::pattern", &published.to_string()).unwrap();
+    assert_eq!(read.to_string(), published.to_string());
+    // Only the positions differ, because they describe the text that was read.
+    for (read, published) in read.exports.iter_mut().zip(&published.exports) {
+        read.span = published.span;
+    }
+    assert_eq!(read, published);
+
+    let nothing = publish("empty", "fn private() {\n}\n").unwrap();
+    assert_eq!(
+        Interface::parse("empty", &nothing.to_string()).unwrap(),
+        nothing
+    );
+}
+
+#[test]
+fn only_changes_a_caller_can_notice_change_a_fingerprint() {
+    let before = interface(PATTERN).exports[0].fingerprint;
+    let same = |from, to| assert_eq!(edited(from, to), before, "{from} -> {to}");
+    let different = |from, to| assert_ne!(edited(from, to), before, "{from} -> {to}");
+
+    same("x * 8 + y", "y * 8 + x");
+    same(
+        "fn spread(x: Int, y: Int)",
+        "fn spread(x: Int, y: Int, z: Int)",
+    );
+    same("Coordinates wrap", "Both coordinates wrap");
+    same(
+        "/// The rank of",
+        "export fn first() {\n}\n\n/// The rank of",
+    );
+    same("loud: Bool", "loud: Int");
+
+    different("rank(x: Int, y: Int)", "rank(column: Int, y: Int)");
+    different("rank(x: Int, y: Int)", "rank(y: Int, x: Int)");
+    different("rank(x: Int, y: Int)", "rank(x: Int, y: Bool)");
+    different("rank(x: Int, y: Int)", "rank(x: Int)");
+    different(
+        "rank(x: Int, y: Int) -> Int",
+        "rank(x: Int, y: Int) -> Bool",
+    );
+    different("rank(x: Int, y: Int) -> Int", "rank(x: Int, y: Int)");
+
+    let moved = publish("other::pattern", PATTERN).unwrap();
+    assert_ne!(moved.exports[0].fingerprint, before);
+}
+
+#[test]
+fn mistakes_in_exported_declarations_and_documentation_are_reported() {
+    assert_eq!(
+        error("export fn f(a: Float) {\n}\nexport fn g(a: Int, a: Int) {\n}\n"),
+        "1:16: error: unknown type `Float`; this alpha supports Int, Bool, and String\n\
+         3:21: error: parameter `a` is declared twice"
+    );
+    assert_eq!(
+        error("/// About the file.\nimport a\n"),
+        "1:1: error: `///` documents the function below it, and there is none; use `//` for other comments"
+    );
+    assert_eq!(
+        error("fn f() {\n} /// after\n"),
+        "2:3: error: expected a newline after the function, found a `///` comment"
+    );
+    let unreadable = Interface::parse("a::b", "fn f() {\n}\n").unwrap_err();
+    assert_eq!(
+        unreadable[0].to_string(),
+        "1:8: error: expected a newline after the function, found `{`"
+    );
+}

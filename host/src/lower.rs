@@ -17,10 +17,10 @@ use crate::ir::{
 
 type LResult<T> = Result<T, Diagnostic>;
 
-struct Sig {
+pub(crate) struct Sig {
     name: Rc<str>,
-    params: Vec<(String, Ty)>,
-    ret: Option<Ty>,
+    pub params: Vec<(String, Ty)>,
+    pub ret: Option<Ty>,
 }
 
 /// Checks the source and lowers it. `hosts` are the host functions it may
@@ -99,7 +99,7 @@ pub fn lower(
     })
 }
 
-fn signature(decl: &FnDecl, earlier: &[FnDecl], hosts: &[HostSig]) -> LResult<Sig> {
+pub(crate) fn signature(decl: &FnDecl, earlier: &[FnDecl], hosts: &[HostSig]) -> LResult<Sig> {
     if decl.name == "print" {
         let message = "`print` is a prelude function and cannot be redefined";
         return Err(Diagnostic::new(decl.span, message));

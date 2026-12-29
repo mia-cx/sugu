@@ -11,17 +11,17 @@ const MAX_NESTING: u32 = 200;
 type PResult<T> = Result<T, Diagnostic>;
 
 pub fn parse(tokens: Vec<Token>) -> PResult<File> {
-    let mut parser = Parser {
-        tokens,
-        pos: 0,
-        depth: 0,
-        imports: Vec::new(),
-    };
+    let mut parser = Parser::new(tokens);
     let functions = parser.file()?;
     Ok(File {
         imports: parser.imports,
         functions,
     })
+}
+
+/// Parses a published interface: functions without their bodies.
+pub fn parse_interface(tokens: Vec<Token>) -> PResult<Vec<FnDecl>> {
+    Parser::new(tokens).interface()
 }
 
 struct Parser {
@@ -34,10 +34,36 @@ struct Parser {
 }
 
 impl Parser {
+    fn new(tokens: Vec<Token>) -> Self {
+        Parser {
+            tokens,
+            pos: 0,
+            depth: 0,
+            imports: Vec::new(),
+        }
+    }
+
+    fn interface(&mut self) -> PResult<Vec<FnDecl>> {
+        let mut functions = Vec::new();
+        loop {
+            self.skip_newlines();
+            let docs = self.docs()?;
+            if *self.peek() == Tok::Eof {
+                return Ok(functions);
+            }
+            if *self.peek() != Tok::Fn {
+                return Err(self.unexpected("`fn`"));
+            }
+            functions.push(self.fn_header(docs)?);
+            self.end_of("function")?;
+        }
+    }
+
     fn file(&mut self) -> PResult<Vec<FnDecl>> {
         let mut functions = Vec::new();
         loop {
             self.skip_newlines();
+            let docs = self.docs()?;
             let declaration = match self.peek() {
                 Tok::Eof => return Ok(functions),
                 Tok::Import if functions.is_empty() => {
@@ -51,7 +77,7 @@ impl Parser {
                     );
                 }
                 Tok::Fn | Tok::Export => {
-                    functions.push(self.fn_decl()?);
+                    functions.push(self.fn_decl(docs)?);
                     "function"
                 }
                 Tok::Let => {
@@ -61,21 +87,53 @@ impl Parser {
                 }
                 _ => return Err(self.unexpected("`fn`")),
             };
-            if !matches!(self.peek(), Tok::Newline | Tok::Eof) {
-                return Err(self.unexpected(&format!("a newline after the {declaration}")));
-            }
+            self.end_of(declaration)?;
         }
+    }
+
+    fn end_of(&self, declaration: &str) -> PResult<()> {
+        if matches!(self.peek(), Tok::Newline | Tok::Eof) {
+            return Ok(());
+        }
+        Err(self.unexpected(&format!("a newline after the {declaration}")))
+    }
+
+    /// Reads the `///` lines above a function.
+    fn docs(&mut self) -> PResult<Option<String>> {
+        let start = self.span();
+        let mut lines = Vec::new();
+        while let Tok::Doc(line) = self.peek() {
+            lines.push(line.clone());
+            self.bump();
+        }
+        if lines.is_empty() {
+            return Ok(None);
+        }
+        // Text the lexer rejected gets its own, more useful message.
+        if !matches!(self.peek(), Tok::Fn | Tok::Export | Tok::Invalid(_)) {
+            let message = "`///` documents the function below it, and there is none; use `//` for other comments";
+            return Err(Diagnostic::new(start, message));
+        }
+        Ok(Some(lines.join("\n")))
+    }
+
+    /// Reads `a::b::c`. Also returns the last segment's position.
+    fn path(&mut self) -> PResult<(Vec<String>, Span)> {
+        let (first, mut span) = self.ident("a module path")?;
+        let mut path = vec![first];
+        while self.eat(&Tok::ColonColon) {
+            let segment;
+            (segment, span) = self.ident("a module name after `::`")?;
+            path.push(segment);
+        }
+        Ok((path, span))
     }
 
     fn import(&mut self) -> PResult<Import> {
         self.bump();
         let span = self.span();
-        let (mut name, mut name_span) = self.ident("a module path")?;
-        let mut path = vec![name.clone()];
-        while self.eat(&Tok::ColonColon) {
-            (name, name_span) = self.ident("a module name after `::`")?;
-            path.push(name.clone());
-        }
+        let (path, mut name_span) = self.path()?;
+        let mut name = path.last().expect("a path has a segment").clone();
         // `as` means something only here, so it stays an ordinary name elsewhere.
         if *self.peek() == Tok::Ident("as".into()) {
             self.bump();
@@ -107,7 +165,7 @@ impl Parser {
         Ok((name, span))
     }
 
-    fn fn_decl(&mut self) -> PResult<FnDecl> {
+    fn fn_decl(&mut self, docs: Option<String>) -> PResult<FnDecl> {
         let export = (*self.peek() == Tok::Export).then(|| self.span());
         if export.is_some() {
             self.bump();
@@ -115,6 +173,16 @@ impl Parser {
                 return Err(self.unexpected(&format!("`fn` after `{EXPORT}`")));
             }
         }
+        let header = self.fn_header(docs)?;
+        Ok(FnDecl {
+            export,
+            body: self.block()?,
+            ..header
+        })
+    }
+
+    /// Reads a function up to its body.
+    fn fn_header(&mut self, docs: Option<String>) -> PResult<FnDecl> {
         self.bump();
         let (name, span) = self.new_name("a function name")?;
         self.expect(Tok::LParen, "`(`")?;
@@ -137,14 +205,14 @@ impl Parser {
         } else {
             None
         };
-        let body = self.block()?;
         Ok(FnDecl {
-            export,
+            export: None,
+            docs,
             name,
             span,
             params,
             ret,
-            body,
+            body: Vec::new(),
         })
     }
 
@@ -538,6 +606,7 @@ impl Parser {
             Tok::Ident(name) => format!("`{name}`"),
             Tok::Int(n) => format!("`{n}`"),
             Tok::Str(_) => "a string literal".into(),
+            Tok::Doc(_) => "a `///` comment".into(),
             Tok::Newline => "the end of the line".into(),
             Tok::Eof => "the end of the file".into(),
             tok => format!("`{}`", keyword_or_symbol(tok)),
@@ -594,7 +663,13 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::Le => "<=",
         Tok::Gt => ">",
         Tok::Ge => ">=",
-        Tok::Ident(_) | Tok::Int(_) | Tok::Str(_) | Tok::Newline | Tok::Eof | Tok::Invalid(_) => {
+        Tok::Ident(_)
+        | Tok::Int(_)
+        | Tok::Str(_)
+        | Tok::Doc(_)
+        | Tok::Newline
+        | Tok::Eof
+        | Tok::Invalid(_) => {
             unreachable!("described by `unexpected`")
         }
     }

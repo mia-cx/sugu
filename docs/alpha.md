@@ -64,7 +64,9 @@ function, visiting functions in source order.
 
 - A source file is UTF-8 text.
 - `//` starts a comment that runs to the end of the line. There are no block
-  comments.
+  comments. Lines starting with `///` above a function document it, and are an
+  error above anything else. Inside a function they are ordinary comments, and
+  so is a line with four or more slashes anywhere.
 - Spaces, tabs, and carriage returns separate tokens. Newlines end statements
   (see [Statement ends](#statement-ends)).
 - Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. Identifiers are ASCII only;
