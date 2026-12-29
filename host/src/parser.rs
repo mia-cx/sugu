@@ -623,20 +623,32 @@ impl Parser {
     /// the tree built so far one level deeper. Descent depth alone misses that,
     /// so every node checks its full height from the current depth.
     fn node(&self, kind: ExprKind, span: Span) -> PResult<Expr> {
-        let height = match &kind {
-            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var(_) => 0,
-            ExprKind::Field(operand, _) | ExprKind::Neg(operand) | ExprKind::Not(operand) => {
-                operand.height + 1
+        let (height, may_write) = match &kind {
+            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var(_) => {
+                (0, false)
             }
-            ExprKind::Binary(_, lhs, rhs) => lhs.height.max(rhs.height) + 1,
-            ExprKind::Call { args, .. } => args
-                .iter()
-                .map(|arg| arg.value.height + 1)
-                .max()
-                .unwrap_or(0),
+            ExprKind::Field(operand, _) | ExprKind::Neg(operand) | ExprKind::Not(operand) => {
+                (operand.height + 1, operand.may_write)
+            }
+            ExprKind::Binary(_, lhs, rhs) => (
+                lhs.height.max(rhs.height) + 1,
+                lhs.may_write || rhs.may_write,
+            ),
+            ExprKind::Call { args, .. } => (
+                args.iter()
+                    .map(|arg| arg.value.height + 1)
+                    .max()
+                    .unwrap_or(0),
+                true,
+            ),
         };
         self.check_nesting(self.depth + height)?;
-        Ok(Expr { kind, span, height })
+        Ok(Expr {
+            kind,
+            span,
+            height,
+            may_write,
+        })
     }
 
     fn check_nesting(&self, depth: u32) -> PResult<()> {

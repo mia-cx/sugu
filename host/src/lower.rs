@@ -1,9 +1,7 @@
 //! Type checking and lowering from the syntax tree to IR, in one pass.
 //!
-//! Lowering evaluates every subexpression into an operand in source order. A
-//! variable operand is read when its operation runs rather than copied first;
-//! that is sound only because no expression can assign a variable, so nothing
-//! evaluated in between can change it.
+//! Evaluate in source order. Save a variable's value before a later call
+//! can change it, even when named arguments put it last in the final call.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -623,7 +621,11 @@ impl<'a> FnLower<'a> {
             ));
         }
         let mut values = Vec::with_capacity(args.len());
-        for arg in args {
+        let last_write = args
+            .iter()
+            .rposition(|arg| arg.value.may_write)
+            .unwrap_or(0);
+        for (position, arg) in args.iter().enumerate() {
             if let Some((name, at)) = &arg.name {
                 if args.len() > 1 {
                     return Err(error(
@@ -639,7 +641,7 @@ impl<'a> FnLower<'a> {
                     return Err(error(Code::UnknownArgument, *at, message));
                 }
             }
-            let (operand, ty) = self.operand(&arg.value, out)?;
+            let (operand, ty) = self.value_before(&arg.value, position < last_write, out)?;
             if matches!(ty, Ty::Struct(_)) {
                 return Err(error(
                     Code::UnsupportedFeature,
@@ -708,6 +710,10 @@ impl<'a> FnLower<'a> {
         let function = &callee.name;
         let fields = self.scope.types.constructor(callee);
         let mut slots: Vec<Option<Operand>> = vec![None; params.len()];
+        let last_write = args
+            .iter()
+            .rposition(|arg| arg.value.may_write)
+            .unwrap_or(0);
         for (position, arg) in args.iter().enumerate() {
             let index = match &arg.name {
                 None if fields => {
@@ -752,7 +758,7 @@ impl<'a> FnLower<'a> {
                     index
                 }
             };
-            let (operand, ty) = self.operand(&arg.value, out)?;
+            let (operand, ty) = self.value_before(&arg.value, position < last_write, out)?;
             let (param, param_ty) = &params[index];
             if ty != *param_ty {
                 let message = format!(
@@ -785,8 +791,19 @@ impl<'a> FnLower<'a> {
     /// Lowers an expression to an operand, storing any operation in a fresh
     /// temporary.
     fn operand(&mut self, expr: &Expr, out: &mut Vec<Stmt>) -> LResult<(Operand, Ty)> {
+        self.value_before(expr, false, out)
+    }
+
+    fn value_before(
+        &mut self,
+        expr: &Expr,
+        later_write: bool,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<(Operand, Ty)> {
         let (rvalue, ty) = self.rvalue(expr, out)?;
-        if let Rvalue::Use(operand) = rvalue {
+        if let Rvalue::Use(operand) = rvalue
+            && !(later_write && matches!(expr.kind, ExprKind::Var(_)))
+        {
             return Ok((operand, ty));
         }
         let dst = self.temp(ty.clone());
@@ -921,7 +938,7 @@ impl<'a> FnLower<'a> {
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<(Rvalue, Ty)> {
-        let (lhs, lhs_ty) = self.operand(lhs, out)?;
+        let (lhs, lhs_ty) = self.value_before(lhs, rhs.may_write, out)?;
         let (rhs, rhs_ty) = self.operand(rhs, out)?;
         let symbol = op.symbol();
         let (op, ty) = match op {

@@ -88,6 +88,8 @@ pub struct Expr {
     /// Levels of expression below this one; 0 for a leaf. The parser bounds it
     /// so the recursive passes stay off the end of the host stack.
     pub height: u32,
+    /// Evaluating this expression might change an earlier operand.
+    pub may_write: bool,
 }
 
 pub enum ExprKind {
