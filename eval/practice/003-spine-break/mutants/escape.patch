@@ -1,0 +1,9 @@
+--- a/main.py
++++ b/main.py
+@@ -10,5 +10,5 @@
+         if escape:
+             if char not in ("|", "\\"):
+-                return {"escape": place - 1}
++                return {"escape": place}
+             letters.append(char)
+             escape = False

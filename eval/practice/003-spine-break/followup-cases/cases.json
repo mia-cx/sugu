@@ -1,0 +1,37 @@
+{
+  "tilde-hidden": {
+    "requirement": "hyphen",
+    "input": {"title":"a~b","width":4},
+    "expected": ["ab"]
+  },
+  "print-dash": {
+    "requirement": "hyphen",
+    "input": {"title":"co~op","width":3},
+    "expected": ["co-","op"]
+  },
+  "barely": {
+    "requirement": "hyphen",
+    "input": {"title":"ab~cd","width":2},
+    "expected": {"overflow":true}
+  },
+  "skip-hyphen": {
+    "requirement": "hyphen",
+    "input": {"title":"a|bc~d","width":3},
+    "expected": ["a","bcd"]
+  },
+  "same-place": {
+    "requirement": "hyphen",
+    "input": {"title":"A|~BC","width":2},
+    "expected": ["A-","BC"]
+  },
+  "escape-tilde": {
+    "requirement": "hyphen",
+    "input": {"title":"a\\~|cc","width":2},
+    "expected": ["a~","cc"]
+  },
+  "bad-still": {
+    "requirement": "hyphen",
+    "input": {"title":"~a\\~\\q","width":1},
+    "expected": {"escape":5}
+  }
+}
