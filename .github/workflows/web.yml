@@ -9,6 +9,7 @@ on:
     paths:
       - .changeset/**
       - .github/workflows/web*.yml
+      - .node-version
       - apps/web/**
       - host/**
       - Cargo.*
