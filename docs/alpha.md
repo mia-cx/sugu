@@ -69,10 +69,12 @@ function, visiting functions in source order.
   (see [Statement ends](#statement-ends)).
 - Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. Identifiers are ASCII only;
   non-ASCII text may appear only in strings and comments.
-- Keywords: `fn let if else while return true false and or not`.
+- Keywords: `import export fn let if else while return true false and or not`.
+  Imports, exports and `module#function(...)` calls are read and their syntax is
+  checked, but a program that uses them is refused until modules compile.
 - Reserved words, rejected wherever they appear with "this alpha does not
-  support": `struct enum match for in break continue try import export async
-  await region trait mut`.
+  support": `struct enum match for in break continue try async await region
+  trait mut`.
 
 ### Statement ends
 

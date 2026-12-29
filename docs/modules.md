@@ -54,7 +54,9 @@ or initialization step. They do not re-export declarations; exports remain expli
 Duplicate imported names and declarations that shadow them are errors.
 Resolve a naming conflict with `as`; the compiler never silently replaces a binding.
 
-These rules belong to the language proposal. The scalar alpha has no import support.
+The alpha reads imports, `export fn` and calls such as `http#listen(...)`, and
+checks the naming rules above, but cannot compile them yet. It doesn't read
+paths written out in a call, nested modules or barrel modules.
 
 ## Nested Modules
 

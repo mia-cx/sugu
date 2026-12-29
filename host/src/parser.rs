@@ -1,8 +1,8 @@
 //! Recursive-descent parser. Stops at the first syntax error.
 
-use crate::ast::{Arg, BinOp, Expr, ExprKind, FnDecl, Param, Stmt, TypeName};
+use crate::ast::{Arg, BinOp, Callee, Expr, ExprKind, File, FnDecl, Import, Param, Stmt, TypeName};
 use crate::diag::{Diagnostic, Span};
-use crate::lexer::{MAX_LITERAL_MAGNITUDE, Tok, Token};
+use crate::lexer::{EXPORT, MAX_LITERAL_MAGNITUDE, Tok, Token};
 
 /// Deepest nesting of blocks and expressions; keeps the recursive passes off
 /// the end of the host stack.
@@ -10,49 +10,117 @@ const MAX_NESTING: u32 = 200;
 
 type PResult<T> = Result<T, Diagnostic>;
 
-pub fn parse(tokens: Vec<Token>) -> PResult<Vec<FnDecl>> {
+pub fn parse(tokens: Vec<Token>) -> PResult<File> {
     let mut parser = Parser {
         tokens,
         pos: 0,
         depth: 0,
+        imports: Vec::new(),
     };
-    parser.file()
+    let functions = parser.file()?;
+    Ok(File {
+        imports: parser.imports,
+        functions,
+    })
 }
 
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
     depth: u32,
+    /// Complete before the first function, so every later name can be checked
+    /// against it.
+    imports: Vec<Import>,
 }
 
 impl Parser {
     fn file(&mut self) -> PResult<Vec<FnDecl>> {
-        let mut fns = Vec::new();
+        let mut functions = Vec::new();
         loop {
             self.skip_newlines();
-            match self.peek() {
-                Tok::Eof => return Ok(fns),
-                Tok::Fn => fns.push(self.fn_decl()?),
+            let declaration = match self.peek() {
+                Tok::Eof => return Ok(functions),
+                Tok::Import if functions.is_empty() => {
+                    let import = self.import()?;
+                    self.imports.push(import);
+                    "import"
+                }
+                Tok::Import => {
+                    return Err(
+                        self.error("imports go at the top of the file, before any function")
+                    );
+                }
+                Tok::Fn | Tok::Export => {
+                    functions.push(self.fn_decl()?);
+                    "function"
+                }
                 Tok::Let => {
                     return Err(self.error(
                         "module-level `let` is not supported in this alpha; only functions may appear at the top level",
                     ));
                 }
                 _ => return Err(self.unexpected("`fn`")),
-            }
+            };
             if !matches!(self.peek(), Tok::Newline | Tok::Eof) {
-                return Err(self.unexpected("a newline after the function"));
+                return Err(self.unexpected(&format!("a newline after the {declaration}")));
             }
         }
     }
 
-    fn fn_decl(&mut self) -> PResult<FnDecl> {
+    fn import(&mut self) -> PResult<Import> {
         self.bump();
-        let (name, span) = self.ident("a function name")?;
+        let span = self.span();
+        let (mut name, mut name_span) = self.ident("a module path")?;
+        let mut path = vec![name.clone()];
+        while self.eat(&Tok::ColonColon) {
+            (name, name_span) = self.ident("a module name after `::`")?;
+            path.push(name.clone());
+        }
+        // `as` means something only here, so it stays an ordinary name elsewhere.
+        if *self.peek() == Tok::Ident("as".into()) {
+            self.bump();
+            (name, name_span) = self.ident("a name after `as`")?;
+        }
+        if let Some(earlier) = self.imports.iter().find(|import| import.name == name) {
+            let message = format!(
+                "`{name}` already names the import on line {}; choose another name with `as`",
+                earlier.name_span.line
+            );
+            return Err(Diagnostic::new(name_span, message));
+        }
+        Ok(Import {
+            path,
+            span,
+            name,
+            name_span,
+        })
+    }
+
+    /// Reads a name being declared, which may not hide an imported module.
+    fn new_name(&mut self, expected: &str) -> PResult<(String, Span)> {
+        let (name, span) = self.ident(expected)?;
+        if self.imports.iter().any(|import| import.name == name) {
+            let message =
+                format!("`{name}` is an imported module; rename this, or the import with `as`");
+            return Err(Diagnostic::new(span, message));
+        }
+        Ok((name, span))
+    }
+
+    fn fn_decl(&mut self) -> PResult<FnDecl> {
+        let export = (*self.peek() == Tok::Export).then(|| self.span());
+        if export.is_some() {
+            self.bump();
+            if *self.peek() != Tok::Fn {
+                return Err(self.unexpected(&format!("`fn` after `{EXPORT}`")));
+            }
+        }
+        self.bump();
+        let (name, span) = self.new_name("a function name")?;
         self.expect(Tok::LParen, "`(`")?;
         let mut params = Vec::new();
         while *self.peek() != Tok::RParen {
-            let (name, span) = self.ident("a parameter name or `)`")?;
+            let (name, span) = self.new_name("a parameter name or `)`")?;
             self.expect(Tok::Colon, "`:` and a parameter type")?;
             let ty = self.type_name()?;
             if *self.peek() == Tok::Assign {
@@ -71,6 +139,7 @@ impl Parser {
         };
         let body = self.block()?;
         Ok(FnDecl {
+            export,
             name,
             span,
             params,
@@ -108,7 +177,7 @@ impl Parser {
         match self.peek() {
             Tok::Let => {
                 self.bump();
-                let (name, span) = self.ident("a variable name")?;
+                let (name, span) = self.new_name("a variable name")?;
                 let ty = if self.eat(&Tok::Colon) {
                     Some(self.type_name()?)
                 } else {
@@ -298,7 +367,11 @@ impl Parser {
             Tok::True => ExprKind::Bool(true),
             Tok::False => ExprKind::Bool(false),
             Tok::Str(text) => ExprKind::Str(text),
-            Tok::Ident(name) if self.peek_at(1) == &Tok::LParen => return self.call(name),
+            Tok::Ident(_)
+                if matches!(self.peek_at(1), Tok::LParen | Tok::Hash | Tok::ColonColon) =>
+            {
+                return self.call();
+            }
             Tok::Ident(name) => ExprKind::Var(name),
             Tok::LParen => {
                 self.bump();
@@ -314,10 +387,10 @@ impl Parser {
         self.node(kind, span)
     }
 
-    fn call(&mut self, callee: String) -> PResult<Expr> {
+    fn call(&mut self) -> PResult<Expr> {
         let span = self.span();
-        self.bump();
-        self.bump();
+        let callee = self.callee()?;
+        self.expect(Tok::LParen, "`(`")?;
         let mut args: Vec<Arg> = Vec::new();
         while *self.peek() != Tok::RParen {
             if matches!(self.peek(), Tok::Invalid(_)) {
@@ -343,6 +416,28 @@ impl Parser {
         }
         self.bump();
         self.node(ExprKind::Call { callee, args }, span)
+    }
+
+    fn callee(&mut self) -> PResult<Callee> {
+        let (first, first_span) = self.ident("a function name")?;
+        if *self.peek() == Tok::ColonColon {
+            return Err(self.error(
+                "this alpha reaches other modules only through an import; write `import a::b` at the top of the file, then `b#name(...)`",
+            ));
+        }
+        if !self.eat(&Tok::Hash) {
+            return Ok(Callee {
+                qualifier: None,
+                name: first,
+                span: first_span,
+            });
+        }
+        let (name, span) = self.ident("a function name after `#`")?;
+        Ok(Callee {
+            qualifier: Some((first, first_span)),
+            name,
+            span,
+        })
     }
 
     fn ident(&mut self, expected: &str) -> PResult<(String, Span)> {
@@ -465,6 +560,8 @@ fn comparison(tok: &Tok) -> Option<BinOp> {
 
 fn keyword_or_symbol(tok: &Tok) -> &'static str {
     match tok {
+        Tok::Import => "import",
+        Tok::Export => EXPORT,
         Tok::Fn => "fn",
         Tok::Let => "let",
         Tok::If => "if",
@@ -482,6 +579,8 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::RBrace => "}",
         Tok::Comma => ",",
         Tok::Colon => ":",
+        Tok::ColonColon => "::",
+        Tok::Hash => "#",
         Tok::Arrow => "->",
         Tok::Assign => "=",
         Tok::Plus => "+",
@@ -497,6 +596,126 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::Ge => ">=",
         Tok::Ident(_) | Tok::Int(_) | Tok::Str(_) | Tok::Newline | Tok::Eof | Tok::Invalid(_) => {
             unreachable!("described by `unexpected`")
+        }
+    }
+}
+
+// Nothing outside the parser can observe imports and exports until modules
+// compile, so these check the tree itself.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lexer::lex;
+
+    fn error(source: &str) -> String {
+        match parse(lex(source)) {
+            Ok(_) => panic!("expected a syntax error in:\n{source}"),
+            Err(error) => error.to_string(),
+        }
+    }
+
+    #[test]
+    fn imports_exports_and_qualified_calls_reach_the_tree() {
+        let source = "\
+import pattern
+import net::http as web
+
+export fn total(as: Int) -> Int {
+    return pattern#rank(as, y: web#port())
+}
+fn helper() {
+}
+";
+        let file = parse(lex(source)).unwrap();
+
+        let imports: Vec<_> = file
+            .imports
+            .iter()
+            .map(|import| (import.path.join("::"), import.name.as_str()))
+            .collect();
+        assert_eq!(
+            imports,
+            [("pattern".into(), "pattern"), ("net::http".into(), "web")]
+        );
+
+        let [total, helper] = file.functions.as_slice() else {
+            panic!("expected two functions");
+        };
+        assert_eq!(total.export, Some(Span { line: 4, col: 1 }));
+        assert_eq!(total.span, Span { line: 4, col: 11 });
+        assert_eq!(helper.export, None);
+
+        let [
+            Stmt::Return {
+                value: Some(call), ..
+            },
+        ] = total.body.as_slice()
+        else {
+            panic!("expected one return");
+        };
+        let ExprKind::Call { callee, args } = &call.kind else {
+            panic!("expected a call");
+        };
+        assert_eq!(call.span, Span { line: 5, col: 12 });
+        assert_eq!(callee.qualifier.as_ref().unwrap().0, "pattern");
+        assert_eq!(callee.name, "rank");
+        assert_eq!(callee.span, Span { line: 5, col: 20 });
+        let ExprKind::Call { callee, .. } = &args[1].value.kind else {
+            panic!("expected a nested call");
+        };
+        assert_eq!(callee.qualifier.as_ref().unwrap().0, "web");
+    }
+
+    #[test]
+    fn misplaced_or_clashing_module_syntax_is_reported_where_it_is() {
+        let cases = [
+            (
+                "import a::http\nimport b::http\n",
+                "2:11: error: `http` already names the import on line 1; choose another name with `as`",
+            ),
+            (
+                "import a\nimport b as a\n",
+                "2:13: error: `a` already names the import on line 1; choose another name with `as`",
+            ),
+            (
+                "fn f() {\n}\nimport a\n",
+                "3:1: error: imports go at the top of the file, before any function",
+            ),
+            (
+                "import a\nfn a() {\n}\n",
+                "2:4: error: `a` is an imported module; rename this, or the import with `as`",
+            ),
+            (
+                "import a\nfn f(a: Int) {\n}\n",
+                "2:6: error: `a` is an imported module; rename this, or the import with `as`",
+            ),
+            (
+                "import a\nfn f() {\n    let a = 1\n}\n",
+                "3:9: error: `a` is an imported module; rename this, or the import with `as`",
+            ),
+            (
+                "import a::\n",
+                "2:1: error: expected a module name after `::`, found the end of the file",
+            ),
+            (
+                "import a b\n",
+                "1:10: error: expected a newline after the import, found `b`",
+            ),
+            (
+                "export a#b\n",
+                "1:8: error: expected `fn` after `export`, found `a`",
+            ),
+            (
+                "fn f() {\n    a::b#c()\n}\n",
+                "2:6: error: this alpha reaches other modules only through an import; write `import a::b` at the top of the file, then `b#name(...)`",
+            ),
+            (
+                "fn f() {\n    a#b\n}\n",
+                "2:8: error: expected `(`, found the end of the line",
+            ),
+        ];
+        for (source, expected) in cases {
+            assert_eq!(error(source), expected, "in:\n{source}");
         }
     }
 }

@@ -8,6 +8,8 @@ pub enum Tok {
     /// Magnitude of a decimal literal, at most 2^31 so that `-2147483648` fits.
     Int(u32),
     Str(String),
+    Import,
+    Export,
     Fn,
     Let,
     If,
@@ -25,6 +27,8 @@ pub enum Tok {
     RBrace,
     Comma,
     Colon,
+    ColonColon,
+    Hash,
     Arrow,
     Assign,
     Plus,
@@ -55,9 +59,13 @@ pub struct Token {
 /// Largest literal magnitude: `2147483648`, valid only after a unary minus.
 pub const MAX_LITERAL_MAGNITUDE: u32 = 1 << 31;
 
-const RESERVED: [&str; 15] = [
-    "struct", "enum", "match", "for", "in", "break", "continue", "try", "import", "export",
-    "async", "await", "region", "trait", "mut",
+/// The word that makes a function public. A placeholder until agents have been
+/// tested with alternatives, so nothing else spells it out.
+pub const EXPORT: &str = "export";
+
+const RESERVED: [&str; 13] = [
+    "struct", "enum", "match", "for", "in", "break", "continue", "try", "async", "await", "region",
+    "trait", "mut",
 ];
 
 /// Lexes the whole file. The returned list always ends in `Eof` or `Invalid`.
@@ -130,7 +138,7 @@ impl Lexer {
             ('!', Some('=')) => (Tok::NotEq, 2),
             ('<', Some('=')) => (Tok::Le, 2),
             ('>', Some('=')) => (Tok::Ge, 2),
-            (':', Some(':')) => return unsupported("namespace paths (`::`)"),
+            (':', Some(':')) => (Tok::ColonColon, 2),
             ('&', Some('&')) => return Tok::Invalid("use `and` instead of `&&`".into()),
             ('|', Some('|')) => return Tok::Invalid("use `or` instead of `||`".into()),
             ('(', _) => (Tok::LParen, 1),
@@ -149,7 +157,7 @@ impl Lexer {
             ('>', _) => (Tok::Gt, 1),
             ('!', _) => return Tok::Invalid("use `not` instead of `!`".into()),
             ('&', _) => return unsupported("borrows (`&`)"),
-            ('#', _) => return unsupported("callable paths (`#`)"),
+            ('#', _) => (Tok::Hash, 1),
             ('.', _) => return unsupported("field access (`.`)"),
             ('[' | ']', _) => return unsupported("arrays and indexing"),
             (';', _) => {
@@ -185,6 +193,8 @@ impl Lexer {
             self.bump();
         }
         match word.as_str() {
+            "import" => Tok::Import,
+            EXPORT => Tok::Export,
             "fn" => Tok::Fn,
             "let" => Tok::Let,
             "if" => Tok::If,

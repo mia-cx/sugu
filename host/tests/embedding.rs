@@ -500,3 +500,24 @@ fn print_writes_to_runtime_output_not_stdout() {
         "print leaked to stdout:\n{stdout}"
     );
 }
+
+#[test]
+fn module_syntax_is_refused_with_a_reason_until_modules_compile() {
+    let refusal = |source: &str| match Runtime::new().compile(source) {
+        Err(CompileError::Source(errors)) => errors[0].to_string(),
+        other => panic!("expected a source error, got {:?}", other.map(|_| ())),
+    };
+    let not_yet = "this alpha reads imports and exports but cannot compile them yet; keep the program in one file";
+    assert_eq!(
+        refusal("import net::http\nfn f() {\n    http#get()\n}\n"),
+        format!("1:8: error: {not_yet}")
+    );
+    assert_eq!(
+        refusal("fn f() {\n}\nexport fn g() {\n}\n"),
+        format!("3:1: error: {not_yet}")
+    );
+    assert_eq!(
+        refusal("fn f() {\n    http#get()\n}\n"),
+        "2:5: error: no import names a module `http`"
+    );
+}
