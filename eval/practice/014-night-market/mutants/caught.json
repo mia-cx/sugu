@@ -1,0 +1,7 @@
+{
+  "smallest-card-unchecked.patch": ["one-card-too-many", "smallest-card-could-stay"],
+  "pass-count-never-resets.patch": ["passes-broken-by-a-move"],
+  "hand-costs-the-others-only.patch": ["everybody-passes", "passes-from-the-second-player-on", "shared-places-after-the-end", "below-zero"],
+  "same-card-counts-twice.patch": ["one-card-named-twice", "three-times-the-same-card"],
+  "dense-places.patch": ["fewer-cards-are-ahead"]
+}
