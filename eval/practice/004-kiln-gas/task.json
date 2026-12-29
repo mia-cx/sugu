@@ -1,0 +1,26 @@
+{
+  "family": "kiln-gas",
+  "kind": "change",
+  "size": "large",
+  "area": 9,
+  "needs": ["shared-callers"],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "unchanged": {"weight": 2, "outcome": "Evenings that need no spare are logged as before."},
+    "borrowing": {"weight": 3, "outcome": "Good probes go first, then checked spares in order, for every kind of firing and for swaps."},
+    "clean-up": {"weight": 3, "outcome": "Whatever goes wrong, everything taken is given back once and in the right order."},
+    "true-heat": {"weight": 3, "outcome": "Every decision and every logged heat uses the true temperature."},
+    "one-spare": {"weight": 2, "outcome": "A glaze firing never has two spares, also after a swap."},
+    "wear": {"weight": 2, "outcome": "A spare is put aside after its second use or a bad check, and never comes back."},
+    "block": {"weight": 1, "outcome": "Without the test block no spare is used, and the log says why."}
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "waiting": {"weight": 3, "outcome": "Firings wait in order and are lit as soon as there is enough."},
+      "waiting-names": {"weight": 1, "outcome": "Waiting firings can be listed and stopped, and keep their names."}
+    },
+    "replaces": []
+  }
+}

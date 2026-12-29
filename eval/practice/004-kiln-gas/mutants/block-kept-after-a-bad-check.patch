@@ -1,0 +1,10 @@
+--- a/stock.py
++++ b/stock.py
+@@ -58,7 +58,6 @@ class Stock:
+                 self.log("give B")
+                 return spare
+             self.log(f"bad {spare}")
+-            self.log("give B")
+             self.log(f"aside {spare}")
+         self.miss("no probe")
+ 

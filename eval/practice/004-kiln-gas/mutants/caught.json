@@ -1,0 +1,8 @@
+{
+  "swap-forgets-the-other-spare.patch": ["second-spare-refused"],
+  "old-one-still-counts-in-a-swap.patch": ["second-spare-refused", "swapped-out-counts-as-a-use"],
+  "glaze-judges-what-is-shown.patch": ["heat-of-a-mixed-pair", "uneven-only-by-true-heat", "evened-by-true-heat"],
+  "block-kept-after-a-bad-check.patch": ["example-bad-check", "checks-counted-over-the-evening", "every-spare-bad", "swap-leaves-old-one-when-checks-fail"],
+  "unlit-uses-do-not-count.patch": ["tile-gives-spare-back-without-valve", "unlit-counts-as-a-use"],
+  "bad-spare-comes-back.patch": ["example-bad-check", "checks-counted-over-the-evening"]
+}
