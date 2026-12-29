@@ -21,8 +21,11 @@ The language was renamed from Chasm to Sugu on 2026-12-29, with the command
 Language:
 
 - Token-efficient, self-evident, and easy to read for humans and agents.
+- The whole language fits in one short prompt, because no model has been trained
+  on it.
 - Memory safe with inferred lifetimes: no lifetime annotations and no tracing
   collector.
+- Function signatures show side effects, such as file or network access.
 
 Toolchain:
 
@@ -33,6 +36,9 @@ Toolchain:
 - The checker warns when new code resembles code already in the codebase and
   points to the existing version.
 - The test library makes useless and incorrect tests hard to write.
+- A module's public interface states everything a caller needs to use it.
+- It is easy to check what any piece of Sugu code touches on the machine,
+  including through its dependencies.
 
 Targets and runtime:
 
@@ -41,10 +47,21 @@ Targets and runtime:
 - Compiled, interpreted, and JIT-compiled from one semantic model, checked by a
   shared conformance suite. Platforms that forbid JIT, such as iOS, run
   interpreted.
-- Plugins receive only host-granted capabilities and run under memory and CPU
-  limits.
+- Long-running applications stay bounded in memory: replacing a document or scene
+  frees the old one.
+- Background work has an owner and a clear way to stop.
 - Hot reload preserves running state.
 - Interoperates with Rust and C, and with C++ and C# as far as is practical.
+
+Plugins:
+
+- Each host application chooses whether to support plugins, and in what way.
+  Adding support takes very little work, as embedding Lua does.
+- Plugins receive only host-granted capabilities and run under memory and CPU
+  limits.
+- Anyone can publish a plugin. The host's maintainer decides how to moderate.
+- A host offers plugins to its users through the official Sugu registry or a
+  self-hosted one.
 
 UI:
 
