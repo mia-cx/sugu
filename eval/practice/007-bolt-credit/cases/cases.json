@@ -1,0 +1,77 @@
+{
+  "example-cut": {
+    "requirement": "cut",
+    "input": {"sold":140,"rate":300,"pieces":[[37,2,4],[30,0,0]]},
+    "expected": [45,75]
+  },
+  "example-error": {
+    "requirement": "reject",
+    "input": {"sold":100,"rate":500,"pieces":[[50,0,0],[22,10,14]]},
+    "expected": {"piece":2,"error":"trim"}
+  },
+  "two-short": {
+    "requirement": "cut",
+    "input": {"sold":100,"rate":100,"pieces":[[9,0,0],[9,0,0],[10,0,0]]},
+    "expected": [0,0,10]
+  },
+  "exact-trim": {
+    "requirement": "cut",
+    "input": {"sold":120,"rate":520,"pieces":[[10,3,7],[30,15,5]]},
+    "expected": [0,26]
+  },
+  "whole-metres": {
+    "requirement": "price",
+    "input": {"sold":200,"rate":249,"pieces":[[50,0,0],[50,0,0],[100,0,0]]},
+    "expected": [125,124,249]
+  },
+  "odd-tail": {
+    "requirement": "price",
+    "input": {"sold":115,"rate":400,"pieces":[[10,0,0],[20,0,0],[85,0,0]]},
+    "expected": [20,70,320]
+  },
+  "half-only": {
+    "requirement": "price",
+    "input": {"sold":71,"rate":101,"pieces":[[40,0,0],[20,0,0],[11,0,0]]},
+    "expected": [20,10,5]
+  },
+  "rate-tie": {
+    "requirement": "round",
+    "input": {"sold":100,"rate":5,"pieces":[[10,0,0],[10,0,0],[10,0,0],[10,0,0]]},
+    "expected": [1,0,1,0]
+  },
+  "half-tie": {
+    "requirement": "round",
+    "input": {"sold":60,"rate":10,"pieces":[[10,0,0],[10,0,0],[10,0,0]]},
+    "expected": [1,0,1]
+  },
+  "tied-both-sides": {
+    "requirement": "round",
+    "input": {"sold":125,"rate":205,"pieces":[[20,0,0],[10,0,0],[90,0,0]]},
+    "expected": [21,15,184]
+  },
+  "raw-limit": {
+    "requirement": "reject",
+    "input": {"sold":100,"rate":100,"pieces":[[95,25,25],[9,0,0]]},
+    "expected": {"piece":2,"error":"length"}
+  },
+  "both-invalid": {
+    "requirement": "reject",
+    "input": {"sold":10,"rate":10,"pieces":[[11,8,7]]},
+    "expected": {"piece":1,"error":"trim"}
+  },
+  "earliest": {
+    "requirement": "reject",
+    "input": {"sold":5,"rate":777,"pieces":[[6,0,0],[5,6,0]]},
+    "expected": {"piece":1,"error":"length"}
+  },
+  "nothing": {
+    "requirement": "cut",
+    "input": {"sold":101,"rate":1,"pieces":[]},
+    "expected": []
+  },
+  "top-rate": {
+    "requirement": "price",
+    "input": {"sold":10000,"rate":10000,"pieces":[[10000,0,0]]},
+    "expected": [1000000]
+  }
+}
