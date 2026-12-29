@@ -17,6 +17,7 @@ const USAGE: &str = "\
 Usage:
   sugu check [--json] PATH    check a program
   sugu run PATH               check, then interpret a program
+  sugu PATH                   the same, when PATH ends in .sg or has a slash
   sugu interface PATH         print what a file or package exports
   sugu emit c PATH            print the generated C to stdout
   sugu build PATH -o OUTPUT   compile a program to a native executable
@@ -157,6 +158,14 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
             None => Err("`emit` needs a target: `sugu emit c PATH`".into()),
         },
         Some("build") => parse_build(&rest),
+        // No command looks like this. A script that starts itself comes with a
+        // slash, whatever its extension.
+        Some(path) if path.ends_with(".sg") || (path.contains('/') && !is_option(command)) => {
+            if !rest.is_empty() {
+                return Err("programs cannot take arguments yet".into());
+            }
+            Ok(Cli::Run(command.into()))
+        }
         _ => Err(format!("unknown command `{}`", command.to_string_lossy())),
     }
 }

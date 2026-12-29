@@ -167,3 +167,55 @@ fn emitted_c_works_under_optimization_and_undefined_behavior_checks() {
         assert!(output.stderr.is_empty());
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_script_runs_by_its_path_or_starts_itself() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::Path;
+
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("script-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let text = "#!/usr/bin/env sugu\nfn main() {\n    print(\"hi\")\n    print(1 / 0)\n}\n";
+    // Without an extension, as shell scripts usually are.
+    let script = dir.join("script");
+    fs::write(&script, text).unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::copy(&script, dir.join("script.sg")).unwrap();
+
+    let sugu = Path::new(env!("CARGO_BIN_EXE_sugu"));
+    let command = |program: &Path, args: &[&str]| {
+        Command::new(program)
+            .args(args)
+            .current_dir(&dir)
+            .env("PATH", sugu.parent().unwrap())
+            .output()
+            .unwrap()
+    };
+    let env = Path::new("/usr/bin/env");
+    let runs = [
+        (command(sugu, &["run", "script.sg"]), "script.sg"),
+        (command(sugu, &["script.sg"]), "script.sg"),
+        (command(sugu, &["./script"]), "./script"),
+        (command(env, &["./script"]), "./script"),
+    ];
+    let unknown = command(sugu, &["script"]);
+    let with_argument = command(sugu, &["script.sg", "more"]);
+    // Anywhere but at the very start it is not a script line.
+    fs::write(dir.join("late.sg"), format!("\n{text}")).unwrap();
+    let late = command(sugu, &["late.sg"]);
+    fs::remove_dir_all(&dir).unwrap();
+
+    for (run, path) in runs {
+        assert_eq!(run.status.code(), Some(101), "{run:?}");
+        assert_eq!(run.stdout, b"hi\n");
+        let stderr = String::from_utf8(run.stderr).unwrap();
+        assert_eq!(
+            stderr,
+            format!("panic: division by zero\n  at {path}:4:13\n")
+        );
+    }
+    assert_eq!(unknown.status.code(), Some(2));
+    assert_eq!(with_argument.status.code(), Some(2));
+    assert_eq!(late.status.code(), Some(1));
+}

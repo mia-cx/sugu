@@ -13,6 +13,7 @@ Anything it does not list is rejected with a diagnostic.
 sugu check [--json] PATH        check a program; print nothing on success
                                 (--no-cache checks every module again)
 sugu run PATH                   check, then interpret the program
+sugu PATH                       the same, when PATH ends in .sg or has a slash
 sugu interface PATH             print what a file or package exports
 sugu emit c PATH                check, then print the generated C to stdout
 sugu build PATH -o OUTPUT       check, generate C, and compile it to a native executable
@@ -103,6 +104,8 @@ also reports at most one body error per function, in source order.
 ### Source text
 
 - A source file is UTF-8 text.
+- A first line that starts with `#!` is skipped, so an executable file with
+  `#!/usr/bin/env sugu` on top runs by itself.
 - `//` starts a comment that runs to the end of the line. There are no block
   comments. Lines starting with `///` document the struct or function below
   them. Inside braces they are ordinary comments, and

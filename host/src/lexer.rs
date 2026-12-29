@@ -108,6 +108,12 @@ struct Lexer {
 
 impl Lexer {
     fn run(&mut self) {
+        // `#!/usr/bin/env sugu` tells the system how to start the file.
+        if self.chars.starts_with(&['#', '!']) {
+            while self.peek(0).is_some_and(|c| c != '\n') {
+                self.bump();
+            }
+        }
         loop {
             let span = self.span();
             let Some(c) = self.peek(0) else {
