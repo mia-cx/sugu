@@ -77,9 +77,9 @@ only.
 Lines and columns start at 1. Columns count Unicode scalar values, so a tab is
 one column. An encoding error points to the first invalid byte, with its column
 counted after the valid characters before it. The lexer and parser stop at the
-first error in the file, and the other files of a package are still checked. A
-module that imports one with syntax or signature errors is checked once those are
-fixed. The checker first checks function signatures and the
+first error in the file, and the other files of a package are still checked. When
+a module has syntax or signature errors, calls into it from other modules are
+checked once those are fixed. The checker first checks function signatures and the
 entry point. Once those are valid, it reports at most one body error per
 function, visiting functions in source order.
 

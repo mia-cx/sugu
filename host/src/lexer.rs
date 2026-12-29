@@ -337,34 +337,43 @@ impl Lexer {
         }
     }
 
-    /// `&&` or `||` at the cursor, which Sugu writes as a word.
+    /// `&&` or `||` at the cursor, which Sugu writes as a word. Swapping them is
+    /// certain to be right only after an operand.
     fn word_operator(&self, word: &str, span: Span) -> Tok {
         let symbol = if word == "and" { "&&" } else { "||" };
-        let pad = |neighbor: Option<&char>| match neighbor {
-            Some(c) if !c.is_whitespace() => " ",
-            _ => "",
-        };
-        let before = self.pos.checked_sub(1).and_then(|pos| self.chars.get(pos));
-        let after = self.chars.get(self.pos + symbol.len());
-        let start = self.offset();
-        let fix = Fix {
-            start,
-            end: start + symbol.len(),
-            replacement: format!("{}{word}{}", pad(before), pad(after)),
-        };
         let message = format!("use `{word}` instead of `{symbol}`");
-        let error = Diagnostic::new(Code::WordOperator, span, message);
-        Tok::Invalid(Box::new(error.with_fix(fix)))
+        let mut error = Diagnostic::new(Code::WordOperator, span, message);
+        let after = self.peek(symbol.len());
+        if self.last_ends_operand() && !matches!(after, None | Some('&' | '|' | '=')) {
+            let before = self.pos.checked_sub(1).and_then(|pos| self.chars.get(pos));
+            let pad = |neighbor: Option<char>| match neighbor {
+                Some(c) if !c.is_whitespace() => " ",
+                _ => "",
+            };
+            let start = self.offset();
+            error = error.with_fix(Fix {
+                start,
+                end: start + symbol.len(),
+                replacement: format!("{}{word}{}", pad(before.copied()), pad(after)),
+            });
+        }
+        Tok::Invalid(Box::new(error))
     }
 
-    /// Dropping a semicolon is certain to be right only at the end of a line.
+    /// Dropping a semicolon is certain to be right only where a statement and
+    /// its line both end.
     fn semicolon(&self, span: Span) -> Tok {
         let message = "semicolons are not used; end a statement with a newline";
         let mut error = Diagnostic::new(Code::Semicolon, span, message);
         let rest = &self.chars[self.pos + 1..];
         let blank = rest.iter().take_while(|c| matches!(c, ' ' | '\t' | '\r'));
-        let ends_line = matches!(&rest[blank.count()..], [] | ['\n', ..] | ['/', '/', ..]);
-        if ends_line && self.paren_depth == 0 {
+        let ends_line = match &rest[blank.count()..] {
+            [] | ['\n', ..] => true,
+            // `///` could become documentation.
+            ['/', '/', after @ ..] => after.first() != Some(&'/'),
+            _ => false,
+        };
+        if ends_line && self.paren_depth == 0 && self.last_ends_statement() {
             let start = self.offset();
             error = error.with_fix(Fix {
                 start,
@@ -381,17 +390,15 @@ impl Lexer {
     }
 
     fn last_ends_statement(&self) -> bool {
-        self.tokens.last().is_some_and(|t| {
+        let last = self.tokens.last().map(|token| &token.tok);
+        self.last_ends_operand() || matches!(last, Some(Tok::Return | Tok::RBrace))
+    }
+
+    fn last_ends_operand(&self) -> bool {
+        self.tokens.last().is_some_and(|token| {
             matches!(
-                t.tok,
-                Tok::Ident(_)
-                    | Tok::Int(_)
-                    | Tok::Str(_)
-                    | Tok::True
-                    | Tok::False
-                    | Tok::Return
-                    | Tok::RParen
-                    | Tok::RBrace
+                token.tok,
+                Tok::Ident(_) | Tok::Int(_) | Tok::Str(_) | Tok::True | Tok::False | Tok::RParen
             )
         })
     }
