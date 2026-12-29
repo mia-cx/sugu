@@ -88,6 +88,7 @@ pub fn call(
 }
 
 struct Call {
+    origin: Span,
     locals_base: usize,
     control_base: usize,
     /// Absolute slot in the caller, or `None` when the result is discarded.
@@ -124,6 +125,7 @@ impl<'a> Interp<'a, '_> {
                 Ty::String => Value::Str(Rc::from("")),
             }));
         self.calls.push(Call {
+            origin: function.origin,
             locals_base,
             control_base: self.control.len(),
             dst,
@@ -184,11 +186,13 @@ impl<'a> Interp<'a, '_> {
                 Stmt::Assign {
                     dst,
                     value: Rvalue::Call { callee, args, span },
-                } => self.invoke(*callee, args, *span, Some(*dst))?,
+                } => self.invoke(*callee, args, span.at(call.origin), Some(*dst))?,
                 Stmt::Assign { dst, value } => {
-                    self.locals[base + *dst] = rvalue(locals, value)?;
+                    self.locals[base + *dst] = rvalue(locals, value, call.origin)?;
                 }
-                Stmt::Call { callee, args, span } => self.invoke(*callee, args, *span, None)?,
+                Stmt::Call { callee, args, span } => {
+                    self.invoke(*callee, args, span.at(call.origin), None)?
+                }
                 Stmt::Print(operand) => {
                     let result = match read(locals, *operand) {
                         Value::Int(n) => writeln!(self.env.out, "{n}"),
@@ -301,17 +305,20 @@ fn spend(fuel: &mut Option<u64>) -> Result<(), Trap> {
     }
 }
 
-fn rvalue(locals: Slots, rvalue: &Rvalue) -> Result<Value, Trap> {
+fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
     Ok(match rvalue {
         Rvalue::Use(operand) => read(locals, *operand),
-        Rvalue::Binary { op, lhs, rhs, span } => {
-            binary(*op, &read(locals, *lhs), &read(locals, *rhs), *span)?
-        }
+        Rvalue::Binary { op, lhs, rhs, span } => binary(
+            *op,
+            &read(locals, *lhs),
+            &read(locals, *rhs),
+            span.at(origin),
+        )?,
         Rvalue::Neg { operand, span } => {
             let n = int(&read(locals, *operand));
             Value::Int(
                 n.checked_neg()
-                    .ok_or_else(|| panic(PANIC_OVERFLOW, *span))?,
+                    .ok_or_else(|| panic(PANIC_OVERFLOW, span.at(origin)))?,
             )
         }
         Rvalue::Not(operand) => Value::Bool(read(locals, *operand) != Value::Bool(true)),
