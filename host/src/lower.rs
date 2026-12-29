@@ -298,6 +298,13 @@ impl<'a> Types<'a> {
             }
             let (path, interface) = self.import(alias, *at)?;
             let Some(export) = interface.structs.iter().find(|s| s.def.name == *name) else {
+                if interface.export(name).is_some() {
+                    return Err(error(
+                        Code::WrongExportKind,
+                        ty.span,
+                        format!("`{name}` is a function called as `{alias}#{name}(...)`"),
+                    ));
+                }
                 return Err(error(
                     Code::NotExported,
                     ty.span,
@@ -638,6 +645,13 @@ impl<'a> FnLower<'a> {
             let (path, interface) = self.scope.types.import(alias, *at)?;
             let export = interface.export(name);
             let Some(export) = export else {
+                if interface.structs.iter().any(|s| s.def.name == name) {
+                    return Err(error(
+                        Code::WrongExportKind,
+                        callee.span,
+                        format!("`{name}` is a struct constructed as `{alias}::{name}(...)`"),
+                    ));
+                }
                 let message = format!("module `{path}` does not export `{name}`");
                 return Err(error(Code::NotExported, callee.span, message));
             };

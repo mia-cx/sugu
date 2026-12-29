@@ -145,6 +145,10 @@ fn every_code_names_the_mistake_it_describes() {
         ),
         (Code::UnknownModule, &[main]),
         (Code::NotExported, &[main, ("lib.sg", b"fn go() { }")]),
+        (
+            Code::WrongExportKind,
+            &[main, ("lib.sg", b"export struct go { x: Int }")],
+        ),
     ];
     for (code, files) in in_a_package {
         let (status, json) = check_json(code.as_str(), files);
@@ -165,6 +169,25 @@ fn every_code_names_the_mistake_it_describes() {
             code.as_str()
         );
     }
+}
+
+#[test]
+fn confused_import_separators_show_the_correct_call_with_the_local_alias() {
+    let (_, json) = check_json(
+        "separators",
+        &[
+            (
+                "main.sg",
+                b"import color as c\nfn main() { c::invert() }\nfn other() { c#Pixel(r: 1) }",
+            ),
+            (
+                "color.sg",
+                b"export struct Pixel { r: Int }\nexport fn invert() {}",
+            ),
+        ],
+    );
+    assert!(json.contains("`c#invert(...)`"), "{json}");
+    assert!(json.contains("`c::Pixel(...)`"), "{json}");
 }
 
 #[test]

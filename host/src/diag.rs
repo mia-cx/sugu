@@ -166,6 +166,7 @@ codes! {
     UnknownModule "unknown-module" "No file in the package matches the import. `net::http` is `net/http.sg`, with the same capitals."
     UnimportedModule "unimported-module" "Import the module at the top of the file, then call it by its last name, such as `http#get()`."
     NotExported "not-exported" "The module has no exported declaration of this kind with this name."
+    WrongExportKind "wrong-export-kind" "The module exports a different kind of declaration. Use `#` for functions and `::` for structs."
     NeedsPackage "needs-package" "Imports and exports work only in a folder with `main.sg`. Pass the folder instead of the file."
 
     MissingMain "missing-main" "A program needs `fn main()`."
