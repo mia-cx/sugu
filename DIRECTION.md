@@ -26,6 +26,9 @@ Language:
 - Memory safe with inferred lifetimes: no lifetime annotations and no tracing
   collector.
 - Function signatures show side effects, such as file or network access.
+- Secure, private and safe by default, with nothing out of reach. Code that follows
+  the explicit steps can do anything the machine can, up to firmware such as a BIOS.
+  Those steps are visible in the source, and to whoever checks what the code touches.
 
 Toolchain:
 
