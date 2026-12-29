@@ -12,5 +12,5 @@ isn't square, so the whole stencil moves and may be refused, or accepted, by mis
 The starter fails exactly these cases:
 
 ```text
-fails = ["example-lily-twice", "three-turns", "all-four-ways", "pin-in-a-corner", "one-row-sheet", "pole-twice", "back-turned-twice", "back-all-ways", "room-after-all", "really-too-low", "card-may-stick-out", "pin-on-card"]
+fails = ["example-lily-twice", "three-turns", "all-four-ways", "pin-in-a-corner", "one-row-sheet", "one-row-on-its-back", "pole-twice", "back-turned-twice", "back-all-ways", "room-after-all", "really-too-low", "card-may-stick-out", "pin-on-card"]
 ```

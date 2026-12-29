@@ -40,7 +40,7 @@ and there are no party edits.
 A party has two guests or more, and nobody is in two parties. At the start, all guests of a party
 are at the same place. Two new edits:
 
-- `["party", name, guests]` makes a party. It always names at least two different guests.
+- `["party", name, guests]` makes a party. It always names at least two guests, each once.
   Problems, in this order: `party exists`, `no such guest`,
   `in a party` if one of the guests is in one already, `not together` if they aren't all at the
   same place. "No seat" counts as the same place.
@@ -73,7 +73,9 @@ than two guests left is gone too, without a conflict. After that:
    others fit.
 
 `conflicts` has the tables first, then the guests, then the members, then the parties, each sorted by
-name. All names are made of lower-case letters and digits.
+name. All names are made of lower-case letters and digits, and are sorted as text, digits before
+letters. There are at most 20 tables, 200 guests and 200 edits on a phone. The plan at the start is
+in order: nobody sits at a table that isn't there, and no table has too many guests.
 
 ## Examples
 

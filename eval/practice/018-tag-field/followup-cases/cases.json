@@ -84,6 +84,11 @@
     "input": {"columns": 20, "text": "ab@{x|Bo}cd e", "actions": [["double", 1, 2], ["look"], ["double", 1, 5], ["look"], ["double", 1, 6], ["look"], ["double", 1, 1], ["look"]]},
     "expected": [{"rows": ["ab[Bo]cd e"], "caret": [1, 6], "selected": "@{x|Bo}"}, {"rows": ["ab[Bo]cd e"], "caret": [1, 6], "selected": "@{x|Bo}"}, {"rows": ["ab[Bo]cd e"], "caret": [1, 8], "selected": "cd"}, {"rows": ["ab[Bo]cd e"], "caret": [1, 2], "selected": "ab"}]
   },
+  "double-click-a-mention-in-another-row": {
+    "requirement": "words",
+    "input": {"columns": 20, "text": "ab @{x|Bo}\nc @{y|Cy} d\n@{z|Di}", "actions": [["double", 2, 3], ["look"], ["double", 0, 4], ["look"], ["double", 9, 1], ["look"]]},
+    "expected": [{"rows": ["ab [Bo]", "c [Cy] d", "[Di]"], "caret": [2, 6], "selected": "@{y|Cy}"}, {"rows": ["ab [Bo]", "c [Cy] d", "[Di]"], "caret": [1, 7], "selected": "@{x|Bo}"}, {"rows": ["ab [Bo]", "c [Cy] d", "[Di]"], "caret": [3, 4], "selected": "@{z|Di}"}]
+  },
   "double-click-next-to-a-newline": {
     "requirement": "words",
     "input": {"columns": 20, "text": "ab\n\ncd", "actions": [["double", 1, 9], ["look"], ["double", 2, 0], ["look"], ["double", 3, 0], ["look"], ["left", false], ["look"]]},

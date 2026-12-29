@@ -29,6 +29,11 @@
     "input": {"wall": [".........", ".........", ".........", ".........", ".........", ".........", ".........", ".........", "........."], "stencils": {"r": {"sheet": ["##.##"], "pin": [1, 1]}}, "stamps": [{"stencil": "r", "at": [5, 5], "back": false, "turns": 0, "paint": "A"}, {"stencil": "r", "at": [5, 5], "back": false, "turns": 1, "paint": "B"}, {"stencil": "r", "at": [5, 5], "back": false, "turns": 2, "paint": "C"}, {"stencil": "r", "at": [5, 5], "back": false, "turns": 3, "paint": "D"}]},
     "expected": {"wall": ["....D....", "....D....", ".........", "....D....", "CC.CDA.AA", "....B....", ".........", "....B....", "....B...."], "refused": []}
   },
+  "one-row-on-its-back": {
+    "requirement": "back",
+    "input": {"wall": [".....", ".....", ".....", ".....", "....."], "stencils": {"r": {"sheet": ["##.#"], "pin": [1, 2]}}, "stamps": [{"stencil": "r", "at": [3, 3], "back": true, "turns": 2, "paint": "A"}, {"stencil": "r", "at": [1, 3], "back": true, "turns": 0, "paint": "B"}]},
+    "expected": {"wall": ["B.BB.", ".....", ".AA.A", ".....", "....."], "refused": []}
+  },
   "pole-twice": {
     "requirement": "place",
     "input": {"wall": ["...", "...", "...", "...", "...", "...", "...", "..."], "stencils": {"pole": {"sheet": ["#", "#", ".", "#"], "pin": [4, 1]}}, "stamps": [{"stencil": "pole", "at": [2, 2], "back": false, "turns": 2, "paint": "A"}]},

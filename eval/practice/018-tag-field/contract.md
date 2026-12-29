@@ -21,5 +21,5 @@ anything else stays.
 The starter fails exactly these cases:
 
 ```text
-fails = ["example-tablet-accent", "example-program-code", "accent-joins-what-was-there", "accent-in-the-middle", "family-typed-in-pieces", "glue-pulls-in-what-follows", "skin-tone-after-paste", "deleting-lets-things-join", "deleting-a-selection-lets-things-join", "nothing-joins-a-mention-or-newline", "accent-at-the-start", "mention-between-glue-and-character", "emoji-rows", "accents-in-rows", "accents-in-a-name", "up-and-down-past-emoji", "half-a-mention", "broken-then-proper", "mention-inside-a-broken-one", "broken-by-a-newline", "json-in-a-message"]
+fails = ["example-tablet-accent", "example-program-code", "accent-joins-what-was-there", "accent-in-the-middle", "family-typed-in-pieces", "glue-pulls-in-what-follows", "skin-tone-after-paste", "deleting-lets-things-join", "deleting-a-selection-lets-things-join", "edges-of-the-joining-ranges", "nothing-joins-a-mention-or-newline", "accent-at-the-start", "mention-between-glue-and-character", "emoji-rows", "accents-in-rows", "accents-in-a-name", "up-and-down-past-emoji", "half-a-mention", "broken-then-proper", "mention-inside-a-broken-one", "broken-by-a-newline", "json-in-a-message"]
 ```
