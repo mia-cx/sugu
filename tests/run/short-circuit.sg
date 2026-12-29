@@ -1,0 +1,13 @@
+// The right side runs only when the left side leaves the answer open.
+fn mark(n: Int) -> Bool {
+    print(n)
+    return true
+}
+
+fn main() {
+    print(false and mark(1))
+    print(true or mark(2))
+    print(true and mark(3))
+    print(false or mark(4))
+    print(not false)
+}

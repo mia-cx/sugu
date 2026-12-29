@@ -1,0 +1,9 @@
+// Operands run left to right, even when the right side binds tighter.
+fn mark(n: Int) -> Int {
+    print(n)
+    return n
+}
+
+fn main() {
+    print(mark(9) - mark(2) * mark(3))
+}

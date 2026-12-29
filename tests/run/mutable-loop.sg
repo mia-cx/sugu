@@ -1,0 +1,10 @@
+// Adds 0 to 9.
+fn main() {
+    let n = 0
+    let sum: Int = 0
+    while n < 10 {
+        sum = sum + n
+        n = n + 1
+    }
+    print(sum)
+}

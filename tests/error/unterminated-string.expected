@@ -1,0 +1,3 @@
+status 1
+--- stderr
+{program}:2:11: error: unterminated string literal

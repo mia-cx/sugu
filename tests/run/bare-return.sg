@@ -1,0 +1,16 @@
+// `return` leaves a loop and a function that returns no value.
+fn first_multiple(of: Int, above: Int) {
+    let n = above + 1
+    while true {
+        if n % of == 0 {
+            print(n)
+            return
+        }
+        n = n + 1
+    }
+}
+
+fn main() {
+    first_multiple(of: 7, above: 30)
+    print("after")
+}

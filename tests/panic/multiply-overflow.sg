@@ -1,0 +1,4 @@
+// 46341 squared is 2147488281, just past the largest Int.
+fn main() {
+    print(46341 * 46341)
+}

@@ -1,0 +1,10 @@
+// Each function reports its first mistake only, in source order.
+fn first() {
+    print(a)
+    print(b)
+}
+
+fn main() {
+    print(c)
+    print(d)
+}

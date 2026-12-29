@@ -1,0 +1,11 @@
+// Exactly 10000 active calls, counting `main`, is still allowed.
+fn down(calls: Int) {
+    if calls > 1 {
+        down(calls - 1)
+    }
+}
+
+fn main() {
+    down(9999)
+    print("returned")
+}

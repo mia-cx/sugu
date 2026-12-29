@@ -1,0 +1,6 @@
+// The smallest and largest Int, and the one remainder that C leaves undefined.
+fn main() {
+    print(-2147483648)
+    print(2147483647)
+    print(-2147483648 % -1)
+}

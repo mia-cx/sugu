@@ -1,0 +1,7 @@
+fn wrong() -> Int {
+    return true
+}
+
+fn main() {
+    print(wrong())
+}

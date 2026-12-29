@@ -1,0 +1,14 @@
+// The same program as docs/research/codegen/calls.sg.
+namespace gen.main
+
+pub fn fib(n: i32) -> i32 {
+    if n < 2 {
+        return n
+    }
+    return fib(n - 1) + fib(n - 2)
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let answer = fib(32)
+    std.sys.Stdio.write_out("$answer\n")?
+}

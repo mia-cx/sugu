@@ -1,0 +1,20 @@
+// Each operator on a smaller, equal and larger left side, then on Bool.
+fn compare(a: Int, b: Int) {
+    print(a < b)
+    print(a <= b)
+    print(a > b)
+    print(a >= b)
+    print(a == b)
+    print(a != b)
+}
+
+fn main() {
+    compare(-1, 1)
+    print("equal")
+    compare(4, 4)
+    print("larger")
+    compare(1, -1)
+    print("Bool")
+    print(true == true)
+    print(true != true)
+}
