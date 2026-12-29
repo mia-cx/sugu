@@ -16,7 +16,7 @@ class Module:
     def __init__(self, random, file):
         self.random, self.file = random, file
         self.imports, self.calls, self.parameter = {}, [], None
-        self.returned = self.held = None
+        self.returned = self.held = self.kept = None
         self.holds_deep = self.held_first = False
         self.offer()
 
@@ -61,7 +61,7 @@ class Module:
             self.calls += random.sample(choices, random.randint(0, 3))
         public = [file for file in self.imports if modules[file].public]
         pick = lambda chance: random.choice(public) if public and random.random() < chance else None
-        self.returned, self.held, self.parameter = pick(0.6), pick(0.6), pick(0.5)
+        self.returned, self.held, self.parameter, self.kept = pick(0.6), pick(0.6), pick(0.5), pick(0.3)
         self.holds_deep = random.random() < 0.4
 
     def text(self, number):
@@ -97,6 +97,9 @@ class Module:
             q = self.imports[self.returned]
             parts += [f"export fn pass() -> {q}::P {{ return {q}#make() }}",
                       f"export fn take(p: &{q}::P) -> Int {{ return {number} }}"]
+        if self.kept in self.imports:
+            # Only a declaration. No function here mentions the type.
+            parts.append(f"struct Kept {{\none: {self.imports[self.kept]}::P\n}}")
         if self.parameter in self.imports:
             parts.append(f"fn unused(p: {self.imports[self.parameter]}::P) {{ }}")
         parts += [f"fn use{n}() {{\n{call}\n}}" for n, call in enumerate(self.calls)]
