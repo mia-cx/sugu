@@ -1,5 +1,5 @@
-//! Embedding API: compile Chasm source in memory, register host functions,
-//! and call Chasm functions from Rust. `docs/embedding.md` is the guide.
+//! Embedding API: compile Sugu source in memory, register host functions,
+//! and call Sugu functions from Rust. `docs/embedding.md` is the guide.
 
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -15,7 +15,7 @@ const DEFAULT_FUEL: u64 = 1_000_000;
 
 static NEXT_RUNTIME: AtomicU64 = AtomicU64::new(0);
 
-/// A scalar crossing between Rust and Chasm: `Int`, `Bool`, or `String`.
+/// A scalar crossing between Rust and Sugu: `Int`, `Bool`, or `String`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Value {
     Int(i32),
@@ -73,7 +73,7 @@ impl From<&str> for Value {
     }
 }
 
-/// Compiles Chasm source and calls its functions, with the host functions
+/// Compiles Sugu source and calls its functions, with the host functions
 /// registered on it.
 ///
 /// A runtime keeps no execution state between calls. Each call starts with
@@ -128,12 +128,12 @@ impl Runtime {
     }
 
     /// Makes `function` callable by `name` from scripts compiled afterwards.
-    /// Its Rust signature sets its Chasm one: parameters and the `Ok` value
+    /// Its Rust signature sets its Sugu one: parameters and the `Ok` value
     /// are `i32` (Int), `bool` (Bool), or `String`; `()` returns no value.
     /// An `Err` stops the script with [`CallError::Host`].
     ///
     /// ```
-    /// let mut runtime = chasm::Runtime::new();
+    /// let mut runtime = sugu::Runtime::new();
     /// runtime
     ///     .register("double", |n: i32| -> Result<i32, String> {
     ///         n.checked_mul(2).ok_or_else(|| "too large".into())
@@ -258,7 +258,7 @@ mod sealed {
     impl Sealed for () {}
 }
 
-/// A Rust type that stands for a Chasm type in a host function signature:
+/// A Rust type that stands for a Sugu type in a host function signature:
 /// `i32` is Int, `bool` is Bool, `String` is String.
 pub trait ScriptType: sealed::Sealed + Sized {
     #[doc(hidden)]
@@ -399,7 +399,7 @@ pub enum CallError {
     Arguments(String),
     /// The script was compiled by a different runtime. Nothing ran.
     ForeignScript,
-    /// A Chasm panic: `integer overflow`, `division by zero`, or
+    /// A Sugu panic: `integer overflow`, `division by zero`, or
     /// `call depth limit exceeded`, at the operation or call that caused it.
     Panic { message: &'static str, span: Span },
     /// The call used up its fuel.

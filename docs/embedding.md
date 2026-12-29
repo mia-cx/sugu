@@ -1,17 +1,17 @@
-# Embedding Chasm
+# Embedding Sugu
 
 > **Status:** prototype on the `0.1.0-alpha.1` scalar language. The API may
 > change in any release. It runs trusted host code with untrusted-script
 > limits on fuel and call depth only; it is not a sandbox.
 
-The `chasm` crate in `host/` is a library as well as the CLI. A Rust
-application compiles Chasm source in memory, registers host functions that
+The `sugu` crate in `host/` is a library as well as the CLI. A Rust
+application compiles Sugu source in memory, registers host functions that
 scripts may call, and calls script functions by name. Execution uses the
 interpreter, so no C compiler is involved. The language is the one
 [the alpha contract](alpha.md) describes.
 
 ```rust
-use chasm::{CallError, Runtime, Value};
+use sugu::{CallError, Runtime, Value};
 
 let mut runtime = Runtime::new();
 runtime.register("double", |n: i32| -> Result<i32, String> {
@@ -55,7 +55,7 @@ required. `main` is an ordinary function name there. The CLI still requires
 
 ### Host functions
 
-A host function's Rust signature sets its Chasm signature. Parameters are
+A host function's Rust signature sets its Sugu signature. Parameters are
 `i32` (Int), `bool` (Bool), or `String`, up to four of them. The closure
 returns `Result<R, String>`, where `R` is one of those types or `()` for no
 value. The compiler checks every script call against that signature, so a

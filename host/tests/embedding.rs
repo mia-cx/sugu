@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use chasm::{CallError, CompileError, RegisterError, Runtime, Span, Value};
+use sugu::{CallError, CompileError, RegisterError, Runtime, Span, Value};
 
 fn int(n: i32) -> Option<Value> {
     Some(Value::Int(n))
@@ -375,7 +375,7 @@ fn deep_recursion_through_nested_blocks_fits_a_default_thread_stack() {
 
 #[test]
 fn excessive_compiler_nesting_returns_diagnostics_without_aborting_the_host() {
-    const CHILD_CASE: &str = "CHASM_COMPILE_NESTING_CHILD";
+    const CHILD_CASE: &str = "SUGU_COMPILE_NESTING_CHILD";
     if let Ok(case) = std::env::var(CHILD_CASE) {
         std::thread::Builder::new()
             .stack_size(2 << 20)
@@ -441,8 +441,8 @@ fn excessive_compiler_nesting_returns_diagnostics_without_aborting_the_host() {
 }
 
 /// Set in the child process of `print_writes_to_runtime_output_not_stdout`.
-const CHILD: &str = "CHASM_EMBED_STDOUT_CHILD";
-const MARKER: &str = "printed-by-chasm";
+const CHILD: &str = "SUGU_EMBED_STDOUT_CHILD";
+const MARKER: &str = "printed-by-sugu";
 
 #[test]
 fn print_writes_to_runtime_output_not_stdout() {

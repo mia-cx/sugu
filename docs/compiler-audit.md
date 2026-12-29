@@ -75,7 +75,7 @@ Reject unresolved escapes rather than silently widening everything to applicatio
 
 **Ordering.** A buffer finalizer uses a device. Moving both registrations can reverse their dependency order.
 Reverse registration order alone does not prove that every finalizer sees its dependencies alive.
-The interop unload sequence also releases foreign roots before running Chasm finalizers.
+The interop unload sequence also releases foreign roots before running Sugu finalizers.
 A finalizer using a rooted Lua callback would then access an already-released dependency.
 **Close when** cleanup traces preserve dependencies after promotion and release required roots after their last finalizer use.
 Specify scope cleanup separately from region storage reset. Coalescing arenas must not delay observable resource release.
@@ -123,19 +123,19 @@ Close that gate with malformed-module rejection tests before claiming safe loadi
 **Arithmetic.** Naive JavaScript multiplication can round before a later 32-bit truncation.
 For wrapping U32 arithmetic, squaring 4,294,967,295 must produce 1, not the rounded Number result's low bits.
 JavaScript Number uses binary64; `Math.imul` specifies multiplication modulo 2^32. [ECMAScript Number](https://tc39.es/ecma262/multipage/ecmascript-data-types-and-values.html#sec-ecmascript-language-types-number-type), [Math.imul](https://tc39.es/ecma262/multipage/numbers-and-dates.html#sec-math.imul).
-This example requires that result only if Chasm chooses wrapping arithmetic; checked arithmetic must reject overflow instead.
+This example requires that result only if Sugu chooses wrapping arithmetic; checked arithmetic must reject overflow instead.
 **Close when** widths, overflow, shifts, division, remainder, and conversions have target-independent rules, including constant folding.
 Compare I64 values beyond exact Number precision, minimum signed integer divided by minus one, and division by zero.
 Define F32 rounding points, signed zero, NaNs, and any permitted variation in mathematical library functions.
 Include text encoding, indexing, equality, and observable collection iteration in the portable contract.
 
-**Managed reference execution.** A reference interpreter can keep an expired Chasm object alive through its host collector.
+**Managed reference execution.** A reference interpreter can keep an expired Sugu object alive through its host collector.
 It then accepts execution that would access freed native storage.
 **Close when** the semantic model explicitly invalidates logical storage and checks resource state independently of host reachability.
 Compare output, errors, mutation, and cleanup traces across backends. Allocation instrumentation separately checks retention assumptions.
 Preserve ownership and cleanup information until each backend has lowered it into equivalent operations.
 
-**Foreign calls.** A foreign library retains a temporary buffer or reenters Chasm during an exclusive borrow.
+**Foreign calls.** A foreign library retains a temporary buffer or reenters Sugu during an exclusive borrow.
 A declared signature alone cannot make either operation safe.
 JavaScript getters and Lua metatables can also execute code while a binding validates or copies a record.
 **Close when** binding contracts cover retention, reentrancy, initialization, ownership, and error translation.
@@ -151,9 +151,9 @@ The recommendation values straightforward compiler data structures and a small t
 
 | Host | Concrete advantage | Cost for this bootstrap | Assessment |
 | --- | --- | --- | --- |
-| C# | Managed graphs and pattern matching support an evolving compiler. Current documentation also describes closed unions. [GC](https://learn.microsoft.com/en-us/dotnet/standard/garbage-collection/fundamentals), [unions](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/union). | The compiler needs .NET. C# 15 unions require the still-prerelease .NET 11 SDK on this review date. Exhaustive handling must work on the pinned SDK. | Credible alternative; managed graphs need a representation the Chasm subset can express. |
+| C# | Managed graphs and pattern matching support an evolving compiler. Current documentation also describes closed unions. [GC](https://learn.microsoft.com/en-us/dotnet/standard/garbage-collection/fundamentals), [unions](https://learn.microsoft.com/en-us/dotnet/csharp/language-reference/builtin-types/union). | The compiler needs .NET. C# 15 unions require the still-prerelease .NET 11 SDK on this review date. Exhaustive handling must work on the pinned SDK. | Credible alternative; managed graphs need a representation the Sugu subset can express. |
 | F# | Recursive discriminated unions directly describe ASTs and IR. Incomplete matches receive a diagnostic. [Unions](https://learn.microsoft.com/en-us/dotnet/fsharp/language-reference/discriminated-unions), [FS0025](https://learn.microsoft.com/en-us/dotnet/fsharp/language-reference/compiler-messages/fs0025). | Shares the .NET deployment dependency. The indexed design still needs a concrete port check. | Strongest fallback if the bounded Rust trial exposes excessive host-specific scaffolding. |
-| Rust | Enums support exhaustive matching, and ownership checks protect the compiler's own memory. [Match](https://doc.rust-lang.org/book/ch06-02-match.html), [ownership](https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html). | Mutable compiler graphs need ownership planning or indexed storage. Those checks do not validate Chasm lifetimes. | Provisional default for the proposed indexed, value-oriented compiler. Validate portability through one pass before broad investment. |
+| Rust | Enums support exhaustive matching, and ownership checks protect the compiler's own memory. [Match](https://doc.rust-lang.org/book/ch06-02-match.html), [ownership](https://doc.rust-lang.org/book/ch04-01-what-is-ownership.html). | Mutable compiler graphs need ownership planning or indexed storage. Those checks do not validate Sugu lifetimes. | Provisional default for the proposed indexed, value-oriented compiler. Validate portability through one pass before broad investment. |
 | OCaml | Variants suit compiler trees; the toolchain emits standalone native executables. [Types](https://ocaml.org/docs/basic-data-types), [native compiler](https://ocaml.org/manual/latest/native.html). | Adds its ecosystem; native interfaces require its runtime's GC rules. [C interface](https://ocaml.org/manual/latest/intfc.html). | Technically strong. Existing maintainer fluency could outweigh C#'s draft preference. |
 | Go | GC simplifies compiler graphs, and the language keeps implementation choices limited. [FAQ](https://go.dev/doc/faq#garbage_collection). | No variant types; compiler-node coverage requires discipline beyond ordinary type switches. Native bindings add cgo constraints. [Variants](https://go.dev/doc/faq#variant_types), [cgo](https://pkg.go.dev/cmd/cgo). | Viable, with less direct help for evolving IR variants. |
 | TypeScript | Discriminated unions support exhaustive checks; existing JavaScript tooling is directly usable. [Narrowing](https://www.typescriptlang.org/docs/handbook/2/narrowing.html#exhaustiveness-checking). | Types erase at runtime; integer semantics and mutable aliases need explicit treatment in the interpreter. [Erasure](https://www.typescriptlang.org/docs/handbook/2/basic-types.html#erased-types). | Credible if browser-hosted compilation is a first requirement. It can also emit native code through C. |
@@ -164,11 +164,11 @@ Use compiler diagnostics as errors where available; prohibit silent catch-all be
 If C# needs substantial machinery for this, reconsider F# before expanding the compiler.
 Maintainer fluency is unknown here. This assessment is an engineering recommendation, not a measured productivity result.
 
-The bootstrap host's collector does not imply a collector in emitted Chasm binaries.
+The bootstrap host's collector does not imply a collector in emitted Sugu binaries.
 Generate native programs against a separate region/resource runtime. Keep the managed interpreter a semantic reference.
 The generated native runtime must use regions and explicit resource cleanup, with no tracing collector.
 A production native embedded VM requires its own implementation decision; a reference interpreter does not satisfy that deliverable.
-.NET Native AOT packages required runtime libraries and restricts dynamic loading; it does not establish Chasm's memory model. [Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
+.NET Native AOT packages required runtime libraries and restricts dynamic loading; it does not establish Sugu's memory model. [Native AOT](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/).
 Compiling the managed interpreter with Native AOT retains its managed memory model.
 
 ## Native backend and toolchain checks
@@ -193,12 +193,12 @@ Avoid promising Rust-level performance from C or LLVM emission alone.
 Compare equivalent workloads against Rust, including parsing, container mutation, retained state, promotion, and resource-heavy execution.
 Report time, peak memory, copied bytes, and allocation behavior. Keep unsupported performance claims as goals.
 
-Cross-compiling Chasm output differs from cross-compiling the bootstrap compiler itself.
+Cross-compiling Sugu output differs from cross-compiling the bootstrap compiler itself.
 .NET Native AOT does not support cross-OS compilation through its normal workflow. [Microsoft guidance](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/cross-compile).
 A C# process can nevertheless emit C for another target and invoke that target's compiler.
 Clang still needs suitable headers, libraries, linker, and ABI configuration. [Clang cross-compilation](https://clang.llvm.org/docs/CrossCompilation.html).
 Rust likewise selects a target linker; cgo requires a C cross-compiler. [rustc](https://doc.rust-lang.org/rustc/codegen-options/index.html#linker), [cgo](https://pkg.go.dev/cmd/cgo).
-Zig can supply cross-target tooling without becoming Chasm's host language. Check the selected target and dependencies explicitly.
+Zig can supply cross-target tooling without becoming Sugu's host language. Check the selected target and dependencies explicitly.
 Close this gate by running a cross-built fixture on its destination target, not merely producing an object file.
 
 ## Internal proof obligations and acceptance gates
@@ -207,7 +207,7 @@ The minimal semantic model needs typed storage, ownership, borrows, region valid
 For each transition, show that live references remain valid, incompatible accesses remain excluded, and ownership obligations stay unique.
 Show that permitted copying preserves observable independence and that cleanup cannot use already-finalized dependencies.
 Progress and preservation are useful proof goals for a defined safe core; their scope must include permitted errors.
-[PLFA](https://plfa.github.io/Properties/) demonstrates these properties for a different, smaller calculus; it proves nothing about Chasm.
+[PLFA](https://plfa.github.io/Properties/) demonstrates these properties for a different, smaller calculus; it proves nothing about Sugu.
 Compiler correctness additionally needs behavior preservation through lowering. Typed IR alone does not provide it.
 [CompCert](https://compcert.org/man/manual001.html) makes this distinction concrete through explicit semantic-preservation proofs and stated boundaries.
 Recommend small executable-model checks first. Claim formal verification only for propositions actually proved about the implemented system.
@@ -224,7 +224,7 @@ Recommend small executable-model checks first. Claim formal verification only fo
 4. **Validate each extension before admitting it.** Separate compilation must work using exported metadata alone.
    FFI must pass retention and reentrancy cases. Escaping closures, async, and unload must pass their lifetime tests.
    These gates apply when each feature enters scope; they need not all precede a useful synchronous compiler.
-5. **Bootstrap after the compiler's required subset works.** Let C0 compile Chasm compiler source S into C1.
+5. **Bootstrap after the compiler's required subset works.** Let C0 compile Sugu compiler source S into C1.
    Compile the same S with C1 to obtain C2, then with C2 to obtain C3.
    Require matching conformance results and bit-identical C2/C3 artifacts under a pinned, deterministic build environment.
    Include the runtime, libraries, backend compiler, linker, flags, paths, and generated inputs in that environment.
@@ -308,11 +308,11 @@ The necessary fixes follow in priority order. Semantic changes remain proposals.
 4. **Separate native self-hosting from replacement of every host component.**
 
    Milestone 2 ports the frontend, validator, C emitter, and driver. The interpreter and JS emitter wait until milestone 3.
-   Consequently, “chasm3 passes ... on every lane” does not identify which implementation produces each result.
+   Consequently, “sugu3 passes ... on every lane” does not identify which implementation produces each result.
    Label milestone 2 native-compiler self-hosting. Keep the host interpreter and JS backend operational as explicit reference lanes.
    Compare stage3 native results against those references; host-only runs do not exercise the new frontend through those backends.
    If that coverage is required before milestone 3, define a validated IR interchange that the retained backends actually consume.
-   By milestone 3, build and run the Chasm interpreter and JS emitter with the new compiler, then rerun the complete suite.
+   By milestone 3, build and run the Sugu interpreter and JS emitter with the new compiler, then rerun the complete suite.
    Record compiler/frontend/backend identity per lane. Preserve all supported behavior and commands before freezing the host.
    Keep the existing stage equality checks, but distinguish the native fixed point from completion of those ports.
 
@@ -336,8 +336,8 @@ C# 15's documented unions are real, but its .NET 11 toolchain is prerelease on t
 F# already supplies stable discriminated unions and can use the same arrays, indices, and free-function style.
 TypeScript has `BigInt`, used by the proposed JS lane itself; OCaml has `Int64`.
 Their integer ergonomics differ, but the host table must not treat 64-bit support as absent.
-Rust borrowing does not enforce Chasm's implicit-copy semantics, allocation placement, or every stricter borrow restriction.
+Rust borrowing does not enforce Sugu's implicit-copy semantics, allocation placement, or every stricter borrow restriction.
 A mechanical port is therefore a hypothesis. No-crates and no-closures rules are implementation preferences, not correctness gates.
 Before broad host investment, trial one indexed parser/lowering pass with nested values and borrowed mutation.
-Add an IR variant and require every semantic consumer to diagnose its omission; account for copies in a proposed Chasm translation.
+Add an IR variant and require every semantic consumer to diagnose its omission; account for copies in a proposed Sugu translation.
 Use stable F# if Rust needs disproportionate host-specific scaffolding. If the target subset cannot express the pass, fix that subset first.

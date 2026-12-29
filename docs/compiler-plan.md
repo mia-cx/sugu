@@ -1,8 +1,8 @@
-# Chasm design notes: compiler plan
+# Sugu design notes: compiler plan
 
 > **Status:** Implementation plan, 2026-10-26. The [scalar alpha](alpha.md) implements the initial interpreter and C backend. Runtime embedding is a product priority; the wider subset and feasibility gates remain proposals and have not been validated.
 >
-> A small Rust compiler implements the bootstrap subset, with a reference interpreter over typed IR, a C backend, and a JavaScript backend. A Chasm compiler then replaces the native compiler pass by pass, and a stage0 to stage3 fixed point completes native self-hosting.
+> A small Rust compiler implements the bootstrap subset, with a reference interpreter over typed IR, a C backend, and a JavaScript backend. A Sugu compiler then replaces the native compiler pass by pass, and a stage0 to stage3 fixed point completes native self-hosting.
 
 Four labels mark how settled each statement is:
 
@@ -24,10 +24,10 @@ stage0 host (Rust, temporary)
 native binaries link runtime/c: regions, strings, arrays, maps, panic, I/O
 ```
 
-1. **Compiler host.** Rust writes the first compiler. Chasm replaces it in two milestones.
-2. **Native code generator.** Chasm emits C, and gcc or clang produces machine code.
+1. **Compiler host.** Rust writes the first compiler. Sugu replaces it in two milestones.
+2. **Native code generator.** Sugu emits C, and gcc or clang produces machine code.
 3. **Generated-program runtime.** A small C library links into every native program. The JavaScript lane has its own small runtime module.
-4. **Memory.** The host's memory model never reaches Chasm semantics. Native Chasm programs use regions and no tracing collector. The interpreter tracks storage validity itself, so no host collector can keep an expired value readable.
+4. **Memory.** The host's memory model never reaches Sugu semantics. Native Sugu programs use regions and no tracing collector. The interpreter tracks storage validity itself, so no host collector can keep an expired value readable.
 
 ## Compiler host
 
@@ -45,7 +45,7 @@ native binaries link runtime/c: regions, strings, arrays, maps, panic, I/O
 
 The shortlist is Rust, F#, and C# 15. OCaml and TypeScript work at the cost of awkward integer code in the interpreter. Go lacks exhaustive matching, and Zig would need pinning through breaking releases.
 
-Rust's advantage is a **Hypothesis** about the port, not a safety argument. Safe Rust without `Rc` and `RefCell` rejects shared mutable state, as the subset does. Host code built from owned trees, indices, and `&` or `&mut` parameters should therefore translate pass by pass. Rust does not enforce Chasm's implicit copies, region placement, or second-class borrows, so each translated pass still needs checking. F# can follow the same arrays, indices, and free-function style. C# makes shared mutable node graphs the easy design, and the subset cannot express them.
+Rust's advantage is a **Hypothesis** about the port, not a safety argument. Safe Rust without `Rc` and `RefCell` rejects shared mutable state, as the subset does. Host code built from owned trees, indices, and `&` or `&mut` parameters should therefore translate pass by pass. Rust does not enforce Sugu's implicit copies, region placement, or second-class borrows, so each translated pass still needs checking. F# can follow the same arrays, indices, and free-function style. C# makes shared mutable node graphs the easy design, and the subset cannot express them.
 
 **Recommended host style.** These preferences keep the host close to the subset. They are not correctness rules.
 
@@ -84,16 +84,16 @@ A planned regression test injects a malformed lowering that resolves the element
 **Recommended: emit C11 plus GCC and Clang overflow builtins.** [`__builtin_*_overflow`](https://gcc.gnu.org/onlinedocs/gcc/Integer-Overflow-Builtins.html) is an extension, not ISO C11, so gcc and clang are the supported C compilers.
 
 - Any host, including the self-hosted compiler, writes C as text. No bindings are needed.
-- Through clang, generated C reaches LLVM, the backend [rustc uses by default](https://rustc-dev-guide.rust-lang.org/backend/codegen.html). That is a route toward the native-speed goal, not a performance claim. Nim already [compiles to C, C++, or JavaScript](https://nim-lang.org/), close to Chasm's target pair.
+- Through clang, generated C reaches LLVM, the backend [rustc uses by default](https://rustc-dev-guide.rust-lang.org/backend/codegen.html). That is a route toward the native-speed goal, not a performance claim. Nim already [compiles to C, C++, or JavaScript](https://nim-lang.org/), close to Sugu's target pair.
 - The generated C doubles as the bootstrap seed format.
 
 C has traps of its own, so the emitter follows fixed rules. Section numbers refer to the [C11 draft](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf).
 
 - Signed overflow is undefined behavior (6.5p5). All arithmetic goes through checked helpers built on the overflow builtins. Division and remainder test their operands first.
-- C leaves operand and argument evaluation unsequenced (6.5p3, 6.5.2.2p10). The emitter assigns every operand with effects to a temporary, in Chasm order.
+- C leaves operand and argument evaluation unsequenced (6.5p3, 6.5.2.2p10). The emitter assigns every operand with effects to a temporary, in Sugu order.
 - Generated code never compares padding bytes or assumes host layout.
 - No `restrict`. Adding it needs a proof about the actual C accesses, including aggregate views and nested backing storage.
-- `#line` directives (6.10.4) map generated code back to Chasm source for debuggers.
+- `#line` directives (6.10.4) map generated code back to Sugu source for debuggers.
 
 LLVM and Cranelift are **Gated** on a measured need, such as debug info quality or compile time. LLVM's C API is only ["best effort" for stability](https://llvm.org/docs/DeveloperPolicy.html#c-api-changes), so bindings churn. [Cranelift](https://github.com/bytecodealliance/wasmtime/tree/main/cranelift) is a Rust library, so choosing it would tie the native backend to the temporary host.
 
@@ -109,7 +109,7 @@ LLVM and Cranelift are **Gated** on a measured need, such as debug info quality 
 
 Conformance starts in slice 1.
 
-- Each test is a Chasm program with hand-written expected stdout, exit status, and panic text.
+- Each test is a Sugu program with hand-written expected stdout, exit status, and panic text.
 - Expectations come from the spec, never from a compiler run, because a bug in the shared front end would otherwise pass. Recommended: review expectation changes separately from implementation changes.
 - A portable test passes only when every lane matches it. The lanes are the interpreter in checked mode, native at `-O0` and `-O2` with gcc and clang plus UBSan and ASan, and JavaScript under Node from slice 5. Sanitizers cover executed paths only. Each result records which front end and backend produced it.
 - Diagnostic tests hold source plus the expected codes and spans.
@@ -135,7 +135,7 @@ These budgets are proposals. Nothing has been measured.
 | Resources | A synthetic resource kind, created only by the test harness, logs its finalizer. Nested moves, replacement, partial construction, early errors, and finalizer dependencies match expected traces. This needs no source syntax and no real handles. |
 | Long-lived state | A fixed-size map is overwritten 10,000 and 20,000 times. The second run retains at most one live map's footprint more than the first. The arena-only subset fails this by design. |
 
-Scaling and Resources must pass before the port starts, so source syntax for resources can wait while ownership feasibility cannot. Chasm makes no claim to support long-lived state until Long-lived state passes.
+Scaling and Resources must pass before the port starts, so source syntax for resources can wait while ownership feasibility cannot. Sugu makes no claim to support long-lived state until Long-lived state passes.
 
 ## Thin slices
 
@@ -157,9 +157,9 @@ Runtime scripting and plugins are a core product requirement. Start from the
 scalar interpreter and develop embedding alongside the language slices, before
 self-hosting. The initial embedding milestone requires a host application to:
 
-- Load and check source at runtime, then call Chasm functions with typed values.
+- Load and check source at runtime, then call Sugu functions with typed values.
 - Register typed host functions and receive returned values and diagnostics.
-- Recover control after a script error or Chasm panic without exiting the host.
+- Recover control after a script error or Sugu panic without exiting the host.
 - Own and release runtime state across repeated loads and calls, with lifetime
   tests for host callbacks and values.
 
@@ -168,20 +168,20 @@ embedding API, bytecode VM, and JIT are unimplemented. The
 [interop proposal](interop.md#stable-embedding-api) defines the intended host
 operations; its stable C ABI follows validation of the embedding lifecycle.
 
-## Porting to Chasm
+## Porting to Sugu
 
-The Chasm compiler grows in `compiler/`, one pass at a time. Each step must reproduce the host's output byte for byte on the whole corpus, the compiler's own source included.
+The Sugu compiler grows in `compiler/`, one pass at a time. Each step must reproduce the host's output byte for byte on the whole corpus, the compiler's own source included.
 
 1. Lexer: identical token dumps.
 2. Parser: identical AST dumps.
 3. Checker, lowering, region pass, and validator: identical IR dumps and diagnostics.
 4. C emitter and driver: identical C.
 
-Port steps run on the host interpreter, or natively once `chasm0` compiles them. Dumps are canonical text with one item per line, and no addresses or hash-ordered output.
+Port steps run on the host interpreter, or natively once `sugu0` compiles them. Dumps are canonical text with one item per line, and no addresses or hash-ordered output.
 
-**Milestone 2: native self-hosting.** The completion test below passes. The Chasm compiler replaces the host's front end, validator, C emitter, and driver. The host interpreter and JavaScript emitter stay operational as reference lanes, fed by the host front end, so they do not yet exercise the Chasm front end.
+**Milestone 2: native self-hosting.** The completion test below passes. The Sugu compiler replaces the host's front end, validator, C emitter, and driver. The host interpreter and JavaScript emitter stay operational as reference lanes, fed by the host front end, so they do not yet exercise the Sugu front end.
 
-**Milestone 3: host replaced.** Port the interpreter and JavaScript emitter, build them with the Chasm compiler, and rerun the complete suite on every lane. Every supported command and behavior must survive. Then freeze the host.
+**Milestone 3: host replaced.** Port the interpreter and JavaScript emitter, build them with the Sugu compiler, and rerun the complete suite on every lane. Every supported command and behavior must survive. Then freeze the host.
 
 ## Self-host completion test
 
@@ -189,18 +189,18 @@ S is the compiler source in `compiler/`. Each stage compiles S with the previous
 
 | Stage | Compiler | Produces |
 | --- | --- | --- |
-| stage0 | `chasm0`, the Rust host, built with the pinned toolchain | |
-| stage1 | `chasm0` compiles S | `s1.c`, then cc builds `chasm1` |
-| stage2 | `chasm1` compiles S | `s2.c`, then cc builds `chasm2` |
-| stage3 | `chasm2` compiles S | `s3.c`, then cc builds `chasm3` |
+| stage0 | `sugu0`, the Rust host, built with the pinned toolchain | |
+| stage1 | `sugu0` compiles S | `s1.c`, then cc builds `sugu1` |
+| stage2 | `sugu1` compiles S | `s2.c`, then cc builds `sugu2` |
+| stage3 | `sugu2` compiles S | `s3.c`, then cc builds `sugu3` |
 
 Native self-hosting is complete when all five checks hold. Every comparison is exact, with no semantic normalization. Canonical dumps help locate a difference but never replace the comparison.
 
 1. `s2.c` and `s3.c` are byte-identical. This is the fixed point. [GCC's bootstrap](https://gcc.gnu.org/install/build.html) compares its stage2 and stage3 compilers the same way.
-2. `chasm2` and `chasm3` are bit-identical in the reference environment. This follows the [reproducible-builds definition](https://reproducible-builds.org/docs/definition/).
-3. `s1.c` and `s2.c` are byte-identical, so the host emitter and the Chasm emitter agree.
+2. `sugu2` and `sugu3` are bit-identical in the reference environment. This follows the [reproducible-builds definition](https://reproducible-builds.org/docs/definition/).
+3. `s1.c` and `s2.c` are byte-identical, so the host emitter and the Sugu emitter agree.
 4. The host interpreter, running S on S, also emits `s2.c`. This checks the interpreter against native execution on the largest program available.
-5. `chasm3` passes the full conformance suite on the native lanes. The interpreter and JavaScript lanes still run, and their results are recorded as host-produced.
+5. `sugu3` passes the full conformance suite on the native lanes. The interpreter and JavaScript lanes still run, and their results are recorded as host-produced.
 
 A fixed point shows that S builds itself consistently for those inputs. Two stages can share one miscompilation. Tests, sanitizers, and fixed points each establish only what they check.
 
@@ -210,12 +210,12 @@ A fixed point shows that S builds itself consistently for those inputs. Two stag
 - `bootstrap/seed/` holds `s3.c`, the C runtime, and a manifest. The manifest records SHA-256 hashes, the source commit, and the pinned reference environment.
 - A clean checkout plus that C compiler builds the seed compiler, which must reproduce the seed from S.
 - Regenerate the seed only when S needs a feature or fix the old seed lacks. Zig keeps the same rule for [its committed `zig1.wasm`](https://ziglang.org/news/goodbye-cpp/).
-- New features land only in the Chasm compiler. S may use one once a regenerated seed supports it. The documented chain runs from the host, through each seed, to the current compiler.
+- New features land only in the Sugu compiler. S may use one once a regenerated seed supports it. The documented chain runs from the host, through each seed, to the current compiler.
 - **Gated:** a [diverse double-compiling](https://dwheeler.com/trusting-trust/) check builds stage2 from both the host and the seed, then compares. It addresses compiler trust, a separate question from correctness.
 
 ## After self-hosting
 
-All of this happens in Chasm, and each item has its gate in [Bootstrap language](bootstrap-language.md#what-first-what-later).
+All of this happens in Sugu, and each item has its gate in [Bootstrap language](bootstrap-language.md#what-first-what-later).
 
 1. Resource syntax with move-only ownership and finalizers, on the semantics the Resources gate checked.
 2. Floats, user generics and traits, structural projection, closures.
@@ -246,18 +246,18 @@ validate its suitability for embedding through the runtime milestone.
 
 ```text
 host/              Rust stage0, no dependencies
-compiler/          Chasm compiler source S, grown pass by pass
-runtime/c/         chasm_rt.h, chasm_rt.c
-runtime/js/        chasm_rt.js
+compiler/          Sugu compiler source S, grown pass by pass
+runtime/c/         sugu_rt.h, sugu_rt.c
+runtime/js/        sugu_rt.js
 tests/run/         programs with expected output
 tests/check/       programs with expected diagnostics
 bootstrap/seed/    s3.c, runtime, manifest
 ```
 
 ```text
-chasm run <dir> [--checked]       interpret a package
-chasm build <dir> -o <file>       emit C and invoke cc
-chasm emit c|js <dir>             print generated code
-chasm dump tokens|ast|ir <file>   canonical dumps for diffs
-chasm test                        run conformance on every lane
+sugu run <dir> [--checked]       interpret a package
+sugu build <dir> -o <file>       emit C and invoke cc
+sugu emit c|js <dir>             print generated code
+sugu dump tokens|ast|ir <file>   canonical dumps for diffs
+sugu test                        run conformance on every lane
 ```

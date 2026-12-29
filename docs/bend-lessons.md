@@ -1,10 +1,10 @@
-# What Chasm can borrow from Bend
+# What Sugu can borrow from Bend
 
 > Status: research note, 2026-10-26
 
 Sources are the [Bend repository][repo] at commit `295e996574573e3a88827b1cf7045b437333c8f0` (v2.0.39, 2026-10-23), its guide, the [BendTT][tt-pdf] and [BendRT][rt-pdf] papers (cited by their Typst sources), and [bend-lang.com][site]. "Bend" means Bend 2. Bend 1 programs and HVM do not carry over ([README][readme-limits]).
 
-Borrow Bend's trust boundaries and its way of governing agents, not its type theory. These five ideas fit Chasm's compiler plan without dependent types or a prover:
+Borrow Bend's trust boundaries and its way of governing agents, not its type theory. These five ideas fit Sugu's compiler plan without dependent types or a prover:
 
 1. Specifications are reviewed apart from the code that implements them.
 2. Copyable data and owned resources are different kinds.
@@ -32,11 +32,11 @@ That result is real and narrow:
 - **It trusts foreign code by its type.** For a foreign definition, "the checker reads its type, never its code". The gate therefore fails while any definition outside Base depends on foreign or `@unsafe` code ([main.ts][main-taint]).
 - **Some facts sit outside the logic.** F32 operations are axioms, so nothing about floats can be proven ([README][readme-limits]). The equal-time promise behind parallel calls is unchecked, so a skewed program silently loses its parallelism ([BendRT][rt-limits]).
 
-The site advertises broader guarantees than these. Chasm documents should state each guarantee with its scope.
+The site advertises broader guarantees than these. Sugu documents should state each guarantee with its scope.
 
 ## Borrow now
 
-Every item is a recommendation, not adopted semantics or project governance. Items marked "language decision" would change Chasm's specification. The [compiler plan](compiler-plan.md) proceeds on its stated defaults until Mia decides.
+Every item is a recommendation, not adopted semantics or project governance. Items marked "language decision" would change Sugu's specification. The [compiler plan](compiler-plan.md) proceeds on its stated defaults until Mia decides.
 
 ### 1. Specifications are reviewed apart from implementations
 
@@ -54,20 +54,20 @@ This needs no language change. Whether CI enforces the split is Mia's choice.
 
 Every Bend type has a kind. `Data` may be copied, and `Type` has one owner. A list is as copyable as its elements, and a type built from two others takes the smaller quantity ([guide][guide-kind]). Handles are affine and opaque, so "no program can forge or reuse one" ([guide][guide-io]). The runtime uses this directly. A match frees the node it consumes, there is no garbage collector, and "a compiler may drop a copy the source spelled, never add one" ([guide][guide-hood], [BendRT][rt-copy]). Copying a `Data` value costs a reference count, emitted at the binder's second use ([BendRT][rt-own]).
 
-Recommended: qualify Chasm's value promise the same way, as the [compiler audit](compiler-audit.md) also does:
+Recommended: qualify Sugu's value promise the same way, as the [compiler audit](compiler-audit.md) also does:
 
 - Plain data keeps independent value semantics and may be copied.
 - Files, sockets, GPU buffers, foreign handles, and any struct, container, or closure that holds one are resources. Passing one by value moves it, use after move fails to compile, and its cleanup registration transfers exactly once.
 - A closure that captures a resource or a `&mut` borrow is not copyable.
-- Chasm's borrows spare it Bend's handle threading. A `&mut` borrow replaces handing the handle back beside every result.
+- Sugu's borrows spare it Bend's handle threading. A `&mut` borrow replaces handing the handle back beside every result.
 
-Leave out Bend's stricter rule that no function value may be copied. Bend needs it because Girard's and Curry's paradoxes both copy a function ([BendTT][tt-abstract]). Without a prover, Chasm only needs a closure to take the kind of what it captures.
+Leave out Bend's stricter rule that no function value may be copied. Bend needs it because Girard's and Curry's paradoxes both copy a function ([BendTT][tt-abstract]). Without a prover, Sugu only needs a closure to take the kind of what it captures.
 
 ### 3. Trust boundaries are tracked per function
 
 Bend treats `@unsafe` and foreign effects as promises. The gate walks the reference graph from the user's definitions, floods each promise back along it, and names every definition that depends on one ([main.ts][main-taint]). Effects run only on the event loop, "so proofs, termination and the GPU never touch host code" ([guide][guide-effects]).
 
-Chasm can draw this boundary without an IO monad. The compiler records, per function in typed IR, whether it reaches host effects, foreign calls, or raw pointers, and propagates that through calls. Every check, test, and future proof reports which functions it trusted rather than checked. Assume `&mut` borrows are exclusive. Then a function that reaches none of these depends only on its inputs, and its results and final `&mut` state are reproducible. Laws, compile-time evaluation, and parallelism can later rely on that class.
+Sugu can draw this boundary without an IO monad. The compiler records, per function in typed IR, whether it reaches host effects, foreign calls, or raw pointers, and propagates that through calls. Every check, test, and future proof reports which functions it trusted rather than checked. Assume `&mut` borrows are exclusive. Then a function that reaches none of these depends only on its inputs, and its results and final `&mut` state are reproducible. Laws, compile-time evaluation, and parallelism can later rely on that class.
 
 Three parts are language decisions: whether module-level mutable state exists, whether a function type records its effect class (otherwise calls through function values count as effects), and whether a public function's class is part of its API.
 
@@ -75,35 +75,35 @@ Three parts are language decisions: whether module-level mutable state exists, w
 
 Bend's gate prints one of two fixed lines and exits with 0 or 1 ([main.ts][main-strings], [verdict][main-verdict]). An open `?TODO` fails it ([main.ts][main-book]). When the TypeScript checker accepts what the kernel rejects, the gate prints a mismatch notice, never a pass ([main.ts][main-verdict]). The `--verdict` CI gate sorts each file into agree, relies on unsafe code, rejected, out of scope, false reject, timeout, or infrastructure error ([verdict gate][safe-gate]). A test is a Bend file that ends in the lines its run must print. It passes only when the checker's interpreter, the JS build, and the C build all print them ([test gate][test-gate]).
 
-For Chasm:
+For Sugu:
 
 - One check command with stable diagnostic codes and a machine-readable form, so agents act on facts instead of parsing prose.
 - Separate verdicts for "the program is wrong", "the tool cannot decide", and "the tool failed". Unsupported input fails closed.
 - Portable conformance tests that carry their expected output and pass only when the interpreter, JS, and native lanes all match it. Target-specific tests run on their declared targets. This gives the conformance suite in the [JavaScript backend notes](javascript-backend.md) a cheap format.
 
-Bend's checker is fast, and its errors precise, partly because it infers almost nothing ([guide][guide-affine]). Chasm can take a milder form: explicit function signatures, with inference only inside bodies (language decision).
+Bend's checker is fast, and its errors precise, partly because it infers almost nothing ([guide][guide-affine]). Sugu can take a milder form: explicit function signatures, with inference only inside bodies (language decision).
 
 ### 5. A small checking core, separate from the compiler
 
 Bend keeps its trusted parts small and human-owned. The checker has 3,882 lines and the Lean kernel with its proofs about 4,000, while the larger compiler is mostly agent-written ([AGENTS.md][agents], [README][readme-limits]). `--verdict` passes only when both checkers accept. Whatever the kernel cannot express fails, along with every definition that names it ([safe.ts][safe-scope]). CI caps the size of core files, and an oversized file "is made smaller by simplification, never by moving code out" ([repo gate][repo-gate]).
 
-Chasm's version is an independent validator for typed IR. It rechecks types, moves, borrows, and region escapes on the exact IR each backend consumes. The front end and optimizer can change fast and be agent-written. When the validator rejects what the front end accepted, that is a compiler bug, and the build stops. A size budget for the validator is optional. The validator cross-checks IR invariants. It does not show that lowering preserved source meaning, and the docs say so.
+Sugu's version is an independent validator for typed IR. It rechecks types, moves, borrows, and region escapes on the exact IR each backend consumes. The front end and optimizer can change fast and be agent-written. When the validator rejects what the front end accepted, that is a compiler bug, and the build stops. A size budget for the validator is optional. The validator cross-checks IR invariants. It does not show that lowering preserved source meaning, and the docs say so.
 
 ## Stage later
 
-**Laws as property tests.** This is the near-term path to laws, and it claims no proofs. Once the interpreter and a test runner exist, a law can be an ordinary Chasm predicate over generated inputs, kept in a module reviewed apart from the code it tests. [Behavior contracts](behavior-contracts.md) holds the broader open proposal. It may name only functions that reach no host, foreign, or unsafe code, so every backend can reproduce a run. A result is a pass count with its seed, or a shrunk counterexample, never "proven". Because it runs compiled code, it catches backend divergence that Bend's source-level proofs cannot see. Keep laws out of function bodies for now. An assertion that runs in development and vanishes in release would break Chasm's rule of one semantics for every build ([README](../README.md)). In-body contracts wait for error and panic semantics (language decision).
+**Laws as property tests.** This is the near-term path to laws, and it claims no proofs. Once the interpreter and a test runner exist, a law can be an ordinary Sugu predicate over generated inputs, kept in a module reviewed apart from the code it tests. [Behavior contracts](behavior-contracts.md) holds the broader open proposal. It may name only functions that reach no host, foreign, or unsafe code, so every backend can reproduce a run. A result is a pass count with its seed, or a shrunk counterexample, never "proven". Because it runs compiled code, it catches backend divergence that Bend's source-level proofs cannot see. Keep laws out of function bodies for now. An assertion that runs in development and vanishes in release would break Sugu's rule of one semantics for every build ([README](../README.md)). In-body contracts wait for error and panic semantics (language decision).
 
-**A total fragment, not a total program.** Bend requires termination per definition. A server loop counts down a fuel argument or is marked `@unsafe`, and the gate suggests moving unused unsafe definitions out of the proof's imports ([guide][guide-term], [main.ts][main-verdict]). Chasm can do the same without restricting loops. The compiler infers which functions terminate by construction, such as iteration over a finite collection or recursion on a smaller part. Future proofs may name only those functions, while application shells keep their `while` loops, servers, and event loops. Termination matters for proofs, because "a function that never returns could otherwise prove anything", and for compile-time evaluation ([guide][guide-term]). Property tests need only a timeout, so build this when proofs or compile-time evaluation arrive.
+**A total fragment, not a total program.** Bend requires termination per definition. A server loop counts down a fuel argument or is marked `@unsafe`, and the gate suggests moving unused unsafe definitions out of the proof's imports ([guide][guide-term], [main.ts][main-verdict]). Sugu can do the same without restricting loops. The compiler infers which functions terminate by construction, such as iteration over a finite collection or recursion on a smaller part. Future proofs may name only those functions, while application shells keep their `while` loops, servers, and event loops. Termination matters for proofs, because "a function that never returns could otherwise prove anything", and for compile-time evaluation ([guide][guide-term]). Property tests need only a timeout, so build this when proofs or compile-time evaluation arrive.
 
-**Structured fork-join.** Bend's parallel calls are safe because "a forked task owns its arguments" and pure code reaches no effects ([BendRT][rt-abstract]). Chasm could offer the same over effect-free functions once borrow aliasing rules exist. JS would run the forks in sequence and get the same result. This waits for the async and concurrency design.
+**Structured fork-join.** Bend's parallel calls are safe because "a forked task owns its arguments" and pure code reaches no effects ([BendRT][rt-abstract]). Sugu could offer the same over effect-free functions once borrow aliasing rules exist. JS would run the forks in sequence and get the same result. This waits for the async and concurrency design.
 
 ## Leave out
 
-- Dependent types, `Type : Type`, proofs as programs, and a mechanized kernel. They would remake the language, and Chasm has not chosen formal verification as a goal. Revisit only by explicit decision.
-- The IO monad and `do` blocks. Chasm is imperative, and idea 3 draws the same boundary without them.
-- Affine-by-default values, single-use closures, and `+` copy markers. Chasm's value semantics already covers plain data.
+- Dependent types, `Type : Type`, proofs as programs, and a mechanized kernel. They would remake the language, and Sugu has not chosen formal verification as a goal. Revisit only by explicit decision.
+- The IO monad and `do` blocks. Sugu is imperative, and idea 3 draws the same boundary without them.
+- Affine-by-default values, single-use closures, and `+` copy markers. Sugu's value semantics already covers plain data.
 - Restrictions that come from Bend's checker: no mutual recursion, no `if`, and no match on a computed value ([README][readme-limits]).
-- Bend's runtime design: one heap shared with the GPU, the fixed task grid, and the equal-time contract ([BendRT][rt-abstract]). Chasm's targets are applications, plugins, and embedding.
+- Bend's runtime design: one heap shared with the GPU, the fixed task grid, and the equal-time contract ([BendRT][rt-abstract]). Sugu's targets are applications, plugins, and embedding.
 
 ## Sequencing in the compiler plan
 
@@ -115,7 +115,7 @@ Chasm's version is an independent validator for typed IR. It rechecks types, mov
 
 ## Host note
 
-Bend shows that a TypeScript host can carry a checker plus a compiler that emits C and JS at this size, shipped as a Bun executable ([AGENTS.md][agents], [flake.nix][flake]). It also shows the costs. Native builds wait on clang, there is no separate compilation, and the README recommends the JS backend for fast development ([README][readme-limits]). Its JS lane overflows the host stack on deep non-tail recursion, which any JS backend has to plan for ([WONTFIX][wontfix-js]). None of this settles Chasm's host. The transferable lesson does not depend on the host. Keep the checker small and separately reviewed, and put the larger, agent-written compiler behind gates.
+Bend shows that a TypeScript host can carry a checker plus a compiler that emits C and JS at this size, shipped as a Bun executable ([AGENTS.md][agents], [flake.nix][flake]). It also shows the costs. Native builds wait on clang, there is no separate compilation, and the README recommends the JS backend for fast development ([README][readme-limits]). Its JS lane overflows the host stack on deep non-tail recursion, which any JS backend has to plan for ([WONTFIX][wontfix-js]). None of this settles Sugu's host. The transferable lesson does not depend on the host. Keep the checker small and separately reviewed, and put the larger, agent-written compiler behind gates.
 
 [repo]: https://github.com/bendlang/bend/tree/295e996574573e3a88827b1cf7045b437333c8f0
 [site]: https://bend-lang.com

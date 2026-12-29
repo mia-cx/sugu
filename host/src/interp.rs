@@ -1,6 +1,6 @@
 //! Reference interpreter over validated IR.
 //!
-//! Execution keeps calls, locals, and block cursors in heap vectors, so Chasm
+//! Execution keeps calls, locals, and block cursors in heap vectors, so Sugu
 //! call and block nesting never consumes the host thread's stack. Each call
 //! into the interpreter starts with fresh stacks, fuel, and call depth.
 

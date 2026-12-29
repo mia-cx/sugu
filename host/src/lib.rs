@@ -1,5 +1,5 @@
-//! Stage-zero Chasm: the compiler behind the `chasm` CLI, and an embedding
-//! API that runs Chasm functions inside a Rust application.
+//! Stage-zero Sugu: the compiler behind the `sugu` CLI, and an embedding
+//! API that runs Sugu functions inside a Rust application.
 //!
 //! [`Runtime`] is the embedding entry point; `docs/embedding.md` describes
 //! it. `docs/alpha.md` specifies the language and the CLI.
@@ -11,7 +11,7 @@ mod lower;
 mod parser;
 mod validate;
 
-// Compiler internals the `chasm` CLI uses. They are not a stable API.
+// Compiler internals the `sugu` CLI uses. They are not a stable API.
 #[doc(hidden)]
 pub mod diag;
 #[doc(hidden)]

@@ -1,4 +1,4 @@
-//! Runs a Chasm script inside a Rust application.
+//! Runs a Sugu script inside a Rust application.
 //!
 //! The host owns a wallet balance and lends scripts two capabilities:
 //! `withdraw` and `log`. Each call's failure comes back as a value, and the
@@ -9,7 +9,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use chasm::{Runtime, Value};
+use sugu::{Runtime, Value};
 
 const SCRIPT: &str = r#"
 fn checkout(price: Int, quantity: Int) -> Int {

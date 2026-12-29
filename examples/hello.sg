@@ -1,0 +1,4 @@
+// The smallest Sugu program.
+fn main() {
+    print("Hello, Sugu!")
+}

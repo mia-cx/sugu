@@ -1,8 +1,8 @@
-# Chasm Design Notes: JavaScript Backend
+# Sugu Design Notes: JavaScript Backend
 
 > **Status:** Draft
 >
-> JavaScript is a first-class Chasm compilation target. It allows Chasm applications and libraries to run directly in browsers, Node.js, and JavaScript workers without requiring WebAssembly.
+> JavaScript is a first-class Sugu compilation target. It allows Sugu applications and libraries to run directly in browsers, Node.js, and JavaScript workers without requiring WebAssembly.
 
 ## Backend Architecture
 
@@ -33,9 +33,9 @@ The core language semantics remain the same across backends. Host APIs and low-l
 The output target and host platform are separate concepts:
 
 ```bash
-chasm build --target javascript --platform browser
-chasm build --target javascript --platform node
-chasm build --target javascript --platform worker
+sugu build --target javascript --platform browser
+sugu build --target javascript --platform node
+sugu build --target javascript --platform worker
 ```
 
 The profiles provide different host capabilities:
@@ -48,17 +48,17 @@ A program that uses unavailable host capabilities should fail at compile time wh
 
 ## ECMAScript Modules
 
-Each Chasm module compiles to an ECMAScript module:
+Each Sugu module compiles to an ECMAScript module:
 
 ```text
 src/
-    app.chasm               → dist/app.js
+    app.sg               → dist/app.js
     net/
-        http.chasm          → dist/net/http.js
-        module.chasm        → dist/net.js
+        http.sg          → dist/net/http.js
+        module.sg        → dist/net.js
 ```
 
-Chasm's filesystem modules and explicit barrel exports map naturally to ESM imports and exports. Generated output should remain compatible with standard JavaScript runtimes, bundlers, and tree-shaking tools.
+Sugu's filesystem modules and explicit barrel exports map naturally to ESM imports and exports. Generated output should remain compatible with standard JavaScript runtimes, bundlers, and tree-shaking tools.
 
 ## Output Artifacts
 
@@ -71,8 +71,8 @@ module.d.ts
 ```
 
 - JavaScript contains executable ESM output.
-- Source maps preserve Chasm locations in browser and Node debuggers.
-- TypeScript declarations allow JavaScript and TypeScript applications to consume exported Chasm APIs.
+- Source maps preserve Sugu locations in browser and Node debuggers.
+- TypeScript declarations allow JavaScript and TypeScript applications to consume exported Sugu APIs.
 
 Readable stack traces and reliable source maps are part of the backend's correctness requirements.
 
@@ -82,7 +82,7 @@ On the JavaScript backend, imported JavaScript modules should compile to direct 
 
 Conceptually:
 
-```chasm
+```sugu
 extern "js" module npm::"date-fns" as dates
 
 let result = dates#format(
@@ -97,17 +97,17 @@ A mixed project may retain the ordinary JavaScript ecosystem files:
 
 ```text
 project/
-    chasm.toml
+    sugu.toml
     package.json
     pnpm-lock.yaml
 
     src/
-        main.chasm
+        main.sg
 ```
 
 npm, pnpm, or another supported JavaScript package manager remains responsible for installation and lockfiles.
 
-TypeScript declaration files can provide the starting point for generated Chasm foreign-module contracts. Complex TypeScript features may require generated approximations, manual binding overrides, or a dynamic `JsValue` escape hatch.
+TypeScript declaration files can provide the starting point for generated Sugu foreign-module contracts. Complex TypeScript features may require generated approximations, manual binding overrides, or a dynamic `JsValue` escape hatch.
 
 ## Browser APIs
 
@@ -115,19 +115,19 @@ Browser APIs may be described by generated contracts derived from Web IDL or Typ
 
 Conceptually:
 
-```chasm
+```sugu
 let element = dom::document#querySelector(
     selector: "#app",
 )
 ```
 
-Chasm should not build a separate DOM abstraction when direct, typed bindings can represent the platform accurately.
+Sugu should not build a separate DOM abstraction when direct, typed bindings can represent the platform accurately.
 
 ## Preserving Value Semantics
 
-JavaScript objects have reference semantics; Chasm values do not. Generated JavaScript must preserve Chasm's observable value semantics.
+JavaScript objects have reference semantics; Sugu values do not. Generated JavaScript must preserve Sugu's observable value semantics.
 
-```chasm
+```sugu
 let second = first
 second.name = "changed"
 ```
@@ -142,15 +142,15 @@ The backend may use:
 - Immutable internal representations
 - Explicit copying when required
 
-A foreign `JsValue` retains JavaScript reference semantics and remains distinct from an ordinary Chasm value.
+A foreign `JsValue` retains JavaScript reference semantics and remains distinct from an ordinary Sugu value.
 
 ## Regional Memory on a Garbage-Collected Host
 
-JavaScript cannot guarantee immediate physical reclamation of ordinary object memory. The JavaScript backend therefore preserves Chasm's lifetime and resource semantics while delegating physical object reclamation to the host garbage collector.
+JavaScript cannot guarantee immediate physical reclamation of ordinary object memory. The JavaScript backend therefore preserves Sugu's lifetime and resource semantics while delegating physical object reclamation to the host garbage collector.
 
 At region destruction, generated code:
 
-1. Runs deterministic Chasm resource finalizers.
+1. Runs deterministic Sugu resource finalizers.
 2. Unregisters region-owned browser or host resources.
 3. Releases references owned by the region.
 4. Allows the JavaScript garbage collector to reclaim ordinary object memory later.
@@ -164,11 +164,11 @@ Useful region-owned browser resources include:
 - WebSocket connections
 - WebGL or WebGPU resources
 
-Chasm must not claim that a JavaScript build can force immediate physical memory reclamation.
+Sugu must not claim that a JavaScript build can force immediate physical memory reclamation.
 
 ## Layout-Sensitive Operations
 
-Ordinary JavaScript objects do not have a stable native memory layout. Layout-sensitive Chasm features therefore require explicit target capabilities.
+Ordinary JavaScript objects do not have a stable native memory layout. Layout-sensitive Sugu features therefore require explicit target capabilities.
 
 A hybrid representation is preferred:
 
@@ -194,29 +194,29 @@ These rules require shared backend conformance tests.
 
 ## Async Interop
 
-The JavaScript backend should eventually map Chasm asynchronous functions to JavaScript promises and allow declared promise-returning JavaScript functions to participate in Chasm async code.
+The JavaScript backend should eventually map Sugu asynchronous functions to JavaScript promises and allow declared promise-returning JavaScript functions to participate in Sugu async code.
 
 The exact async model remains undecided. It must account for:
 
-- Promise rejection and Chasm errors
+- Promise rejection and Sugu errors
 - Region lifetimes across suspension
 - Cancellation
 - Browser and Node event loops
-- Async callbacks entering Chasm
+- Async callbacks entering Sugu
 
 ## Toolchain Integration
 
-Chasm emits standards-based ESM and delegates bundling, minification, package resolution, and development serving to mature JavaScript tools:
+Sugu emits standards-based ESM and delegates bundling, minification, package resolution, and development serving to mature JavaScript tools:
 
 ```text
-Chasm compiler
+Sugu compiler
     ↓
 ESM JavaScript + source maps + TypeScript declarations
     ↓
 Vite, esbuild, Rollup, Node.js, or a browser
 ```
 
-Chasm should not implement its own JavaScript bundler.
+Sugu should not implement its own JavaScript bundler.
 
 ## Backend Conformance
 
@@ -239,10 +239,10 @@ The suite must cover:
 1. Establish the typed-IR interpreter as the semantic reference.
 2. Emit standards-based ESM from typed IR.
 3. Add source maps and browser debugging.
-4. Implement Chasm value semantics in generated JavaScript.
+4. Implement Sugu value semantics in generated JavaScript.
 5. Add direct JavaScript module bindings.
-6. Generate TypeScript declarations for Chasm exports.
+6. Generate TypeScript declarations for Sugu exports.
 7. Consume straightforward TypeScript declarations for imports.
 8. Add DOM and npm workflows.
-9. Add async interoperability after Chasm's async semantics are defined.
+9. Add async interoperability after Sugu's async semantics are defined.
 10. Add layout-sensitive JavaScript representations where required.

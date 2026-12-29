@@ -1,4 +1,4 @@
-//! `chasm`: the stage-zero Chasm compiler for the scalar alpha.
+//! `sugu`: the stage-zero Sugu compiler for the scalar alpha.
 //! `docs/alpha.md` specifies the commands and language it accepts.
 
 use std::ffi::OsString;
@@ -8,19 +8,19 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
 
-use chasm::interp::{self, Trap};
-use chasm::{CompileError, diag, emit_c, ir, native};
+use sugu::interp::{self, Trap};
+use sugu::{CompileError, diag, emit_c, ir, native};
 
 const USAGE: &str = "\
 Usage:
-  chasm check PATH             check a program
-  chasm run PATH               check, then interpret a program
-  chasm emit c PATH            print the generated C to stdout
-  chasm build PATH -o OUTPUT   compile a program to a native executable
-  chasm help                   show this help
-  chasm --version              show the version
+  sugu check PATH             check a program
+  sugu run PATH               check, then interpret a program
+  sugu emit c PATH            print the generated C to stdout
+  sugu build PATH -o OUTPUT   compile a program to a native executable
+  sugu help                   show this help
+  sugu --version              show the version
 
-PATH is a single .chasm source file. `build` runs the C compiler named by $CC,
+PATH is a single .sg source file. `build` runs the C compiler named by $CC,
 or `cc`, without a shell.
 
 Exit status: 0 success, 1 program or build error, 2 usage error,
@@ -32,7 +32,7 @@ const INTERNAL_ERROR: u8 = 70;
 const PANIC_STATUS: u8 = 101;
 
 /// Generous room for the recursive compile passes, which the 200-level
-/// nesting limit bounds. The interpreter keeps Chasm calls on the heap.
+/// nesting limit bounds. The interpreter keeps Sugu calls on the heap.
 const STACK_BYTES: usize = 512 << 20;
 
 enum Cli {
@@ -47,7 +47,7 @@ enum Cli {
 fn main() -> ExitCode {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let worker = thread::Builder::new()
-        .name("chasm".into())
+        .name("sugu".into())
         .stack_size(STACK_BYTES)
         .spawn(move || execute(&args))
         .expect("spawn the compiler thread");
@@ -59,13 +59,13 @@ fn execute(args: &[OsString]) -> ExitCode {
     let cli = match parse_args(args) {
         Ok(cli) => cli,
         Err(message) => {
-            eprintln!("chasm: error: {message}\nRun `chasm help` for usage.");
+            eprintln!("sugu: error: {message}\nRun `sugu help` for usage.");
             return ExitCode::from(USAGE_ERROR);
         }
     };
     match cli {
         Cli::Help => write_stdout(format!("{USAGE}\n").as_bytes()),
-        Cli::Version => write_stdout(format!("chasm {}\n", env!("CARGO_PKG_VERSION")).as_bytes()),
+        Cli::Version => write_stdout(format!("sugu {}\n", env!("CARGO_PKG_VERSION")).as_bytes()),
         Cli::Check(path) => match compile(&path) {
             Ok(_) => ExitCode::SUCCESS,
             Err(code) => code,
@@ -116,7 +116,7 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
                 "unknown emit target `{}`; this alpha emits only `c`",
                 target.to_string_lossy()
             )),
-            None => Err("`emit` needs a target: `chasm emit c PATH`".into()),
+            None => Err("`emit` needs a target: `sugu emit c PATH`".into()),
         },
         Some("build") => parse_build(&rest),
         _ => Err(format!("unknown command `{}`", command.to_string_lossy())),
@@ -200,10 +200,10 @@ fn compile(path: &Path) -> Result<ir::Program, ExitCode> {
             "source is not valid UTF-8 text",
         )])
     })?;
-    chasm::compile(&source, &[], true).map_err(|error| match error {
+    sugu::compile(&source, &[], true).map_err(|error| match error {
         CompileError::Source(diagnostics) => report(&diagnostics),
         CompileError::Internal(_) => {
-            eprintln!("chasm: {error}");
+            eprintln!("sugu: {error}");
             ExitCode::from(INTERNAL_ERROR)
         }
     })
@@ -243,6 +243,6 @@ fn write_stdout(bytes: &[u8]) -> ExitCode {
 }
 
 fn fail(message: &str) -> ExitCode {
-    eprintln!("chasm: error: {message}");
+    eprintln!("sugu: error: {message}");
     ExitCode::from(PROGRAM_ERROR)
 }

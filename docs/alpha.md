@@ -1,4 +1,4 @@
-# Chasm alpha
+# Sugu alpha
 
 > **Status:** `0.1.0-alpha.1`, an early alpha of the stage-zero host in `host/`.
 > It implements a scalar slice of the [bootstrap language](bootstrap-language.md),
@@ -12,15 +12,15 @@ Anything it does not list is rejected with a diagnostic.
 ## Commands
 
 ```text
-chasm check PATH                 check a program; print nothing on success
-chasm run PATH                   check, then interpret the program
-chasm emit c PATH                check, then print the generated C to stdout
-chasm build PATH -o OUTPUT       check, generate C, and compile it to a native executable
-chasm help                       print usage (also -h, --help)
-chasm --version                  print the version (also -V)
+sugu check PATH                 check a program; print nothing on success
+sugu run PATH                   check, then interpret the program
+sugu emit c PATH                check, then print the generated C to stdout
+sugu build PATH -o OUTPUT       check, generate C, and compile it to a native executable
+sugu help                       print usage (also -h, --help)
+sugu --version                  print the version (also -V)
 ```
 
-`PATH` names one `.chasm` source file; directories and multi-file packages are not
+`PATH` names one `.sg` source file; directories and multi-file packages are not
 supported. The extension is not enforced. Run from the repository with
 `cargo run -- <command> ...`.
 
@@ -234,7 +234,7 @@ that caused it to stderr, then exits with status 101:
 
 ```text
 panic: integer overflow
-  at examples/overflow.chasm:2:22
+  at examples/overflow.sg:2:22
 ```
 
 The location's path is the `PATH` given to `run` or `build`. Output printed
@@ -252,7 +252,7 @@ so recursion reaches the guard without using the host stack, while native
 executables use the platform's main-thread stack, which large frames or deep
 recursion can exhaust before the guard is reached. Host memory or
 stack exhaustion is outside the portable contract and may terminate execution
-without a Chasm panic. Infinite loops run forever on both lanes while host
+without a Sugu panic. Infinite loops run forever on both lanes while host
 resources remain available.
 
 A program that returns from `main` exits with status 0. Write errors on stdout

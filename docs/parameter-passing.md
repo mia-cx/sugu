@@ -1,14 +1,14 @@
-# Chasm Design Notes: Parameter Passing and Structural Projection
+# Sugu Design Notes: Parameter Passing and Structural Projection
 
 > **Status:** Draft
 >
-> Chasm models every function as accepting one parameter object. Ordinary parameter syntax is ergonomic sugar over that model. Values are passed independently by default; borrowing and caller-visible mutation must be explicit.
+> Sugu models every function as accepting one parameter object. Ordinary parameter syntax is ergonomic sugar over that model. Values are passed independently by default; borrowing and caller-visible mutation must be explicit.
 
 ## One Conceptual Argument
 
 Although functions use ordinary parameter syntax:
 
-```chasm
+```sugu
 fn readFile(
     path: Path,
     encoding: Encoding = Utf8,
@@ -17,7 +17,7 @@ fn readFile(
 
 they are conceptually equivalent to:
 
-```chasm
+```sugu
 struct ReadFileArgs {
     path: Path
     encoding: Encoding = Utf8
@@ -34,7 +34,7 @@ The model is conceptual and applies once per call. Lowering never wraps a parame
 
 Named arguments are preferred when they make a call easier to understand:
 
-```chasm
+```sugu
 std::fs#readFile(
     path: "notes.txt",
 )
@@ -42,7 +42,7 @@ std::fs#readFile(
 
 Instead of:
 
-```chasm
+```sugu
 std::fs#readFile("notes.txt")
 ```
 
@@ -52,7 +52,7 @@ Parameter names are part of a function's public API. Renaming a public parameter
 
 **Proposal.** A named argument may omit its value when a visible variable has the same name:
 
-```chasm
+```sugu
 http#respond(request, response:)
 ```
 
@@ -69,7 +69,7 @@ A bare argument remains positional. Shorthand does not insert a borrow;
 
 Positional arguments remain supported where their meaning is clear:
 
-```chasm
+```sugu
 math#max(4, 8)
 ```
 
@@ -77,7 +77,7 @@ Once a named argument appears, every remaining argument must also be named.
 
 Valid:
 
-```chasm
+```sugu
 image#resize(
     image,
     width: 800,
@@ -87,7 +87,7 @@ image#resize(
 
 Invalid:
 
-```chasm
+```sugu
 image#resize(
     image,
     width: 800,
@@ -101,7 +101,7 @@ Function parameter objects are structurally compatible. If a value contains ever
 
 Given:
 
-```chasm
+```sugu
 struct ProjectConfig {
     path: Path
     encoding: Encoding
@@ -111,7 +111,7 @@ struct ProjectConfig {
 
 And:
 
-```chasm
+```sugu
 fn readFile(config: {
     path: Path
     encoding: Encoding
@@ -120,7 +120,7 @@ fn readFile(config: {
 
 This call is valid:
 
-```chasm
+```sugu
 std::fs#readFile(projectConfig)
 ```
 
@@ -128,7 +128,7 @@ std::fs#readFile(projectConfig)
 
 This makes it practical to maintain one project configuration that is consumed by many independent tools:
 
-```chasm
+```sugu
 formatter#run(project)
 
 compiler#build(project)
@@ -144,13 +144,13 @@ The [bootstrap subset](bootstrap-language.md#structural-projection) proposes the
 
 Passing a value normally gives the function an independent local value:
 
-```chasm
+```sugu
 fn normalize(config: Config) {
     config.lineWidth = 100
 }
 ```
 
-```chasm
+```sugu
 let config = Config(
     lineWidth: 80,
 )
@@ -171,13 +171,13 @@ A proposed refinement limits the guarantee to ordinary copyable data and gives r
 
 A function can borrow existing data without taking ownership:
 
-```chasm
+```sugu
 fn inspect(config: &Config)
 ```
 
 The caller must borrow the value explicitly:
 
-```chasm
+```sugu
 inspect(&config)
 ```
 
@@ -187,13 +187,13 @@ A read-only borrow cannot mutate the borrowed value.
 
 Caller-visible mutation requires explicit opt-in from both the function and the caller:
 
-```chasm
+```sugu
 fn normalize(config: &mut Config) {
     config.lineWidth = 100
 }
 ```
 
-```chasm
+```sugu
 normalize(&mut config)
 ```
 
@@ -235,7 +235,7 @@ This lint awaits borrow support in the compiler.
 
 ## Parameter and Pointer Forms
 
-Chasm distinguishes safe values and borrows from raw pointers:
+Sugu distinguishes safe values and borrows from raw pointers:
 
 ```text
 T          owned local value
@@ -260,16 +260,16 @@ The precise lifetime and aliasing rules for borrows remain to be designed.
 
 Mutation should always be visible.
 
-```chasm
+```sugu
 process(config)
 ```
 
 This call does not mutate the caller's value.
 
-```chasm
+```sugu
 process(&mut config)
 ```
 
 This call may mutate the caller's value.
 
-Chasm should have no hidden reference semantics and no accidental object mutation. The syntax should communicate ownership and intent directly.
+Sugu should have no hidden reference semantics and no accidental object mutation. The syntax should communicate ownership and intent directly.
