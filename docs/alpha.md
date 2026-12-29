@@ -472,7 +472,7 @@ each measures its own memory:
 - The interpreter keeps calls on the heap, and all active calls may take 64 MB together.
 
 A struct takes at most 4,096 bytes, and the variables, intermediate values and passed
-arguments of one function at most 65,536. An `Int` takes 4 bytes, a `Bool` 1 and a `String`
+arguments of one function at most 65,536. Tests have no such limit. An `Int` takes 4 bytes, a `Bool` 1 and a `String`
 16. Pass a large struct with `&` to avoid the copy. An infinite loop runs forever in both.
 
 A program that returns from `main` exits with status 0. Write errors on stdout

@@ -462,7 +462,8 @@ fn lower_function(
         body,
     };
     let frame = function.frame();
-    if frame > MAX_FRAME {
+    // Tests run only in the interpreter, which limits the memory of all calls.
+    if frame > MAX_FRAME && !test {
         let message = format!(
             "`{}` keeps {frame} bytes in variables, and a function at most {MAX_FRAME}",
             decl.name

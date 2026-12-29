@@ -172,3 +172,20 @@ fn expect_keeps_the_value_a_later_borrow_changes() {
     let stderr = String::from_utf8(refused.stderr).unwrap();
     assert!(stderr.contains("pass `actual` by value"), "{stderr}");
 }
+
+#[test]
+fn a_test_may_compare_many_large_structs() {
+    let list =
+        |item: &dyn Fn(usize) -> String, by: &str| (0..200).map(item).collect::<Vec<_>>().join(by);
+    let fields = list(&|n| format!("f{n}: Int"), "\n");
+    let values = list(&|n| format!("f{n}: {n}"), ", ");
+    let expects = format!("expect(make(), Big({values}))\n").repeat(40);
+    let source = format!(
+        "struct Big {{\n{fields}\n}}\nfn make() -> Big {{ return Big({values}) }}\ntest \"t\" {{\n{expects}}}\n"
+    );
+    let dir = Folder::new("large", &[("a.sg", &source)]);
+    assert_eq!(
+        dir.stdout(&["test", "a.sg"]),
+        (Some(0), "1 passed, 0 failed\n".into())
+    );
+}
