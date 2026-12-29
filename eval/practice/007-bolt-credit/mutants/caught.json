@@ -1,0 +1,5 @@
+{
+  "per-piece.patch": ["example-cut", "whole-metres", "odd-tail", "rate-tie", "half-tie", "tied-both-sides"],
+  "trim-first.patch": ["raw-limit"],
+  "whole-piece.patch": ["example-cut", "odd-tail", "tied-both-sides"]
+}
