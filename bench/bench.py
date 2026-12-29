@@ -88,13 +88,15 @@ def measure_sugu(work):
     check = [SUGU, "check", "."]
     build = lambda source, to: [SUGU, "build", source, "-o", to]
     got = {"release compiler": Path(compiler).name}
-    got["check"], check_memory = repeat(check, big)
+    got["check"], check_memory = repeat(check, big, env, before=forget)
     _, emit_memory = repeat([SUGU, "emit", "c", "."], big)
     got["memory"] = max(check_memory, emit_memory)
     got["release"], got["release memory"] = repeat(build(".", output), big, env, before=forget)
     got["answer"] = answer(output)
     got["release again"], _ = repeat(build(".", output), big, env)
-    got["check edit"], _ = repeat(check, big, before=edit)
+    run(check, big, env)
+    got["check again"], _ = repeat(check, big, env)
+    got["check edit"], _ = repeat(check, big, env, before=edit)
     got["release edit"], _ = repeat(build(".", output), big, env, before=edit)
     edit.finish()
     run(build(".", output), big, env)
@@ -285,6 +287,7 @@ def main():
     print(f"\nLoad average {load:.1f} before and {os.getloadavg()[0]:.1f} after, on {os.cpu_count()} processors. "
           f"Took {time.perf_counter() - started:.0f} s.")
     print("Compiler memory isn't like for like yet: Sugu's is for checking and emitting C, Blood's for a development build.")
+    print(f"Sugu checks the unchanged package in {seconds(sugu['check again'])}.")
     print(f"Sugu's release builds use {sugu['release compiler']}, and take {seconds(sugu['release again'])} when nothing changed. The largest compiler process took {size(sugu['release memory'])}.")
     print("Sugu is unavailable where it has no development build or `sugu test` yet.")
 
