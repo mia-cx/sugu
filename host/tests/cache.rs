@@ -137,6 +137,24 @@ fn only_the_changed_module_is_compiled_again() {
 }
 
 #[test]
+fn a_cached_caller_must_match_the_new_borrow_mode() {
+    let project = Project::new("borrow");
+    let main = "import lib\nfn main() { let n = 7\nlib#show(&n) }";
+    let lib = "export fn show(n: &Int) { print(n) }";
+    project.write("main.sg", main);
+    project.write("lib.sg", lib);
+    assert_eq!(project.build(|_| ()), (2, "7\n".into()));
+    project.write("main.sg", &main.replace("7", "8"));
+    assert_eq!(project.build(|_| ()), (1, "8\n".into()));
+    project.write("lib.sg", &lib.replace("&Int", "&mut Int"));
+    let rejected = project.command("program").output().unwrap();
+    assert_eq!(rejected.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("pass `n` with `&mut`"));
+    project.write("main.sg", &main.replace("&n", "&mut n"));
+    assert_eq!(project.build(|_| ()).1, "7\n");
+}
+
+#[test]
 fn a_warm_build_follows_imports_and_rechecks_callers_after_layout_changes() {
     let project = Project::new("layout");
     let main = "import lib\nfn main() { print(lib#make(n: 7).r) }";

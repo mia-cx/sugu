@@ -106,6 +106,33 @@ fn every_code_names_the_mistake_it_describes() {
             "fn main() { a(m: 1) }\nfn a(n: Int) { }",
         ),
         (Code::NamedArgument, "fn main() { print(1, value: 2) }"),
+        (Code::ArgumentMode, "fn f(n: &Int) {}\nfn main() { f(1) }"),
+        (
+            Code::BorrowConflict,
+            "struct P { x: Int\ny: Int }\nfn take(a: &Int, b: Int) {}\nfn bump(n: &mut Int) -> Int { n = n + 1\nreturn n }\nfn main() { let p = P(x: 1, y: 2)\ntake(&p.x, bump(&mut p.y)) }",
+        ),
+        (Code::ArgumentMode, "fn main() { let n = 1\nprint(&n) }"),
+        (
+            Code::ArgumentMode,
+            "struct P { x: Int }\nfn main() { let n = 1\nlet p = P(x: &n) }",
+        ),
+        (Code::InvalidBorrow, "fn f(n: &Int) {}\nfn main() { f(&1) }"),
+        (
+            Code::InvalidBorrow,
+            "fn f(n: &Int) -> &Int { return n }\nfn main() {}",
+        ),
+        (
+            Code::ReadOnly,
+            "fn write(n: &mut Int) {}\nfn f(n: &Int) { write(&mut n) }\nfn main() {}",
+        ),
+        (
+            Code::ReadOnly,
+            "struct P { x: Int }\nfn f(p: &P) { p.x = 2 }\nfn main() {}",
+        ),
+        (
+            Code::BorrowConflict,
+            "fn f(a: &mut Int, b: &mut Int) {}\nfn main() { let n = 1\nf(&mut n, &mut n) }",
+        ),
         (
             Code::DuplicateArgument,
             "fn main() { a(1, n: 1) }\nfn a(n: Int) { }",

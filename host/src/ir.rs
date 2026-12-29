@@ -116,8 +116,8 @@ pub struct Function {
     pub exported: bool,
     /// File position of the name, shared by all operations in this function.
     pub origin: Span,
-    /// Parameters are locals `0..param_count`.
-    pub param_count: usize,
+    /// Parameters occupy the first locals, in declaration order.
+    pub param_modes: Vec<Mode>,
     pub locals: Vec<Local>,
     /// `None` for functions that return no value.
     pub ret: Option<Ty>,
@@ -150,6 +150,52 @@ pub enum Operand {
     Str(StrId),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    Value,
+    Read,
+    Mut,
+}
+
+impl Mode {
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Self::Value => "",
+            Self::Read => "&",
+            Self::Mut => "&mut ",
+        }
+    }
+}
+
+/// A local or one of its scalar fields. Only call arguments can borrow it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub root: LocalId,
+    pub field: Option<usize>,
+}
+
+impl Place {
+    pub fn overlaps(self, other: Self) -> bool {
+        self.root == other.root
+            && (self.field.is_none() || other.field.is_none() || self.field == other.field)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Argument {
+    Value(Operand),
+    Borrow { place: Place, mutable: bool },
+}
+
+impl Argument {
+    pub fn value(self) -> Operand {
+        let Self::Value(value) = self else {
+            unreachable!("constructors and hosts only receive values")
+        };
+        value
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Rvalue {
     Use(Operand),
@@ -174,7 +220,7 @@ pub enum Rvalue {
     Not(Operand),
     Call {
         callee: Callee,
-        args: Vec<Operand>,
+        args: Vec<Argument>,
         span: Offset,
     },
 }
@@ -193,7 +239,7 @@ pub enum Stmt {
     /// A call whose result, if any, is discarded.
     Call {
         callee: Callee,
-        args: Vec<Operand>,
+        args: Vec<Argument>,
         span: Offset,
     },
     /// All arguments have been evaluated before any bytes are written.

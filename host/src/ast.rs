@@ -1,6 +1,7 @@
 //! Untyped syntax tree produced by the parser.
 
 use crate::diag::Span;
+use crate::ir::Mode;
 
 /// One source file, which is one module.
 pub struct File {
@@ -43,6 +44,7 @@ pub struct FnDecl {
 }
 
 pub struct Param {
+    pub mode: Mode,
     pub name: String,
     pub span: Span,
     pub ty: TypeName,
@@ -90,6 +92,8 @@ pub struct Expr {
     /// Levels of expression below this one; 0 for a leaf. The parser bounds it
     /// so the recursive passes stay off the end of the host stack.
     pub height: u32,
+    /// Evaluating this expression might change an earlier operand.
+    pub may_write: bool,
 }
 
 pub enum ExprKind {
@@ -119,6 +123,7 @@ pub struct Callee {
 }
 
 pub struct Arg {
+    pub mode: Mode,
     pub name: Option<(String, Span)>,
     pub value: Expr,
 }

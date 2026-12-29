@@ -2,7 +2,7 @@
 
 > **Status:** `0.1.0-alpha.1`, an early alpha of the stage-zero host in `host/`.
 > It implements scalars and plain structs from the [bootstrap language](bootstrap-language.md).
-> It cannot compile itself and has no borrows, regions or resources.
+> It cannot compile itself and has no regions or resources.
 
 This document is the contract for what the alpha accepts and how programs behave.
 Anything it does not list is rejected with a diagnostic.
@@ -133,7 +133,7 @@ also reports at most one body error per function, in source order.
 - Keywords: `import export struct fn let if else while return true false and or not`.
 - Reserved words, rejected wherever they appear with "this alpha does not
   support": `enum match for in break continue try async await region
-  trait mut`.
+  trait`. The word `mut` is reserved for use after `&`.
 
 ### Statement ends
 
@@ -187,11 +187,10 @@ struct Pixel {
     a: Int
 }
 
-fn invert(p: Pixel) -> Pixel {
+fn invert(p: &mut Pixel) {
     p.r = 255 - p.r
     p.g = 255 - p.g
     p.b = 255 - p.b
-    return p
 }
 ```
 
@@ -200,7 +199,7 @@ fn invert(p: Pixel) -> Pixel {
 - Construct a value with `Pixel(r: 12, g: 34, b: 56, a: 128)`. Give every field
   once by name. Expressions run once each, in the order written.
 - Read a field with `p.r`. Assign a field of a variable with `p.r = 0`.
-  Binding, assigning, passing or returning a struct makes an independent copy.
+  Binding, assigning, passing by value or returning a struct makes an independent copy.
   To print a struct, pass its fields to `print`.
 - `export struct` publishes the type and all its fields. After `import color`,
   use `color::Pixel` for both the type and the constructor. An alias still
@@ -219,7 +218,8 @@ field     = IDENT ":" ( "Int" | "Bool" | "String" ) END ;
 test      = "test" STRING block ;
 fn_decl   = [ "export" ] "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
 params    = param { "," param } [ "," ] ;
-param     = IDENT ":" type ;
+param     = IDENT ":" [ mode ] type ;
+mode      = "&" [ "mut" ] ;
 type      = [ IDENT "::" ] IDENT ;
 
 block     = "{" { stmt END } "}" ;          (* END: a statement-ending newline, or before "}" *)
@@ -241,7 +241,7 @@ unary     = "-" unary | primary { "." IDENT } ;
 primary   = INT | STRING | "true" | "false" | IDENT | call | "(" expr ")" ;
 call      = [ IDENT ( "#" | "::" ) ] IDENT "(" [ args ] ")" ;
 args      = arg { "," arg } [ "," ] ;
-arg       = [ IDENT ":" ] expr ;
+arg       = [ IDENT ":" ] [ mode ] expr ;
 ```
 
 Precedence runs from loosest to tightest: `or`, `and`, `not`, comparisons,
@@ -325,7 +325,7 @@ fn main() {
   cannot be redefined.
 - Functions may call each other in any order, including recursively.
 - A call names a function or constructs a struct. Variables have a separate namespace.
-- Parameters and `let` bindings are variables, and every variable is mutable.
+- Parameters and `let` bindings are mutable except for read-only parameters (`&T`).
   A `let` is visible from the next statement to the end of its block.
 - A variable name cannot be declared while another variable with that name is
   visible. Sibling blocks may reuse a name.
@@ -371,6 +371,27 @@ positional, named (`name: value`), or a positional prefix followed by named
 arguments. Positional arguments fill parameters in order; each named argument
 fills the parameter with that name. Every parameter must be filled exactly once.
 Default values are not supported.
+
+The parameter and argument must agree on how to pass a value.
+
+| Parameter | Argument | What the function can do |
+| --- | --- | --- |
+| `p: Pixel` | `pixel` | Change its own copy. |
+| `p: &Pixel` | `&pixel` | Read the caller's pixel. |
+| `p: &mut Pixel` | `&mut pixel` | Read, change or replace the caller's pixel. |
+
+Borrow a variable or one of its fields, as in `invert(&mut pixel)` or
+`swap(&mut pixel.r, &mut pixel.b)`. A borrow lasts for one call. The function can
+pass it on with the same or less access. Reading a borrowed parameter as a
+value makes a copy. A borrow itself cannot be stored or returned.
+
+Each value argument keeps the value it had when evaluated. In
+`print(x, bump(&mut x), x)`, the first argument keeps the old value and the
+last sees the change. A borrowed argument reserves its variable. Later
+arguments may read that variable, including through another call, but may
+not change any of it while they evaluate. The borrows take effect together
+when the call starts. Only two readers may overlap. Separate fields are
+disjoint, and the whole struct overlaps every field.
 
 `print` is the only prelude function. It takes one or more positional arguments
 of type `Int`, `Bool`, or `String`. A single argument may be named `value`.
@@ -458,7 +479,6 @@ API.
 
 Nested structs, enums, `match`, arrays, maps, `Option`, `Result`, `try`, explicit `panic`,
 `for`, `break`, `continue`, default arguments, string operations, `I64`, `U8`,
-floats, barrel modules, inline paths such as `net::http#listen()`, borrows
-(`&`, `&mut`), regions, resources,
+floats, barrel modules, inline paths such as `net::http#listen()`, regions, resources,
 closures, generics, async, the JavaScript backend, and token, AST, or IR dumps.
 Each is rejected with a diagnostic where the lexer or parser can recognize it.

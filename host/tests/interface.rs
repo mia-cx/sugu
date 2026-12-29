@@ -99,6 +99,7 @@ fn only_changes_a_caller_can_notice_change_a_fingerprint() {
 
     different("rank(x: Int, y: Int)", "rank(column: Int, y: Int)");
     different("rank(x: Int, y: Int)", "rank(y: Int, x: Int)");
+    different("rank(x: Int, y: Int)", "rank(x: &Int, y: Int)");
     different("rank(x: Int, y: Int)", "rank(x: Int, y: Bool)");
     different("rank(x: Int, y: Int)", "rank(x: Int)");
     different(

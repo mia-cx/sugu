@@ -4,6 +4,7 @@ use crate::ast::{
     Arg, BinOp, Callee, Expr, ExprKind, File, FnDecl, Import, Param, Stmt, StructDecl, TypeName,
 };
 use crate::diag::{Code, Diagnostic, Span};
+use crate::ir::Mode;
 use crate::lexer::{EXPORT, MAX_LITERAL_MAGNITUDE, Tok, Token};
 
 /// Deepest nesting of blocks and expressions; keeps the recursive passes off
@@ -144,7 +145,12 @@ impl Parser {
             let (name, span) = self.ident("a field name")?;
             self.expect(Tok::Colon, "`:` and a field type")?;
             let ty = self.type_name()?;
-            fields.push(Param { name, span, ty });
+            fields.push(Param {
+                name,
+                span,
+                ty,
+                mode: Mode::Value,
+            });
             if !self.eat(&Tok::Newline) && *self.peek() != Tok::RBrace {
                 return Err(self.unexpected("a newline or `}` after a field"));
             }
@@ -244,6 +250,7 @@ impl Parser {
         while *self.peek() != Tok::RParen {
             let (name, span) = self.new_name("a parameter name or `)`")?;
             self.expect(Tok::Colon, "`:` and a parameter type")?;
+            let mode = self.mode();
             let ty = self.type_name()?;
             if *self.peek() == Tok::Assign {
                 return Err(self.error(
@@ -251,7 +258,12 @@ impl Parser {
                     "default parameter values are not supported in this alpha",
                 ));
             }
-            params.push(Param { name, span, ty });
+            params.push(Param {
+                name,
+                span,
+                ty,
+                mode,
+            });
             if !self.eat(&Tok::Comma) && *self.peek() != Tok::RParen {
                 return Err(self.unexpected("`,` or `)`"));
             }
@@ -273,7 +285,23 @@ impl Parser {
         })
     }
 
+    fn mode(&mut self) -> Mode {
+        if !self.eat(&Tok::Amp) {
+            Mode::Value
+        } else if self.eat(&Tok::Mut) {
+            Mode::Mut
+        } else {
+            Mode::Read
+        }
+    }
+
     fn type_name(&mut self) -> PResult<TypeName> {
+        if *self.peek() == Tok::Amp {
+            return Err(self.error(
+                Code::InvalidBorrow,
+                "only parameters can have a borrowed type",
+            ));
+        }
         let (name, span) = self.ident("a type")?;
         if self.eat(&Tok::ColonColon) {
             let qualifier = Some((name, span));
@@ -517,6 +545,12 @@ impl Parser {
     fn primary(&mut self) -> PResult<Expr> {
         let span = self.span();
         let kind = match self.peek().clone() {
+            Tok::Amp => {
+                return Err(self.error(
+                    Code::InvalidBorrow,
+                    "borrows are only allowed as call arguments",
+                ));
+            }
             Tok::Int(magnitude) => {
                 if magnitude == MAX_LITERAL_MAGNITUDE {
                     return Err(self.error(
@@ -573,8 +607,9 @@ impl Parser {
                     "positional arguments must come before named arguments",
                 ));
             }
+            let mode = self.mode();
             let value = self.expr()?;
-            args.push(Arg { name, value });
+            args.push(Arg { name, value, mode });
             if !self.eat(&Tok::Comma) && *self.peek() != Tok::RParen {
                 return Err(self.unexpected("`,` or `)`"));
             }
@@ -654,20 +689,33 @@ impl Parser {
     /// the tree built so far one level deeper. Descent depth alone misses that,
     /// so every node checks its full height from the current depth.
     fn node(&self, kind: ExprKind, span: Span) -> PResult<Expr> {
-        let height = match &kind {
-            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var(_) => 0,
-            ExprKind::Field(operand, _) | ExprKind::Neg(operand) | ExprKind::Not(operand) => {
-                operand.height + 1
+        let (height, may_write) = match &kind {
+            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var(_) => {
+                (0, false)
             }
-            ExprKind::Binary(_, lhs, rhs) => lhs.height.max(rhs.height) + 1,
-            ExprKind::Call { args, .. } => args
-                .iter()
-                .map(|arg| arg.value.height + 1)
-                .max()
-                .unwrap_or(0),
+            ExprKind::Field(operand, _) | ExprKind::Neg(operand) | ExprKind::Not(operand) => {
+                (operand.height + 1, operand.may_write)
+            }
+            ExprKind::Binary(_, lhs, rhs) => (
+                lhs.height.max(rhs.height) + 1,
+                lhs.may_write || rhs.may_write,
+            ),
+            ExprKind::Call { args, .. } => (
+                args.iter()
+                    .map(|arg| arg.value.height + 1)
+                    .max()
+                    .unwrap_or(0),
+                args.iter()
+                    .any(|arg| arg.mode == Mode::Mut || arg.value.may_write),
+            ),
         };
         self.check_nesting(self.depth + height)?;
-        Ok(Expr { kind, span, height })
+        Ok(Expr {
+            kind,
+            span,
+            height,
+            may_write,
+        })
     }
 
     fn check_nesting(&self, depth: u32) -> PResult<()> {
@@ -763,6 +811,8 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::And => "and",
         Tok::Or => "or",
         Tok::Not => "not",
+        Tok::Amp => "&",
+        Tok::Mut => "mut",
         Tok::LParen => "(",
         Tok::RParen => ")",
         Tok::LBrace => "{",

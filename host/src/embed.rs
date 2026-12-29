@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::diag::{Diagnostic, Span};
 use crate::interp::{self, Env, Trap};
-use crate::ir::{HostSig, Ty};
+use crate::ir::{HostSig, Mode, Ty};
 use crate::lexer::is_identifier;
 
 /// Fuel for each call unless the host sets a budget: one unit per IR
@@ -42,7 +42,9 @@ impl Value {
 
     fn from_interp(value: interp::Value) -> Self {
         match value {
-            interp::Value::Struct(_) => unreachable!("the embedding boundary accepts only scalars"),
+            interp::Value::Struct(_) | interp::Value::Ref(_) => {
+                unreachable!("the embedding boundary accepts only scalars")
+            }
             interp::Value::Int(n) => Value::Int(n),
             interp::Value::Bool(b) => Value::Bool(b),
             interp::Value::Str(text) => Value::String(text.to_string()),
@@ -197,7 +199,17 @@ impl Runtime {
                 "`{name}` returns a struct, but the host accepts only scalar results"
             )));
         }
-        let params = &func.code.locals[..func.code.param_count];
+        if func
+            .code
+            .param_modes
+            .iter()
+            .any(|mode| *mode != Mode::Value)
+        {
+            return Err(CallError::Arguments(format!(
+                "`{name}` takes a borrow, but the host passes only values"
+            )));
+        }
+        let params = &func.code.locals[..func.code.param_modes.len()];
         if args.len() != params.len() {
             return Err(CallError::Arguments(format!(
                 "`{name}` takes {} argument(s), but {} were given",

@@ -5,11 +5,10 @@ export struct Pixel {
     a: Int
 }
 
-export fn invert(p: Pixel) -> Pixel {
+export fn invert(p: &mut Pixel) {
     p.r = 255 - p.r
     p.g = 255 - p.g
     p.b = 255 - p.b
-    return p
 }
 
 test "inverting flips the colours and keeps alpha" {

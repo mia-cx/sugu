@@ -1,0 +1,32 @@
+struct Pair {
+    left: Int
+    right: Int
+}
+
+fn read(a: &Int, b: &Int) -> Int { return a + b }
+
+fn swap(x: &mut Int, y: &mut Int) {
+    let saved = x
+    x = y
+    y = saved
+}
+
+fn descend(x: &mut Int, n: Int) {
+    if n == 0 {
+        x = read(&x, &x)
+        return
+    }
+    descend(&mut x, n - 1)
+}
+
+fn edit(p: &mut Pair) {
+    swap(&mut p.left, &mut p.right)
+    descend(&mut p.left, 400)
+    p.right = p.right + 1
+}
+
+fn main() {
+    let p = Pair(left: 2, right: 3)
+    edit(&mut p)
+    print(p.left, p.right)
+}
