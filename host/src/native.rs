@@ -112,9 +112,19 @@ impl Compiler {
         let headers = ask(&[standard, optimize, "-E", "-dD", "-x", "c", "-"]);
         // The exact commands behind a compilation, with the options that come from
         // configuration files and the environment. `-pipe` keeps GCC from naming
-        // a temporary file, which would differ every time.
+        // a temporary file, which would differ every time. The output has a name that
+        // no program has, because `named_files` looks at every file mentioned.
         let commands = ask(&[
-            standard, optimize, "-pipe", "-###", "-c", "-x", "c", "-", "-o", "unit.o",
+            standard,
+            optimize,
+            "-pipe",
+            "-###",
+            "-c",
+            "-x",
+            "c",
+            "-",
+            "-o",
+            "sugu-object-that-is-never-written.o",
         ]);
         // GCC does its work in separate programs, which can be replaced on
         // their own. Clang answers with a name when the program is built in.
