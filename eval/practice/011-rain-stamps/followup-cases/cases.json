@@ -1,0 +1,27 @@
+{
+  "lap": {
+    "requirement": "rescued",
+    "input": {"stamps":[["c","X"],["a","Y"],["b","X"],["d","X"]],"closed":["X","Y"],"scans":[["board","b"],["board","a"],["board","c"]],"rescued":["b","c"]},
+    "expected": ["a","d"]
+  },
+  "absent": {
+    "requirement": "rescued",
+    "input": {"stamps":[["c","X"],["a","Y"],["b","X"],["d","X"]],"closed":["X"],"scans":[["board","c"]],"rescued":["a","z","b"]},
+    "expected": ["c","b","d"]
+  },
+  "paid": {
+    "requirement": "rescued",
+    "input": {"stamps":[["c","X"],["a","Y"],["b","X"],["d","X"]],"closed":["X"],"scans":[["board","c"],["credit","c"],["board","c"]],"rescued":["c"]},
+    "expected": {"scan":3,"reason":"credited"}
+  },
+  "credited": {
+    "requirement": "rescued",
+    "input": {"stamps":[["c","X"],["a","Y"],["b","X"],["d","X"]],"closed":["X"],"scans":[["board","c"],["credit","c"],["board","b"]],"rescued":["c","b"]},
+    "expected": ["d"]
+  },
+  "none-rescued": {
+    "requirement": "rescued",
+    "input": {"stamps":[["c","X"],["a","Y"],["b","X"],["d","X"]],"closed":["X","Y"],"scans":[["board","c"],["board","a"]],"rescued":["z"]},
+    "expected": ["c","a","b","d"]
+  }
+}
