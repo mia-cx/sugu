@@ -179,7 +179,7 @@ impl Compiler {
             .stdin
             .take()
             .expect("stdin is piped")
-            .write_all(emit_c::HEADERS.as_bytes());
+            .write_all([emit_c::HEADERS, emit_c::HOST_HEADERS].concat().as_bytes());
         let headers = headers.wait_with_output().ok()?;
         let commands = commands?.wait_with_output().ok()?;
         let parts = parts.map(|child| {
