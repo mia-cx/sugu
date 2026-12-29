@@ -409,7 +409,8 @@ class Rules:
                 self.value(test)
                 left = dict(self.moved)
                 if not self.block(body):
-                    self.need(all(before.get(name) is at for name, at in self.moved.items()))
+                    # What had a value before the loop needs one again for the next round.
+                    self.need(all(name in before for name in self.moved))
                 self.moved = left
         return False
 
