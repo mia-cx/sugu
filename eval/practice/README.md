@@ -18,5 +18,6 @@ Everyone may read them. `python3 eval/practice/check.py` checks them all, and
 | [012-stencil-turn](012-stencil-turn/brief.md) | Claude Opus 5.6 | repair | small | 8 |  |
 | [013-errata-slips](013-errata-slips/brief.md) | GPT-6.3 Astra | repair | medium | 1 |  |
 | [014-night-market](014-night-market/brief.md) | Claude Opus 5.6 | new | medium | 6 |  |
+| [016-chord-wrap](016-chord-wrap/brief.md) | Claude Opus 5.6 | change | medium | 1 |  |
 | [020-scarf-window](020-scarf-window/brief.md) | Claude Opus 5.6 | new | medium | 8 | slow-method-fails |
 | [024-honesty-box](024-honesty-box/brief.md) | Claude Opus 5.6 | repair | small | 3 |  |

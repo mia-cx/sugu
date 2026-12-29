@@ -38,7 +38,8 @@ in between. At the end, everybody loses the numbers of the cards still in their 
 
 - `players`: 2 to 5 names in seating order. The first one starts.
 - `hands`: the cards each player starts with, at least one each.
-- `market` and `deck`: lists of cards. The first card in `deck` is the top.
+- `market` and `deck`: lists of cards. The first card in `deck` is the top. Cards that appear in
+  none of these lists aren't in this game.
 - `moves`: the moves in order, written as above. Lists of cards in a move are never empty. All
   cards in a move are real ones, but a player may name cards that they don't have, or one card
   twice.

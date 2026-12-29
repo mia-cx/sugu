@@ -1,0 +1,11 @@
+--- a/layout.py
++++ b/layout.py
+@@ -2,7 +2,7 @@
+ 
+ import re
+ 
+-CHORD = re.compile(r"\[([^ \[\]]+)\]")
++CHORD = re.compile(r"\[([^\]]+)\]")
+ 
+ 
+ class Row:
