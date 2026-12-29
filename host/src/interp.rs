@@ -102,6 +102,16 @@ impl Executable {
         }
     }
 
+    /// The names of the module and function for each number in `ran`.
+    pub fn named(&self, ran: &[bool]) -> Vec<(Rc<str>, Rc<str>)> {
+        let of = |(path, names): (&Rc<str>, &BTreeMap<Rc<str>, usize>)| {
+            let ran = names.iter().filter(|(_, id)| ran[**id]);
+            ran.map(|(name, _)| (path.clone(), name.clone()))
+                .collect::<Vec<_>>()
+        };
+        self.names.iter().flat_map(of).collect()
+    }
+
     /// Every function with its module, name and place in the source.
     pub fn all(&self) -> impl Iterator<Item = (&Rc<str>, &Rc<str>, Span)> {
         self.names.iter().flat_map(|(path, names)| {
@@ -178,22 +188,31 @@ pub(crate) fn call(
     args: Vec<Value>,
     env: Env,
 ) -> Returned {
-    call_counting(program, func, args, env).0
+    trace(program, func, args, env).returned
 }
 
-/// Like `call`. Also returns the fuel that is left.
-pub(crate) fn call_counting(
+/// How a call went.
+pub(crate) struct Traced {
+    pub returned: Returned,
+    /// The fuel that is left.
+    pub fuel: Option<u64>,
+    /// Which functions ran, by their number in the program.
+    pub ran: Vec<bool>,
+}
+
+pub(crate) fn trace(
     program: &Executable,
     func: &LinkedFunction,
     args: Vec<Value>,
     env: Env,
-) -> (Returned, Option<u64>) {
+) -> Traced {
     let mut interp = Interp {
         program,
         env,
         locals: Vec::new(),
         calls: Vec::new(),
         control: Vec::new(),
+        ran: vec![false; program.functions.len()],
     };
     let base = interp.enter(func, None);
     for (slot, arg) in interp.locals[base..].iter_mut().zip(args) {
@@ -203,7 +222,11 @@ pub(crate) fn call_counting(
         let active = interp.calls.last().expect("a trap has an active call");
         (active.function.path.clone(), error)
     });
-    (returned, interp.env.fuel)
+    Traced {
+        returned,
+        fuel: interp.env.fuel,
+        ran: interp.ran,
+    }
 }
 
 struct Call<'a> {
@@ -229,6 +252,8 @@ struct Interp<'a, 'e> {
     /// depth limit.
     calls: Vec<Call<'a>>,
     control: Vec<Block<'a>>,
+    /// Which functions were called, by their number in the program.
+    ran: Vec<bool>,
 }
 
 impl<'a> Interp<'a, '_> {
@@ -402,6 +427,7 @@ impl<'a> Interp<'a, '_> {
         match callee {
             Callee::Fn(index) => {
                 let target = caller.function.targets[*index];
+                self.ran[target] = true;
                 let callee_base = self.enter(&self.program.functions[target], dst);
                 // Arguments are already lowered operands. Read caller slots
                 // even when growing the shared vector relocated it.

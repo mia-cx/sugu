@@ -121,7 +121,9 @@ fn execute(args: &[OsString]) -> ExitCode {
                 test_result(passed, failures, &source, json)
             }
             Ok(Outcome::Done(report)) => faults_result(&report, &source, json),
-            Err(error) if json => report_json(error, r#"{"errors":"#, "}"),
+            Err(error) if json => {
+                report_json(error, r#"{"errors":"#, r#","passed":0,"failed":[]}"#)
+            }
             Err(error) => report(error),
         },
         Cli::Test { source, json, .. } => match package::compile_tests(&source) {
@@ -460,7 +462,7 @@ fn faults_result(report: &Report, root: &Path, json: bool) -> ExitCode {
         }
         for fault in &report.unnoticed {
             let (file, place, was) = (path(&fault.module), fault.span, &fault.was);
-            let change = match fault.now.as_str() {
+            let change = match fault.now.trim() {
                 "" => "can be left out".into(),
                 now => format!("can be `{now}`"),
             };

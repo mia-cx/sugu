@@ -151,6 +151,8 @@ fn nothing_is_planted_while_a_test_fails_or_the_code_is_wrong() {
         text,
         "a.sg:16:5: failed: \"clamp\": expected 6, got 5\n1 passed, 1 failed\n"
     );
+    let (_, usual) = dir.test(&["--json", "a.sg"]);
+    assert_eq!(dir.test(&["--faults", "--json", "a.sg"]).1, usual);
     fs::write(dir.0.join("a.sg"), "fn f() { missing() }").unwrap();
     let (status, text) = dir.test(&["--faults", "--json", "a.sg"]);
     assert_eq!(status, Some(1));
@@ -195,4 +197,25 @@ fn spacing_and_literal_conditions_change_nothing_about_the_faults() {
             "6` can be `7`",
         ]
     );
+}
+
+#[test]
+fn a_call_that_no_test_makes_does_not_count() {
+    let source = "fn helper() {}\nfn f(n: Int) -> Int {\nif n == 0 { helper() }\nreturn n\n}\ntest \"f\" { expect(f(1), 1) }";
+    let dir = Folder::new("skipped", &[("a.sg", source)]);
+    let (status, text) = dir.test(&["--faults", "a.sg"]);
+    assert_eq!(status, Some(1));
+    assert!(
+        text.starts_with("a.sg:1:4: no test reaches `helper`\n"),
+        "{text}"
+    );
+}
+
+#[test]
+fn json_gives_the_exact_edit() {
+    let source = "fn f(ok: Bool) -> Int {\nif(ok) { return-1 }\nreturn 0\n}\ntest \"f\" {\nlet a = f(true)\nexpect(a == a, true)\n}";
+    let dir = Folder::new("exact", &[("a.sg", source)]);
+    let (_, text) = dir.test(&["--faults", "--json", "a.sg"]);
+    assert!(text.contains(r#""was":"(ok)","now":" false""#), "{text}");
+    assert!(text.contains(r#""was":"-","now":" ""#), "{text}");
 }

@@ -5,7 +5,7 @@
 //! statement left out, so every report is an edit that the reader can try. Some change nothing anyone could see, which is why the result
 //! is a list to look at and never a verdict on the tests.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Mutex;
@@ -14,10 +14,9 @@ use std::thread;
 
 use crate::diag::Span;
 use crate::interp::Executable;
-use crate::ir::Program;
 use crate::lexer::{self, Piece, Tok};
 use crate::package::{self, Error, Parts};
-use crate::testing::{self, Failure, STEPS};
+use crate::testing::{self, Failure, Name, Passed, STEPS};
 use crate::{lower, parser};
 
 /// More than anyone reads, and a minute of work at the very most.
@@ -66,12 +65,8 @@ pub struct Report {
     pub left_out: usize,
 }
 
-/// One test, by the names of its module and function.
-type Test = (Rc<str>, Rc<str>);
-
 pub fn find(path: &Path) -> Result<Outcome, Error> {
     let Parts { program, .. } = package::parts(path)?;
-    let reach = reach(&program);
     let mut functions = Vec::new();
     for (name, module) in &program.modules {
         for (function, code) in &module.functions {
@@ -82,19 +77,31 @@ pub fn find(path: &Path) -> Result<Outcome, Error> {
         }
     }
     let program = Executable::link(program);
-    let (steps, failures) = testing::steps(&program);
+    let (passed, failures) = testing::passes(&program);
     if !failures.is_empty() {
         return Ok(Outcome::Failing {
-            passed: steps.len(),
+            passed: passed.len(),
             failures,
         });
+    }
+
+    // What ran, and not what could run: a call in a branch that no test takes
+    // tests nothing.
+    let mut tests: Tests = BTreeMap::new();
+    for Passed { test, steps, ran } in passed {
+        let own = |(module, name): Name| (module.to_string(), name.to_string());
+        let test = own(test);
+        for function in program.named(&ran) {
+            let tests = tests.entry(own(function)).or_default();
+            tests.push((test.clone(), steps));
+        }
     }
 
     let mut sources = BTreeMap::new();
     let mut faults = Vec::new();
     let mut unreached = Vec::new();
     for (module, function, span) in functions {
-        if !reach.contains_key(&(module.as_str().into(), function.as_str().into())) {
+        if !tests.contains_key(&(module.clone(), function.clone())) {
             unreached.push(Unreached {
                 module,
                 function,
@@ -118,14 +125,10 @@ pub fn find(path: &Path) -> Result<Outcome, Error> {
     let next = AtomicUsize::new(0);
     // For each fault that compiles, whether a test noticed it.
     let results = Mutex::new(BTreeMap::new());
-    let steps: BTreeMap<(String, String), u64> = steps
-        .into_iter()
-        .map(|((module, test), steps)| ((module.to_string(), test.to_string()), steps))
-        .collect();
     let work = || -> Result<(), Error> {
         // Every worker has a program of its own to break.
         let parts = package::parts(path)?;
-        let mut bench = Bench::new(parts, &sources, &steps);
+        let mut bench = Bench::new(parts, &sources, &tests);
         loop {
             let index = next.fetch_add(1, Ordering::Relaxed);
             let Some(fault) = faults.get(index) else {
@@ -169,34 +172,6 @@ pub fn find(path: &Path) -> Result<Outcome, Error> {
     }))
 }
 
-/// The tests that reach each function, directly or through others.
-fn reach(program: &Program) -> BTreeMap<Test, Vec<Test>> {
-    let mut reached: BTreeMap<Test, Vec<Test>> = BTreeMap::new();
-    for (path, module) in &program.modules {
-        for name in module.functions.keys() {
-            if lower::test_in(name).is_none() {
-                continue;
-            }
-            let test = (path.clone(), name.clone());
-            let mut seen = BTreeSet::from([test.clone()]);
-            let mut open = vec![test.clone()];
-            while let Some((path, name)) = open.pop() {
-                for callee in &program.modules[&path].functions[&name].callees {
-                    let callee = (callee.module.clone(), callee.name.clone());
-                    if seen.insert(callee.clone()) {
-                        reached
-                            .entry(callee.clone())
-                            .or_default()
-                            .push(test.clone());
-                        open.push(callee);
-                    }
-                }
-            }
-        }
-    }
-    reached
-}
-
 /// Every fault that fits in the body of one function.
 fn possible(
     module: &str,
@@ -216,8 +191,23 @@ fn possible(
         let was: String = source[from.start..end(to)].iter().collect();
         // `true` as a whole condition is planted twice, once as itself.
         let place = (from.start, end(to));
-        let known = |fault: &Fault| (fault.start, fault.end) == place && fault.now == now;
-        if was == now || faults.iter().rev().take(4).any(known) {
+        // `if(a)` must not turn into `iffalse`, nor `return-1` into `return1`.
+        let word = |c: Option<&char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || *c == '_');
+        let before = place.0.checked_sub(1).and_then(|at| source.get(at));
+        let after = source.get(place.1);
+        let next = if now.is_empty() {
+            after.copied()
+        } else {
+            now.chars().next()
+        };
+        let space = if word(before) && word(next.as_ref()) {
+            " "
+        } else {
+            ""
+        };
+        let now = &format!("{space}{now}");
+        let known = |fault: &Fault| (fault.start, fault.end) == place && fault.now == *now;
+        if was == *now || faults.iter().rev().take(4).any(known) {
             return;
         }
         faults.push(Fault {
@@ -228,7 +218,7 @@ fn possible(
                 col: from.col,
             },
             was,
-            now: now.into(),
+            now: now.clone(),
             start: from.start,
             end: end(to),
         });
@@ -245,7 +235,11 @@ fn possible(
             continue;
         }
         let before = at.checked_sub(1).map(|before| code[before]);
-        let after_operand = before.is_some_and(|(tok, _)| lexer::ends_operand(tok));
+        let after_operand = before.is_some_and(|(tok, before)| {
+            // On a line of its own, `-n` starts a statement.
+            let apart = ends_line(tok, before, piece) && !in_brackets(&code[..at]);
+            lexer::ends_operand(tok) && !apart
+        });
         if let Some(now) = instead(tok, after_operand) {
             plant(piece, piece, &now);
         }
@@ -328,29 +322,27 @@ fn instead(tok: &Tok, after_operand: bool) -> Option<String> {
     Some(now.into())
 }
 
+/// The tests that run each function, with the steps they take. Workers share it,
+/// so the names are strings of its own.
+type Tests = BTreeMap<(String, String), Vec<((String, String), u64)>>;
+
 /// A program in which one function at a time is replaced by a broken one.
 struct Bench<'a> {
     program: Executable,
     interfaces: lower::Interfaces,
-    reach: BTreeMap<Test, Vec<Test>>,
     sources: BTreeMap<&'a str, Vec<char>>,
-    steps: &'a BTreeMap<(String, String), u64>,
+    tests: &'a Tests,
 }
 
 impl<'a> Bench<'a> {
-    fn new(
-        parts: Parts,
-        sources: &'a BTreeMap<String, String>,
-        steps: &'a BTreeMap<(String, String), u64>,
-    ) -> Self {
+    fn new(parts: Parts, sources: &'a BTreeMap<String, String>, tests: &'a Tests) -> Self {
         let chars =
             |(name, source): (&'a String, &'a String)| (name.as_str(), source.chars().collect());
         Bench {
-            reach: reach(&parts.program),
             program: Executable::link(parts.program),
             interfaces: parts.interfaces,
             sources: sources.iter().map(chars).collect(),
-            steps,
+            tests,
         }
     }
 
@@ -359,10 +351,7 @@ impl<'a> Bench<'a> {
         let source = &self.sources[fault.module.as_str()];
         let (before, after) = (&source[..fault.start], &source[fault.end..]);
         let mut broken: String = before.iter().collect();
-        // `if(a)` must not turn into `iffalse`.
-        broken.push(' ');
         broken.push_str(&fault.now);
-        broken.push(' ');
         broken.extend(after);
         let file = parser::parse(lexer::lex(&broken)).ok()?;
         let path: Rc<str> = fault.module.as_str().into();
@@ -371,10 +360,9 @@ impl<'a> Bench<'a> {
         let code = module.functions.remove(&name)?;
 
         let original = self.program.replace(&path, &name, code, module.strings);
-        let tests = &self.reach[&(path.clone(), name.clone())];
-        let noticed = tests.iter().any(|(module, test)| {
-            let usual = self.steps[&(module.to_string(), test.to_string())];
-            let limit = (usual * PATIENCE + 1000).min(STEPS);
+        let tests = &self.tests[&(fault.module.clone(), fault.function.clone())];
+        let noticed = tests.iter().any(|((module, test), steps)| {
+            let limit = (steps * PATIENCE + 1000).min(STEPS);
             testing::fails(&self.program, module, test, limit)
         });
         self.program.restore(&path, &name, original);

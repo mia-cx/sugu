@@ -306,7 +306,7 @@ a.sg:5:8: `n > high` can be `false` and no test fails
 
 - A fault is another operator, number or text, a `not` or `-` left out, a condition that is
   always `true` or `false`, or an assignment or call left out. `main` gets none.
-- The tests must pass first. A function that no test reaches is listed once, with nothing
+- The tests must pass first. A function that no test runs is listed once, with nothing
   planted in it.
 - Some faults change nothing that anyone could see, such as `<` for `<=` where both give the
   same answer. So the list is something to look at, and an empty one is no proof that the
@@ -315,7 +315,9 @@ a.sg:5:8: `n > high` can be `false` and no test fails
   are tried, and the result says how many were left out.
 - The exit status is 1 when anything is listed. With `--json`, the object has `errors`,
   `planted`, `noticed`, `left_out`, `unnoticed` (`file`, `line`, `column`, `was`, `now`) and
-  `unreached` (`file`, `line`, `column`, `function`).
+  `unreached` (`file`, `line`, `column`, `function`). `now` is the exact text to put in
+  place of `was`. While the code has errors or a test fails, the object is the one that
+  `test --json` prints.
 
 ### Packages
 
