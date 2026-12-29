@@ -1,0 +1,9 @@
+--- a/main.py
++++ b/main.py
+@@ -36,5 +36,5 @@
+             count = sum(1 for _ in run)
+             if name is None:
+-                parts.extend(["/"] * count)
++                parts.append("/")
+                 continue
+             label = '"' + name.replace('"', '""') + '"'

@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -6,5 +6,5 @@
+ FIELD = re.compile(r'([A-Z]+|/|"(?:[^"]|"")+")(?=,|$)')
+-MAX_RUN = 9
++MAX_RUN = 10
+-
++
+-
++
+ def read(strip):

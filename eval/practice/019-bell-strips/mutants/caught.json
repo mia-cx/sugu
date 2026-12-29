@@ -1,0 +1,5 @@
+{
+  "pause.patch": ["rest"],
+  "two-digits.patch": ["ten", "spill"],
+  "quote.patch": ["example-name", "punctuation"]
+}

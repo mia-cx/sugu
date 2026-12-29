@@ -1,0 +1,82 @@
+{
+  "example-call": {
+    "requirement": "runs",
+    "input": "GO,\"GO\",/,GO",
+    "expected": "\"GO\"*2;/;\"GO\""
+  },
+  "example-name": {
+    "requirement": "decode",
+    "input": "\"Q,2\",\"He said \"\"go\"\"\",/",
+    "expected": "\"Q,2\";\"He said \"\"go\"\"\";/"
+  },
+  "nine": {
+    "requirement": "runs",
+    "input": "BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL",
+    "expected": "\"BEL\"*9"
+  },
+  "ten": {
+    "requirement": "runs",
+    "input": "BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL",
+    "expected": "\"BEL\"*9;\"BEL\""
+  },
+  "spill": {
+    "requirement": "runs",
+    "input": "BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL,BEL",
+    "expected": "\"BEL\"*9;\"BEL\"*9;\"BEL\"*2"
+  },
+  "rest": {
+    "requirement": "pause",
+    "input": "/,/,\"/\",\"/\",/,/",
+    "expected": "/;/;\"/\"*2;/;/"
+  },
+  "punctuation": {
+    "requirement": "decode",
+    "input": "\"a;*2\",\"a;*2\",\" a;*2\",\"\"\"\"",
+    "expected": "\"a;*2\"*2;\" a;*2\";\"\"\"\""
+  },
+  "case": {
+    "requirement": "decode",
+    "input": "\"a\",A,\"A\"",
+    "expected": "\"a\";\"A\"*2"
+  },
+  "empty": {
+    "requirement": "invalid",
+    "input": "",
+    "expected": "BAD 1"
+  },
+  "tail": {
+    "requirement": "invalid",
+    "input": "A,/,",
+    "expected": "BAD 3"
+  },
+  "empty-name": {
+    "requirement": "invalid",
+    "input": "A,\"\",C",
+    "expected": "BAD 2"
+  },
+  "stray": {
+    "requirement": "invalid",
+    "input": "A,\"X\"Y,Z",
+    "expected": "BAD 2"
+  },
+  "early": {
+    "requirement": "invalid",
+    "input": "A,B ,\"/",
+    "expected": "BAD 2"
+  },
+  "comma": {
+    "requirement": "invalid",
+    "input": "\"A,A\",B,\"open,again",
+    "expected": "BAD 3"
+  },
+  "blank": {
+    "requirement": "invalid",
+    "input": "A,,Z",
+    "expected": "BAD 2"
+  },
+  "echo": {
+    "requirement": "invalid",
+    "input": "A,~",
+    "expected": "BAD 2"
+  }
+}

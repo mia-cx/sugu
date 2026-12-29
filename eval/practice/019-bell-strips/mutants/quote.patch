@@ -1,0 +1,9 @@
+--- a/main.py
++++ b/main.py
+@@ -38,5 +38,5 @@
+                 parts.extend(["/"] * count)
+                 continue
+-            label = '"' + name.replace('"', '""') + '"'
++            label = '"' + name + '"'
+             while count:
+                 size = min(count, MAX_RUN)
