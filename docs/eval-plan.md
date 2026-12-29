@@ -58,8 +58,9 @@ Mia decided this on 2026-12-29.
 | Seen by | Everyone, including the agents that build Sugu | Nobody who builds Sugu |
 | Its scores | Show whether a change helped | Are the only ones that count as evidence |
 
-Both sets cover the same kinds of tasks at the same difficulty, so a large gap between
-their scores means that Sugu was tuned to the practice set.
+Both sets cover the same kinds of tasks and aim for the same difficulty. A large gap
+between their scores needs an explanation: Sugu may be tuned to the practice set, or one
+set may be harder. Languages that weren't tuned show which.
 
 ## Keeping it honest
 
