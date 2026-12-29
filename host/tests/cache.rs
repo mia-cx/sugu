@@ -155,6 +155,31 @@ fn a_cached_caller_must_match_the_new_borrow_mode() {
 }
 
 #[test]
+fn a_layout_change_reaches_a_caller_that_only_imports_the_plugin() {
+    let project = Project::new("indirect");
+    let main = "import lib\nfn main() { print(lib#make().r + 1) }";
+    let lib = "import color as c\nexport fn make() -> c::Pixel { return c::Pixel(r: 7, g: 3) }";
+    let color = "export struct Pixel { r: Int\n g: Int }";
+    project.write("main.sg", main);
+    project.write("lib.sg", lib);
+    project.write("color.sg", color);
+    assert_eq!(project.build(|_| ()), (3, "8\n".into()));
+    project.write("main.sg", &main.replace("+ 1", "+ 2"));
+    assert_eq!(project.build(|_| ()), (1, "9\n".into()));
+    project.write(
+        "color.sg",
+        &color.replace("r: Int\n g: Int", "g: Int\n r: Int"),
+    );
+    // Only the plugin and its caller use the layout in generated code.
+    assert_eq!(project.build(|_| ()), (2, "9\n".into()));
+    project.write("color.sg", &color.replace("r: Int", "r: Bool"));
+    project.write("lib.sg", &lib.replace("r: 7", "r: true"));
+    let output = project.command("program").output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("main.sg:2:"));
+}
+
+#[test]
 fn a_warm_build_follows_imports_and_rechecks_callers_after_layout_changes() {
     let project = Project::new("layout");
     let main = "import lib\nfn main() { print(lib#make(n: 7).r) }";

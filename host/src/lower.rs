@@ -256,8 +256,7 @@ fn scalar(name: &str) -> Option<Ty> {
 }
 
 impl<'a> Types<'a> {
-    /// An interface can be published before its imports. Only this module's
-    /// public types are visible in its exported signatures.
+    /// Gather local declarations before looking up types in other modules.
     pub fn new(
         path: Rc<str>,
         file: &'a ast::File,
@@ -341,6 +340,10 @@ impl<'a> Types<'a> {
         })
     }
 
+    pub fn bind(&mut self, alias: &'a str, path: &'a Rc<str>, interface: &'a Option<Interface>) {
+        self.imports.insert(alias, (path, interface));
+    }
+
     fn import(&self, alias: &str, at: Span) -> LResult<(&'a Rc<str>, &'a Interface)> {
         let Some(&(path, interface)) = self.imports.get(alias) else {
             return Err(error(
@@ -355,13 +358,6 @@ impl<'a> Types<'a> {
     fn resolve(&self, ty: &TypeName) -> LResult<Ty> {
         let name = &ty.name;
         if let Some((alias, at)) = &ty.qualifier {
-            if self.private.is_some() {
-                return Err(error(
-                    Code::UnsupportedFeature,
-                    ty.span,
-                    "exported functions cannot use imported types in their signatures yet",
-                ));
-            }
             let (path, interface) = self.import(alias, *at)?;
             let Some(export) = interface.structs.iter().find(|s| s.def.name == *name) else {
                 if interface.export(name).is_some() {

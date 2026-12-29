@@ -206,9 +206,11 @@ fn invert(p: &mut Pixel) {
 - `export struct` publishes the type and all its fields. After `import color`,
   use `color::Pixel` for both the type and the constructor. An alias still
   names the same type. Two modules defining identical fields define distinct types.
-- For now, an exported function's signature can use only scalar types and
-  structs exported by its own module. Private functions can also use imported
-  or private structs.
+- An exported function can take or return any public struct it can name.
+  Its interface includes the imports those types need, with their aliases.
+  A caller can read the fields of a returned struct without importing its
+  defining module. To name or construct the type, import that module.
+  Only private functions can use private structs in their signatures.
 
 ### Grammar
 
