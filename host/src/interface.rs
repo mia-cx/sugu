@@ -5,10 +5,11 @@
 //! `docs/research/module-interface.md` gives the reasons.
 
 use std::fmt;
+use std::rc::Rc;
 
-use crate::ast::{File, FnDecl};
+use crate::ast::File;
 use crate::diag::{Diagnostic, Span};
-use crate::ir::Ty;
+use crate::ir::{Struct, Ty};
 use crate::{lexer, lower, parser};
 
 /// Everything a call is checked against. Parameter names and their order are
@@ -37,48 +38,69 @@ pub struct Export {
 pub struct Fingerprint(pub u128);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StructExport {
+    pub def: Rc<Struct>,
+    pub docs: Option<String>,
+    pub fingerprint: Fingerprint,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Interface {
     /// The module's full path, such as `net::http`. Empty for a program that
     /// is a single file.
     pub path: String,
     /// In source order.
     pub exports: Vec<Export>,
+    pub structs: Vec<StructExport>,
 }
 
 impl Interface {
     /// Publishes a parsed module. Reports errors in exported declarations
     /// only; checking the module finds the rest.
     pub(crate) fn publish(path: &str, file: &File) -> Result<Self, Vec<Diagnostic>> {
-        Self::collect(path, &file.functions, |function| function.export.is_some())
+        Self::collect(path, file)
     }
 
     /// Reads the text that `Display` writes. The text does not name its
     /// module: agents copy what they see into new source files, where such a
     /// line is an error.
     pub fn parse(path: &str, text: &str) -> Result<Self, Vec<Diagnostic>> {
-        let functions = parser::parse_interface(lexer::lex(text)).map_err(|error| vec![*error])?;
-        Self::collect(path, &functions, |_| true)
+        let file = parser::parse_interface(lexer::lex(text)).map_err(|error| vec![*error])?;
+        Self::collect(path, &file)
     }
 
     pub fn export(&self, name: &str) -> Option<&Export> {
         self.exports.iter().find(|export| export.name == name)
     }
 
-    fn collect(
-        path: &str,
-        functions: &[FnDecl],
-        include: impl Fn(&FnDecl) -> bool,
-    ) -> Result<Self, Vec<Diagnostic>> {
+    fn collect(path: &str, file: &File) -> Result<Self, Vec<Diagnostic>> {
         let mut exports = Vec::new();
         let mut errors = Vec::new();
-        for (index, function) in functions.iter().enumerate() {
-            if !include(function) {
+        let types = lower::Types::new(path.into(), file, true, &[])?;
+        let mut structs = Vec::new();
+        for decl in &file.structs {
+            if decl.export.is_none() {
                 continue;
             }
-            match lower::signature(function, &functions[..index], &[]) {
+            let def = types.local[&decl.name].clone();
+            structs.push(StructExport {
+                fingerprint: Fingerprint::of(&format!("{path}::{def}")),
+                docs: decl.docs.clone(),
+                def,
+            });
+        }
+        let functions = &file.functions;
+        for (index, function) in functions.iter().enumerate() {
+            if function.export.is_none() {
+                continue;
+            }
+            match lower::signature(function, &functions[..index], &[], &types) {
                 Ok(signature) => {
                     exports.push(Export {
-                        fingerprint: Fingerprint::of(path, &function.name, &signature),
+                        fingerprint: Fingerprint::of(&format!(
+                            "{path}#{}{signature}",
+                            function.name
+                        )),
                         name: function.name.clone(),
                         signature,
                         docs: function.docs.clone(),
@@ -93,6 +115,7 @@ impl Interface {
         }
         Ok(Interface {
             path: path.into(),
+            structs,
             exports,
         })
     }
@@ -101,10 +124,9 @@ impl Interface {
 impl Fingerprint {
     /// FNV-1a. Rust's own hasher may change between releases, which would
     /// silently invalidate stored fingerprints.
-    fn of(path: &str, name: &str, signature: &Signature) -> Self {
+    fn of(text: &str) -> Self {
         const OFFSET: u128 = 0x6c62272e07bb014262b821756295c58d;
         const PRIME: u128 = 0x0000000001000000000000000000013b;
-        let text = format!("{path}#{name}{signature}");
         Fingerprint(text.bytes().fold(OFFSET, |hash, byte| {
             (hash ^ u128::from(byte)).wrapping_mul(PRIME)
         }))
@@ -120,21 +142,42 @@ impl fmt::Display for Signature {
             write!(f, "{separator}{name}: {}", ty.name())?;
         }
         f.write_str(")")?;
-        match self.ret {
+        match &self.ret {
             Some(ty) => write!(f, " -> {}", ty.name()),
             None => Ok(()),
         }
     }
 }
 
+impl fmt::Display for Struct {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        writeln!(f, "struct {} {{", self.name)?;
+        for (name, ty) in &self.fields {
+            writeln!(f, "    {name}: {ty}")?;
+        }
+        write!(f, "}}")
+    }
+}
+
+fn docs(f: &mut fmt::Formatter, docs: &Option<String>) -> fmt::Result {
+    for line in docs.iter().flat_map(|docs| docs.split('\n')) {
+        writeln!(f, "{}", format!("/// {line}").trim_end())?;
+    }
+    Ok(())
+}
+
 impl fmt::Display for Interface {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let mut gap = "";
+        for export in &self.structs {
+            f.write_str(gap)?;
+            docs(f, &export.docs)?;
+            writeln!(f, "{}", export.def)?;
+            gap = "\n";
+        }
         for export in &self.exports {
             f.write_str(gap)?;
-            for line in export.docs.iter().flat_map(|docs| docs.split('\n')) {
-                writeln!(f, "{}", format!("/// {line}").trim_end())?;
-            }
+            docs(f, &export.docs)?;
             writeln!(f, "fn {}{}", export.name, export.signature)?;
             gap = "\n";
         }

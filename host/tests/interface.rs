@@ -112,15 +112,51 @@ fn only_changes_a_caller_can_notice_change_a_fingerprint() {
 }
 
 #[test]
+fn published_structs_preserve_layout_and_keep_private_types_private() {
+    let source = "\
+/// A point.
+export struct Point {
+    x: Int
+    y: Int
+}
+struct Private { x: Int }
+export fn mirror(p: Point) -> Point { return p }
+";
+    let published = interface(source);
+    let text = published.to_string();
+    assert_eq!(
+        text,
+        "/// A point.\nstruct Point {\n    x: Int\n    y: Int\n}\n\nfn mirror(p: Point) -> Point\n"
+    );
+    let read = Interface::parse(&published.path, &text).unwrap();
+    assert_eq!(read.structs, published.structs);
+    assert_eq!(read.exports[0].signature, published.exports[0].signature);
+    let fingerprint = |s: &str| interface(s).structs[0].fingerprint;
+    assert_eq!(
+        fingerprint(source),
+        fingerprint(&source.replace("A point", "Coordinates"))
+    );
+    assert_ne!(
+        fingerprint(source),
+        fingerprint(&source.replace("y: Int", "y: Bool"))
+    );
+    assert_ne!(
+        fingerprint(source),
+        fingerprint(&source.replace("x: Int\n    y: Int", "y: Int\n    x: Int"))
+    );
+    assert!(error(&source.replace("p: Point", "p: Private")).contains("Private"));
+}
+
+#[test]
 fn mistakes_in_exported_declarations_and_documentation_are_reported() {
     assert_eq!(
         error("export fn f(a: Float) {\n}\nexport fn g(a: Int, a: Int) {\n}\n"),
-        "1:16: error: unknown type `Float`; this alpha supports Int, Bool, and String\n\
+        "1:16: error: unknown type `Float`\n\
          3:21: error: parameter `a` is declared twice"
     );
     assert_eq!(
         error("/// About the file.\nimport a\n"),
-        "1:1: error: `///` documents the function below it, and there is none; use `//` for other comments"
+        "1:1: error: `///` documents the declaration below it, and there is none; use `//` for other comments"
     );
     assert_eq!(
         error("fn f() {\n} /// after\n"),

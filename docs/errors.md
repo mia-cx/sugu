@@ -19,15 +19,15 @@ meaning between versions; messages can change.
 | `misplaced-else` | `else` goes on the same line as the `}` before it. |
 | `chained-comparison` | `a < b < c` isn't allowed. Write `a < b and b < c`. |
 | `nesting-too-deep` | Blocks and expressions can nest 200 levels. Split the code into functions or variables. |
-| `stray-docs` | `///` documents the function below it. Use `//` for other comments. |
+| `stray-docs` | `///` documents the declaration below it. Use `//` for other comments. |
 | `invalid-integer` | Whole numbers are written with digits only, without a leading zero. |
 | `integer-range` | Int holds -2147483648 to 2147483647. |
 | `unterminated-string` | A string ends with `"` on the line where it starts. |
 | `invalid-string` | The string has an unknown escape or a NUL character. |
-| `late-import` | Imports go above every function. |
+| `late-import` | Imports go above every declaration. |
 | `unknown-module` | No file in the package matches the import. `net::http` is `net/http.sg`, with the same capitals. |
 | `unimported-module` | Import the module at the top of the file, then call it by its last name, such as `http#get()`. |
-| `not-exported` | The module has no `export fn` with this name. |
+| `not-exported` | The module has no exported declaration of this kind with this name. |
 | `needs-package` | Imports and exports work only in a folder with `main.sg`. Pass the folder instead of the file. |
 | `missing-main` | A program needs `fn main()`. |
 | `invalid-main` | `main` takes no parameters and returns no value. |
@@ -35,6 +35,12 @@ meaning between versions; messages can change.
 | `unknown-variable` | No variable with this name is visible here. |
 | `unknown-function` | This file has no function with this name. |
 | `unknown-type` | No type has this name. |
+| `private-type` | A type in an exported signature must itself be exported. |
+| `empty-struct` | A struct needs at least one field. |
+| `unknown-field` | This type has no field with that name. |
+| `missing-field` | Give a value for every field when creating a struct. |
+| `duplicate-field` | Give each field a value only once. |
+| `unnamed-field` | Write each field name before its value, as in `Pixel(r: 12)`. |
 | `type-mismatch` | The value has another type than this place needs. |
 | `no-value` | The function returns nothing, so its result can't be used. |
 | `return-value` | `return` needs a value exactly when the function declares a return type. |

@@ -1,6 +1,8 @@
 //! Recursive-descent parser. Stops at the first syntax error.
 
-use crate::ast::{Arg, BinOp, Callee, Expr, ExprKind, File, FnDecl, Import, Param, Stmt, TypeName};
+use crate::ast::{
+    Arg, BinOp, Callee, Expr, ExprKind, File, FnDecl, Import, Param, Stmt, StructDecl, TypeName,
+};
 use crate::diag::{Code, Diagnostic, Span};
 use crate::lexer::{EXPORT, MAX_LITERAL_MAGNITUDE, Tok, Token};
 
@@ -12,17 +14,12 @@ const MAX_NESTING: u32 = 200;
 type PResult<T> = Result<T, Box<Diagnostic>>;
 
 pub fn parse(tokens: Vec<Token>) -> PResult<File> {
-    let mut parser = Parser::new(tokens);
-    let functions = parser.file()?;
-    Ok(File {
-        imports: parser.imports,
-        functions,
-    })
+    Parser::new(tokens).file(false)
 }
 
-/// Parses a published interface: functions without their bodies.
-pub fn parse_interface(tokens: Vec<Token>) -> PResult<Vec<FnDecl>> {
-    Parser::new(tokens).interface()
+/// Parses the declarations in a published interface, without function bodies.
+pub fn parse_interface(tokens: Vec<Token>) -> PResult<File> {
+    Parser::new(tokens).file(true)
 }
 
 struct Parser {
@@ -44,53 +41,90 @@ impl Parser {
         }
     }
 
-    fn interface(&mut self) -> PResult<Vec<FnDecl>> {
+    fn file(mut self, interface: bool) -> PResult<File> {
         let mut functions = Vec::new();
+        let mut structs = Vec::new();
         loop {
             self.skip_newlines();
             let docs = self.docs()?;
             if *self.peek() == Tok::Eof {
-                return Ok(functions);
+                return Ok(File {
+                    imports: self.imports,
+                    structs,
+                    functions,
+                });
             }
-            if *self.peek() != Tok::Fn {
-                return Err(self.unexpected("`fn`"));
-            }
-            functions.push(self.fn_header(docs)?);
-            self.end_of("function")?;
-        }
-    }
-
-    fn file(&mut self) -> PResult<Vec<FnDecl>> {
-        let mut functions = Vec::new();
-        loop {
-            self.skip_newlines();
-            let docs = self.docs()?;
-            let declaration = match self.peek() {
-                Tok::Eof => return Ok(functions),
-                Tok::Import if functions.is_empty() => {
-                    let import = self.import()?;
-                    self.imports.push(import);
-                    "import"
-                }
-                Tok::Import => {
+            if !interface && *self.peek() == Tok::Import {
+                if !functions.is_empty() || !structs.is_empty() {
                     return Err(self.error(
                         Code::LateImport,
-                        "imports go at the top of the file, before any function",
+                        "imports go at the top of the file, before any declaration",
                     ));
                 }
-                Tok::Fn | Tok::Export => {
-                    functions.push(self.fn_decl(docs)?);
-                    "function"
+                let import = self.import()?;
+                self.imports.push(import);
+                self.end_of("import")?;
+                continue;
+            }
+            // Interface text omits the export keyword. All its declarations are public.
+            let export = if interface {
+                Some(self.span())
+            } else if *self.peek() == Tok::Export {
+                let span = self.span();
+                self.bump();
+                Some(span)
+            } else {
+                None
+            };
+            match self.peek() {
+                Tok::Struct => {
+                    structs.push(self.struct_decl(docs, export)?);
+                    self.end_of("struct")?;
+                }
+                Tok::Fn => {
+                    let mut decl = self.fn_header(docs)?;
+                    decl.export = export;
+                    if !interface {
+                        decl.body = self.block()?;
+                    }
+                    functions.push(decl);
+                    self.end_of("function")?;
+                }
+                _ if export.is_some() => {
+                    return Err(self.unexpected(&format!("`fn` or `struct` after `{EXPORT}`")));
                 }
                 Tok::Let => {
                     return Err(self.error(
-                        Code::UnsupportedFeature, "module-level `let` is not supported in this alpha; only functions may appear at the top level",
+                        Code::UnsupportedFeature,
+                        "module-level `let` is not supported in this alpha",
                     ));
                 }
-                _ => return Err(self.unexpected("`fn`")),
-            };
-            self.end_of(declaration)?;
+                _ => return Err(self.unexpected("`fn` or `struct`")),
+            }
         }
+    }
+
+    fn struct_decl(&mut self, docs: Option<String>, export: Option<Span>) -> PResult<StructDecl> {
+        self.bump();
+        let (name, span) = self.new_name("a struct name")?;
+        self.expect(Tok::LBrace, "`{`")?;
+        let mut fields = Vec::new();
+        while !self.eat(&Tok::RBrace) {
+            let (name, span) = self.ident("a field name")?;
+            self.expect(Tok::Colon, "`:` and a field type")?;
+            let ty = self.type_name()?;
+            fields.push(Param { name, span, ty });
+            if !self.eat(&Tok::Newline) && *self.peek() != Tok::RBrace {
+                return Err(self.unexpected("a newline or `}` after a field"));
+            }
+        }
+        Ok(StructDecl {
+            name,
+            span,
+            export,
+            docs,
+            fields,
+        })
     }
 
     fn end_of(&self, declaration: &str) -> PResult<()> {
@@ -100,7 +134,7 @@ impl Parser {
         Err(self.unexpected(&format!("a newline after the {declaration}")))
     }
 
-    /// Reads the `///` lines above a function.
+    /// Reads the `///` lines above a declaration.
     fn docs(&mut self) -> PResult<Option<String>> {
         let start = self.span();
         let mut lines = Vec::new();
@@ -112,8 +146,11 @@ impl Parser {
             return Ok(None);
         }
         // Text the lexer rejected gets its own, more useful message.
-        if !matches!(self.peek(), Tok::Fn | Tok::Export | Tok::Invalid(_)) {
-            let message = "`///` documents the function below it, and there is none; use `//` for other comments";
+        if !matches!(
+            self.peek(),
+            Tok::Fn | Tok::Struct | Tok::Export | Tok::Invalid(_)
+        ) {
+            let message = "`///` documents the declaration below it, and there is none; use `//` for other comments";
             return Err(error_at(Code::StrayDocs, start, message));
         }
         Ok(Some(lines.join("\n")))
@@ -167,22 +204,6 @@ impl Parser {
         Ok((name, span))
     }
 
-    fn fn_decl(&mut self, docs: Option<String>) -> PResult<FnDecl> {
-        let export = (*self.peek() == Tok::Export).then(|| self.span());
-        if export.is_some() {
-            self.bump();
-            if *self.peek() != Tok::Fn {
-                return Err(self.unexpected(&format!("`fn` after `{EXPORT}`")));
-            }
-        }
-        let header = self.fn_header(docs)?;
-        Ok(FnDecl {
-            export,
-            body: self.block()?,
-            ..header
-        })
-    }
-
     /// Reads a function up to its body.
     fn fn_header(&mut self, docs: Option<String>) -> PResult<FnDecl> {
         self.bump();
@@ -223,7 +244,22 @@ impl Parser {
 
     fn type_name(&mut self) -> PResult<TypeName> {
         let (name, span) = self.ident("a type")?;
-        Ok(TypeName { name, span })
+        if self.eat(&Tok::ColonColon) {
+            let qualifier = Some((name, span));
+            let (name, span) = self.ident("a type name after `::`")?;
+            return Ok(TypeName {
+                name,
+                span,
+                qualifier,
+                is_type: true,
+            });
+        }
+        Ok(TypeName {
+            name,
+            span,
+            qualifier: None,
+            is_type: true,
+        })
     }
 
     fn block(&mut self) -> PResult<Vec<Stmt>> {
@@ -285,13 +321,26 @@ impl Parser {
                 Code::MisplacedElse,
                 "`else` must be on the same line as the `}` that closes the `if` block",
             )),
-            Tok::Ident(name) if self.peek_at(1) == &Tok::Assign => {
+            Tok::Ident(name)
+                if self.peek_at(1) == &Tok::Assign
+                    || self.peek_at(1) == &Tok::Dot && self.peek_at(3) == &Tok::Assign =>
+            {
                 let name = name.clone();
                 let span = self.span();
                 self.bump();
+                let field = if self.eat(&Tok::Dot) {
+                    Some(self.ident("a field name")?)
+                } else {
+                    None
+                };
                 self.bump();
                 let value = self.expr()?;
-                Ok(Stmt::Assign { name, span, value })
+                Ok(Stmt::Assign {
+                    name,
+                    span,
+                    field,
+                    value,
+                })
             }
             _ => Ok(Stmt::Expr(self.expr()?)),
         }
@@ -411,7 +460,12 @@ impl Parser {
 
     fn unary(&mut self) -> PResult<Expr> {
         if *self.peek() != Tok::Minus {
-            return self.primary();
+            let mut expr = self.primary()?;
+            while self.eat(&Tok::Dot) {
+                let (name, span) = self.ident("a field name")?;
+                expr = self.node(ExprKind::Field(Box::new(expr), name), span)?;
+            }
+            return Ok(expr);
         }
         let span = self.span();
         self.bump();
@@ -500,6 +554,16 @@ impl Parser {
 
     fn callee(&mut self) -> PResult<Callee> {
         let (first, first_span) = self.ident("a function name")?;
+        if *self.peek() == Tok::ColonColon && self.peek_at(2) == &Tok::LParen {
+            self.bump();
+            let (name, span) = self.ident("a type name after `::`")?;
+            return Ok(Callee {
+                is_type: true,
+                qualifier: Some((first, first_span)),
+                name,
+                span,
+            });
+        }
         if *self.peek() == Tok::ColonColon {
             return Err(self.error(
                 Code::UnimportedModule, "this alpha reaches other modules only through an import; write `import a::b` at the top of the file, then `b#name(...)`",
@@ -507,6 +571,7 @@ impl Parser {
         }
         if !self.eat(&Tok::Hash) {
             return Ok(Callee {
+                is_type: false,
                 qualifier: None,
                 name: first,
                 span: first_span,
@@ -514,6 +579,7 @@ impl Parser {
         }
         let (name, span) = self.ident("a function name after `#`")?;
         Ok(Callee {
+            is_type: false,
             qualifier: Some((first, first_span)),
             name,
             span,
@@ -559,7 +625,9 @@ impl Parser {
     fn node(&self, kind: ExprKind, span: Span) -> PResult<Expr> {
         let height = match &kind {
             ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var(_) => 0,
-            ExprKind::Neg(operand) | ExprKind::Not(operand) => operand.height + 1,
+            ExprKind::Field(operand, _) | ExprKind::Neg(operand) | ExprKind::Not(operand) => {
+                operand.height + 1
+            }
             ExprKind::Binary(_, lhs, rhs) => lhs.height.max(rhs.height) + 1,
             ExprKind::Call { args, .. } => args
                 .iter()
@@ -651,6 +719,8 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
     match tok {
         Tok::Import => "import",
         Tok::Export => EXPORT,
+        Tok::Struct => "struct",
+        Tok::Dot => ".",
         Tok::Fn => "fn",
         Tok::Let => "let",
         Tok::If => "if",
@@ -774,7 +844,7 @@ fn helper() {
             ),
             (
                 "fn f() {\n}\nimport a\n",
-                "3:1: error: imports go at the top of the file, before any function",
+                "3:1: error: imports go at the top of the file, before any declaration",
             ),
             (
                 "import a\nfn a() {\n}\n",
@@ -798,7 +868,7 @@ fn helper() {
             ),
             (
                 "export a#b\n",
-                "1:8: error: expected `fn` after `export`, found `a`",
+                "1:8: error: expected `fn` or `struct` after `export`, found `a`",
             ),
             (
                 "fn f() {\n    a::b#c()\n}\n",

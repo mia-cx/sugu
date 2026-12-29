@@ -91,7 +91,7 @@ pub fn interfaces(path: &Path) -> Result<Vec<(PathBuf, Interface)>, Error> {
     let published = loaded.interfaces.into_iter();
     Ok(published
         .filter_map(|(name, interface)| Some((source_path(path, &name), interface?)))
-        .filter(|(_, interface)| !interface.exports.is_empty())
+        .filter(|(_, interface)| !interface.exports.is_empty() || !interface.structs.is_empty())
         .collect())
 }
 

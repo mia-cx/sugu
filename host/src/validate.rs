@@ -70,10 +70,17 @@ impl Checker<'_> {
                 let value_ty = self.rvalue(value)?;
                 expect(dst_ty, value_ty, "assignment")
             }
+            Stmt::SetField { base, index, value } => expect(
+                self.field(*base, *index)?,
+                self.operand(*value)?,
+                "field assignment",
+            ),
             Stmt::Call { callee, args, .. } => self.call(callee, args).map(|_| ()),
             Stmt::Print(values) => {
                 for value in values {
-                    self.operand(*value)?;
+                    if matches!(self.operand(*value)?, Ty::Struct(_)) {
+                        return Err("printing an entire struct".into());
+                    }
                 }
                 Ok(())
             }
@@ -89,7 +96,7 @@ impl Checker<'_> {
             Stmt::Loop(body) => self.block(body, loop_depth + 1),
             Stmt::Break if loop_depth == 0 => Err("`break` outside a loop".into()),
             Stmt::Break => Ok(()),
-            Stmt::Return(value) => match (value, self.function.ret) {
+            Stmt::Return(value) => match (value, self.function.ret.clone()) {
                 (None, None) => Ok(()),
                 (Some(value), Some(ret)) => expect(ret, self.operand(*value)?, "return value"),
                 (Some(_), None) => {
@@ -100,9 +107,29 @@ impl Checker<'_> {
         }
     }
 
+    fn field(&self, base: usize, index: usize) -> Result<Ty, String> {
+        let Ty::Struct(def) = self.local(base)? else {
+            return Err("field access on a scalar".into());
+        };
+        def.fields
+            .get(index)
+            .map(|(_, ty)| ty.clone())
+            .ok_or_else(|| format!("unknown field {index} of {}", def.name))
+    }
+
     fn rvalue(&self, rvalue: &Rvalue) -> Result<Ty, String> {
         match rvalue {
             Rvalue::Use(operand) => self.operand(*operand),
+            Rvalue::Field { base, index } => self.field(*base, *index),
+            Rvalue::Struct { def, fields } => {
+                if fields.len() != def.fields.len() {
+                    return Err(format!("wrong field count for {}", def.name));
+                }
+                for (field, (_, ty)) in fields.iter().zip(&def.fields) {
+                    expect(ty.clone(), self.operand(*field)?, "struct field")?;
+                }
+                Ok(Ty::Struct(def.clone()))
+            }
             Rvalue::Binary { op, lhs, rhs, .. } => {
                 let lhs = self.operand(*lhs)?;
                 let rhs = self.operand(*rhs)?;
@@ -118,8 +145,8 @@ impl Checker<'_> {
                         Ok(Ty::Bool)
                     }
                     BinOp::Eq | BinOp::Ne => {
-                        if lhs == Ty::String {
-                            return Err("equality on String".into());
+                        if !matches!(lhs, Ty::Int | Ty::Bool) {
+                            return Err(format!("equality on {lhs}"));
                         }
                         expect(lhs, rhs, "equality operand")?;
                         Ok(Ty::Bool)
@@ -153,8 +180,8 @@ impl Checker<'_> {
                     return Err(format!("`{}#{}` is private", symbol.module, symbol.name));
                 }
                 let params = function.locals.iter().take(function.param_count);
-                let params = params.map(|local| local.ty).collect();
-                (&symbol.name, params, function.ret)
+                let params = params.map(|local| local.ty.clone()).collect();
+                (&symbol.name, params, function.ret.clone())
             }
             Callee::Host(id) => {
                 let host = self
@@ -162,7 +189,7 @@ impl Checker<'_> {
                     .hosts
                     .get(*id)
                     .ok_or("call to an unknown host function index")?;
-                (&host.name, host.params.clone(), host.ret)
+                (&host.name, host.params.clone(), host.ret.clone())
             }
         };
         if args.len() != params.len() {
@@ -188,7 +215,7 @@ impl Checker<'_> {
         self.function
             .locals
             .get(id)
-            .map(|local| local.ty)
+            .map(|local| local.ty.clone())
             .ok_or_else(|| format!("local {id} is out of range"))
     }
 }
@@ -214,8 +241,11 @@ fn returns(stmts: &[Stmt]) -> bool {
             else_body,
             ..
         } => returns(then_body) && returns(else_body),
-        Stmt::Assign { .. } | Stmt::Call { .. } | Stmt::Print(_) | Stmt::Loop(_) | Stmt::Break => {
-            false
-        }
+        Stmt::Assign { .. }
+        | Stmt::SetField { .. }
+        | Stmt::Call { .. }
+        | Stmt::Print(_)
+        | Stmt::Loop(_)
+        | Stmt::Break => false,
     })
 }

@@ -10,6 +10,7 @@ pub enum Tok {
     Str(String),
     Import,
     Export,
+    Struct,
     Fn,
     Let,
     If,
@@ -28,6 +29,7 @@ pub enum Tok {
     Comma,
     Colon,
     ColonColon,
+    Dot,
     Hash,
     Arrow,
     Assign,
@@ -66,9 +68,9 @@ pub const MAX_LITERAL_MAGNITUDE: u32 = 1 << 31;
 /// tested with alternatives, so nothing else spells it out.
 pub const EXPORT: &str = "export";
 
-const RESERVED: [&str; 13] = [
-    "struct", "enum", "match", "for", "in", "break", "continue", "try", "async", "await", "region",
-    "trait", "mut",
+const RESERVED: [&str; 12] = [
+    "enum", "match", "for", "in", "break", "continue", "try", "async", "await", "region", "trait",
+    "mut",
 ];
 
 /// A single identifier, including no whitespace, comments or reserved words.
@@ -188,7 +190,7 @@ impl Lexer {
             ('!', _) => return invalid(Code::WordOperator, span, "use `not` instead of `!`"),
             ('&', _) => return unsupported("borrows (`&`)", span),
             ('#', _) => (Tok::Hash, 1),
-            ('.', _) => return unsupported("field access (`.`)", span),
+            ('.', _) => (Tok::Dot, 1),
             ('[' | ']', _) => return unsupported("arrays and indexing", span),
             (';', _) => {
                 return self.semicolon(span);
@@ -233,6 +235,7 @@ impl Lexer {
         match word.as_str() {
             "import" => Tok::Import,
             EXPORT => Tok::Export,
+            "struct" => Tok::Struct,
             "fn" => Tok::Fn,
             "let" => Tok::Let,
             "if" => Tok::If,

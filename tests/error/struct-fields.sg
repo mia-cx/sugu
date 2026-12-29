@@ -1,0 +1,9 @@
+struct Pixel { r: Int }
+fn absent() { Pixel() }
+fn repeated() { Pixel(r: 1, r: 2) }
+fn unknown() { Pixel(x: 0) }
+fn mistyped() { Pixel(r: false) }
+fn unnamed() { Pixel(1) }
+fn read(p: Pixel) -> Int { return p.x }
+fn write(p: Pixel) { p.r = "red" }
+fn main() {}

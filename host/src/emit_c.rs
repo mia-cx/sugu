@@ -5,6 +5,7 @@
 //! overflow builtins. Program text only ever appears inside escaped string
 //! literals and is never used as a format string.
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
@@ -37,6 +38,28 @@ fn unit(program: &Program, path: &str, module: &Module, source_path: &str) -> St
         .filter(|callee| *callee.module != *path)
         .map(|callee| (&callee.module, &callee.name))
         .collect();
+    // Every argument of struct type is in a local. A discarded return
+    // value still needs its definition for the imported prototype.
+    let locals = module
+        .functions
+        .values()
+        .flat_map(|f| f.locals.iter().map(|l| &l.ty).chain(&f.ret));
+    let returns = imported
+        .iter()
+        .filter_map(|(path, name)| program.modules[*path].functions[*name].ret.as_ref());
+    let mut declared = BTreeSet::new();
+    for ty in locals.chain(returns) {
+        if let Ty::Struct(def) = ty
+            && declared.insert((&def.module, &def.name))
+        {
+            let name = c_type(ty);
+            let _ = writeln!(c, "typedef struct {name} {{");
+            for (index, (field, ty)) in def.fields.iter().enumerate() {
+                let _ = writeln!(c, "    {} f{index}; /* {field} */", c_type(ty));
+            }
+            let _ = writeln!(c, "}} {name};");
+        }
+    }
     for (module, name) in imported {
         let function = &program.modules[module].functions[name];
         let signature = signature(&module_prefix(module), name, function);
@@ -171,10 +194,10 @@ fn module_prefix(path: &str) -> String {
 }
 
 fn signature(prefix: &str, name: &str, function: &Function) -> String {
-    let ret = function.ret.map_or("void", c_type);
+    let ret = function.ret.as_ref().map_or(Cow::Borrowed("void"), c_type);
     let mut params = String::new();
     for (id, local) in function.locals[..function.param_count].iter().enumerate() {
-        let _ = write!(params, "{} l{id}, ", c_type(local.ty));
+        let _ = write!(params, "{} l{id}, ", c_type(&local.ty));
     }
     format!("{ret} sugu_fn_{prefix}{name}({params}uint32_t depth)")
 }
@@ -194,11 +217,12 @@ fn emit_function(c: &mut String, prefix: &str, name: &str, function: &Function) 
                 Ty::Int => "0",
                 Ty::Bool => "false",
                 Ty::String => "{ NULL, 0 }",
+                Ty::Struct(_) => "{0}",
             };
             let _ = writeln!(
                 c,
                 "    {} l{id} = {zero}; /* {} */",
-                c_type(local.ty),
+                c_type(&local.ty),
                 local.name
             );
         }
@@ -244,6 +268,12 @@ impl Emitter<'_> {
                 let value = self.rvalue(value);
                 self.line(depth, &format!("l{dst} = {value};"));
             }
+            Stmt::SetField { base, index, value } => {
+                self.line(
+                    depth,
+                    &format!("l{base}.f{index} = {};", self.operand(*value)),
+                );
+            }
             Stmt::Call { callee, args, span } => {
                 let call = self.call(callee, args, *span);
                 self.line(depth, &format!("{call};"));
@@ -257,6 +287,7 @@ impl Emitter<'_> {
                         Ty::Int => "sugu_print_int",
                         Ty::Bool => "sugu_print_bool",
                         Ty::String => "sugu_print_str",
+                        Ty::Struct(_) => unreachable!("only scalars reach print"),
                     };
                     let operand = self.operand(*operand);
                     self.line(depth, &format!("{helper}({operand});"));
@@ -293,6 +324,15 @@ impl Emitter<'_> {
     fn rvalue(&self, rvalue: &Rvalue) -> String {
         match rvalue {
             Rvalue::Use(operand) => self.operand(*operand),
+            Rvalue::Field { base, index } => format!("l{base}.f{index}"),
+            Rvalue::Struct { def, fields } => {
+                let values = fields
+                    .iter()
+                    .map(|op| self.operand(*op))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("({}){{ {values} }}", c_type(&Ty::Struct(def.clone())))
+            }
             Rvalue::Binary { op, lhs, rhs, span } => {
                 let span = span.at(self.function.origin);
                 let (lhs, rhs) = (self.operand(*lhs), self.operand(*rhs));
@@ -360,11 +400,12 @@ impl Emitter<'_> {
     }
 }
 
-fn c_type(ty: Ty) -> &'static str {
+fn c_type(ty: &Ty) -> Cow<'static, str> {
     match ty {
-        Ty::Int => "int32_t",
-        Ty::Bool => "bool",
-        Ty::String => "sugu_str",
+        Ty::Int => "int32_t".into(),
+        Ty::Bool => "bool".into(),
+        Ty::String => "sugu_str".into(),
+        Ty::Struct(def) => format!("sugu_type_{}{}", module_prefix(&def.module), def.name).into(),
     }
 }
 

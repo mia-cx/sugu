@@ -68,6 +68,53 @@ export fn show() -> String {
 }
 
 #[test]
+fn inverting_a_pixel_changes_only_the_copys_rgb_channels() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/pixel");
+    let scratch = Package::new("pixel");
+    let exe = scratch.0.join("invert");
+    let build = Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .arg("build")
+        .arg(&path)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    for result in [sugu("run", &path), Command::new(exe).output().unwrap()] {
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(result.stdout, b"12 34 56 128\n243 221 199 128\n");
+    }
+}
+
+#[test]
+fn types_from_different_modules_are_distinct_even_with_the_same_fields() {
+    let dir = Package::new("identity");
+    dir.write(
+        "first.sg",
+        "export struct Pixel { r: Int }\nexport fn read(p: Pixel) -> Int { return p.r }",
+    );
+    dir.write("second.sg", "export struct Pixel { r: Int }");
+    dir.write(
+        "main.sg",
+        "import first\nimport second as other\nfn main() { print(first#read(other::Pixel(r: 1))) }",
+    );
+    let result = sugu("check", &dir.0);
+    assert_eq!(result.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("expects first::Pixel, found second::Pixel")
+    );
+}
+
+#[test]
 fn the_bayer_example_prints_ditherettes_eight_rows() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/bayer");
     let run = sugu("run", &path);
@@ -133,7 +180,7 @@ fn check_reports_every_broken_file_and_nothing_that_only_follows_from_one() {
     dir.write("main.sg", "import user\nfn main() { user#go(missing) }");
     dir.write(
         "user.sg",
-        "import syntax\nexport fn go() { syntax#go() }\nfn b() { print(missing) }",
+        "import syntax\nexport fn go() { syntax#go() }\nfn b() { print(missing) }\nfn red(p: syntax::Pixel) -> Int { return p.r }\nfn other() { red(1) }",
     );
     dir.write("syntax.sg", "export fn go( {}");
     dir.write("types.sg", "export fn go(x: Foo) {}");
@@ -170,7 +217,7 @@ fn interface_prints_the_exports_of_a_file_or_of_every_module() {
         "lib.sg",
         "/// Rounds down.\nexport fn half(n: Int) -> Int { return whole(n) / 2 }\nfn whole(n: Int) -> Int { return n }",
     );
-    dir.write("deep/other.sg", "export fn nothing() {}");
+    dir.write("deep/other.sg", "/// Red.\nexport struct Pixel { r: Int }");
     let lib = dir.0.join("lib.sg");
     let lib = lib.display();
     let other = dir.0.join("deep/other.sg");
@@ -179,18 +226,18 @@ fn interface_prints_the_exports_of_a_file_or_of_every_module() {
     assert_eq!(
         String::from_utf8(package.stdout).unwrap(),
         format!(
-            "// {}\nfn nothing()\n\n// {lib}\n/// Rounds down.\nfn half(n: Int) -> Int\n",
+            "// {}\n/// Red.\nstruct Pixel {{\n    r: Int\n}}\n\n// {lib}\n/// Rounds down.\nfn half(n: Int) -> Int\n",
             other.display()
         )
     );
     let file = Command::new(env!("CARGO_BIN_EXE_sugu"))
         .args(["interface", "--no-docs"])
-        .arg(dir.0.join("lib.sg"))
+        .arg(&other)
         .output()
         .unwrap();
     assert_eq!(
         String::from_utf8(file.stdout).unwrap(),
-        format!("// {lib}\nfn half(n: Int) -> Int\n")
+        format!("// {}\nstruct Pixel {{\n    r: Int\n}}\n", other.display())
     );
 }
 
