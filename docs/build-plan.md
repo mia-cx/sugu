@@ -96,7 +96,7 @@ costs in Rust or TypeScript. ([measurements](research/agent-tokens.md))
 Tokens are only one part of the answer. Once there is a basic prototype, agents
 build the same things in several languages from many different prompts, compared
 on cost, time, completeness, speed, memory, compile time and more.
-([#45](https://github.com/mia-cx/sugu/issues/45))
+([plan](eval-plan.md))
 
 ## Stage 4, the smallest useful web version
 
