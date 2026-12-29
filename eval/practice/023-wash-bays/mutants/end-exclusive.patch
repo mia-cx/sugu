@@ -1,0 +1,8 @@
+--- a/main.py
++++ b/main.py
+@@ -27,4 +27,4 @@
+         tick = min(due)
+-        if tick > value["until"]:
++        if tick >= value["until"]:
+             break
+         yard.tick = tick

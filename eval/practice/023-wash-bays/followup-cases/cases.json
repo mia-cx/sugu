@@ -1,0 +1,37 @@
+{
+  "skip": {
+    "requirement": "urgent",
+    "input": {"wash":1,"rinse":1,"brushes":2,"delay":2,"until":1,"events":[[0,"arrive","A",1,1],[0,"arrive","B",1,2],[0,"arrive","C",1,2],[0,"rush","C"]]},
+    "expected": {"log":[[0,"queued","A"],[0,"queued","B"],[0,"queued","C"],[0,"urgent","C"],[0,"start","W",1,"C",1],[1,"ready","C"],[1,"start","R",1,"C",1],[1,"start","W",1,"A",2]],"waiting":["B"],"transfer":[],"running":[["W",1,"A",2,2],["R",1,"C",1,3]],"down":[],"clean":[],"cleaning":[]}
+  },
+  "before-dispatch": {
+    "requirement": "urgent",
+    "input": {"wash":1,"rinse":1,"brushes":1,"delay":1,"until":2,"events":[[0,"arrive","A",1,1],[0,"arrive","B",1,1],[0,"rush","B"],[0,"rush","B"],[0,"rush","X"],[2,"rush","B"]]},
+    "expected": {"log":[[0,"queued","A"],[0,"queued","B"],[0,"urgent","B"],[0,"already","B"],[0,"absent","X"],[0,"start","W",1,"B",1],[1,"ready","B"],[1,"start","R",1,"B",1],[2,"done","B"],[2,"cleaning",1],[2,"absent","B"]],"waiting":["A"],"transfer":[],"running":[],"down":[],"clean":[],"cleaning":[[1,3]]}
+  },
+  "original-order": {
+    "requirement": "urgent",
+    "input": {"wash":1,"rinse":1,"brushes":2,"delay":1,"until":2,"events":[[0,"down","W",1],[0,"arrive","A",1,2],[0,"arrive","B",1,1],[0,"arrive","C",1,1],[1,"rush","C"],[1,"rush","B"],[2,"up","W",1]]},
+    "expected": {"log":[[0,"down","W",1],[0,"queued","A"],[0,"queued","B"],[0,"queued","C"],[1,"urgent","C"],[1,"urgent","B"],[2,"up","W",1],[2,"start","W",1,"B",1]],"waiting":["A","C"],"transfer":[],"running":[["W",1,"B",1,3]],"down":[],"clean":[2],"cleaning":[]}
+  },
+  "second-stage": {
+    "requirement": "urgent",
+    "input": {"wash":3,"rinse":1,"brushes":3,"delay":1,"until":3,"events":[[0,"arrive","A",1,2],[0,"arrive","B",1,2],[0,"arrive","C",1,2],[1,"rush","C"]]},
+    "expected": {"log":[[0,"queued","A"],[0,"queued","B"],[0,"queued","C"],[0,"start","W",1,"A",1],[0,"start","W",2,"B",2],[0,"start","W",3,"C",3],[1,"ready","A"],[1,"ready","B"],[1,"ready","C"],[1,"urgent","C"],[1,"start","R",1,"C",3],[3,"done","C"],[3,"cleaning",3],[3,"start","R",1,"A",1]],"waiting":[],"transfer":[["B",2]],"running":[["R",1,"A",1,5]],"down":[],"clean":[],"cleaning":[[3,4]]}
+  },
+  "promote-in-bay": {
+    "requirement": "urgent",
+    "input": {"wash":2,"rinse":1,"brushes":2,"delay":1,"until":2,"events":[[0,"arrive","B",2,2],[0,"arrive","A",2,2],[1,"rush","A"]]},
+    "expected": {"log":[[0,"queued","B"],[0,"queued","A"],[0,"start","W",1,"B",1],[0,"start","W",2,"A",2],[1,"urgent","A"],[2,"ready","B"],[2,"ready","A"],[2,"start","R",1,"A",2]],"waiting":[],"transfer":[["B",1]],"running":[["R",1,"A",2,4]],"down":[],"clean":[],"cleaning":[]}
+  },
+  "rush-cancel": {
+    "requirement": "urgent",
+    "input": {"wash":1,"rinse":1,"brushes":1,"delay":2,"until":4,"events":[[0,"down","R",1],[0,"arrive","A",1,1],[0,"arrive","B",1,1],[1,"rush","A"],[1,"cancel","A"],[1,"rush","A"],[2,"up","R",1]]},
+    "expected": {"log":[[0,"down","R",1],[0,"queued","A"],[0,"queued","B"],[0,"start","W",1,"A",1],[1,"ready","A"],[1,"urgent","A"],[1,"cancel","A"],[1,"cleaning",1],[1,"absent","A"],[2,"up","R",1],[3,"clean",1],[3,"start","W",1,"B",1],[4,"ready","B"],[4,"start","R",1,"B",1]],"waiting":[],"transfer":[],"running":[["R",1,"B",1,5]],"down":[],"clean":[],"cleaning":[]}
+  },
+  "original-snapshot": {
+    "requirement": "urgent",
+    "input": {"wash":1,"rinse":1,"brushes":1,"delay":1,"until":0,"events":[[0,"arrive","A",2,2],[0,"arrive","B",1,1],[0,"arrive","C",1,1],[0,"rush","C"]]},
+    "expected": {"log":[[0,"queued","A"],[0,"queued","B"],[0,"queued","C"],[0,"urgent","C"],[0,"start","W",1,"C",1]],"waiting":["A","B"],"transfer":[],"running":[["W",1,"C",1,1]],"down":[],"clean":[],"cleaning":[]}
+  }
+}
