@@ -1,0 +1,37 @@
+{
+  "family": "spine-break",
+  "kind": "repair",
+  "size": "small",
+  "area": 1,
+  "needs": [
+    "non-ascii-malformed"
+  ],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "cuts": {
+      "weight": 3,
+      "outcome": "Both label lines fit and the last usable mark wins."
+    },
+    "literal": {
+      "weight": 2,
+      "outcome": "Literal punctuation survives decoding and a title that fits stays whole."
+    },
+    "errors": {
+      "weight": 2,
+      "outcome": "The first bad escape takes precedence over overflow."
+    }
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "hyphen": {
+        "weight": 2,
+        "outcome": "A chosen soft break adds a hyphen within the same width."
+      }
+    },
+    "replaces": [
+      "tilde"
+    ]
+  }
+}

@@ -1,0 +1,9 @@
+--- a/main.py
++++ b/main.py
+@@ -33,5 +33,5 @@
+     if len(text) <= width:
+         return [text]
+-    for cut in reversed(cuts):
++    for cut in cuts:
+         if cut <= width and len(text) - cut <= width:
+             return [text[:cut], text[cut:]]
