@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
 
+use sugu::interface::Interface;
 use sugu::interp::{self, Trap};
 use sugu::{emit_c, ir, native, package};
 
@@ -14,12 +15,14 @@ const USAGE: &str = "\
 Usage:
   sugu check PATH             check a program
   sugu run PATH               check, then interpret a program
+  sugu interface PATH         print what a file or package exports
   sugu emit c PATH            print the generated C to stdout
   sugu build PATH -o OUTPUT   compile a program to a native executable
   sugu help                   show this help
   sugu --version              show the version
 
 PATH is a .sg file, or a folder with main.sg.
+`interface --no-docs` leaves out the documentation.
 `build` runs the C compiler named by $CC, or `cc`, without a shell.
 
 Exit status: 0 success, 1 program or build error, 2 usage error,
@@ -37,6 +40,7 @@ const STACK_BYTES: usize = 512 << 20;
 enum Cli {
     Check(PathBuf),
     Run(PathBuf),
+    Interface { source: PathBuf, docs: bool },
     EmitC(PathBuf),
     Build { source: PathBuf, output: PathBuf },
     Help,
@@ -73,6 +77,10 @@ fn execute(args: &[OsString]) -> ExitCode {
             Ok(program) => run(program, &path),
             Err(error) => report(error),
         },
+        Cli::Interface { source, docs } => match package::interfaces(&source) {
+            Ok(interfaces) => write_stdout(interface_text(interfaces, docs).as_bytes()),
+            Err(error) => report(error),
+        },
         Cli::EmitC(path) => match package::compile(&path) {
             Ok(program) => write_stdout(units(&program, &path).join("\n").as_bytes()),
             Err(error) => report(error),
@@ -98,6 +106,7 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
         )),
         Some("check") => Ok(Cli::Check(single_path("check", &rest)?)),
         Some("run") => Ok(Cli::Run(single_path("run", &rest)?)),
+        Some("interface") => parse_interface(&rest),
         Some("emit") => match rest.split_first() {
             Some((target, rest)) if target.to_str() == Some("c") => {
                 Ok(Cli::EmitC(single_path("emit c", rest)?))
@@ -122,6 +131,15 @@ fn single_path(command: &str, rest: &[&OsString]) -> Result<PathBuf, String> {
         )),
         _ => Err(format!("`{command}` takes exactly one PATH")),
     }
+}
+
+/// Accepts `PATH --no-docs` with the option before or after the path.
+fn parse_interface(rest: &[&OsString]) -> Result<Cli, String> {
+    let (options, paths): (Vec<_>, Vec<_>) = rest.iter().partition(|arg| **arg == "--no-docs");
+    Ok(Cli::Interface {
+        source: single_path("interface", &paths)?,
+        docs: options.is_empty(),
+    })
 }
 
 /// Accepts `PATH -o OUTPUT` with the option before or after the path.
@@ -157,6 +175,18 @@ fn is_option(arg: &OsString) -> bool {
     arg.to_string_lossy().starts_with('-')
 }
 
+/// Each module under a comment with its file, so the text of several modules
+/// stays valid Sugu that an agent can tell apart.
+fn interface_text(interfaces: Vec<(PathBuf, Interface)>, docs: bool) -> String {
+    let texts = interfaces.into_iter().map(|(path, mut interface)| {
+        if !docs {
+            interface.exports.iter_mut().for_each(|e| e.docs = None);
+        }
+        format!("// {}\n{interface}", path.display())
+    });
+    texts.collect::<Vec<_>>().join("\n")
+}
+
 fn units(program: &ir::Program, root: &Path) -> Vec<String> {
     emit_c::emit(program, |module| {
         let path = package::source_path(root, module);
@@ -178,9 +208,11 @@ fn build(program: &ir::Program, root: &Path, output: &Path) -> ExitCode {
 fn report(error: package::Error) -> ExitCode {
     match error {
         package::Error::Input(message) => fail(&message),
-        package::Error::Source(path, diagnostics) => {
-            for diagnostic in diagnostics {
-                eprintln!("{}", diagnostic.render(&path.to_string_lossy()));
+        package::Error::Source(files) => {
+            for (path, diagnostics) in files {
+                for diagnostic in diagnostics {
+                    eprintln!("{}", diagnostic.render(&path.to_string_lossy()));
+                }
             }
             ExitCode::from(PROGRAM_ERROR)
         }

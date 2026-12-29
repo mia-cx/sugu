@@ -127,6 +127,70 @@ fn import_errors_name_the_caller_and_the_missing_or_mistyped_item() {
 }
 
 #[test]
+fn check_reports_every_broken_file_and_nothing_that_only_follows_from_one() {
+    let dir = Package::new("broken");
+    // `user` is fine itself. Its calls can't be checked until `syntax` parses.
+    dir.write("main.sg", "import user\nfn main() { user#go(missing) }");
+    dir.write("user.sg", "import syntax\nexport fn go() { syntax#go() }");
+    dir.write("syntax.sg", "export fn go( {}");
+    dir.write("types.sg", "export fn go(x: Foo) {}");
+    fs::write(dir.0.join("utf8.sg"), b"fn a() {}\n\xff").unwrap();
+    // Editors and tools leave files like these next to the sources.
+    dir.write(".cache/old.sg", "fn (");
+    dir.write(".#main.sg", "fn (");
+    let check = sugu("check", &dir.0);
+    assert_eq!(check.status.code(), Some(1));
+    let stderr = String::from_utf8(check.stderr).unwrap();
+    let prefix = format!("{}/", dir.0.display());
+    let places: Vec<_> = stderr
+        .lines()
+        .map(|line| line.strip_prefix(&prefix).unwrap())
+        .map(|line| line.split_once(": error").unwrap().0)
+        .collect();
+    assert_eq!(
+        places,
+        [
+            "main.sg:2:21",
+            "syntax.sg:1:15",
+            "types.sg:1:17",
+            "utf8.sg:2:1"
+        ]
+    );
+}
+
+#[test]
+fn interface_prints_the_exports_of_a_file_or_of_every_module() {
+    let dir = Package::new("interface");
+    dir.write("main.sg", "import lib\nfn main() { print(lib#half(4)) }");
+    dir.write(
+        "lib.sg",
+        "/// Rounds down.\nexport fn half(n: Int) -> Int { return whole(n) / 2 }\nfn whole(n: Int) -> Int { return n }",
+    );
+    dir.write("deep/other.sg", "export fn nothing() {}");
+    let lib = dir.0.join("lib.sg");
+    let lib = lib.display();
+    let other = dir.0.join("deep/other.sg");
+    let package = sugu("interface", &dir.0);
+    assert_eq!(package.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8(package.stdout).unwrap(),
+        format!(
+            "// {}\nfn nothing()\n\n// {lib}\n/// Rounds down.\nfn half(n: Int) -> Int\n",
+            other.display()
+        )
+    );
+    let file = Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .args(["interface", "--no-docs"])
+        .arg(dir.0.join("lib.sg"))
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8(file.stdout).unwrap(),
+        format!("// {lib}\nfn half(n: Int) -> Int\n")
+    );
+}
+
+#[test]
 #[cfg(unix)]
 fn run_does_not_open_unrelated_directories() {
     use std::os::unix::fs::PermissionsExt;
@@ -163,7 +227,7 @@ fn check_includes_unused_files_and_run_reports_the_active_source() {
             .unwrap()
             .contains("unused.sg:1:25: error: unknown variable `missing`")
     );
-    dir.write("invalid/..sg", "export fn hidden() {}");
+    dir.write("not-a-name/lib.sg", "export fn hidden() {}");
     let invalid = sugu("check", &dir.0);
     assert_eq!(invalid.status.code(), Some(1));
     assert!(

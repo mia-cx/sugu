@@ -9,13 +9,13 @@ use std::rc::Rc;
 
 use crate::interface::Interface;
 use crate::ir::{Program, Symbol};
-use crate::{CompileError, Diagnostic, Span, lexer, lower, parser, validate};
+use crate::{CompileError, Diagnostic, Span, ast, lexer, lower, parser, validate};
 
-/// A command-line input failure, a source diagnostic, or a compiler bug.
+/// A command-line input failure, the errors of each file, or a compiler bug.
 #[derive(Debug)]
 pub enum Error {
     Input(String),
-    Source(PathBuf, Vec<Diagnostic>),
+    Source(Vec<(PathBuf, Vec<Diagnostic>)>),
     Internal(String),
 }
 
@@ -51,15 +51,54 @@ pub fn compile(path: &Path) -> Result<Program, Error> {
 
 /// Compiles a standalone file without resolving any imports.
 pub fn compile_file(path: &Path) -> Result<Program, Error> {
-    crate::compile(&read(path)?, &[], true).map_err(|error| match error {
-        CompileError::Source(errors) => Error::Source(path.into(), errors),
-        CompileError::Internal(message) => Error::Internal(message),
-    })
+    crate::compile(&read(path)?, &[], true).map_err(|error| in_file(path, error))
 }
 
-fn package(root: &Path, check_all: bool) -> Result<Program, Error> {
+/// What a file, or every module of a package that exports anything, publishes.
+pub fn interfaces(path: &Path) -> Result<Vec<(PathBuf, Interface)>, Error> {
+    if !path.is_dir() {
+        let interface = crate::publish("", &read(path)?).map_err(|error| in_file(path, error))?;
+        return Ok(vec![(path.to_owned(), interface)]);
+    }
+    let loaded = load(path, true)?;
+    if !loaded.broken.is_empty() {
+        return Err(in_modules(path, loaded.broken));
+    }
+    let published = loaded.interfaces.into_iter();
+    Ok(published
+        .filter(|(_, interface)| !interface.exports.is_empty())
+        .map(|(name, interface)| (source_path(path, &name), interface))
+        .collect())
+}
+
+fn in_file(path: &Path, error: CompileError) -> Error {
+    match error {
+        CompileError::Source(errors) => Error::Source(vec![(path.into(), errors)]),
+        CompileError::Internal(message) => Error::Internal(message),
+    }
+}
+
+fn in_modules(root: &Path, errors: BTreeMap<Rc<str>, Vec<Diagnostic>>) -> Error {
+    let errors = errors.into_iter();
+    Error::Source(
+        errors
+            .map(|(name, errors)| (source_path(root, &name), errors))
+            .collect(),
+    )
+}
+
+/// Parsed modules and their interfaces. A module is broken, and in neither
+/// map, when it has an error that keeps its interface from being published.
+#[derive(Default)]
+struct Loaded {
+    files: BTreeMap<Rc<str>, ast::File>,
+    interfaces: BTreeMap<Rc<str>, Interface>,
+    broken: BTreeMap<Rc<str>, Vec<Diagnostic>>,
+}
+
+fn load(root: &Path, all: bool) -> Result<Loaded, Error> {
     let mut pending = BTreeSet::new();
-    if check_all {
+    if all {
         for path in sources(root)? {
             pending.insert(Rc::<str>::from(module_name(root, &path)?));
         }
@@ -67,42 +106,72 @@ fn package(root: &Path, check_all: bool) -> Result<Program, Error> {
         pending.insert(Rc::from("main"));
     }
     let mut directories = BTreeMap::new();
-    let mut files = BTreeMap::new();
-    let mut interfaces = BTreeMap::new();
+    let mut loaded = Loaded::default();
     while let Some(name) = pending.pop_first() {
         // A missing import is diagnosed at the import itself by the checker.
-        if !check_all && !has_module(root, &name, &mut directories)? {
+        if !all && !has_module(root, &name, &mut directories)? {
             continue;
         }
-        let path = source_path(root, &name);
-        let source = read(&path)?;
-        let file = parser::parse(lexer::lex(&source))
-            .map_err(|error| Error::Source(path.clone(), vec![error]))?;
-        let interface =
-            Interface::publish(&name, &file).map_err(|errors| Error::Source(path, errors))?;
-        interfaces.insert(name.clone(), interface);
-        if !check_all {
+        let published = read_text(&source_path(root, &name))?
+            .and_then(|source| parser::parse(lexer::lex(&source)))
+            .map_err(|error| vec![error])
+            .and_then(|file| Ok((Interface::publish(&name, &file)?, file)));
+        let (interface, file) = match published {
+            Ok(published) => published,
+            Err(errors) => {
+                loaded.broken.insert(name, errors);
+                continue;
+            }
+        };
+        loaded.interfaces.insert(name.clone(), interface);
+        if !all {
             for import in &file.imports {
                 let target = import.path.join("::");
-                if !interfaces.contains_key(target.as_str()) {
+                if !loaded.interfaces.contains_key(target.as_str())
+                    && !loaded.broken.contains_key(target.as_str())
+                {
                     pending.insert(target.into());
                 }
             }
         }
-        files.insert(name, file);
+        loaded.files.insert(name, file);
     }
-    if !files.contains_key("main") {
+    Ok(loaded)
+}
+
+fn package(root: &Path, check_all: bool) -> Result<Program, Error> {
+    let Loaded {
+        files,
+        interfaces,
+        broken,
+    } = load(root, check_all)?;
+    if !files.contains_key("main") && !broken.contains_key("main") {
         return Err(Error::Input(format!(
             "package `{}` has no `main.sg`",
             root.display()
         )));
     }
 
+    let mut errors = broken.clone();
     let mut modules = BTreeMap::new();
     for (name, file) in files {
-        let module = lower::module(&name, &file, &interfaces, &[], name.as_ref() == "main")
-            .map_err(|errors| Error::Source(source_path(root, &name), errors))?;
-        modules.insert(name, module);
+        // Without the interface it imports, a module would only repeat the
+        // broken one's errors in another form.
+        let mut imports = file.imports.iter();
+        if imports.any(|import| broken.contains_key(import.path.join("::").as_str())) {
+            continue;
+        }
+        match lower::module(&name, &file, &interfaces, &[], name.as_ref() == "main") {
+            Ok(module) => {
+                modules.insert(name, module);
+            }
+            Err(found) => {
+                errors.insert(name, found);
+            }
+        }
+    }
+    if !errors.is_empty() {
+        return Err(in_modules(root, errors));
     }
     let program = Program {
         modules,
@@ -161,8 +230,8 @@ fn has_module(
     unreachable!("a module path always has a final name")
 }
 
-/// All source files, including unimported ones that a build must protect.
-/// Return the original path for a standalone source.
+/// All source files, imported or not. Names that start with a dot belong to
+/// tools, not to the package. Returns the original path for a standalone source.
 pub fn sources(root: &Path) -> Result<Vec<PathBuf>, Error> {
     if !root.is_dir() {
         return Ok(vec![root.to_owned()]);
@@ -171,6 +240,9 @@ pub fn sources(root: &Path) -> Result<Vec<PathBuf>, Error> {
     let mut dirs = vec![root.to_owned()];
     while let Some(dir) = dirs.pop() {
         for (name, kind) in entries(&dir)? {
+            if name.as_encoded_bytes().starts_with(b".") {
+                continue;
+            }
             let path = dir.join(name);
             // Only regular files belong to a package. Never follow directory links.
             if kind.is_dir() {
@@ -212,8 +284,14 @@ fn unreadable(path: &Path, error: std::io::Error) -> Error {
 }
 
 fn read(path: &Path) -> Result<String, Error> {
+    read_text(path)?.map_err(|error| Error::Source(vec![(path.into(), vec![error])]))
+}
+
+/// The outer error is a file that can't be read, the inner one a file that
+/// isn't text.
+fn read_text(path: &Path) -> Result<Result<String, Diagnostic>, Error> {
     let bytes = fs::read(path).map_err(|error| unreadable(path, error))?;
-    String::from_utf8(bytes).map_err(|error| {
+    Ok(String::from_utf8(bytes).map_err(|error| {
         let prefix = &error.as_bytes()[..error.utf8_error().valid_up_to()];
         let prefix = std::str::from_utf8(prefix).expect("UTF-8 error identifies a valid prefix");
         let span = prefix.chars().fold(Span { line: 1, col: 1 }, |span, c| {
@@ -229,9 +307,6 @@ fn read(path: &Path) -> Result<String, Error> {
                 }
             }
         });
-        Error::Source(
-            path.into(),
-            vec![Diagnostic::new(span, "source is not valid UTF-8 text")],
-        )
-    })
+        Diagnostic::new(span, "source is not valid UTF-8 text")
+    }))
 }
