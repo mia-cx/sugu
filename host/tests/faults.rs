@@ -138,12 +138,18 @@ test "name" {
 
 #[test]
 fn nothing_is_planted_while_a_test_fails_or_the_code_is_wrong() {
-    let dir = Folder::new("failing", &[("a.sg", &CLAMP.replace("9), 5)", "9), 6)"))]);
+    let dir = Folder::new(
+        "failing",
+        &[(
+            "a.sg",
+            &(CLAMP.replace("9), 5)", "9), 6)") + "test \"fine\" { expect(lonely(), 2) }"),
+        )],
+    );
     let (status, text) = dir.test(&["--faults", "a.sg"]);
     assert_eq!(status, Some(1));
     assert_eq!(
         text,
-        "a.sg:16:5: failed: \"clamp\": expected 6, got 5\n0 passed, 1 failed\n"
+        "a.sg:16:5: failed: \"clamp\": expected 6, got 5\n1 passed, 1 failed\n"
     );
     fs::write(dir.0.join("a.sg"), "fn f() { missing() }").unwrap();
     let (status, text) = dir.test(&["--faults", "--json", "a.sg"]);
@@ -162,5 +168,31 @@ fn a_strong_test_leaves_nothing_to_report() {
     assert_eq!(
         dir.test(&["--faults", "a.sg"]),
         (Some(0), "9 faults planted, 0 not noticed\n".into())
+    );
+}
+
+#[test]
+fn spacing_and_literal_conditions_change_nothing_about_the_faults() {
+    let source = "fn f(ok: Bool) -> Int {\nif(ok) { return-1 }\nreturn 0\n}\nfn g() -> Int {\nif true { return 5 }\nreturn 6\n}\ntest \"f\" {\nlet a = f(true)\nexpect(a == a, true)\nlet b = g()\nexpect(b == b, true)\n}";
+    let dir = Folder::new("spacing", &[("a.sg", source)]);
+    // Nothing is noticed here, so every fault is listed.
+    let (_, tight) = dir.test(&["--faults", "a.sg"]);
+    let changes: Vec<_> = tight
+        .lines()
+        .filter_map(|line| line.split_once(": `"))
+        .map(|(_, change)| change.trim_end_matches(" and no test fails"))
+        .collect();
+    assert_eq!(
+        changes,
+        [
+            "(ok)` can be `false`",
+            "(ok)` can be `true`",
+            "-` can be left out",
+            "1` can be `2`",
+            "0` can be `1`",
+            "true` can be `false`",
+            "5` can be `6`",
+            "6` can be `7`",
+        ]
     );
 }

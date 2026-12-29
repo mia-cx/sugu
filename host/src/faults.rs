@@ -46,8 +46,11 @@ pub struct Unreached {
 }
 
 pub enum Outcome {
-    /// Nothing was planted, because these tests fail already.
-    Failing(Vec<Failure>),
+    /// Nothing was planted, because some tests fail already.
+    Failing {
+        passed: usize,
+        failures: Vec<Failure>,
+    },
     Done(Report),
 }
 
@@ -81,7 +84,10 @@ pub fn find(path: &Path) -> Result<Outcome, Error> {
     let program = Executable::link(program);
     let (steps, failures) = testing::steps(&program);
     if !failures.is_empty() {
-        return Ok(Outcome::Failing(failures));
+        return Ok(Outcome::Failing {
+            passed: steps.len(),
+            failures,
+        });
     }
 
     let mut sources = BTreeMap::new();
@@ -207,6 +213,13 @@ fn possible(
     let end = |piece: &Piece| piece.start + piece.text.chars().count();
     let mut faults = Vec::new();
     let mut plant = |from: &Piece, to: &Piece, now: &str| {
+        let was: String = source[from.start..end(to)].iter().collect();
+        // `true` as a whole condition is planted twice, once as itself.
+        let place = (from.start, end(to));
+        let known = |fault: &Fault| (fault.start, fault.end) == place && fault.now == now;
+        if was == now || faults.iter().rev().take(4).any(known) {
+            return;
+        }
         faults.push(Fault {
             module: module.into(),
             function: function.into(),
@@ -214,7 +227,7 @@ fn possible(
                 line: from.line,
                 col: from.col,
             },
-            was: source[from.start..end(to)].iter().collect(),
+            was,
             now: now.into(),
             start: from.start,
             end: end(to),
@@ -344,9 +357,13 @@ impl<'a> Bench<'a> {
     /// Whether a test fails with this fault. `None` if it doesn't compile.
     fn notices(&mut self, fault: &Fault) -> Option<bool> {
         let source = &self.sources[fault.module.as_str()];
-        let mut broken: String = source[..fault.start].iter().collect();
+        let (before, after) = (&source[..fault.start], &source[fault.end..]);
+        let mut broken: String = before.iter().collect();
+        // `if(a)` must not turn into `iffalse`.
+        broken.push(' ');
         broken.push_str(&fault.now);
-        broken.extend(&source[fault.end..]);
+        broken.push(' ');
+        broken.extend(after);
         let file = parser::parse(lexer::lex(&broken)).ok()?;
         let path: Rc<str> = fault.module.as_str().into();
         let mut module = lower::module(&path, &file, &self.interfaces, &[], false, false).ok()?;

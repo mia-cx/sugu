@@ -117,7 +117,9 @@ fn execute(args: &[OsString]) -> ExitCode {
             json,
             faults: true,
         } => match faults::find(&source) {
-            Ok(Outcome::Failing(failures)) => test_result(0, failures, &source, json),
+            Ok(Outcome::Failing { passed, failures }) => {
+                test_result(passed, failures, &source, json)
+            }
             Ok(Outcome::Done(report)) => faults_result(&report, &source, json),
             Err(error) if json => report_json(error, r#"{"errors":"#, "}"),
             Err(error) => report(error),
