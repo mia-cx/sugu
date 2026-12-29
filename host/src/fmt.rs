@@ -7,6 +7,7 @@
 //! part.
 
 use crate::lexer::{self, Piece, Tok};
+use crate::parser;
 
 const WIDTH: usize = 100;
 const INDENT: usize = 4;
@@ -26,7 +27,10 @@ pub fn format(source: &str) -> Option<String> {
         }
         print_line(line, 0, &mut out);
     }
-    (meaning(source) == meaning(&out)).then_some(out)
+    // A comma in brackets that hold no list would look the same to `meaning`,
+    // but doesn't parse.
+    let parses = parser::parse(lexer::lex(&out)).is_ok();
+    (parses && meaning(source) == meaning(&out)).then_some(out)
 }
 
 /// Everything the parser and a reader of comments can see. The parser takes a
