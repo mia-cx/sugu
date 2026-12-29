@@ -417,6 +417,16 @@ fn field(ty: &Ty, name: &str, span: Span) -> LResult<(usize, Ty)> {
     ))
 }
 
+fn project(root: LocalId, mut ty: Ty, fields: &[(&str, Span)]) -> LResult<(Place, Ty)> {
+    let mut path = Vec::with_capacity(fields.len());
+    for &(name, span) in fields {
+        let (index, next) = field(&ty, name, span)?;
+        path.push(index);
+        ty = next;
+    }
+    Ok((Place { root, path }, ty))
+}
+
 fn lower_function(
     scope: &Scope,
     decl: &FnDecl,
@@ -567,24 +577,19 @@ impl<'a> FnLower<'a> {
                 let dst = self.declare(name, value_ty);
                 out.push(Stmt::Assign { dst, value: rvalue });
             }
-            ast::Stmt::Assign {
-                name,
-                span,
-                field: target,
-                value,
-            } => {
-                let Some(dst) = self.lookup(name) else {
-                    return Err(unknown_variable(name, *span));
+            ast::Stmt::Assign { target, value } => {
+                let (base, fields) = target.projection();
+                let ExprKind::Var(name) = &base.kind else {
+                    unreachable!("the parser requires a variable")
                 };
-                self.writable(dst, *span)?;
-                if let Some((name, at)) = target {
-                    let (index, ty) = field(&self.locals[dst].ty, name, *at)?;
+                let Some(dst) = self.lookup(name) else {
+                    return Err(unknown_variable(name, base.span));
+                };
+                self.writable(dst, base.span)?;
+                if let Some((name, _)) = fields.last() {
+                    let (place, ty) = project(dst, self.locals[dst].ty.clone(), &fields)?;
                     let value = self.typed_operand(value, ty, &format!("field `{name}`"), out)?;
-                    out.push(Stmt::SetField {
-                        base: dst,
-                        index,
-                        value,
-                    });
+                    out.push(Stmt::SetField { place, value });
                     return Ok(());
                 }
                 let (rvalue, value_ty) = self.rvalue(value, out)?;
@@ -785,7 +790,10 @@ impl<'a> FnLower<'a> {
                     unreachable!("struct operands are locals")
                 };
                 let dst = self.temp(ty.clone());
-                let value = Rvalue::Field { base, index };
+                let value = Rvalue::Field(Place {
+                    root: base,
+                    path: vec![index],
+                });
                 out.push(Stmt::Assign { dst, value });
                 Operand::Local(dst)
             };
@@ -952,10 +960,7 @@ impl<'a> FnLower<'a> {
     }
 
     fn borrow(&mut self, arg: &Arg, start: usize) -> LResult<(Argument, Ty)> {
-        let (base, member) = match &arg.value.kind {
-            ExprKind::Field(base, name) => (base.as_ref(), Some(name)),
-            _ => (&arg.value, None),
-        };
+        let (base, fields) = arg.value.projection();
         let span = base.span;
         let ExprKind::Var(name) = &base.kind else {
             return Err(error(
@@ -967,14 +972,7 @@ impl<'a> FnLower<'a> {
         let root = self
             .lookup(name)
             .ok_or_else(|| unknown_variable(name, span))?;
-        let ty = &self.locals[root].ty;
-        let (field, ty) = if let Some(member) = member {
-            let (index, ty) = field(ty, member, arg.value.span)?;
-            (Some(index), ty)
-        } else {
-            (None, ty.clone())
-        };
-        let place = Place { root, field };
+        let (place, ty) = project(root, self.locals[root].ty.clone(), &fields)?;
         let mutable = arg.mode == Mode::Mut;
         // A nested call finishes before this call starts. It may read a
         // reservation but must leave the entire root unchanged.
@@ -990,12 +988,12 @@ impl<'a> FnLower<'a> {
         }
         if self.reservations[start..]
             .iter()
-            .any(|(p, writes)| (mutable || *writes) && place.overlaps(*p))
+            .any(|(p, writes)| (mutable || *writes) && place.overlaps(p))
         {
             let message = format!("overlapping borrows of `{name}` require two readers");
             return Err(error(Code::BorrowConflict, span, message));
         }
-        self.reservations.push((place, mutable));
+        self.reservations.push((place.clone(), mutable));
         Ok((Argument::Borrow { place, mutable }, ty))
     }
 
@@ -1140,13 +1138,19 @@ impl<'a> FnLower<'a> {
                     .ok_or_else(|| unknown_variable(name, span))?;
                 (Rvalue::Use(Operand::Local(id)), self.locals[id].ty.clone())
             }
-            ExprKind::Field(base, name) => {
+            ExprKind::Field(..) => {
+                let (base, fields) = expr.projection();
                 let (operand, ty) = self.operand(base, out)?;
-                let (index, ty) = field(&ty, name, span)?;
-                let Operand::Local(base) = operand else {
-                    unreachable!("struct operands are locals")
+                let Operand::Local(root) = operand else {
+                    let (name, at) = fields[0];
+                    return Err(error(
+                        Code::UnknownField,
+                        at,
+                        format!("{ty} has no field `{name}`"),
+                    ));
                 };
-                (Rvalue::Field { base, index }, ty)
+                let (place, ty) = project(root, ty, &fields)?;
+                (Rvalue::Field(place), ty)
             }
             ExprKind::Neg(inner) => {
                 let operand = self.typed_operand(inner, Ty::Int, "unary `-`", out)?;
@@ -1182,7 +1186,7 @@ impl<'a> FnLower<'a> {
                     let fields = self
                         .arguments(callee, &def.fields, &[], args, span, out)?
                         .into_iter()
-                        .map(Argument::value)
+                        .map(|arg| arg.value())
                         .collect();
                     return Ok((
                         Rvalue::Struct {

@@ -292,16 +292,10 @@ impl<'a> Interp<'a, '_> {
                 Stmt::Assign { dst, value } => {
                     *slot_mut(&mut self.locals, base + *dst) = rvalue(locals, value, origin)?;
                 }
-                Stmt::SetField {
-                    base: id,
-                    index,
-                    value,
-                } => {
+                Stmt::SetField { place, value } => {
                     let value = read(locals, *value);
-                    let Value::Struct(fields) = slot_mut(&mut self.locals, base + id) else {
-                        unreachable!("validated struct assignment")
-                    };
-                    fields[*index] = value;
+                    let root = slot_mut(&mut self.locals, base + place.root);
+                    *root.project_mut(&place.path) = value;
                 }
                 Stmt::Call { callee, args, span } => {
                     self.invoke(callee, args, span.at(origin), None)?
@@ -395,12 +389,18 @@ impl<'a> Interp<'a, '_> {
                         base: caller_base,
                         strings,
                     };
-                    self.locals[callee_base + index] = match *arg {
-                        Argument::Value(value) => read(caller, value),
+                    self.locals[callee_base + index] = match arg {
+                        Argument::Value(value) => read(caller, *value),
                         Argument::Borrow { place, .. } => {
-                            let mut owner = resolve(caller.locals, caller_base + place.root);
-                            // Fields are scalar, so at most one projection is possible.
-                            owner.field = owner.field.or(place.field);
+                            let root = caller_base + place.root;
+                            let mut owner = match &caller.locals[root] {
+                                Value::Ref(owner) => owner.clone(),
+                                _ => Place {
+                                    root,
+                                    path: Vec::new(),
+                                },
+                            };
+                            owner.path.extend_from_slice(&place.path);
                             Value::Ref(owner)
                         }
                     };
@@ -446,12 +446,7 @@ fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
         Rvalue::Struct { fields, .. } => {
             Value::Struct(fields.iter().map(|arg| read(locals, *arg)).collect())
         }
-        Rvalue::Field { base, index } => {
-            let Value::Struct(fields) = locals.get(*base) else {
-                unreachable!("validated struct access")
-            };
-            fields[*index].clone()
-        }
+        Rvalue::Field(place) => locals.get(place.root).project(&place.path).clone(),
         Rvalue::Binary { op, lhs, rhs, span } => binary(
             *op,
             &read(locals, *lhs),
@@ -501,33 +496,46 @@ struct Slots<'s> {
     strings: &'s [Rc<str>],
 }
 
-fn resolve(locals: &[Value], root: usize) -> Place {
-    match locals[root] {
-        Value::Ref(owner) => owner,
-        _ => Place { root, field: None },
+impl Value {
+    fn project(&self, path: &[usize]) -> &Self {
+        let mut value = self;
+        for &index in path {
+            let Value::Struct(fields) = value else {
+                unreachable!("validated field path")
+            };
+            value = &fields[index];
+        }
+        value
+    }
+
+    fn project_mut(&mut self, path: &[usize]) -> &mut Self {
+        let mut value = self;
+        for &index in path {
+            let Value::Struct(fields) = value else {
+                unreachable!("validated field path")
+            };
+            value = &mut fields[index];
+        }
+        value
     }
 }
 
 impl Slots<'_> {
     fn get(&self, id: LocalId) -> &Value {
-        let Place { root, field } = resolve(self.locals, self.base + id);
-        let value = &self.locals[root];
-        let Some(index) = field else { return value };
-        let Value::Struct(fields) = value else {
-            unreachable!("validated field borrow")
-        };
-        &fields[index]
+        match &self.locals[self.base + id] {
+            Value::Ref(owner) => self.locals[owner.root].project(&owner.path),
+            value => value,
+        }
     }
 }
 
 fn slot_mut(locals: &mut [Value], id: usize) -> &mut Value {
-    let Place { root, field } = resolve(locals, id);
-    let value = &mut locals[root];
-    let Some(index) = field else { return value };
-    let Value::Struct(fields) = value else {
-        unreachable!("validated field borrow")
-    };
-    &mut fields[index]
+    // A reference always points into an earlier frame.
+    let (owners, slots) = locals.split_at_mut(id);
+    match &mut slots[0] {
+        Value::Ref(owner) => owners[owner.root].project_mut(&owner.path),
+        value => value,
+    }
 }
 
 fn read(slots: Slots, operand: Operand) -> Value {

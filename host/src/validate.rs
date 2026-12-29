@@ -5,7 +5,8 @@
 //! they do not show that lowering preserved the source program's meaning.
 
 use crate::ir::{
-    Argument, BinOp, Callee, Function, Mode, Module, Operand, Program, Rvalue, Stmt, Symbol, Ty,
+    Argument, BinOp, Callee, Function, Mode, Module, Operand, Place, Program, Rvalue, Stmt, Symbol,
+    Ty,
 };
 use crate::lower::Interfaces;
 
@@ -88,10 +89,10 @@ impl Checker<'_> {
                 let value_ty = self.rvalue(value)?;
                 expect(dst_ty, value_ty, "assignment")
             }
-            Stmt::SetField { base, index, value } => {
-                self.writable(*base)?;
+            Stmt::SetField { place, value } => {
+                self.writable(place.root)?;
                 expect(
-                    self.field(*base, *index)?,
+                    self.place(place)?,
                     self.operand(*value)?,
                     "field assignment",
                 )
@@ -128,20 +129,25 @@ impl Checker<'_> {
         }
     }
 
-    fn field(&self, base: usize, index: usize) -> Result<Ty, String> {
-        let Ty::Struct(def) = self.local(base)? else {
-            return Err("field access on a scalar".into());
-        };
-        def.fields
-            .get(index)
-            .map(|(_, ty)| ty.clone())
-            .ok_or_else(|| format!("unknown field {index} of {}", def.name))
+    fn place(&self, place: &Place) -> Result<Ty, String> {
+        let mut ty = self.local(place.root)?;
+        for &index in &place.path {
+            let Ty::Struct(def) = ty else {
+                return Err("field access on a scalar".into());
+            };
+            ty = def
+                .fields
+                .get(index)
+                .map(|(_, ty)| ty.clone())
+                .ok_or_else(|| format!("unknown field {index} of {}", def.name))?;
+        }
+        Ok(ty)
     }
 
     fn rvalue(&self, rvalue: &Rvalue) -> Result<Ty, String> {
         match rvalue {
             Rvalue::Use(operand) => self.operand(*operand),
-            Rvalue::Field { base, index } => self.field(*base, *index),
+            Rvalue::Field(place) => self.place(place),
             Rvalue::Struct { def, fields } => {
                 if fields.len() != def.fields.len() {
                     return Err(format!("wrong field count for {}", def.name));
@@ -244,11 +250,11 @@ impl Checker<'_> {
         if args.len() != params.len() {
             return Err(format!("wrong argument count for `{name}`"));
         }
-        for (i, (&arg, (param, mode))) in args.iter().zip(params).enumerate() {
+        for (i, (arg, (param, mode))) in args.iter().zip(params).enumerate() {
             let (ty, actual) = match arg {
-                Argument::Value(value) => (self.operand(value)?, Mode::Value),
+                Argument::Value(value) => (self.operand(*value)?, Mode::Value),
                 Argument::Borrow { place, mutable } => {
-                    if mutable {
+                    if *mutable {
                         self.writable(place.root)?;
                     }
                     for earlier in &args[..i] {
@@ -256,17 +262,16 @@ impl Checker<'_> {
                             place: other,
                             mutable: writes,
                         } = earlier
-                            && (mutable || *writes)
-                            && place.overlaps(*other)
+                            && (*mutable || *writes)
+                            && place.overlaps(other)
                         {
                             return Err(format!("overlapping borrows in call to `{name}`"));
                         }
                     }
-                    let ty = match place.field {
-                        Some(index) => self.field(place.root, index)?,
-                        None => self.local(place.root)?,
-                    };
-                    (ty, if mutable { Mode::Mut } else { Mode::Read })
+                    (
+                        self.place(place)?,
+                        if *mutable { Mode::Mut } else { Mode::Read },
+                    )
                 }
             };
             if actual != mode {
@@ -339,7 +344,7 @@ mod tests {
         let Some(Stmt::Call { args, .. }) = main.body.last_mut() else {
             panic!("expected swap")
         };
-        args[1] = args[0];
+        args[1] = args[0].clone();
         assert!(
             validate(&program)
                 .unwrap_err()

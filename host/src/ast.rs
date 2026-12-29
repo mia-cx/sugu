@@ -61,9 +61,7 @@ pub enum Stmt {
         value: Expr,
     },
     Assign {
-        field: Option<(String, Span)>,
-        name: String,
-        span: Span,
+        target: Box<Expr>,
         value: Expr,
     },
     If {
@@ -94,6 +92,20 @@ pub struct Expr {
     pub height: u32,
     /// Evaluating this expression might change an earlier operand.
     pub may_write: bool,
+}
+
+impl Expr {
+    /// Peel off the field selectors, leaving the expression evaluated once.
+    pub fn projection(&self) -> (&Expr, Vec<(&str, Span)>) {
+        let mut base = self;
+        let mut fields = Vec::new();
+        while let ExprKind::Field(inner, name) = &base.kind {
+            fields.push((name.as_str(), base.span));
+            base = inner;
+        }
+        fields.reverse();
+        (base, fields)
+    }
 }
 
 pub enum ExprKind {
