@@ -4,6 +4,23 @@ Written by [these rules](../AUTHORING.md) for the [comparison of languages](../.
 Everyone may read them. `python3 eval/practice/check.py` checks them all, and
 `python3 eval/practice/check.py 020 --solution DIR` tries a solution of your own.
 
+Each task folder has a `solve.md`: how a fresh session on the other author's model did, working
+from the brief and the starter alone, and what changed because of it.
+
+## The spread
+
+Each author wrote four of every kind and four of every size.
+
+| | Small | Medium | Large |
+| --- | --- | --- | --- |
+| New | 3 | 3 | 2 |
+| Change | 2 | 3 | 3 |
+| Repair | 3 | 2 | 3 |
+
+Every [area](../AUTHORING.md#the-mix) has two or three tasks, and each need below has three.
+
+## The tasks
+
 | Task | Author | Kind | Size | Area | Needs |
 | --- | --- | --- | --- | --- | --- |
 | [001-pickup-slate](001-pickup-slate/brief.md) | GPT-6.3 Astra | change | medium | 10 | shared-callers |
