@@ -11,7 +11,7 @@ use std::rc::Rc;
 use crate::cache::{Digest, sha256};
 use crate::emit_c;
 use crate::incremental::{self, Checks};
-use crate::interface::Interface;
+use crate::interface::{Interface, public_imports};
 use crate::ir::{Program, Symbol};
 use crate::native::Unit;
 use crate::{Code, CompileError, Diagnostic, Span, ast, fmt, lexer, lower, parser, validate};
@@ -190,7 +190,24 @@ pub fn interfaces(path: &Path) -> Result<Vec<(PathBuf, Interface)>, Error> {
         let interface = crate::publish("", &read(path)?).map_err(|error| in_file(path, error))?;
         return Ok(vec![(path.to_owned(), interface)]);
     }
-    let loaded = load(path, true, None)?;
+    let mut loaded = load(path, true, None)?;
+    // The full checker diagnoses missing imports when checking each body.
+    // Here only the imports used in public declarations matter.
+    for (name, file) in &loaded.files {
+        for import in public_imports(file) {
+            let target = import.path.join("::");
+            if !loaded.interfaces.contains_key(target.as_str()) {
+                let error = Diagnostic::new(
+                    Code::UnknownModule,
+                    import.span,
+                    format!("no module named `{target}`"),
+                );
+                loaded
+                    .problems
+                    .push(Problem::Source(source_path(path, name), vec![error]));
+            }
+        }
+    }
     if !loaded.problems.is_empty() {
         return Err(Error::Program(loaded.problems));
     }
@@ -327,14 +344,7 @@ fn load(root: &Path, all: bool, checks: Option<&Checks>) -> Result<Loaded, Error
                     continue;
                 }
             };
-            let interface = match Interface::publish(&name, &file) {
-                Ok(interface) => Some(interface),
-                Err(errors) => {
-                    loaded.problems.push(Problem::Source(input.path, errors));
-                    None
-                }
-            };
-            loaded.interfaces.insert(name.clone(), interface);
+            loaded.interfaces.insert(name.clone(), None);
             if !all {
                 pending.extend(file.imports.iter().map(|import| import.path.join("::")));
             }
@@ -342,7 +352,9 @@ fn load(root: &Path, all: bool, checks: Option<&Checks>) -> Result<Loaded, Error
         }
         pending.retain(|name| !loaded.interfaces.contains_key(name.as_str()));
     }
-    if !cached.is_empty() && reuse(&mut loaded, cached, !all).is_none() {
+    if publish(root, &mut loaded, &cached).is_none()
+        || (!cached.is_empty() && reuse(&mut loaded, cached, !all).is_none())
+    {
         // An unreadable cached interface is a miss, never a source error.
         return load(root, all, None);
     }
@@ -365,8 +377,65 @@ fn load(root: &Path, all: bool, checks: Option<&Checks>) -> Result<Loaded, Error
     Ok(loaded)
 }
 
-/// Compare dependencies once the whole graph is known. Read an interface
-/// only for a file we have to check or a direct import of one.
+/// A cached signature can refer to a type whose layout changed in another
+/// module. Resolve those signatures before deciding which callers are current.
+fn publish(root: &Path, loaded: &mut Loaded, cached: &[Hit]) -> Option<()> {
+    let mut external = BTreeMap::new();
+    for hit in cached {
+        if hit.record.interface.starts_with("import ") {
+            let file = parser::parse_interface(lexer::lex(&hit.record.interface)).ok()?;
+            external.insert(hit.name.clone(), file);
+        }
+    }
+    let needed: BTreeSet<_> = loaded
+        .files
+        .values()
+        .chain(external.values())
+        .flat_map(public_imports)
+        .map(|import| import.path.join("::"))
+        .collect();
+    let mut declarations = lower::Interfaces::new();
+    for name in needed {
+        let Some((path, _)) = loaded.interfaces.get_key_value(name.as_str()) else {
+            // Report the missing import at its declaration, once.
+            declarations.insert(name.into(), None);
+            continue;
+        };
+        let parsed;
+        let file = if let Some(file) = loaded.files.get(path).or_else(|| external.get(path)) {
+            Some(file)
+        } else if let Some(hit) = cached.iter().find(|h| h.name == *path) {
+            parsed = parser::parse_interface(lexer::lex(&hit.record.interface)).ok()?;
+            Some(&parsed)
+        } else {
+            None
+        };
+        // A broken declaration is diagnosed in its own file below.
+        declarations.insert(
+            path.clone(),
+            file.and_then(|file| Interface::declarations_only(path, file).ok()),
+        );
+    }
+    for (name, file) in &loaded.files {
+        match Interface::publish(name, file, &declarations) {
+            Ok(interface) => {
+                loaded.interfaces.insert(name.clone(), Some(interface));
+            }
+            Err(errors) if errors.is_empty() => {}
+            Err(errors) => loaded
+                .problems
+                .push(Problem::Source(source_path(root, name), errors)),
+        }
+    }
+    for (name, file) in external {
+        let interface = Interface::publish(&name, &file, &declarations).ok()?;
+        loaded.interfaces.insert(name, Some(interface));
+    }
+    Some(())
+}
+
+/// Compare dependencies once the whole graph is known. Only direct imports
+/// and public type references need their cached interface text.
 fn reuse(loaded: &mut Loaded, cached: Vec<Hit>, build: bool) -> Option<()> {
     let mut available: BTreeSet<_> = loaded
         .interfaces
@@ -375,7 +444,9 @@ fn reuse(loaded: &mut Loaded, cached: Vec<Hit>, build: bool) -> Option<()> {
         .flat_map(incremental::published)
         .collect();
     for hit in &cached {
-        available.extend(&hit.record.exports);
+        if loaded.interfaces[&hit.name].is_none() {
+            available.extend(&hit.record.exports);
+        }
     }
     for hit in &cached {
         if !hit.record.current(&loaded.interfaces, &available) {
@@ -397,7 +468,7 @@ fn reuse(loaded: &mut Loaded, cached: Vec<Hit>, build: bool) -> Option<()> {
                 .units
                 .insert(hit.name.clone(), Unit::Cached(hit.record.c_digest?));
         }
-        if stale || needed.contains(hit.name.as_ref()) {
+        if (stale || needed.contains(hit.name.as_ref())) && loaded.interfaces[&hit.name].is_none() {
             let interface = Interface::parse(&hit.name, &hit.record.interface).ok()?;
             loaded.interfaces.insert(hit.name, Some(interface));
         }
@@ -679,6 +750,45 @@ mod tests {
         assert_eq!(edited.program.modules.len(), 1);
         assert!(matches!(edited.units["lib"], Unit::Source(_)));
         assert!(matches!(edited.units["main"], Unit::Cached(_)));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_cached_signature_tracks_its_types_through_an_alias() {
+        let root = std::env::temp_dir().join(format!("sugu-layout-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let cache = crate::cache::Cache::at(root.join(".cache"), 1 << 20).unwrap();
+        let checks = Checks::new(cache).unwrap();
+        let checked = || {
+            let program = package(&root, true, Some(&checks), false).unwrap().program;
+            program
+                .modules
+                .keys()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        };
+        fs::write(
+            root.join("main.sg"),
+            "import plugin\nfn main() { plugin#make() }",
+        )
+        .unwrap();
+        let plugin = "import color as c\nexport fn make() -> c::P { return c::P(x: 1, y: 2) }";
+        fs::write(root.join("plugin.sg"), plugin).unwrap();
+        let color = root.join("color.sg");
+        let layout = "export struct P { x: Int\ny: Int }";
+        fs::write(&color, layout).unwrap();
+        assert_eq!(checked(), ["color", "main", "plugin"]);
+        fs::write(&color, format!("{layout}\nfn private() {{}}")).unwrap();
+        assert_eq!(checked(), ["color"]);
+        fs::write(
+            root.join("plugin.sg"),
+            plugin.replace("as c", "as paint").replace("c::", "paint::"),
+        )
+        .unwrap();
+        assert_eq!(checked(), ["plugin"]);
+        // Even a discarded result needs the right calling convention.
+        fs::write(&color, "export struct P { y: Int\nx: Int }").unwrap();
+        assert_eq!(checked(), ["color", "main", "plugin"]);
         fs::remove_dir_all(root).unwrap();
     }
 

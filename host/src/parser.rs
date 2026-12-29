@@ -57,7 +57,7 @@ impl Parser {
                     tests,
                 });
             }
-            if !interface && *self.peek() == Tok::Import {
+            if *self.peek() == Tok::Import {
                 if !functions.is_empty() || !structs.is_empty() || !tests.is_empty() {
                     return Err(self.error(
                         Code::LateImport,
