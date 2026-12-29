@@ -176,6 +176,7 @@ codes! {
     UnknownFunction "unknown-function" "This file has no function with this name."
     UnknownType "unknown-type" "No type has this name."
     PrivateType "private-type" "A type in an exported signature must itself be exported."
+    TooLarge "too-large" "A struct takes at most 4,096 bytes, and the variables of one function 65,536. A number takes 4 bytes and a text 16. Split it up, or pass large structs with `&`."
     EmptyStruct "empty-struct" "A struct needs at least one field."
     UnknownField "unknown-field" "This type has no field with that name."
     MissingField "missing-field" "Give a value for every field when creating a struct."

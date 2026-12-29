@@ -13,7 +13,13 @@ use std::thread;
 use crate::cache::{Cache, Digest, sha256};
 use crate::emit_c;
 
-const FLAGS: [&str; 2] = ["-std=c11", "-O2"];
+/// On Linux, a large frame touches each page it takes, so it can't step over the
+/// guard below the stack, whatever else goes wrong.
+const FLAGS: &[&str] = if cfg!(target_os = "linux") {
+    &["-std=c11", "-O2", "-fstack-clash-protection"]
+} else {
+    &["-std=c11", "-O2"]
+};
 
 /// Room for the objects of about six million lines.
 const CACHE_LIMIT: u64 = 256 << 20;
@@ -147,24 +153,14 @@ impl Compiler {
         };
         // The text of every header with all macros, including those that tell
         // the compiler's version and target.
-        let [standard, optimize] = FLAGS;
-        let headers = ask(&[standard, optimize, "-E", "-dD", "-x", "c", "-"]);
+        let headers = ask(&[FLAGS, &["-E", "-dD", "-x", "c", "-"]].concat());
         // The exact commands behind a compilation, with the options that come from
         // configuration files and the environment. `-pipe` keeps GCC from naming
         // a temporary file, which would differ every time. The output has a name that
         // no program has, because `named_files` looks at every file mentioned.
-        let commands = ask(&[
-            standard,
-            optimize,
-            "-pipe",
-            "-###",
-            "-c",
-            "-x",
-            "c",
-            "-",
-            "-o",
-            "sugu-object-that-is-never-written.o",
-        ]);
+        let output = "sugu-object-that-is-never-written.o";
+        let compile = ["-pipe", "-###", "-c", "-x", "c", "-", "-o", output];
+        let commands = ask(&[FLAGS, &compile].concat());
         // GCC does its work in separate programs, which can be replaced on
         // their own. Clang answers with a name when the program is built in.
         let parts = ["-print-prog-name=cc1", "-print-prog-name=as"].map(|part| ask(&[part]));
