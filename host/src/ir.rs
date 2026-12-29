@@ -156,7 +156,8 @@ pub enum Stmt {
         args: Vec<Operand>,
         span: Offset,
     },
-    Print(Operand),
+    /// All arguments have been evaluated before any bytes are written.
+    Print(Vec<Operand>),
     If {
         cond: Operand,
         then_body: Vec<Stmt>,

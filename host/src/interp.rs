@@ -205,17 +205,19 @@ impl<'a> Interp<'a, '_> {
                 Stmt::Call { callee, args, span } => {
                     self.invoke(callee, args, span.at(call.origin), None)?
                 }
-                Stmt::Print(operand) => {
-                    let result = match read(locals, *operand) {
-                        Value::Int(n) => writeln!(self.env.out, "{n}"),
-                        Value::Bool(b) => writeln!(self.env.out, "{b}"),
-                        Value::Str(text) => self
-                            .env
-                            .out
-                            .write_all(text.as_bytes())
-                            .and_then(|()| self.env.out.write_all(b"\n")),
-                    };
-                    result.map_err(Trap::Output)?;
+                Stmt::Print(values) => {
+                    for (i, operand) in values.iter().enumerate() {
+                        if i > 0 {
+                            self.env.out.write_all(b" ").map_err(Trap::Output)?;
+                        }
+                        match read(locals, *operand) {
+                            Value::Int(n) => write!(self.env.out, "{n}"),
+                            Value::Bool(b) => write!(self.env.out, "{b}"),
+                            Value::Str(text) => self.env.out.write_all(text.as_bytes()),
+                        }
+                        .map_err(Trap::Output)?;
+                    }
+                    self.env.out.write_all(b"\n").map_err(Trap::Output)?;
                 }
                 Stmt::If {
                     cond,

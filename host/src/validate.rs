@@ -69,7 +69,12 @@ impl Checker<'_> {
                 expect(dst_ty, value_ty, "assignment")
             }
             Stmt::Call { callee, args, .. } => self.call(callee, args).map(|_| ()),
-            Stmt::Print(operand) => self.operand(*operand).map(|_| ()),
+            Stmt::Print(values) => {
+                for value in values {
+                    self.operand(*value)?;
+                }
+                Ok(())
+            }
             Stmt::If {
                 cond,
                 then_body,

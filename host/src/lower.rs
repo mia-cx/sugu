@@ -355,8 +355,8 @@ impl<'a> FnLower<'a> {
     ) -> LResult<()> {
         let callee = unqualified(callee)?;
         if callee == "print" {
-            let value = self.print_argument(args, span, out)?;
-            out.push(Stmt::Print(value));
+            let values = self.print_arguments(args, span, out)?;
+            out.push(Stmt::Print(values));
             return Ok(());
         }
         let (callee, sig) = self.function(callee, span)?;
@@ -366,23 +366,34 @@ impl<'a> FnLower<'a> {
         Ok(())
     }
 
-    fn print_argument(
+    fn print_arguments(
         &mut self,
         args: &[Arg],
         span: Span,
         out: &mut Vec<Stmt>,
-    ) -> LResult<Operand> {
-        let [arg] = args else {
-            return Err(Diagnostic::new(span, "`print` takes exactly one argument"));
-        };
-        if let Some((name, name_span)) = &arg.name
-            && name != "value"
-        {
-            let message =
-                format!("`print` has no parameter named `{name}`; its parameter is `value`");
-            return Err(Diagnostic::new(*name_span, message));
+    ) -> LResult<Vec<Operand>> {
+        if args.is_empty() {
+            return Err(Diagnostic::new(span, "`print` needs at least one argument"));
         }
-        Ok(self.operand(&arg.value, out)?.0)
+        let mut values = Vec::with_capacity(args.len());
+        for arg in args {
+            if let Some((name, at)) = &arg.name {
+                if args.len() > 1 {
+                    return Err(Diagnostic::new(
+                        *at,
+                        "pass multiple values to `print` by position",
+                    ));
+                }
+                if name != "value" {
+                    let message = format!(
+                        "`print` has no parameter named `{name}`; its parameter is `value`"
+                    );
+                    return Err(Diagnostic::new(*at, message));
+                }
+            }
+            values.push(self.operand(&arg.value, out)?.0);
+        }
+        Ok(values)
     }
 
     /// Program functions and host functions share one namespace; `signature`
