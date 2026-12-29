@@ -4,6 +4,9 @@
 python3 bench/bench.py
 ```
 
+`--sugu` leaves out Blood, which takes most of the time. The rows that have Blood's
+result as their limit are then unavailable.
+
 Prints every limit in [DIRECTION.md](../DIRECTION.md#speed-and-memory-limits) with
 Sugu's result, Blood's, and pass, miss or unavailable. It takes about a minute and
 a half on Linux amd64, and needs Python, Cargo, GCC and curl.
