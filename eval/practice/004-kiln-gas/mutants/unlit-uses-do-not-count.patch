@@ -1,0 +1,26 @@
+--- a/firings.py
++++ b/firings.py
+@@ -18,7 +18,9 @@ class Firing:
+         try:
+             self.collect()
+         except Missing:
+-            self.give(self.items)
++            for item in reversed(self.items):
++                self.stock.give(item, used=False)
++            self.items = []
+             return False
+         self.log("lit")
+         return True
+--- a/stock.py
++++ b/stock.py
+@@ -72,8 +72,8 @@ class Stock:
+     def true_heat(self, probe, shown):
+         return shown - self.errors.get(probe, 0)
+ 
+-    def give(self, item):
+-        if is_spare(item):
++    def give(self, item, used=True):
++        if is_spare(item) and used:
+             self.uses[item] += 1
+             if self.uses[item] == USES:
+                 self.log(f"aside {item}")

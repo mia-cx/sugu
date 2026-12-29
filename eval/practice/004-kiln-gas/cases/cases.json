@@ -1,0 +1,162 @@
+{
+  "example-bad-check": {
+    "requirement": "borrowing",
+    "input": {"shelves": 3, "valves": 3, "probes": 1, "spares": [8, 20], "bad_checks": [1], "commands": [["glaze", "bowls", 1, 900, 15], ["read", "bowls", [905, 915]], ["list"], ["tile", "blue", 700]]},
+    "expected": [["take S1", "take V1", "take V2", "take P1", "take X1", "take B", "bad X1", "give B", "aside X1", "take X2", "take B", "give B", "lit"], ["heat 900", "hot", "give V2", "give V1"], ["bowls cooling 900 P1 X2"], ["no probe"]]
+  },
+  "example-block-lent": {
+    "requirement": "block",
+    "input": {"shelves": 1, "valves": 1, "probes": 0, "spares": [5], "bad_checks": [], "commands": [["block", "out"], ["tile", "a", 700], ["block", "back"], ["tile", "a", 700], ["read", "a", [704]], ["read", "a", [705]], ["bisque", "b", 2, 900], ["bisque", "b", 1, 900], ["swap", "b", 1], ["stop", "b"]]},
+    "expected": [["take B"], ["no block"], ["give B"], ["take X1", "take B", "give B", "take V1", "lit"], ["heat 699"], ["heat 700", "done", "give V1", "give X1"], ["take S1", "no shelf", "give S1"], ["take S1", "take V1", "take X1", "take B", "give B", "lit"], ["no probe"], ["stopped", "aside X1", "give V1", "give S1"]]
+  },
+  "old-evening": {
+    "requirement": "unchanged",
+    "input": {"shelves": 6, "valves": 4, "probes": 4, "spares": [], "bad_checks": [], "commands": [["bisque", "a", 2, 900], ["glaze", "b", 3, 900, 20], ["tile", "c", 700], ["list"], ["read", "a", [905]], ["read", "b", [880, 895]], ["read", "b", [901, 900]], ["tile", "c", 5], ["read", "c", [700]], ["list"], ["read", "a", [100]], ["read", "b", [101, 100]], ["read", "b", [50, 60]], ["list"]]},
+    "expected": [["take S1", "take S2", "take V1", "take P1", "lit"], ["take S3", "take S4", "take S5", "take V2", "take V3", "take P2", "take P3", "lit"], ["take P4", "take V4", "lit"], ["a burning - P1", "b burning - P2 P3", "c burning - P4"], ["heat 905", "hot", "give V1"], ["heat 887"], ["heat 900", "hot", "give V3", "give V2"], ["busy"], ["heat 700", "done", "give V4", "give P4"], ["a cooling 905 P1", "b cooling 900 P2 P3"], ["heat 100", "done", "give P1", "give S2", "give S1"], ["heat 100", "done", "give P3", "give P2", "give S5", "give S4", "give S3"], ["not firing"], []]
+  },
+  "old-shortages": {
+    "requirement": "unchanged",
+    "input": {"shelves": 3, "valves": 2, "probes": 1, "spares": [], "bad_checks": [], "commands": [["bisque", "a", 4, 900], ["glaze", "a", 3, 900, 20], ["glaze", "b", 1, 900, 20], ["bisque", "a", 1, 900], ["swap", "a", 1], ["tile", "t", 700], ["swap", "a", 2], ["swap", "z", 1], ["read", "z", [5]], ["stop", "z"], ["stop", "a"], ["list"]]},
+    "expected": [["take S1", "take S2", "take S3", "no shelf", "give S3", "give S2", "give S1"], ["take S1", "take S2", "take S3", "take V1", "take V2", "take P1", "no probe", "give P1", "give V2", "give V1", "give S3", "give S2", "give S1"], ["take S1", "take V1", "take V2", "take P1", "no probe", "give P1", "give V2", "give V1", "give S1"], ["take S1", "take V1", "take P1", "lit"], ["no probe"], ["no probe"], ["no place"], ["not firing"], ["not firing"], ["not firing"], ["stopped", "give P1", "give V1", "give S1"], []]
+  },
+  "old-uneven": {
+    "requirement": "unchanged",
+    "input": {"shelves": 2, "valves": 2, "probes": 3, "spares": [], "bad_checks": [], "commands": [["glaze", "a", 2, 900, 10], ["read", "a", [500, 511]], ["list"], ["glaze", "a", 2, 900, 10], ["read", "a", [500, 510]], ["swap", "a", 1], ["read", "a", [905, 915]], ["read", "a", [40, 90]]]},
+    "expected": [["take S1", "take S2", "take V1", "take V2", "take P1", "take P2", "lit"], ["heat 505", "uneven", "give P2", "give P1", "give V2", "give V1", "give S2", "give S1"], [], ["take S1", "take S2", "take V1", "take V2", "take P1", "take P2", "lit"], ["heat 505"], ["take P3", "give P1"], ["heat 910", "hot", "give V2", "give V1"], ["heat 65", "done", "give P3", "give P2", "give S2", "give S1"]]
+  },
+  "spares-not-needed": {
+    "requirement": "borrowing",
+    "input": {"shelves": 2, "valves": 3, "probes": 3, "spares": [5, 5], "bad_checks": [], "commands": [["glaze", "a", 1, 900, 20], ["bisque", "b", 1, 900], ["read", "a", [900, 900]], ["read", "b", [900]], ["stop", "a"], ["bisque", "a", 1, 900], ["stop", "b"]]},
+    "expected": [["take S1", "take V1", "take V2", "take P1", "take P2", "lit"], ["take S2", "take V3", "take P3", "lit"], ["heat 900", "hot", "give V2", "give V1"], ["heat 900", "hot", "give V3"], ["stopped", "give P2", "give P1", "give S1"], ["take S1", "take V1", "take P1", "lit"], ["stopped", "give P3", "give S2"]]
+  },
+  "good-one-came-back": {
+    "requirement": "borrowing",
+    "input": {"shelves": 0, "valves": 3, "probes": 1, "spares": [5, 5], "bad_checks": [], "commands": [["tile", "a", 700], ["tile", "b", 700], ["read", "a", [700]], ["tile", "c", 700], ["read", "b", [705]], ["tile", "d", 700], ["list"]]},
+    "expected": [["take P1", "take V1", "lit"], ["take X1", "take B", "give B", "take V2", "lit"], ["heat 700", "done", "give V1", "give P1"], ["take P1", "take V1", "lit"], ["heat 700", "done", "give V2", "give X1"], ["take X1", "take B", "give B", "take V2", "lit"], ["c burning - P1", "d burning - X1"]]
+  },
+  "spares-by-number": {
+    "requirement": "borrowing",
+    "input": {"shelves": 0, "valves": 12, "probes": 0, "spares": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], "bad_checks": [], "commands": [["tile", "a", 700], ["tile", "b", 700], ["tile", "c", 700], ["tile", "d", 700], ["tile", "e", 700], ["tile", "f", 700], ["tile", "g", 700], ["tile", "h", 700], ["tile", "i", 700], ["tile", "j", 700], ["tile", "k", 700], ["tile", "l", 700], ["stop", "c"], ["stop", "b"], ["tile", "x", 700], ["tile", "y", 700], ["list"]]},
+    "expected": [["take X1", "take B", "give B", "take V1", "lit"], ["take X2", "take B", "give B", "take V2", "lit"], ["take X3", "take B", "give B", "take V3", "lit"], ["take X4", "take B", "give B", "take V4", "lit"], ["take X5", "take B", "give B", "take V5", "lit"], ["take X6", "take B", "give B", "take V6", "lit"], ["take X7", "take B", "give B", "take V7", "lit"], ["take X8", "take B", "give B", "take V8", "lit"], ["take X9", "take B", "give B", "take V9", "lit"], ["take X10", "take B", "give B", "take V10", "lit"], ["take X11", "take B", "give B", "take V11", "lit"], ["no probe"], ["stopped", "give V3", "give X3"], ["stopped", "give V2", "give X2"], ["take X2", "take B", "give B", "take V2", "lit"], ["take X3", "take B", "give B", "take V3", "lit"], ["a burning - X1", "d burning - X4", "e burning - X5", "f burning - X6", "g burning - X7", "h burning - X8", "i burning - X9", "j burning - X10", "k burning - X11", "x burning - X2", "y burning - X3"]]
+  },
+  "checks-counted-over-the-evening": {
+    "requirement": "borrowing",
+    "input": {"shelves": 0, "valves": 9, "probes": 0, "spares": [1, 2, 3, 4, 5], "bad_checks": [2, 4], "commands": [["tile", "a", 700], ["tile", "b", 700], ["tile", "c", 700], ["stop", "a"], ["tile", "d", 700]]},
+    "expected": [["take X1", "take B", "give B", "take V1", "lit"], ["take X2", "take B", "bad X2", "give B", "aside X2", "take X3", "take B", "give B", "take V2", "lit"], ["take X4", "take B", "bad X4", "give B", "aside X4", "take X5", "take B", "give B", "take V3", "lit"], ["stopped", "give V1", "give X1"], ["take X1", "take B", "give B", "take V1", "lit"]]
+  },
+  "every-spare-bad": {
+    "requirement": "clean-up",
+    "input": {"shelves": 4, "valves": 3, "probes": 0, "spares": [1, 2, 3], "bad_checks": [1, 2, 3], "commands": [["bisque", "a", 2, 900], ["tile", "b", 700], ["bisque", "a", 1, 900]]},
+    "expected": [["take S1", "take S2", "take V1", "take X1", "take B", "bad X1", "give B", "aside X1", "take X2", "take B", "bad X2", "give B", "aside X2", "take X3", "take B", "bad X3", "give B", "aside X3", "no probe", "give V1", "give S2", "give S1"], ["no probe"], ["take S1", "take V1", "no probe", "give V1", "give S1"]]
+  },
+  "last-step-fails-with-spare-in-hand": {
+    "requirement": "clean-up",
+    "input": {"shelves": 1, "valves": 1, "probes": 0, "spares": [4], "bad_checks": [], "commands": [["bisque", "a", 1, 900], ["tile", "t", 700], ["block", "out"], ["block", "back"], ["tile", "t", 700], ["list"]]},
+    "expected": [["take S1", "take V1", "take X1", "take B", "give B", "lit"], ["no probe"], ["take B"], ["give B"], ["no probe"], ["a burning - X1"]]
+  },
+  "tile-gives-spare-back-without-valve": {
+    "requirement": "clean-up",
+    "input": {"shelves": 2, "valves": 1, "probes": 1, "spares": [4], "bad_checks": [], "commands": [["bisque", "a", 2, 900], ["tile", "t", 700], ["tile", "t", 700], ["tile", "t", 700], ["list"]]},
+    "expected": [["take S1", "take S2", "take V1", "take P1", "lit"], ["take X1", "take B", "give B", "no valve", "give X1"], ["take X1", "take B", "give B", "no valve", "aside X1"], ["no probe"], ["a burning - P1"]]
+  },
+  "glaze-fails-on-second-probe": {
+    "requirement": "clean-up",
+    "input": {"shelves": 2, "valves": 2, "probes": 0, "spares": [4, 5], "bad_checks": [], "commands": [["glaze", "a", 2, 900, 20], ["tile", "t", 700], ["list"]]},
+    "expected": [["take S1", "take S2", "take V1", "take V2", "take X1", "take B", "give B", "no probe", "give X1", "give V2", "give V1", "give S2", "give S1"], ["take X1", "take B", "give B", "take V1", "lit"], ["t burning - X1"]]
+  },
+  "swap-leaves-old-one-when-checks-fail": {
+    "requirement": "clean-up",
+    "input": {"shelves": 1, "valves": 1, "probes": 1, "spares": [4, 5], "bad_checks": [1, 2], "commands": [["bisque", "a", 1, 900], ["swap", "a", 1], ["read", "a", [300]], ["swap", "a", 1], ["list"], ["stop", "a"]]},
+    "expected": [["take S1", "take V1", "take P1", "lit"], ["take X1", "take B", "bad X1", "give B", "aside X1", "take X2", "take B", "bad X2", "give B", "aside X2", "no probe"], ["heat 300"], ["no probe"], ["a burning 300 P1"], ["stopped", "give P1", "give V1", "give S1"]]
+  },
+  "swapped-spare-goes-back-first": {
+    "requirement": "clean-up",
+    "input": {"shelves": 2, "valves": 2, "probes": 2, "spares": [7], "bad_checks": [], "commands": [["glaze", "a", 2, 900, 20], ["swap", "a", 1], ["list"], ["read", "a", [907, 900]], ["read", "a", [107, 100]]]},
+    "expected": [["take S1", "take S2", "take V1", "take V2", "take P1", "take P2", "lit"], ["take X1", "take B", "give B", "give P1"], ["a burning - X1 P2"], ["heat 900", "hot", "give V2", "give V1"], ["heat 100", "done", "give X1", "give P2", "give S2", "give S1"]]
+  },
+  "heat-of-one-spare": {
+    "requirement": "true-heat",
+    "input": {"shelves": 1, "valves": 1, "probes": 0, "spares": [30], "bad_checks": [], "commands": [["bisque", "a", 1, 900], ["read", "a", [929]], ["read", "a", [930]], ["list"], ["read", "a", [131]], ["read", "a", [130]]]},
+    "expected": [["take S1", "take V1", "take X1", "take B", "give B", "lit"], ["heat 899"], ["heat 900", "hot", "give V1"], ["a cooling 900 X1"], ["heat 101"], ["heat 100", "done", "give X1", "give S1"]]
+  },
+  "heat-of-a-mixed-pair": {
+    "requirement": "true-heat",
+    "input": {"shelves": 1, "valves": 2, "probes": 1, "spares": [31], "bad_checks": [], "commands": [["glaze", "a", 1, 900, 10], ["read", "a", [890, 920]], ["read", "a", [895, 926]], ["read", "a", [895, 936]], ["read", "a", [100, 132]], ["list"]]},
+    "expected": [["take S1", "take V1", "take V2", "take P1", "take X1", "take B", "give B", "lit"], ["heat 889"], ["heat 895"], ["heat 900", "hot", "give V2", "give V1"], ["heat 100", "done", "give X1", "give P1", "give S1"], []]
+  },
+  "uneven-only-by-true-heat": {
+    "requirement": "true-heat",
+    "input": {"shelves": 1, "valves": 2, "probes": 1, "spares": [31], "bad_checks": [], "commands": [["glaze", "a", 1, 900, 10], ["read", "a", [500, 500]], ["list"]]},
+    "expected": [["take S1", "take V1", "take V2", "take P1", "take X1", "take B", "give B", "lit"], ["heat 484", "uneven", "give X1", "give P1", "give V2", "give V1", "give S1"], []]
+  },
+  "evened-by-true-heat": {
+    "requirement": "true-heat",
+    "input": {"shelves": 1, "valves": 2, "probes": 1, "spares": [31], "bad_checks": [], "commands": [["glaze", "a", 1, 900, 10], ["read", "a", [500, 541]], ["read", "a", [500, 542]]]},
+    "expected": [["take S1", "take V1", "take V2", "take P1", "take X1", "take B", "give B", "lit"], ["heat 505"], ["heat 505", "uneven", "give X1", "give P1", "give V2", "give V1", "give S1"]]
+  },
+  "spare-swapped-in-while-cooling": {
+    "requirement": "true-heat",
+    "input": {"shelves": 1, "valves": 1, "probes": 1, "spares": [50], "bad_checks": [], "commands": [["bisque", "a", 1, 300], ["read", "a", [300]], ["swap", "a", 1], ["read", "a", [151]], ["read", "a", [150]]]},
+    "expected": [["take S1", "take V1", "take P1", "lit"], ["heat 300", "hot", "give V1"], ["take X1", "take B", "give B", "give P1"], ["heat 101"], ["heat 100", "done", "give X1", "give S1"]]
+  },
+  "spare-swapped-out": {
+    "requirement": "true-heat",
+    "input": {"shelves": 1, "valves": 2, "probes": 1, "spares": [50], "bad_checks": [], "commands": [["tile", "t", 700], ["bisque", "a", 1, 300], ["read", "a", [349]], ["stop", "t"], ["swap", "a", 1], ["read", "a", [299]], ["read", "a", [300]], ["list"]]},
+    "expected": [["take P1", "take V1", "lit"], ["take S1", "take V2", "take X1", "take B", "give B", "lit"], ["heat 299"], ["stopped", "give V1", "give P1"], ["take P1", "give X1"], ["heat 299"], ["heat 300", "hot", "give V2"], ["a cooling 300 P1"]]
+  },
+  "heat-of-a-tile": {
+    "requirement": "true-heat",
+    "input": {"shelves": 0, "valves": 1, "probes": 0, "spares": [9], "bad_checks": [], "commands": [["tile", "a", 700], ["read", "a", [708]], ["read", "a", [709]]]},
+    "expected": [["take X1", "take B", "give B", "take V1", "lit"], ["heat 699"], ["heat 700", "done", "give V1", "give X1"]]
+  },
+  "second-spare-refused": {
+    "requirement": "one-spare",
+    "input": {"shelves": 1, "valves": 4, "probes": 1, "spares": [5, 6, 7], "bad_checks": [], "commands": [["glaze", "a", 1, 900, 20], ["list"], ["swap", "a", 1], ["swap", "a", 2], ["list"], ["read", "a", [500, 507]], ["stop", "a"]]},
+    "expected": [["take S1", "take V1", "take V2", "take P1", "take X1", "take B", "give B", "lit"], ["a burning - P1 X1"], ["no probe"], ["take X2", "take B", "give B", "give X1"], ["a burning - P1 X2"], ["heat 500"], ["stopped", "give X2", "give P1", "give V2", "give V1", "give S1"]]
+  },
+  "spare-on-top-after-a-swap": {
+    "requirement": "one-spare",
+    "input": {"shelves": 1, "valves": 2, "probes": 2, "spares": [5, 6], "bad_checks": [], "commands": [["glaze", "a", 1, 900, 20], ["swap", "a", 1], ["tile", "t", 1], ["swap", "a", 2], ["swap", "a", 1], ["list"], ["read", "a", [505, 500]]]},
+    "expected": [["take S1", "take V1", "take V2", "take P1", "take P2", "lit"], ["take X1", "take B", "give B", "give P1"], ["take P1", "no valve", "give P1"], ["take P1", "give P2"], ["take P2", "give X1"], ["a burning - P2 P1"], ["heat 502"]]
+  },
+  "good-one-frees-the-place": {
+    "requirement": "one-spare",
+    "input": {"shelves": 1, "valves": 3, "probes": 2, "spares": [5, 6], "bad_checks": [], "commands": [["tile", "t", 700], ["glaze", "a", 1, 900, 20], ["list"], ["stop", "t"], ["swap", "a", 2], ["swap", "a", 1], ["swap", "a", 2], ["list"]]},
+    "expected": [["take P1", "take V1", "lit"], ["take S1", "take V2", "take V3", "take P2", "take X1", "take B", "give B", "lit"], ["t burning - P1", "a burning - P2 X1"], ["stopped", "give V1", "give P1"], ["take P1", "give X1"], ["take X1", "take B", "give B", "give P2"], ["take P2", "give P1"], ["a burning - X1 P2"]]
+  },
+  "no-probe-before-no-block": {
+    "requirement": "one-spare",
+    "input": {"shelves": 0, "valves": 3, "probes": 0, "spares": [5, 6], "bad_checks": [], "commands": [["block", "out"], ["glaze", "a", 0, 900, 20], ["block", "back"], ["glaze", "a", 0, 900, 20]]},
+    "expected": [["take B"], ["take V1", "take V2", "no block", "give V2", "give V1"], ["give B"], ["take V1", "take V2", "take X1", "take B", "give B", "no probe", "give X1", "give V2", "give V1"]]
+  },
+  "worn-after-two-uses": {
+    "requirement": "wear",
+    "input": {"shelves": 0, "valves": 1, "probes": 0, "spares": [5, 6], "bad_checks": [], "commands": [["tile", "a", 700], ["stop", "a"], ["tile", "a", 700], ["read", "a", [705]], ["tile", "a", 700], ["stop", "a"], ["tile", "a", 700], ["stop", "a"], ["tile", "a", 700]]},
+    "expected": [["take X1", "take B", "give B", "take V1", "lit"], ["stopped", "give V1", "give X1"], ["take X1", "take B", "give B", "take V1", "lit"], ["heat 700", "done", "give V1", "aside X1"], ["take X2", "take B", "give B", "take V1", "lit"], ["stopped", "give V1", "give X2"], ["take X2", "take B", "give B", "take V1", "lit"], ["stopped", "give V1", "aside X2"], ["no probe"]]
+  },
+  "swapped-out-counts-as-a-use": {
+    "requirement": "wear",
+    "input": {"shelves": 0, "valves": 1, "probes": 0, "spares": [5, 6], "bad_checks": [], "commands": [["tile", "a", 700], ["swap", "a", 1], ["swap", "a", 1], ["swap", "a", 1], ["swap", "a", 1], ["list"], ["stop", "a"]]},
+    "expected": [["take X1", "take B", "give B", "take V1", "lit"], ["take X2", "take B", "give B", "give X1"], ["take X1", "take B", "give B", "give X2"], ["take X2", "take B", "give B", "aside X1"], ["no probe"], ["a burning - X2"], ["stopped", "aside X2", "give V1"]]
+  },
+  "unlit-counts-as-a-use": {
+    "requirement": "wear",
+    "input": {"shelves": 0, "valves": 0, "probes": 0, "spares": [5], "bad_checks": [], "commands": [["tile", "a", 700], ["tile", "a", 700], ["tile", "a", 700]]},
+    "expected": [["take X1", "take B", "give B", "no valve", "give X1"], ["take X1", "take B", "give B", "no valve", "aside X1"], ["no probe"]]
+  },
+  "block-out-and-back": {
+    "requirement": "block",
+    "input": {"shelves": 1, "valves": 2, "probes": 1, "spares": [5], "bad_checks": [], "commands": [["block", "back"], ["block", "out"], ["block", "out"], ["tile", "a", 700], ["tile", "b", 700], ["swap", "a", 1], ["block", "back"], ["block", "back"], ["tile", "b", 700]]},
+    "expected": [["not out"], ["take B"], ["busy"], ["take P1", "take V1", "lit"], ["no block"], ["no block"], ["give B"], ["not out"], ["take X1", "take B", "give B", "take V2", "lit"]]
+  },
+  "block-out-without-spares": {
+    "requirement": "block",
+    "input": {"shelves": 1, "valves": 1, "probes": 0, "spares": [], "bad_checks": [], "commands": [["block", "out"], ["tile", "a", 700], ["block", "back"], ["tile", "a", 700]]},
+    "expected": [["take B"], ["no probe"], ["give B"], ["no probe"]]
+  },
+  "block-out-with-worn-spares": {
+    "requirement": "block",
+    "input": {"shelves": 0, "valves": 1, "probes": 0, "spares": [5], "bad_checks": [], "commands": [["tile", "a", 700], ["stop", "a"], ["tile", "a", 700], ["stop", "a"], ["block", "out"], ["tile", "a", 700]]},
+    "expected": [["take X1", "take B", "give B", "take V1", "lit"], ["stopped", "give V1", "give X1"], ["take X1", "take B", "give B", "take V1", "lit"], ["stopped", "give V1", "aside X1"], ["take B"], ["no probe"]]
+  }
+}
