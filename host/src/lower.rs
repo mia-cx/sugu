@@ -10,8 +10,8 @@ use crate::ast::{self, Arg, Expr, ExprKind, FnDecl, TypeName};
 use crate::diag::{Code, Diagnostic, Span};
 use crate::interface::{Interface, Signature};
 use crate::ir::{
-    BinOp, Callee, Function, HostSig, Local, LocalId, Module, Offset, Operand, Rvalue, Stmt,
-    Struct, Symbol, Ty,
+    Argument, BinOp, Callee, Function, HostSig, Local, LocalId, Mode, Module, Offset, Operand,
+    Place, Rvalue, Stmt, Struct, Symbol, Ty,
 };
 
 /// Boxed, because every nested expression keeps room for one on the stack.
@@ -111,6 +111,7 @@ pub fn module(
             (
                 host.name.as_str(),
                 Signature {
+                    modes: vec![Mode::Value; host.params.len()],
                     params: (1..)
                         .zip(&host.params)
                         .map(|(position, ty)| (format!("#{position}"), ty.clone()))
@@ -181,7 +182,8 @@ pub(crate) fn signature(
         params.push((param.name.clone(), types.resolve(&param.ty)?));
     }
     let ret = decl.ret.as_ref().map(|ty| types.resolve(ty)).transpose()?;
-    Ok(Signature { params, ret })
+    let modes = decl.params.iter().map(|p| p.mode).collect();
+    Ok(Signature { params, modes, ret })
 }
 
 pub(crate) struct Types<'a> {
@@ -381,6 +383,7 @@ fn lower_function(
         callees: Vec::new(),
         locals: Vec::new(),
         scopes: vec![Vec::new()],
+        reservations: Vec::new(),
     };
     for (name, ty) in &sig.params {
         lower.declare(name, ty.clone());
@@ -396,7 +399,7 @@ fn lower_function(
     Ok(Function {
         exported: decl.export.is_some(),
         origin: decl.span,
-        param_count: sig.params.len(),
+        param_modes: sig.modes.clone(),
         locals: lower.locals,
         callees: lower.callees,
         ret: sig.ret.clone(),
@@ -431,6 +434,8 @@ struct FnLower<'a> {
     locals: Vec<Local>,
     /// Visible variables, innermost block last.
     scopes: Vec<Vec<(String, LocalId)>>,
+    /// Borrows in arguments already evaluated, including enclosing calls.
+    reservations: Vec<(Place, bool)>,
 }
 
 impl<'a> FnLower<'a> {
@@ -482,6 +487,7 @@ impl<'a> FnLower<'a> {
                 let Some(dst) = self.lookup(name) else {
                     return Err(unknown_variable(name, *span));
                 };
+                self.writable(dst, *span)?;
                 if let Some((name, at)) = target {
                     let (index, ty) = field(&self.locals[dst].ty, name, *at)?;
                     let value = self.typed_operand(value, ty, &format!("field `{name}`"), out)?;
@@ -597,7 +603,7 @@ impl<'a> FnLower<'a> {
             return Ok(());
         }
         let (target, sig) = self.function(callee)?;
-        let args = self.arguments(callee, &sig.params, args, span, out)?;
+        let args = self.arguments(callee, &sig.params, &sig.modes, args, span, out)?;
         let span = Offset::between(self.origin, span);
         out.push(Stmt::Call {
             callee: target,
@@ -641,6 +647,7 @@ impl<'a> FnLower<'a> {
                     return Err(error(Code::UnknownArgument, *at, message));
                 }
             }
+            Self::check_mode(arg, Mode::Value, "value")?;
             let (operand, ty) = self.value_before(&arg.value, position < last_write, out)?;
             if matches!(ty, Ty::Struct(_)) {
                 return Err(error(
@@ -697,19 +704,97 @@ impl<'a> FnLower<'a> {
         Ok((Callee::Fn(index), sig))
     }
 
+    fn writable(&self, id: LocalId, span: Span) -> LResult<()> {
+        if self.sig.modes.get(id) == Some(&Mode::Read) {
+            let name = &self.locals[id].name;
+            return Err(error(
+                Code::ReadOnly,
+                span,
+                format!("`{name}` is a read-only parameter"),
+            ));
+        }
+        Ok(())
+    }
+
+    fn check_mode(arg: &Arg, expected: Mode, param: &str) -> LResult<()> {
+        if arg.mode == expected {
+            return Ok(());
+        }
+        let how = match expected {
+            Mode::Value => "by value",
+            Mode::Read => "with `&`",
+            Mode::Mut => "with `&mut`",
+        };
+        Err(error(
+            Code::ArgumentMode,
+            arg.value.span,
+            format!("pass `{param}` {how}"),
+        ))
+    }
+
+    fn borrow(&mut self, arg: &Arg, start: usize) -> LResult<(Argument, Ty)> {
+        let (base, member) = match &arg.value.kind {
+            ExprKind::Field(base, name) => (base.as_ref(), Some(name)),
+            _ => (&arg.value, None),
+        };
+        let span = base.span;
+        let ExprKind::Var(name) = &base.kind else {
+            return Err(error(
+                Code::InvalidBorrow,
+                span,
+                "borrow a variable or one of its fields",
+            ));
+        };
+        let root = self
+            .lookup(name)
+            .ok_or_else(|| unknown_variable(name, span))?;
+        let ty = &self.locals[root].ty;
+        let (field, ty) = if let Some(member) = member {
+            let (index, ty) = field(ty, member, arg.value.span)?;
+            (Some(index), ty)
+        } else {
+            (None, ty.clone())
+        };
+        let place = Place { root, field };
+        let mutable = arg.mode == Mode::Mut;
+        // A nested call finishes before this call starts. It may read a
+        // reservation but must leave the entire root unchanged.
+        if mutable {
+            self.writable(root, span)?;
+            if self.reservations[..start]
+                .iter()
+                .any(|(p, _)| p.root == root)
+            {
+                let message = format!("`{name}` is reserved by an earlier argument");
+                return Err(error(Code::BorrowConflict, span, message));
+            }
+        }
+        if self.reservations[start..]
+            .iter()
+            .any(|(p, writes)| (mutable || *writes) && place.overlaps(*p))
+        {
+            let message = format!("overlapping borrows of `{name}` require two readers");
+            return Err(error(Code::BorrowConflict, span, message));
+        }
+        self.reservations.push((place, mutable));
+        Ok((Argument::Borrow { place, mutable }, ty))
+    }
+
     /// Evaluates arguments in the order written and returns them in
     /// parameter order.
     fn arguments(
         &mut self,
         callee: &ast::Callee,
         params: &[(String, Ty)],
+        modes: &[Mode],
         args: &[Arg],
         span: Span,
         out: &mut Vec<Stmt>,
-    ) -> LResult<Vec<Operand>> {
+    ) -> LResult<Vec<Argument>> {
         let function = &callee.name;
         let fields = self.scope.types.constructor(callee);
-        let mut slots: Vec<Option<Operand>> = vec![None; params.len()];
+        let start = self.reservations.len();
+        let mut slots = vec![None; params.len()];
         let last_write = args
             .iter()
             .rposition(|arg| arg.value.may_write)
@@ -758,8 +843,14 @@ impl<'a> FnLower<'a> {
                     index
                 }
             };
-            let (operand, ty) = self.value_before(&arg.value, position < last_write, out)?;
             let (param, param_ty) = &params[index];
+            Self::check_mode(arg, if fields { Mode::Value } else { modes[index] }, param)?;
+            let (operand, ty) = if arg.mode == Mode::Value {
+                let (value, ty) = self.value_before(&arg.value, position < last_write, out)?;
+                (Argument::Value(value), ty)
+            } else {
+                self.borrow(arg, start)?
+            };
             if ty != *param_ty {
                 let message = format!(
                     "argument `{param}` of `{}` expects {}, found {}",
@@ -769,6 +860,7 @@ impl<'a> FnLower<'a> {
             }
             slots[index] = Some(operand);
         }
+        self.reservations.truncate(start);
         slots
             .into_iter()
             .zip(params)
@@ -864,7 +956,11 @@ impl<'a> FnLower<'a> {
                     let Ty::Struct(def) = &ty else {
                         unreachable!("a constructor names a struct")
                     };
-                    let fields = self.arguments(callee, &def.fields, args, span, out)?;
+                    let fields = self
+                        .arguments(callee, &def.fields, &[], args, span, out)?
+                        .into_iter()
+                        .map(Argument::value)
+                        .collect();
                     return Ok((
                         Rvalue::Struct {
                             def: def.clone(),
@@ -874,7 +970,7 @@ impl<'a> FnLower<'a> {
                     ));
                 }
                 let (target, sig) = self.function(callee)?;
-                let args = self.arguments(callee, &sig.params, args, span, out)?;
+                let args = self.arguments(callee, &sig.params, &sig.modes, args, span, out)?;
                 let Some(ty) = sig.ret.clone() else {
                     let message =
                         format!("`{name}` returns no value, so its result cannot be used");

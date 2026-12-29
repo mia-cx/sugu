@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use crate::ir::{
-    BinOp, Callee, Function, MAX_CALL_DEPTH, Module, Offset, Operand, PANIC_CALL_DEPTH,
-    PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, Program, Rvalue, Stmt, Ty,
+    Argument, BinOp, Callee, Function, MAX_CALL_DEPTH, Mode, Module, Offset, Operand,
+    PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, Program, Rvalue, Stmt, Ty,
 };
 use crate::lower::Interfaces;
 
@@ -82,7 +82,7 @@ pub(crate) fn unit(
                 &prefix,
                 name,
                 sig.ret.as_ref(),
-                sig.params.iter().map(|(_, ty)| ty),
+                sig.params.iter().map(|(_, ty)| ty).zip(&sig.modes),
             )
         };
         let _ = writeln!(prototypes, "{declaration};");
@@ -222,9 +222,11 @@ fn module_prefix(path: &str) -> String {
 }
 
 fn signature(prefix: &str, name: &str, function: &Function) -> String {
-    let params = function.locals[..function.param_count]
+    let params = function
+        .locals
         .iter()
-        .map(|l| &l.ty);
+        .map(|l| &l.ty)
+        .zip(&function.param_modes);
     prototype(prefix, name, function.ret.as_ref(), params)
 }
 
@@ -232,12 +234,17 @@ fn prototype<'a>(
     prefix: &str,
     name: &str,
     ret: Option<&Ty>,
-    types: impl Iterator<Item = &'a Ty>,
+    types: impl Iterator<Item = (&'a Ty, &'a Mode)>,
 ) -> String {
     let ret = ret.map_or(Cow::Borrowed("void"), c_type);
     let mut params = String::new();
-    for (id, ty) in types.enumerate() {
-        let _ = write!(params, "{} l{id}, ", c_type(ty));
+    for (id, (ty, mode)) in types.enumerate() {
+        let (qualifier, pointer) = match mode {
+            Mode::Value => ("", ""),
+            Mode::Read => ("const ", "*"),
+            Mode::Mut => ("", "*"),
+        };
+        let _ = write!(params, "{qualifier}{} {pointer}l{id}, ", c_type(ty));
     }
     format!("{ret} sugu_fn_{prefix}{name}({params}uint32_t depth)")
 }
@@ -252,7 +259,7 @@ fn emit_function(c: &mut String, prefix: &str, name: &str, function: &Function) 
     let signature = signature(prefix, name, function);
     let _ = writeln!(c, "{}{signature} {{", linkage(function));
     for (id, local) in function.locals.iter().enumerate() {
-        if id >= function.param_count {
+        if id >= function.param_modes.len() {
             let zero = match local.ty {
                 Ty::Int => "0",
                 Ty::Bool => "false",
@@ -302,16 +309,16 @@ impl Emitter<'_> {
                 value: Rvalue::Call { callee, args, span },
             } => {
                 let call = self.call(callee, args, *span);
-                self.line(depth, &format!("l{dst} = {call};"));
+                self.line(depth, &format!("{} = {call};", self.local(*dst)));
             }
             Stmt::Assign { dst, value } => {
                 let value = self.rvalue(value);
-                self.line(depth, &format!("l{dst} = {value};"));
+                self.line(depth, &format!("{} = {value};", self.local(*dst)));
             }
             Stmt::SetField { base, index, value } => {
                 self.line(
                     depth,
-                    &format!("l{base}.f{index} = {};", self.operand(*value)),
+                    &format!("{}.f{index} = {};", self.local(*base), self.operand(*value)),
                 );
             }
             Stmt::Call { callee, args, span } => {
@@ -364,7 +371,7 @@ impl Emitter<'_> {
     fn rvalue(&self, rvalue: &Rvalue) -> String {
         match rvalue {
             Rvalue::Use(operand) => self.operand(*operand),
-            Rvalue::Field { base, index } => format!("l{base}.f{index}"),
+            Rvalue::Field { base, index } => format!("{}.f{index}", self.local(*base)),
             Rvalue::Struct { def, fields } => {
                 let values = fields
                     .iter()
@@ -409,14 +416,24 @@ impl Emitter<'_> {
 
     /// Arguments are operands without side effects, so checking the depth among
     /// them is the same as checking it before the call.
-    fn call(&self, callee: &Callee, args: &[Operand], span: Offset) -> String {
+    fn call(&self, callee: &Callee, args: &[Argument], span: Offset) -> String {
         let Callee::Fn(index) = callee else {
             unreachable!("the CLI registers no host functions")
         };
         let func = &self.function.callees[*index];
         let mut arguments = String::new();
         for arg in args {
-            let _ = write!(arguments, "{}, ", self.operand(*arg));
+            match arg {
+                Argument::Value(value) => arguments.push_str(&self.operand(*value)),
+                Argument::Borrow { place, .. } => {
+                    arguments.push('&');
+                    arguments.push_str(&self.local(place.root));
+                    if let Some(index) = place.field {
+                        let _ = write!(arguments, ".f{index}");
+                    }
+                }
+            }
+            arguments.push_str(", ");
         }
         let span = span.at(self.function.origin);
         format!(
@@ -428,9 +445,16 @@ impl Emitter<'_> {
         )
     }
 
+    fn local(&self, id: usize) -> String {
+        match self.function.param_modes.get(id) {
+            Some(Mode::Read | Mode::Mut) => format!("(*l{id})"),
+            _ => format!("l{id}"),
+        }
+    }
+
     fn operand(&self, operand: Operand) -> String {
         match operand {
-            Operand::Local(id) => format!("l{id}"),
+            Operand::Local(id) => self.local(id),
             Operand::Int(i32::MIN) => "INT32_MIN".into(),
             Operand::Int(n) if n < 0 => format!("({n})"),
             Operand::Int(n) => n.to_string(),

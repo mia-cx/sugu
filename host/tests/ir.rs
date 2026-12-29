@@ -8,46 +8,6 @@ use sugu::ir::Program;
 use sugu::{Span, compile, interp, native, package};
 
 #[test]
-fn a_later_call_cannot_change_an_earlier_value_argument() {
-    use sugu::ir::{Operand, Rvalue, Stmt};
-    let source = "fn next() -> Int { return 7 }\nfn main() { let x = 1\n print(x, next(), x) }";
-    let mut program = compile(source, &[], true).unwrap();
-    // Until the source language can express mutation inside a call, model
-    // the write at the point where next() runs.
-    let main = program
-        .modules
-        .get_mut("")
-        .unwrap()
-        .functions
-        .get_mut("main")
-        .unwrap();
-    let call = main
-        .body
-        .iter()
-        .position(|stmt| {
-            matches!(
-                stmt,
-                Stmt::Assign {
-                    value: Rvalue::Call { .. },
-                    ..
-                }
-            )
-        })
-        .unwrap();
-    let x = main.locals.iter().position(|l| l.name == "x").unwrap();
-    main.body.insert(
-        call,
-        Stmt::Assign {
-            dst: x,
-            value: Rvalue::Use(Operand::Int(2)),
-        },
-    );
-    let mut output = Vec::new();
-    assert!(interp::run(program, &mut output).is_ok());
-    assert_eq!(output, b"1 7 2\n");
-}
-
-#[test]
 fn inserting_a_function_does_not_change_calls_to_existing_functions() {
     let source = "fn main() { show() }\nfn show() { print(42) }";
     let before = compile(source, &[], true).unwrap();

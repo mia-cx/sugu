@@ -11,7 +11,7 @@ use std::rc::Rc;
 use crate::ast::File;
 use crate::cache::{Digest, sha256};
 use crate::diag::{Diagnostic, Span};
-use crate::ir::{Struct, Ty};
+use crate::ir::{Mode, Struct, Ty};
 use crate::{lexer, lower, parser};
 
 /// Everything a call is checked against. Parameter names and their order are
@@ -19,6 +19,7 @@ use crate::{lexer, lower, parser};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Signature {
     pub params: Vec<(String, Ty)>,
+    pub modes: Vec<Mode>,
     pub ret: Option<Ty>,
 }
 
@@ -135,7 +136,12 @@ impl fmt::Display for Signature {
         f.write_str("(")?;
         for (index, (name, ty)) in self.params.iter().enumerate() {
             let separator = if index == 0 { "" } else { ", " };
-            write!(f, "{separator}{name}: {}", ty.name())?;
+            write!(
+                f,
+                "{separator}{name}: {}{}",
+                self.modes[index].prefix(),
+                ty.name()
+            )?;
         }
         f.write_str(")")?;
         match &self.ret {

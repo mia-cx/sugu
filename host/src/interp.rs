@@ -10,8 +10,8 @@ use std::rc::Rc;
 
 use crate::diag::Span;
 use crate::ir::{
-    BinOp, Callee, Function, HostId, HostSig, LocalId, MAX_CALL_DEPTH, Operand, PANIC_CALL_DEPTH,
-    PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, Program, Rvalue, Stmt, Ty,
+    Argument, BinOp, Callee, Function, HostId, HostSig, LocalId, MAX_CALL_DEPTH, Operand,
+    PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, Place, Program, Rvalue, Stmt, Ty,
 };
 
 /// Why a run stopped early.
@@ -39,6 +39,8 @@ pub enum Value {
     Bool(bool),
     Str(Rc<str>),
     Struct(Box<[Value]>),
+    /// Only in parameter slots. Points directly to the owning frame.
+    Ref(Place),
 }
 
 /// Runs a host function. Arguments match its signature; the result must too.
@@ -211,7 +213,7 @@ impl<'a> Interp<'a, '_> {
         let Some(dst) = call.dst else {
             return value;
         };
-        self.locals[dst] = value.expect("the validator requires a return value");
+        *slot_mut(&mut self.locals, dst) = value.expect("the validator requires a return value");
         None
     }
 
@@ -241,7 +243,8 @@ impl<'a> Interp<'a, '_> {
             block.next += 1;
             spend(&mut self.env.fuel)?;
             let locals = Slots {
-                locals: &self.locals[base..],
+                locals: &self.locals,
+                base,
                 strings: &call.function.strings,
             };
             let origin = call.function.code.origin;
@@ -251,7 +254,7 @@ impl<'a> Interp<'a, '_> {
                     value: Rvalue::Call { callee, args, span },
                 } => self.invoke(callee, args, span.at(origin), Some(*dst))?,
                 Stmt::Assign { dst, value } => {
-                    self.locals[base + *dst] = rvalue(locals, value, origin)?;
+                    *slot_mut(&mut self.locals, base + *dst) = rvalue(locals, value, origin)?;
                 }
                 Stmt::SetField {
                     base: id,
@@ -259,7 +262,7 @@ impl<'a> Interp<'a, '_> {
                     value,
                 } => {
                     let value = read(locals, *value);
-                    let Value::Struct(fields) = &mut self.locals[base + id] else {
+                    let Value::Struct(fields) = slot_mut(&mut self.locals, base + id) else {
                         unreachable!("validated struct assignment")
                     };
                     fields[*index] = value;
@@ -273,7 +276,9 @@ impl<'a> Interp<'a, '_> {
                             self.env.out.write_all(b" ").map_err(Trap::Output)?;
                         }
                         match read(locals, *operand) {
-                            Value::Struct(_) => unreachable!("only scalars reach print"),
+                            Value::Struct(_) | Value::Ref(_) => {
+                                unreachable!("only scalars reach print")
+                            }
                             Value::Int(n) => write!(self.env.out, "{n}"),
                             Value::Bool(b) => write!(self.env.out, "{b}"),
                             Value::Str(text) => self.env.out.write_all(text.as_bytes()),
@@ -328,7 +333,7 @@ impl<'a> Interp<'a, '_> {
     fn invoke(
         &mut self,
         callee: &Callee,
-        args: &[Operand],
+        args: &[Argument],
         span: Span,
         dst: Option<LocalId>,
     ) -> Result<(), Trap> {
@@ -347,25 +352,36 @@ impl<'a> Interp<'a, '_> {
                 // even when growing the shared vector relocated it.
                 for (index, arg) in args.iter().enumerate() {
                     let caller = Slots {
-                        locals: &self.locals[caller_base..callee_base],
+                        locals: &self.locals[..callee_base],
+                        base: caller_base,
                         strings,
                     };
-                    self.locals[callee_base + index] = read(caller, *arg);
+                    self.locals[callee_base + index] = match *arg {
+                        Argument::Value(value) => read(caller, value),
+                        Argument::Borrow { place, .. } => {
+                            let mut owner = resolve(caller.locals, caller_base + place.root);
+                            // Fields are scalar, so at most one projection is possible.
+                            owner.field = owner.field.or(place.field);
+                            Value::Ref(owner)
+                        }
+                    };
                 }
             }
             Callee::Host(host) => {
                 let caller = Slots {
-                    locals: &self.locals[caller_base..],
+                    locals: &self.locals,
+                    base: caller_base,
                     strings,
                 };
-                let args = args.iter().map(|arg| read(caller, *arg)).collect();
+                let args = args.iter().map(|arg| read(caller, arg.value())).collect();
                 let result = (self.env.host)(*host, args).map_err(|message| Trap::Host {
                     host: *host,
                     message,
                     span,
                 })?;
                 if let Some(dst) = dst {
-                    self.locals[dst] = result.expect("the host returns its declared type");
+                    *slot_mut(&mut self.locals, dst) =
+                        result.expect("the host returns its declared type");
                 }
             }
         }
@@ -392,7 +408,7 @@ fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
             Value::Struct(fields.iter().map(|arg| read(locals, *arg)).collect())
         }
         Rvalue::Field { base, index } => {
-            let Value::Struct(fields) = &locals.locals[*base] else {
+            let Value::Struct(fields) = locals.get(*base) else {
                 unreachable!("validated struct access")
             };
             fields[*index].clone()
@@ -442,12 +458,42 @@ fn binary(op: BinOp, lhs: &Value, rhs: &Value, span: Span) -> Result<Value, Trap
 #[derive(Clone, Copy)]
 struct Slots<'s> {
     locals: &'s [Value],
+    base: usize,
     strings: &'s [Rc<str>],
+}
+
+fn resolve(locals: &[Value], root: usize) -> Place {
+    match locals[root] {
+        Value::Ref(owner) => owner,
+        _ => Place { root, field: None },
+    }
+}
+
+impl Slots<'_> {
+    fn get(&self, id: LocalId) -> &Value {
+        let Place { root, field } = resolve(self.locals, self.base + id);
+        let value = &self.locals[root];
+        let Some(index) = field else { return value };
+        let Value::Struct(fields) = value else {
+            unreachable!("validated field borrow")
+        };
+        &fields[index]
+    }
+}
+
+fn slot_mut(locals: &mut [Value], id: usize) -> &mut Value {
+    let Place { root, field } = resolve(locals, id);
+    let value = &mut locals[root];
+    let Some(index) = field else { return value };
+    let Value::Struct(fields) = value else {
+        unreachable!("validated field borrow")
+    };
+    &mut fields[index]
 }
 
 fn read(slots: Slots, operand: Operand) -> Value {
     match operand {
-        Operand::Local(id) => slots.locals[id].clone(),
+        Operand::Local(id) => slots.get(id).clone(),
         Operand::Int(n) => Value::Int(n),
         Operand::Bool(b) => Value::Bool(b),
         Operand::Str(id) => Value::Str(Rc::clone(&slots.strings[id])),
@@ -457,7 +503,7 @@ fn read(slots: Slots, operand: Operand) -> Value {
 fn int(value: &Value) -> i32 {
     match value {
         Value::Int(n) => *n,
-        Value::Bool(_) | Value::Str(_) | Value::Struct(_) => {
+        Value::Bool(_) | Value::Str(_) | Value::Struct(_) | Value::Ref(_) => {
             unreachable!("the validator checks operand types")
         }
     }

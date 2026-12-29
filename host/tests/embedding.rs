@@ -67,6 +67,22 @@ fn main(n: Int) -> Int {
 }
 
 #[test]
+fn borrows_stay_inside_the_script() {
+    let mut runtime = Runtime::new();
+    runtime.register("double", |n: i32| Ok(n * 2)).unwrap();
+    let script = runtime.compile(
+        "fn edit(n: &mut Int) { print(n)\nn = double(n) }\nfn run(n: Int) -> Int { edit(&mut n)\nreturn n }",
+    ).unwrap();
+    assert!(matches!(
+        runtime.call(&script, "edit", &[3.into()]),
+        Err(CallError::Arguments(_))
+    ));
+    assert!(runtime.take_output().is_empty());
+    assert_eq!(runtime.call(&script, "run", &[3.into()]).unwrap(), int(6));
+    assert_eq!(runtime.take_output(), "3\n");
+}
+
+#[test]
 fn struct_values_stay_inside_the_script() {
     let mut runtime = Runtime::new();
     let script = runtime.compile(

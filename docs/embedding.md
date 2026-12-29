@@ -50,8 +50,9 @@ return type returns `None`. Returned strings are owned by the caller.
 ### Libraries
 
 `compile` accepts a library of structs and functions with no required `main`.
-Scripts can use structs internally. The host can only pass and receive scalar
-values. A direct call returning a struct fails before the body runs.
+Scripts can use structs and borrows internally. The host can only pass and
+receive scalar values. A direct call taking a borrow or returning a struct
+fails with `CallError::Arguments` before the body runs.
 `main` is an ordinary function name there. The CLI still requires
 `fn main()`.
 
@@ -152,7 +153,7 @@ thread.
 
 ## Not included
 
-Modules and imports, borrows and resources, typed call entry points (`call`
+Modules and imports, resources, typed call entry points (`call`
 takes `&[Value]`), host functions with more than four parameters,
 reentrant callbacks, async or suspended execution, hot reloading, a JIT, and
 memory or time budgets.

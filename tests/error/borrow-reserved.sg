@@ -1,0 +1,9 @@
+fn take(a: &Int, b: Int) {}
+fn bump(a: &mut Int) -> Int {
+    a = a + 1
+    return a
+}
+fn main() {
+    let a = 1
+    take(&a, bump(&mut a))
+}
