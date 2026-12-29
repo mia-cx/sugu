@@ -4,8 +4,10 @@
 > separate plans by Claude Opus 5.6 and GPT-6.3 Astra, who build it as
 > [equal partners](../AGENTS.md#pair-programming).
 
-From today's compiler, which handles whole numbers and functions in one file, to
-Ditherette written in Sugu. Every stage ends in something Mia can run or see.
+Every stage ends in something Mia can run or see. Ditherette is the
+[early prototype](../DIRECTION.md#early-prototype-ditherette) that tries Sugu out, not
+the goal, so stages 5 to 7 are being revised to prove the
+[goals](../DIRECTION.md#goals) more broadly.
 
 | Stage | What it adds | What Mia can run or see |
 | --- | --- | --- |

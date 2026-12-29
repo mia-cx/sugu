@@ -47,6 +47,9 @@ Targets and runtime:
 - Compiled, interpreted, and JIT-compiled from one semantic model, checked by a
   shared conformance suite. Sandboxed platforms that forbid JIT, such as iOS,
   use the interpreter, or WebAssembly in the system web view for heavy work.
+- Works for shell-style scripts: `sugu script.sg` runs a file directly, and the
+  library covers what such scripts need. An interactive Sugu shell is a possible
+  long-term goal.
 - Long-running applications stay bounded in memory: replacing a document or scene
   frees the old one.
 - Background work has an owner and a clear way to stop.
@@ -72,22 +75,23 @@ UI:
 - Accessibility, text shaping, bidirectional text, and IME input built into the
   primitives.
 
-## Proving application
+## Early prototype: Ditherette
 
-A full Ditherette image editor for Linux, macOS, Windows, mobile and web proves
-the design. The app is assembled from Sugu plugins, and others can publish
-plugins that add dither modes, image adjustments, or features such as layers.
-Its interface is written in Sugu. The existing Rust resize filters and dither
-algorithms stay in Rust for now; one of each is rewritten in Sugu to prove that
-plugins can do the work.
+A small Ditherette image editor tries Sugu out in its very early stages, with real
+images, plugins and an interface. It is a prototype, not a goal: Sugu is built for
+everything under [Goals](#goals), and a feature that only Ditherette needs doesn't
+belong in the language or its library.
 
-A web version comes first, as a prototype only. Once its parts are proven, native
-builds follow for macOS on Apple silicon and Linux on amd64. Native is where Sugu
-is judged: memory footprint and speed of the compiled programs, and of the
-checker, test runner and compiler themselves.
+It is assembled from Sugu plugins, with its interface in Sugu. The existing Rust
+resize filters and dither algorithms stay in Rust; one of each is rewritten in Sugu
+to prove that plugins can do the work.
 
-The [planning map](https://github.com/mia-cx/sugu/issues/11) tracks the design
-decisions the app needs.
+It starts on the web. Native is where Sugu itself is judged, first on macOS on Apple
+silicon and Linux on amd64: the memory footprint and speed of compiled programs, and
+of the checker, test runner and compiler themselves.
+
+The [planning map](https://github.com/mia-cx/sugu/issues/11) tracks the open
+design decisions.
 
 ## Current state
 
