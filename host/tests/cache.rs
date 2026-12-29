@@ -15,13 +15,25 @@ const COUNTING_COMPILER: &str = r#"
 #include <string.h>
 #include <unistd.h>
 int main(int argc, char **argv) {
+    int compiles = 0;
     for (int i = 1; i < argc; i++) {
-        if (strcmp(argv[i], "-c") != 0) continue;
+        if (strcmp(argv[i], "-c") == 0) compiles = 1;
+    }
+    for (int i = 1; i < argc; i++) {
+        /* Only asks what compiling would do. */
+        if (strcmp(argv[i], "-###") == 0) compiles = 0;
+    }
+    if (compiles) {
         int log = open(getenv("CC_LOG"), O_WRONLY | O_CREAT | O_APPEND, 0600);
         if (log < 0 || write(log, "\n", 1) != 1) return 99;
     }
-    argv[0] = "cc";
-    execvp("cc", argv);
+    /* Like an option from a configuration file: the caller never sees it. */
+    char *hidden = getenv("HIDDEN_OPTION");
+    char **all = calloc(argc + 2, sizeof *all);
+    memcpy(all, argv, argc * sizeof *all);
+    all[0] = "cc";
+    all[argc] = hidden;
+    execvp("cc", all);
     return 98;
 }
 "#;
@@ -117,7 +129,7 @@ fn only_the_changed_module_is_compiled_again() {
 }
 
 #[test]
-fn another_compiler_header_or_variable_compiles_everything_again() {
+fn another_compiler_header_or_option_compiles_everything_again() {
     let project = Project::new("compiler");
     let all = (2, "1\n".into());
     assert_eq!(project.build(|_| ()), all);
@@ -134,6 +146,12 @@ fn another_compiler_header_or_variable_compiles_everything_again() {
         assert_eq!(project.build(with_headers).0, 0);
     }
 
+    let with_option = |command: &mut Command| {
+        command.env("HIDDEN_OPTION", "-fno-unroll-loops");
+    };
+    assert_eq!(project.build(with_option), all);
+    assert_eq!(project.build(with_option).0, 0);
+
     let compiler = fs::File::options()
         .append(true)
         .open(project.compiler())
@@ -141,7 +159,21 @@ fn another_compiler_header_or_variable_compiles_everything_again() {
     let yesterday = SystemTime::now() - Duration::from_secs(24 * 3600);
     compiler.set_modified(yesterday).unwrap();
     drop(compiler);
-    assert_eq!(project.build(|_| ()), all);
+    // Found by name, past a file that can't be run.
+    let decoy = project.0.join("decoy");
+    fs::create_dir(&decoy).unwrap();
+    fs::write(decoy.join("counting-cc"), "not a program").unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let path: Vec<_> = [decoy, project.0.clone()]
+        .into_iter()
+        .chain(std::env::split_paths(&path))
+        .collect();
+    let path = std::env::join_paths(path).unwrap();
+    let by_name = |command: &mut Command| {
+        command.env("CC", "counting-cc").env("PATH", &path);
+    };
+    assert_eq!(project.build(by_name), all);
+    assert_eq!(project.build(|_| ()).0, 0);
 }
 
 #[test]

@@ -18,16 +18,6 @@ const FLAGS: [&str; 2] = ["-std=c11", "-O2"];
 /// Room for the objects of about six million lines.
 const CACHE_LIMIT: u64 = 256 << 20;
 
-/// What GCC and Clang read from the environment that can change an object.
-const COMPILER_VARIABLES: [&str; 6] = [
-    "CCC_OVERRIDE_OPTIONS",
-    "COMPILER_PATH",
-    "CPATH",
-    "C_INCLUDE_PATH",
-    "GCC_EXEC_PREFIX",
-    "MACOSX_DEPLOYMENT_TARGET",
-];
-
 /// Compiles each unit with `$CC` (default `cc`), several at a time, and links
 /// them into `output`. Refuses to overwrite any of `sources`, or any other
 /// `.sg` file, which the program may just not import yet. The compiler
@@ -111,13 +101,19 @@ impl Compiler {
                 .args(args)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
-                .stderr(Stdio::null());
+                .stderr(Stdio::piped());
             command.spawn().ok()
         };
         // The text of every header with all macros, including those that tell
         // the compiler's version and target.
         let [standard, optimize] = FLAGS;
         let headers = ask(&[standard, optimize, "-E", "-dD", "-x", "c", "-"]);
+        // The exact commands behind a compilation, with the options that come from
+        // configuration files and the environment. `-pipe` keeps GCC from naming
+        // a temporary file, which would differ every time.
+        let commands = ask(&[
+            standard, optimize, "-pipe", "-###", "-c", "-x", "c", "-", "-o", "unit.o",
+        ]);
         // GCC does its work in separate programs, which can be replaced on
         // their own. Clang answers with a name when the program is built in.
         let parts = ["-print-prog-name=cc1", "-print-prog-name=as"].map(|part| ask(&[part]));
@@ -130,19 +126,21 @@ impl Compiler {
             .expect("stdin is piped")
             .write_all(emit_c::HEADERS.as_bytes());
         let headers = headers.wait_with_output().ok()?;
+        let commands = commands?.wait_with_output().ok()?;
         let parts = parts.map(|child| {
             let name = String::from_utf8(child?.wait_with_output().ok()?.stdout).ok()?;
             file_facts(&resolve(OsStr::new(name.trim_end()))?)
         });
         sent.ok()?;
-        let headers = headers.status.success().then_some(headers.stdout)?;
+        if !headers.status.success() || !commands.status.success() {
+            return None;
+        }
 
-        let variables = COMPILER_VARIABLES.map(|name| (name, env::var_os(name)));
-        let facts = format!(
-            "{:?} {parts:?} {FLAGS:?} {variables:?}",
-            file_facts(&program)?
-        );
-        Some(sha256(&[&sha256(&[facts.as_bytes()]), &headers]))
+        let files = format!("{:?} {parts:?}", file_facts(&program)?);
+        // Hashed one by one, so nothing can move from one fact to the next.
+        let [files, commands, headers] =
+            [files.as_bytes(), &commands.stderr, &headers.stdout].map(|fact| sha256(&[fact]));
+        Some(sha256(&[&files, &commands, &headers]))
     }
 
     /// Starts no new unit after one fails.
@@ -244,6 +242,17 @@ impl std::fmt::Display for Compiler {
     }
 }
 
+fn is_executable(path: &Path) -> bool {
+    let Ok(metadata) = fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    if std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o111 == 0 {
+        return false;
+    }
+    metadata.is_file()
+}
+
 /// Text that changes when the file is replaced or edited.
 fn file_facts(path: &Path) -> Option<String> {
     let metadata = fs::metadata(path).ok()?;
@@ -271,7 +280,7 @@ fn resolve(program: &OsStr) -> Option<PathBuf> {
     let path = env::var_os("PATH")?;
     env::split_paths(&path)
         .map(|dir| dir.join(named))
-        .find(|file| file.is_file())
+        .find(|file| is_executable(file))
         .and_then(|file| fs::canonicalize(file).ok())
 }
 
