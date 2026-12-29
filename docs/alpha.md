@@ -30,8 +30,8 @@ named by the `CC` environment variable, or `cc` when `CC` is unset or empty. `CC
 names one program, run directly without a shell; it is not split into arguments.
 The options are `-std=c11 -O2`. GCC and Clang are the supported compilers,
 because the generated code uses `__builtin_*_overflow`. `build` refuses an
-`OUTPUT` that is a source file of the program or any `.sg` file in its package,
-including through a symlink or hard link.
+`OUTPUT` that is a source file of the program or any other existing `.sg` file,
+including through a symlink.
 
 `emit c` prints a package's C files one after another, each starting with a
 `/* Module NAME */` comment. They are separate files, so the output of a package

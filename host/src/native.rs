@@ -11,11 +11,13 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::thread;
 
 /// Compiles each unit with `$CC` (default `cc`), several at a time, and links
-/// them into `output`. Refuses to overwrite any of `sources`. The compiler
+/// them into `output`. Refuses to overwrite any of `sources`, or any other
+/// `.sg` file, which the program may just not import yet. The compiler
 /// runs directly, never through a shell, so neither `CC` nor the paths are
 /// interpreted as shell syntax.
 pub fn build(units: &[String], sources: &[PathBuf], output: &Path) -> Result<(), String> {
-    if let Some(source) = sources.iter().find(|source| same_file(source, output)) {
+    let source = sources.iter().find(|source| same_file(source, output));
+    if let Some(source) = source.cloned().or_else(|| existing_source(output)) {
         return Err(format!(
             "refusing to overwrite the source file `{}` with the executable",
             source.display()
@@ -154,6 +156,15 @@ impl Drop for TempDir {
         // Leftovers in the system's temporary folder do no harm.
         let _ = fs::remove_dir_all(&self.0);
     }
+}
+
+/// The `.sg` file that writing to `output` would replace, seen through links.
+fn existing_source(output: &Path) -> Option<PathBuf> {
+    let target = fs::canonicalize(output).ok()?;
+    let is_source = target
+        .extension()
+        .is_some_and(|extension| extension == "sg");
+    is_source.then_some(target)
 }
 
 /// Whether both paths name one existing file, through symlinks or hard links.

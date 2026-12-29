@@ -165,11 +165,10 @@ fn units(program: &ir::Program, root: &Path) -> Vec<String> {
 }
 
 fn build(program: &ir::Program, root: &Path, output: &Path) -> ExitCode {
-    // Protects files the program does not import, too.
-    let sources = match package::sources(root) {
-        Ok(sources) => sources,
-        Err(error) => return report(error),
-    };
+    let modules = program.modules.keys();
+    let sources: Vec<_> = modules
+        .map(|module| package::source_path(root, module))
+        .collect();
     match native::build(&units(program, root), &sources, output) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => fail(&message),
