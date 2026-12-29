@@ -42,6 +42,9 @@ pub enum Tok {
     Le,
     Gt,
     Ge,
+    /// One `///` line outside any function body or parentheses, without the
+    /// marker and one space. Anywhere else `///` is an ordinary comment.
+    Doc(String),
     /// A newline that ends a statement.
     Newline,
     Eof,
@@ -76,6 +79,7 @@ pub fn lex(src: &str) -> Vec<Token> {
         line: 1,
         col: 1,
         paren_depth: 0,
+        brace_depth: 0,
         tokens: Vec::new(),
     };
     lexer.run();
@@ -88,6 +92,7 @@ struct Lexer {
     line: u32,
     col: u32,
     paren_depth: u32,
+    brace_depth: u32,
     tokens: Vec<Token>,
 }
 
@@ -112,10 +117,10 @@ impl Lexer {
                     continue;
                 }
                 '/' if self.peek(1) == Some('/') => {
-                    while self.peek(0).is_some_and(|c| c != '\n') {
-                        self.bump();
-                    }
-                    continue;
+                    let Some(doc) = self.comment() else {
+                        continue;
+                    };
+                    Tok::Doc(doc)
                 }
                 '"' => self.string(&mut span),
                 '0'..='9' => self.number(),
@@ -128,6 +133,23 @@ impl Lexer {
                 return;
             }
         }
+    }
+
+    /// Skips a comment. Returns its text if it documents a declaration.
+    fn comment(&mut self) -> Option<String> {
+        let start = self.pos;
+        while self.peek(0).is_some_and(|c| c != '\n') {
+            self.bump();
+        }
+        let [_, _, '/', text @ ..] = &self.chars[start..self.pos] else {
+            return None;
+        };
+        // A row of slashes is decoration.
+        if text.first() == Some(&'/') || self.brace_depth > 0 || self.paren_depth > 0 {
+            return None;
+        }
+        let text: String = text.strip_prefix(&[' ']).unwrap_or(text).iter().collect();
+        Some(text.trim_end().into())
     }
 
     fn punct(&mut self, c: char) -> Tok {
@@ -175,6 +197,8 @@ impl Lexer {
         match tok {
             Tok::LParen => self.paren_depth += 1,
             Tok::RParen => self.paren_depth = self.paren_depth.saturating_sub(1),
+            Tok::LBrace => self.brace_depth += 1,
+            Tok::RBrace => self.brace_depth = self.brace_depth.saturating_sub(1),
             _ => {}
         }
         for _ in 0..len {

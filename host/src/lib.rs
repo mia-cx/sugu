@@ -17,6 +17,8 @@ pub mod diag;
 #[doc(hidden)]
 pub mod emit_c;
 #[doc(hidden)]
+pub mod interface;
+#[doc(hidden)]
 pub mod interp;
 #[doc(hidden)]
 pub mod ir;
@@ -49,6 +51,16 @@ pub fn compile(
         lower::lower(&file.functions, hosts, require_main).map_err(CompileError::Source)?;
     validate::validate(&program).map_err(CompileError::Internal)?;
     Ok(program)
+}
+
+/// What the module at `path`, such as `net::http`, publishes. Reads this
+/// source alone, so interfaces can be made in any order. Trusts `path` to be
+/// names joined by `::`; no import can match the fingerprints of anything else.
+#[doc(hidden)]
+pub fn publish(path: &str, source: &str) -> Result<interface::Interface, CompileError> {
+    let file =
+        parser::parse(lexer::lex(source)).map_err(|error| CompileError::Source(vec![error]))?;
+    interface::Interface::publish(path, &file).map_err(CompileError::Source)
 }
 
 /// The first import or export in the file.

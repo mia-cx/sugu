@@ -22,6 +22,8 @@ pub struct Import {
 pub struct FnDecl {
     /// Where the function is marked as public to other modules, if it is.
     pub export: Option<Span>,
+    /// The `///` lines above it, joined by newlines.
+    pub docs: Option<String>,
     pub name: String,
     /// The function's name, not the start of its declaration.
     pub span: Span,
