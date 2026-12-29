@@ -1,0 +1,34 @@
+move struct Tile { shade: Int }
+move struct Frame { tile: Tile }
+
+fn exchange(frame: &mut Frame, next: Tile) -> Tile {
+    return replace(&mut frame.tile, move next)
+}
+
+fn forward(t: Tile, stop: Bool) -> Tile {
+    if stop { return move t }
+    let old = move t
+    t = Tile(shade: old.shade + 1)
+    return move t
+}
+
+fn again(t: Tile) -> Bool { return t.shade < 3 }
+
+fn main() {
+    let a = Tile(shade: 3)
+    let b = move a
+    a = Tile(shade: 7)
+    let frame = Frame(tile: move a)
+    let old = exchange(&mut frame, move b)
+    print(frame.tile.shade, old.shade)
+    let next = forward(move old, false)
+    let saved = replace(next: move next, slot: &mut frame.tile)
+    print(saved.shade, frame.tile.shade)
+    let i = 0
+    let current = Tile(shade: i)
+    while again(move current) {
+        i = i + 1
+        current = Tile(shade: i)
+    }
+    print(i)
+}

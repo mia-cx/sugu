@@ -1,0 +1,90 @@
+//! Ownership at evaluation, joins, and the next iteration.
+use sugu::{Code, CompileError};
+
+const TYPES: &str = "move struct T { x: Int }
+move struct Box { t: T }
+fn take(t: T) -> Bool { return true }
+fn pair(a: &T, b: T) {}
+fn borrow(t: &mut T) {}
+";
+
+fn check(body: &str) -> Vec<sugu::Diagnostic> {
+    let source = format!("{TYPES}fn main() {{\nlet t = T(x: 1)\n{body}\n}}");
+    match sugu::compile(&source, &[], true) {
+        Ok(_) => vec![],
+        Err(CompileError::Source(errors)) => errors,
+        Err(CompileError::Internal(message)) => panic!("{message}"),
+    }
+}
+
+#[test]
+fn transfers_take_effect_in_source_order_and_only_on_whole_owners() {
+    use Code::*;
+    for (body, code) in [
+        ("pair(&t, move t)", BorrowConflict),
+        ("pair(b: move t, a: &t)", MovedValue),
+        ("let b = Box(t: move t)\nlet other = move b.t", InvalidMove),
+        ("let b = Box(t: move t)\nlet other = b.t", InvalidMove),
+        ("let b = Box(t: t)", MoveRequired),
+        ("let u = move t\nborrow(&mut t)", MovedValue),
+        ("let u = move t\nt.x = 2", MovedValue),
+        (
+            "let b = Box(t: move t)\nb.t = replace(&mut b.t, move b)",
+            BorrowConflict,
+        ),
+        ("let u = move t\nt = move t", MovedValue),
+        ("replace(&mut t, move t)", BorrowConflict),
+        ("replace(&mut t, 3)", TypeMismatch),
+        ("t.x = (move t).x", MovedValue),
+    ] {
+        let errors = check(body);
+        assert_eq!(
+            errors.first().map(|e| e.code),
+            Some(code),
+            "{body}: {errors:?}"
+        );
+    }
+}
+
+#[test]
+fn only_paths_that_continue_need_to_leave_the_owner_initialized() {
+    for body in [
+        "if true { take(move t) }\nprint(t.x)",
+        "if false {} else { take(move t) }\nprint(t.x)",
+        "let ok = false and take(move t)\nprint(t.x)",
+        "let ok = true or take(move t)\nprint(t.x)",
+        "while true { take(move t) }",
+        "while take(move t) {}",
+        "while take(move t) { t = T(x: 2) }\nprint(t.x)",
+        "while true { if true { take(move t) } }",
+    ] {
+        let errors = check(body);
+        assert_eq!(
+            errors.first().map(|e| e.code),
+            Some(Code::MovedValue),
+            "{body}: {errors:?}"
+        );
+    }
+    for body in [
+        "if true { take(move t)\nreturn }\nprint(t.x)",
+        "if false {} else { take(move t)\nreturn }\nprint(t.x)",
+        "let u = move t\nif true { t = T(x: 2) } else { t = move u }\nprint(t.x)",
+        "while true { let x = T(x: 1)\ntake(move x) }",
+        "while true { if true { take(move t)\nreturn } }",
+        "while true { take(move t)\nt = T(x: 2) }",
+        "let u = move t\nwhile false {}\nt = move u\nprint(t.x)",
+    ] {
+        assert!(check(body).is_empty(), "{body}");
+    }
+}
+
+#[test]
+fn neither_kind_of_borrow_can_be_moved_out() {
+    for mode in ["&", "&mut "] {
+        let source = format!("{TYPES}fn give(t: {mode}T) -> T {{ return move t }}");
+        let Err(CompileError::Source(errors)) = sugu::compile(&source, &[], false) else {
+            panic!("moved out of {mode}T");
+        };
+        assert_eq!(errors[0].code, Code::InvalidMove);
+    }
+}
