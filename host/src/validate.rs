@@ -5,6 +5,7 @@
 //! they do not show that lowering preserved the source program's meaning.
 
 use crate::ir::{BinOp, Callee, Function, Module, Operand, Program, Rvalue, Stmt, Symbol, Ty};
+use crate::lower::Interfaces;
 
 fn resolve<'a>(program: &'a Program, symbol: &Symbol) -> Result<&'a Function, String> {
     program
@@ -15,6 +16,11 @@ fn resolve<'a>(program: &'a Program, symbol: &Symbol) -> Result<&'a Function, St
 }
 
 pub fn validate(program: &Program) -> Result<(), String> {
+    partial(program, &Interfaces::new())
+}
+
+/// A cached module contributes its public signatures in place of its IR.
+pub fn partial(program: &Program, interfaces: &Interfaces) -> Result<(), String> {
     if let Some(main) = &program.main {
         let main = resolve(program, main)?;
         if main.param_count != 0 || main.ret.is_some() {
@@ -25,6 +31,7 @@ pub fn validate(program: &Program) -> Result<(), String> {
         for (name, function) in &module.functions {
             let check = Checker {
                 program,
+                interfaces,
                 path,
                 module,
                 function,
@@ -39,6 +46,7 @@ pub fn validate(program: &Program) -> Result<(), String> {
 
 struct Checker<'a> {
     program: &'a Program,
+    interfaces: &'a Interfaces,
     path: &'a str,
     module: &'a Module,
     function: &'a Function,
@@ -175,13 +183,31 @@ impl Checker<'_> {
                     .callees
                     .get(*index)
                     .ok_or("unknown call target")?;
-                let function = resolve(self.program, symbol)?;
-                if *symbol.module != *self.path && !function.exported {
-                    return Err(format!("`{}#{}` is private", symbol.module, symbol.name));
+                if self.program.modules.contains_key(&symbol.module) {
+                    let function = resolve(self.program, symbol)?;
+                    if *symbol.module != *self.path && !function.exported {
+                        return Err(format!("`{}#{}` is private", symbol.module, symbol.name));
+                    }
+                    let params = function.locals.iter().take(function.param_count);
+                    let params = params.map(|local| local.ty.clone()).collect();
+                    (&symbol.name, params, function.ret.clone())
+                } else {
+                    let export = self
+                        .interfaces
+                        .get(&symbol.module)
+                        .and_then(Option::as_ref)
+                        .and_then(|i| i.export(&symbol.name))
+                        .ok_or_else(|| {
+                            format!("unknown export `{}#{}`", symbol.module, symbol.name)
+                        })?;
+                    let params = export
+                        .signature
+                        .params
+                        .iter()
+                        .map(|(_, ty)| ty.clone())
+                        .collect();
+                    (&symbol.name, params, export.signature.ret.clone())
                 }
-                let params = function.locals.iter().take(function.param_count);
-                let params = params.map(|local| local.ty.clone()).collect();
-                (&symbol.name, params, function.ret.clone())
             }
             Callee::Host(id) => {
                 let host = self

@@ -7,6 +7,7 @@
 mod ast;
 mod cache;
 mod embed;
+mod incremental;
 mod lexer;
 mod lower;
 mod parser;

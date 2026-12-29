@@ -1,0 +1,146 @@
+//! A successful check depends on the source, the presence of its imports,
+//! and the particular declarations it used. Cycles need no special handling:
+//! compare those declarations only after every interface is available.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+
+use crate::cache::{Cache, Digest, sha256};
+use crate::interface::Interface;
+use crate::ir::{Module, Ty};
+use crate::lower::Interfaces;
+use crate::{ast, native};
+
+pub struct Checks {
+    cache: Cache,
+    compiler: Digest,
+}
+
+pub struct Record {
+    imports: Vec<String>,
+    pub interface: String,
+    pub exports: Vec<Digest>,
+    used: Vec<Digest>,
+}
+
+impl Checks {
+    pub fn open() -> Option<Self> {
+        Self::new(Cache::open("check", 64 << 20)?)
+    }
+
+    pub fn new(cache: Cache) -> Option<Self> {
+        let facts = native::file_facts(&std::env::current_exe().ok()?)?;
+        Some(Self {
+            cache,
+            compiler: sha256(&[
+                b"check-v2\0",
+                env!("CARGO_PKG_VERSION").as_bytes(),
+                b"\0",
+                facts.as_bytes(),
+            ]),
+        })
+    }
+
+    pub fn key(&self, path: &Path, name: &str, source: &str) -> Digest {
+        // The spelling of the source path appears in native panic messages.
+        sha256(&[
+            &self.compiler,
+            path.as_os_str().as_encoded_bytes(),
+            b"\0",
+            name.as_bytes(),
+            b"\0",
+            source.as_bytes(),
+        ])
+    }
+
+    pub fn load(&self, key: &Digest) -> Option<Record> {
+        let bytes = self.cache.load(key)?;
+        let end = bytes.iter().position(|&b| b == 0)?;
+        let text = std::str::from_utf8(&bytes[..end]).ok()?;
+        let (imports, interface) = text.split_once('\n')?;
+        let imports = imports
+            .split_ascii_whitespace()
+            .map(str::to_owned)
+            .collect();
+        let (count, data) = bytes[end + 1..].split_first_chunk::<4>()?;
+        let (hashes, rest) = data.as_chunks::<32>();
+        let (exports, used) = hashes.split_at_checked(u32::from_le_bytes(*count) as usize)?;
+        rest.is_empty().then(|| Record {
+            imports,
+            interface: interface.to_owned(),
+            exports: exports.to_vec(),
+            used: used.to_vec(),
+        })
+    }
+
+    pub fn store(
+        &self,
+        key: &Digest,
+        name: &str,
+        imports: &[ast::Import],
+        module: &Module,
+        interfaces: &Interfaces,
+    ) {
+        let mut bytes = Vec::new();
+        for import in imports {
+            bytes.extend_from_slice(import.path.join("::").as_bytes());
+            bytes.push(b' ');
+        }
+        bytes.push(b'\n');
+        let interface = interfaces[name].as_ref().unwrap();
+        bytes.extend_from_slice(format!("{interface:#}").as_bytes());
+        bytes.push(0);
+        // Check for changed declarations without parsing every interface.
+        let count = interface.exports.len() + interface.structs.len();
+        bytes.extend_from_slice(&(count as u32).to_le_bytes());
+        bytes.extend(published(interface).flatten());
+        // Every imported call survives in the IR. Every constructed or named
+        // struct appears in a parameter, return type, local or temporary.
+        let mut used = BTreeSet::new();
+        for function in module.functions.values() {
+            for callee in &function.callees {
+                if callee.module.as_ref() != name {
+                    let imported = interfaces[&callee.module].as_ref().unwrap();
+                    used.insert(imported.export(&callee.name).unwrap().fingerprint);
+                }
+            }
+            let locals = function.locals.iter().map(|local| &local.ty);
+            for ty in locals.chain(&function.ret) {
+                if let Ty::Struct(def) = ty
+                    && def.module.as_ref() != name
+                {
+                    let imported = interfaces[&def.module].as_ref().unwrap();
+                    let item = imported
+                        .structs
+                        .iter()
+                        .find(|item| item.def.name == def.name)
+                        .unwrap();
+                    used.insert(item.fingerprint);
+                }
+            }
+        }
+        bytes.extend(used.into_iter().flatten());
+        self.cache.store(key, &bytes);
+    }
+
+    pub fn trim(&self) {
+        self.cache.trim();
+    }
+}
+
+pub fn published(interface: &Interface) -> impl Iterator<Item = Digest> {
+    interface
+        .exports
+        .iter()
+        .map(|f| f.fingerprint)
+        .chain(interface.structs.iter().map(|s| s.fingerprint))
+}
+
+impl Record {
+    pub fn current(&self, interfaces: &Interfaces, available: &BTreeSet<Digest>) -> bool {
+        self.imports
+            .iter()
+            .all(|name| interfaces.contains_key(name.as_str()))
+            && self.used.iter().all(|item| available.contains(item))
+    }
+}
