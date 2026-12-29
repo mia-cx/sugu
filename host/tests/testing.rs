@@ -1,0 +1,155 @@
+//! `sugu test`: what passes, what fails and why, and what tests stay out of.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str, files: &[(&str, &str)]) -> Self {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("testing-{name}-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        for (file, text) in files {
+            fs::write(dir.join(file), text).unwrap();
+        }
+        Folder(dir)
+    }
+
+    fn sugu(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .args(args)
+            .current_dir(&self.0)
+            .env("XDG_CACHE_HOME", self.0.join(".caches"))
+            .output()
+            .unwrap()
+    }
+
+    /// The exit status and stdout, with nothing on stderr.
+    fn stdout(&self, args: &[&str]) -> (Option<i32>, String) {
+        let output = self.sugu(args);
+        assert!(output.stderr.is_empty(), "{output:?}");
+        (
+            output.status.code(),
+            String::from_utf8(output.stdout).unwrap(),
+        )
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+const LIB: &str = r#"export struct Item {
+    name: String
+    size: Int
+}
+export fn make(size: Int) -> Item {
+    print("made", size)
+    return Item(name: "a\"b", size: size)
+}
+export fn div(n: Int) -> Int { return 10 / n }
+test "sizes" {
+    expect(make(2).size, 2)
+    expect(expected: Item(size: 3, name: "a\"b"), actual: make(3))
+}
+"#;
+
+const MAIN: &str = r#"import lib
+fn main() { print("ran") }
+test "wrong field" {
+    expect(lib#make(1), lib::Item(name: "c", size: 1))
+}
+test "wrong number" { expect(lib#div(5), -2) }
+test "panics elsewhere" { expect(lib#div(0), 1) }
+test "still runs" { expect(lib#div(-5), -2) }
+test "never gets there" {
+    if lib#div(5) == 3 { expect(lib#div(1), 10) }
+}
+test "never ends" {
+    while true { let x = 1 }
+    expect(lib#div(1), 10)
+}
+"#;
+
+#[test]
+fn every_test_runs_and_each_failure_says_where_and_why() {
+    let dir = Folder::new("report", &[("main.sg", MAIN), ("lib.sg", LIB)]);
+    let (status, text) = dir.stdout(&["test", "."]);
+    assert_eq!(status, Some(1));
+    assert_eq!(
+        text,
+        r#"./main.sg:4:5: failed: "wrong field": field `name`: expected "c", got "a\"b"
+    | made 1
+./main.sg:6:23: failed: "wrong number": expected -2, got 2
+./lib.sg:9:42: failed: "panics elsewhere": panic: division by zero
+./main.sg:9:6: failed: "never gets there": it finished without reaching an `expect`
+./main.sg:12:6: failed: "never ends": stopped after 10000000 steps
+2 passed, 5 failed
+"#
+    );
+}
+
+#[test]
+fn json_gives_tools_the_same_and_errors_too() {
+    let source = "fn one() -> Int { return 1 }\ntest \"a\" { expect(one(), 1) }\ntest \"b\" { print(5)\nexpect(one(), 2) }";
+    let dir = Folder::new("json", &[("good.sg", source), ("bad.sg", "test \"x\" { }")]);
+    assert_eq!(
+        dir.stdout(&["test", "--json", "good.sg"]),
+        (
+            Some(1),
+            r#"{"errors":[],"passed":1,"failed":[{"test":"b","file":"good.sg","line":4,"column":1,"message":"expected 2, got 1","expected":"2","actual":"1","output":"5\u000a"}]}
+"#
+            .into()
+        )
+    );
+    let (status, text) = dir.stdout(&["test", "--json", "bad.sg"]);
+    assert_eq!(status, Some(1));
+    assert!(
+        text.starts_with(r#"{"errors":[{"code":"useless-test","file":"bad.sg","line":1,"#),
+        "{text}"
+    );
+    assert!(text.ends_with("],\"passed\":0,\"failed\":[]}\n"), "{text}");
+}
+
+#[test]
+fn tests_are_checked_but_never_part_of_the_program() {
+    let good = "fn main() { print(1) }\ntest \"t\" { expect(1 + 1, 2) }";
+    let dir = Folder::new("apart", &[("main.sg", good)]);
+    let c = dir.stdout(&["emit", "c", "."]);
+    let build = ["build", ".", "-o", "program"];
+    // First a build, whose remembered result must not vouch for the test.
+    assert!(dir.sugu(&build).status.success());
+    fs::write(dir.0.join("main.sg"), good.replace("2) }", "true) }")).unwrap();
+    assert!(dir.sugu(&build).status.success());
+    assert_eq!(dir.stdout(&["run", "."]), (Some(0), "1\n".into()));
+    assert_eq!(dir.stdout(&["emit", "c", "."]), c);
+    let check = dir.sugu(&["check", "."]);
+    assert_eq!(check.status.code(), Some(1));
+    let stderr = String::from_utf8(check.stderr).unwrap();
+    assert!(stderr.contains("main.sg:2:26: error"), "{stderr}");
+}
+
+#[test]
+fn test_and_only_test_is_still_a_name() {
+    let source = "fn test(test: Int) -> Int { return test }\nfn main() { print(test(4)) }\ntest \"it\" { expect(test(4), 4) }";
+    let dir = Folder::new("name", &[("a.sg", source)]);
+    assert_eq!(dir.stdout(&["run", "a.sg"]), (Some(0), "4\n".into()));
+    assert_eq!(
+        dir.stdout(&["test", "a.sg"]),
+        (Some(0), "1 passed, 0 failed\n".into())
+    );
+}
+
+#[test]
+fn a_flood_of_output_is_cut_off() {
+    let source = "fn one() -> Int { return 1 }\ntest \"t\" {\nlet i = 0\nwhile i < 100000 { print(i)\ni = i + 1 }\nexpect(one(), 2) }";
+    let dir = Folder::new("flood", &[("a.sg", source)]);
+    let (status, text) = dir.stdout(&["test", "a.sg"]);
+    assert_eq!(status, Some(1));
+    assert!(text.len() < 50_000, "{}", text.len());
+    assert!(text.contains("more bytes"));
+}

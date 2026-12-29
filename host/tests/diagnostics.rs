@@ -95,6 +95,7 @@ fn every_code_names_the_mistake_it_describes() {
         (Code::UnknownType, "fn main() { let a: Text = 1 }"),
         (Code::TypeMismatch, "fn main() { let a: Bool = 1 }"),
         (Code::TypeMismatch, "fn main() { print(1 + true) }"),
+        (Code::MisplacedExpect, "fn main() { expect(1 + 1, 2) }"),
         (Code::NoValue, "fn main() { let a = print(1) }"),
         (Code::ReturnValue, "fn main() { return 1 }"),
         (Code::MissingReturn, "fn main() { }\nfn a() -> Int { }"),
@@ -142,6 +143,21 @@ fn every_code_names_the_mistake_it_describes() {
                 ("lib.sg", b"import color\nexport fn go(p: color::Pixel) {}"),
                 ("color.sg", b"export struct Pixel { r: Int }"),
             ],
+        ),
+        (
+            Code::ComputedExpectation,
+            &[(
+                "main.sg",
+                b"fn main() { }\nfn f() -> Int { return 1 }\ntest \"t\" { expect(f(), f()) }",
+            )],
+        ),
+        (
+            Code::UselessTest,
+            &[("main.sg", b"fn main() { }\ntest \"t\" { expect(1, 1) }")],
+        ),
+        (
+            Code::UselessTest,
+            &[("main.sg", b"fn main() { }\ntest \"t\" { }")],
         ),
         (Code::UnknownModule, &[main]),
         (Code::NotExported, &[main, ("lib.sg", b"fn go() { }")]),

@@ -109,6 +109,24 @@ def measure_sugu(work):
     for name, source, expected in SPEED:
         run(build(source, output), work, env)
         got[name] = speed(output, expected)
+
+    package = work / "sugu-tests"
+    package.mkdir()
+    for file in range(TESTS // TESTS_PER_FILE):
+        text = "export fn double(n: Int) -> Int {\n    return n * 2 + 0\n}\n"
+        text += "fn main() {}\n" if file == 0 else ""
+        for test in range(TESTS_PER_FILE):
+            text += f'\ntest "doubles {test}" {{\n    expect(double({test}), {test * 2})\n}}\n'
+        (package / f"{'main' if file == 0 else f't{file}'}.sg").write_text(text)
+    target, zeros = package / "t7.sg", iter(range(1, 100))
+    original = target.read_text()
+
+    def edit_test():
+        n = next(zeros)
+        target.write_text(original.replace("+ 0", f"+ {n} - {n}"))
+
+    got["tests"], _ = repeat([SUGU, "test", "."], package, env, before=forget)
+    got["tests edit"], _ = repeat([SUGU, "test", "."], package, env, before=edit_test)
     return got
 
 
@@ -289,7 +307,7 @@ def main():
     print("Compiler memory isn't like for like yet: Sugu's is for checking and emitting C, Blood's for a development build.")
     print(f"Sugu checks the unchanged package in {seconds(sugu['check again'])}.")
     print(f"Sugu's release builds use {sugu['release compiler']}, and take {seconds(sugu['release again'])} when nothing changed. The largest compiler process took {size(sugu['release memory'])}.")
-    print("Sugu is unavailable where it has no development build or `sugu test` yet.")
+    print("Sugu is unavailable where it has no development build yet.")
 
 
 main()
