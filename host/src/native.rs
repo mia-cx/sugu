@@ -103,39 +103,44 @@ impl Compiler {
         if &start == b"#!" {
             return None;
         }
+        // Asks everything at once, because starting a compiler takes a while.
+        let ask = |args: &[&str]| {
+            let mut command = Command::new(&self.program);
+            command
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null());
+            command.spawn().ok()
+        };
+        // The text of every header with all macros, including those that tell
+        // the compiler's version and target.
+        let [standard, optimize] = FLAGS;
+        let headers = ask(&[standard, optimize, "-E", "-dD", "-x", "c", "-"]);
         // GCC does its work in separate programs, which can be replaced on
         // their own. Clang answers with a name when the program is built in.
-        let parts = ["cc1", "as"].map(|part| {
-            let mut command = Command::new(&self.program);
-            let output = command.arg(format!("-print-prog-name={part}")).output();
-            let name = String::from_utf8(output.ok()?.stdout).ok()?;
-            Some(file_facts(&resolve(OsStr::new(name.trim_end()))?))
+        let parts = ["-print-prog-name=cc1", "-print-prog-name=as"].map(|part| ask(&[part]));
+
+        let mut headers = headers?;
+        // Short enough to fit in the pipe while nothing reads the output yet.
+        let sent = headers
+            .stdin
+            .take()
+            .expect("stdin is piped")
+            .write_all(emit_c::HEADERS.as_bytes());
+        let headers = headers.wait_with_output().ok()?;
+        let parts = parts.map(|child| {
+            let name = String::from_utf8(child?.wait_with_output().ok()?.stdout).ok()?;
+            file_facts(&resolve(OsStr::new(name.trim_end()))?)
         });
+        sent.ok()?;
+        let headers = headers.status.success().then_some(headers.stdout)?;
+
         let variables = COMPILER_VARIABLES.map(|name| (name, env::var_os(name)));
         let facts = format!(
             "{:?} {parts:?} {FLAGS:?} {variables:?}",
             file_facts(&program)?
         );
-
-        // Prints the text of every header with all macros, including those that
-        // tell the compiler's version and target.
-        let mut command = Command::new(&self.program);
-        command
-            .args(FLAGS)
-            .args(["-E", "-dD", "-x", "c", "-"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null());
-        let mut child = command.spawn().ok()?;
-        // Short enough to fit in the pipe while nothing reads the output yet.
-        let sent = child
-            .stdin
-            .take()
-            .expect("stdin is piped")
-            .write_all(emit_c::HEADERS.as_bytes());
-        let output = child.wait_with_output().ok()?;
-        sent.ok()?;
-        let headers = output.status.success().then_some(output.stdout)?;
         Some(sha256(&[&sha256(&[facts.as_bytes()]), &headers]))
     }
 
