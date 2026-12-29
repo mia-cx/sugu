@@ -70,7 +70,7 @@ name = Pea ~; bean mix;note=2 = 1~{bd} jars;
 [
   {"line": 1, "tag": {"name": "Käferbohne", "from": "Graz", "sown": "2024"}},
   {"line": 3, "tag": {"name": "Pea ; bean mix", "note": "2 = 1½ jars"}},
-  {"line": 4, "problem": "no equals sign", "column": 18}
+  {"line": 4, "problem": "no equals sign", "column": 17}
 ]
 ```
 
