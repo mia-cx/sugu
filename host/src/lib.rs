@@ -79,5 +79,7 @@ pub fn publish(path: &str, source: &str) -> Result<interface::Interface, Compile
 /// The first import or export in the file.
 fn module_syntax(file: &ast::File) -> Option<Span> {
     let import = file.imports.first().map(|import| import.span);
-    import.or_else(|| file.functions.iter().find_map(|function| function.export))
+    import
+        .or_else(|| file.structs.iter().find_map(|decl| decl.export))
+        .or_else(|| file.functions.iter().find_map(|function| function.export))
 }

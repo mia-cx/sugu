@@ -5,7 +5,7 @@
 //! that is sound only because no expression can assign a variable, so nothing
 //! evaluated in between can change it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::ast::{self, Arg, Expr, ExprKind, FnDecl, TypeName};
@@ -13,7 +13,7 @@ use crate::diag::{Code, Diagnostic, Span};
 use crate::interface::{Interface, Signature};
 use crate::ir::{
     BinOp, Callee, Function, HostSig, Local, LocalId, Module, Offset, Operand, Rvalue, Stmt,
-    Symbol, Ty,
+    Struct, Symbol, Ty,
 };
 
 /// Boxed, because every nested expression keeps room for one on the stack.
@@ -28,8 +28,8 @@ pub type Interfaces = BTreeMap<Rc<str>, Option<Interface>>;
 /// contributes only its interface, even if its source is available.
 struct Scope<'a> {
     path: &'a Rc<str>,
-    imports: BTreeMap<&'a str, (&'a Rc<str>, &'a Option<Interface>)>,
-    functions: BTreeMap<Rc<str>, Signature>,
+    types: Types<'a>,
+    functions: BTreeMap<Rc<str>, Option<Signature>>,
     hosts: Vec<(&'a str, Signature)>,
 }
 
@@ -59,18 +59,34 @@ pub fn module(
             imports.insert(import.name.as_str(), (path, &None));
         }
     }
+    // Publication already diagnosed broken exports. Their imports are
+    // independent, but checking their signatures again would repeat errors.
+    if matches!(interfaces.get(path), Some(None)) {
+        return Err(errors);
+    }
+    let mut types = match Types::new(path.clone(), file, false, hosts) {
+        Ok(types) => types,
+        Err(found) => {
+            errors.extend(found);
+            return Err(errors);
+        }
+    };
+    types.imports = imports;
     let mut valid = true;
     let mut sigs = BTreeMap::new();
     for (index, decl) in decls.iter().enumerate() {
-        match signature(decl, &decls[..index], hosts) {
-            Ok(sig) => {
-                sigs.insert(Rc::from(decl.name.as_str()), sig);
-            }
-            Err(error) => {
+        let sig = match signature(decl, &decls[..index], hosts, &types) {
+            Ok(sig) => Some(sig),
+            Err(Some(error)) => {
                 valid = false;
-                errors.extend(error.map(|error| *error));
+                errors.push(*error);
+                continue;
             }
-        }
+            // Remember the function's name even if a broken import hides its
+            // parameter types. Other bodies can still be checked.
+            Err(None) => None,
+        };
+        sigs.insert(Rc::from(decl.name.as_str()), sig);
     }
     if require_main {
         match decls.iter().find(|f| f.name == "main") {
@@ -99,16 +115,16 @@ pub fn module(
                 Signature {
                     params: (1..)
                         .zip(&host.params)
-                        .map(|(position, ty)| (format!("#{position}"), *ty))
+                        .map(|(position, ty)| (format!("#{position}"), ty.clone()))
                         .collect(),
-                    ret: host.ret,
+                    ret: host.ret.clone(),
                 },
             )
         })
         .collect();
     let scope = Scope {
         path,
-        imports,
+        types,
         functions: sigs,
         hosts,
     };
@@ -117,6 +133,10 @@ pub fn module(
     let mut complete = true;
     for decl in decls {
         let (name, sig) = scope.functions.get_key_value(decl.name.as_str()).unwrap();
+        let Some(sig) = sig else {
+            complete = false;
+            continue;
+        };
         match lower_function(&scope, decl, sig, &mut strings) {
             Ok(function) => {
                 functions.insert(name.clone(), function);
@@ -137,6 +157,7 @@ pub(crate) fn signature(
     decl: &FnDecl,
     earlier: &[FnDecl],
     hosts: &[HostSig],
+    types: &Types,
 ) -> LResult<Signature> {
     if decl.name == "print" {
         let message = "`print` is a prelude function and cannot be redefined";
@@ -159,23 +180,192 @@ pub(crate) fn signature(
             let message = format!("parameter `{}` is declared twice", param.name);
             return Err(error(Code::DuplicateName, param.span, message));
         }
-        params.push((param.name.clone(), resolve_type(&param.ty)?));
+        params.push((param.name.clone(), types.resolve(&param.ty)?));
     }
-    let ret = decl.ret.as_ref().map(resolve_type).transpose()?;
+    let ret = decl.ret.as_ref().map(|ty| types.resolve(ty)).transpose()?;
     Ok(Signature { params, ret })
 }
 
-fn resolve_type(ty: &TypeName) -> LResult<Ty> {
-    match ty.name.as_str() {
-        "Int" => Ok(Ty::Int),
-        "Bool" => Ok(Ty::Bool),
-        "String" => Ok(Ty::String),
-        other => Err(error(
+pub(crate) struct Types<'a> {
+    pub local: BTreeMap<String, Rc<Struct>>,
+    /// While publishing, distinguish a private type from a misspelling.
+    private: Option<BTreeSet<&'a str>>,
+    imports: BTreeMap<&'a str, (&'a Rc<str>, &'a Option<Interface>)>,
+}
+
+fn scalar(name: &str) -> Option<Ty> {
+    match name {
+        "Int" => Some(Ty::Int),
+        "Bool" => Some(Ty::Bool),
+        "String" => Some(Ty::String),
+        _ => None,
+    }
+}
+
+impl<'a> Types<'a> {
+    /// An interface can be published before its imports. Only this module's
+    /// public types are visible in its exported signatures.
+    pub fn new(
+        path: Rc<str>,
+        file: &'a ast::File,
+        public_only: bool,
+        hosts: &[HostSig],
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let mut local = BTreeMap::new();
+        let mut errors = Vec::new();
+        let private = public_only.then(|| {
+            file.structs
+                .iter()
+                .filter(|d| d.export.is_none())
+                .map(|d| d.name.as_str())
+                .collect::<BTreeSet<_>>()
+        });
+        for decl in &file.structs {
+            if public_only && decl.export.is_none() {
+                continue;
+            }
+            let name = &decl.name;
+            if scalar(name).is_some()
+                || name == "print"
+                || local.contains_key(name)
+                || private
+                    .as_ref()
+                    .is_some_and(|names| names.contains(name.as_str()))
+                || file.functions.iter().any(|f| f.name == *name)
+                || hosts.iter().any(|h| h.name == *name)
+            {
+                errors.push(Diagnostic::new(
+                    Code::DuplicateName,
+                    decl.span,
+                    format!("the name `{name}` is already taken"),
+                ));
+                continue;
+            }
+            if decl.fields.is_empty() {
+                errors.push(Diagnostic::new(
+                    Code::EmptyStruct,
+                    decl.span,
+                    "a struct needs at least one field",
+                ));
+                continue;
+            }
+            let mut fields = Vec::new();
+            for field in &decl.fields {
+                if fields.iter().any(|(n, _)| *n == field.name) {
+                    errors.push(Diagnostic::new(
+                        Code::DuplicateName,
+                        field.span,
+                        format!("field `{}` is declared twice", field.name),
+                    ));
+                } else if let Some(ty) =
+                    scalar(&field.ty.name).filter(|_| field.ty.qualifier.is_none())
+                {
+                    fields.push((field.name.clone(), ty));
+                } else {
+                    errors.push(Diagnostic::new(
+                        Code::UnsupportedFeature,
+                        field.ty.span,
+                        "struct fields must be Int, Bool or String in this alpha",
+                    ));
+                }
+            }
+            local.insert(
+                name.clone(),
+                Rc::new(Struct {
+                    module: path.clone(),
+                    name: name.clone(),
+                    fields,
+                }),
+            );
+        }
+        if !errors.is_empty() {
+            return Err(errors);
+        }
+        Ok(Self {
+            local,
+            private,
+            imports: BTreeMap::new(),
+        })
+    }
+
+    fn import(&self, alias: &str, at: Span) -> LResult<(&'a Rc<str>, &'a Interface)> {
+        let Some(&(path, interface)) = self.imports.get(alias) else {
+            return Err(error(
+                Code::UnimportedModule,
+                at,
+                format!("no import names a module `{alias}`"),
+            ));
+        };
+        Ok((path, interface.as_ref().ok_or(None)?))
+    }
+
+    fn resolve(&self, ty: &TypeName) -> LResult<Ty> {
+        let name = &ty.name;
+        if let Some((alias, at)) = &ty.qualifier {
+            if self.private.is_some() {
+                return Err(error(
+                    Code::UnsupportedFeature,
+                    ty.span,
+                    "exported functions cannot use imported types in their signatures yet",
+                ));
+            }
+            let (path, interface) = self.import(alias, *at)?;
+            let Some(export) = interface.structs.iter().find(|s| s.def.name == *name) else {
+                if interface.export(name).is_some() {
+                    return Err(error(
+                        Code::WrongExportKind,
+                        ty.span,
+                        format!("`{name}` is a function. Call it as `{alias}#{name}(...)`"),
+                    ));
+                }
+                return Err(error(
+                    Code::NotExported,
+                    ty.span,
+                    format!("module `{path}` does not export a struct named `{name}`"),
+                ));
+            };
+            return Ok(Ty::Struct(export.def.clone()));
+        }
+        if let Some(ty) = scalar(name) {
+            return Ok(ty);
+        }
+        if let Some(def) = self.local.get(name) {
+            return Ok(Ty::Struct(def.clone()));
+        }
+        if self
+            .private
+            .as_ref()
+            .is_some_and(|names| names.contains(name.as_str()))
+        {
+            return Err(error(
+                Code::PrivateType,
+                ty.span,
+                format!("export the struct `{name}` before using it in a public signature"),
+            ));
+        }
+        Err(error(
             Code::UnknownType,
             ty.span,
-            format!("unknown type `{other}`; this alpha supports Int, Bool, and String"),
-        )),
+            format!("unknown type `{name}`"),
+        ))
     }
+
+    fn constructor(&self, callee: &ast::Callee) -> bool {
+        callee.is_type || (callee.qualifier.is_none() && self.local.contains_key(&callee.name))
+    }
+}
+
+fn field(ty: &Ty, name: &str, span: Span) -> LResult<(usize, Ty)> {
+    if let Ty::Struct(def) = ty
+        && let Some((index, (_, ty))) = def.fields.iter().enumerate().find(|(_, (n, _))| n == name)
+    {
+        return Ok((index, ty.clone()));
+    }
+    Err(error(
+        Code::UnknownField,
+        span,
+        format!("{ty} has no field `{name}`"),
+    ))
 }
 
 fn lower_function(
@@ -195,7 +385,7 @@ fn lower_function(
         scopes: vec![Vec::new()],
     };
     for (name, ty) in &sig.params {
-        lower.declare(name, *ty);
+        lower.declare(name, ty.clone());
     }
     let body = lower.block(&decl.body)?;
     if sig.ret.is_some() && !always_returns(&decl.body) {
@@ -211,7 +401,7 @@ fn lower_function(
         param_count: sig.params.len(),
         locals: lower.locals,
         callees: lower.callees,
-        ret: sig.ret,
+        ret: sig.ret.clone(),
         body,
     })
 }
@@ -268,33 +458,47 @@ impl<'a> FnLower<'a> {
                     let message = format!("a variable named `{name}` is already visible here");
                     return Err(error(Code::DuplicateName, *span, message));
                 }
-                let declared_ty = ty.as_ref().map(resolve_type).transpose()?;
+                let declared_ty = ty
+                    .as_ref()
+                    .map(|ty| self.scope.types.resolve(ty))
+                    .transpose()?;
                 let (rvalue, value_ty) = self.rvalue(value, out)?;
                 if let Some(declared) = declared_ty
                     && declared != value_ty
                 {
                     let message = format!(
                         "`{name}` is declared as {}, but its value is {}",
-                        declared.name(),
-                        value_ty.name()
+                        declared, value_ty
                     );
                     return Err(error(Code::TypeMismatch, value.span, message));
                 }
                 let dst = self.declare(name, value_ty);
                 out.push(Stmt::Assign { dst, value: rvalue });
             }
-            ast::Stmt::Assign { name, span, value } => {
+            ast::Stmt::Assign {
+                name,
+                span,
+                field: target,
+                value,
+            } => {
                 let Some(dst) = self.lookup(name) else {
                     return Err(unknown_variable(name, *span));
                 };
+                if let Some((name, at)) = target {
+                    let (index, ty) = field(&self.locals[dst].ty, name, *at)?;
+                    let value = self.typed_operand(value, ty, &format!("field `{name}`"), out)?;
+                    out.push(Stmt::SetField {
+                        base: dst,
+                        index,
+                        value,
+                    });
+                    return Ok(());
+                }
                 let (rvalue, value_ty) = self.rvalue(value, out)?;
-                let ty = self.locals[dst].ty;
-                if ty != value_ty {
-                    let message = format!(
-                        "cannot assign {} to `{name}`, which is {}",
-                        value_ty.name(),
-                        ty.name()
-                    );
+                let ty = &self.locals[dst].ty;
+                if *ty != value_ty {
+                    let message =
+                        format!("cannot assign {} to `{name}`, which is {}", value_ty, ty);
                     return Err(error(Code::TypeMismatch, value.span, message));
                 }
                 out.push(Stmt::Assign { dst, value: rvalue });
@@ -328,16 +532,13 @@ impl<'a> FnLower<'a> {
             }
             ast::Stmt::Return { span, value } => {
                 let name = self.name;
-                let value = match (value, self.sig.ret) {
+                let value = match (value, &self.sig.ret) {
                     (None, None) => None,
                     (Some(value), Some(ret)) => {
                         let (operand, ty) = self.operand(value, out)?;
-                        if ty != ret {
-                            let message = format!(
-                                "`{name}` returns {}, but this value is {}",
-                                ret.name(),
-                                ty.name()
-                            );
+                        if ty != *ret {
+                            let message =
+                                format!("`{name}` returns {}, but this value is {}", ret, ty);
                             return Err(error(Code::TypeMismatch, value.span, message));
                         }
                         Some(operand)
@@ -349,15 +550,19 @@ impl<'a> FnLower<'a> {
                     }
                     (None, Some(ret)) => {
                         let message =
-                            format!("`{name}` returns {}, so `return` needs a value", ret.name());
+                            format!("`{name}` returns {}, so `return` needs a value", ret);
                         return Err(error(Code::ReturnValue, *span, message));
                     }
                 };
                 out.push(Stmt::Return(value));
             }
             ast::Stmt::Expr(expr) => match &expr.kind {
-                ExprKind::Call { callee, args } => self.call_stmt(callee, args, expr.span, out)?,
-                ExprKind::Int(_)
+                ExprKind::Call { callee, args } if !self.scope.types.constructor(callee) => {
+                    self.call_stmt(callee, args, expr.span, out)?
+                }
+                ExprKind::Field(..)
+                | ExprKind::Call { .. }
+                | ExprKind::Int(_)
                 | ExprKind::Bool(_)
                 | ExprKind::Str(_)
                 | ExprKind::Var(_)
@@ -374,7 +579,7 @@ impl<'a> FnLower<'a> {
     fn condition(&mut self, cond: &Expr, keyword: &str, out: &mut Vec<Stmt>) -> LResult<Operand> {
         let (operand, ty) = self.operand(cond, out)?;
         if ty != Ty::Bool {
-            let message = format!("`{keyword}` condition must be Bool, found {}", ty.name());
+            let message = format!("`{keyword}` condition must be Bool, found {}", ty);
             return Err(error(Code::TypeMismatch, cond.span, message));
         }
         Ok(operand)
@@ -394,7 +599,7 @@ impl<'a> FnLower<'a> {
             return Ok(());
         }
         let (target, sig) = self.function(callee)?;
-        let args = self.arguments(&callee.name, sig, args, span, out)?;
+        let args = self.arguments(callee, &sig.params, args, span, out)?;
         let span = Offset::between(self.origin, span);
         out.push(Stmt::Call {
             callee: target,
@@ -434,7 +639,15 @@ impl<'a> FnLower<'a> {
                     return Err(error(Code::UnknownArgument, *at, message));
                 }
             }
-            values.push(self.operand(&arg.value, out)?.0);
+            let (operand, ty) = self.operand(&arg.value, out)?;
+            if matches!(ty, Ty::Struct(_)) {
+                return Err(error(
+                    Code::UnsupportedFeature,
+                    arg.value.span,
+                    "print the individual fields of a struct",
+                ));
+            }
+            values.push(operand);
         }
         Ok(values)
     }
@@ -442,21 +655,22 @@ impl<'a> FnLower<'a> {
     fn function(&mut self, callee: &ast::Callee) -> LResult<(Callee, &'a Signature)> {
         let name = callee.name.as_str();
         let (module, name, sig) = if let Some((alias, at)) = &callee.qualifier {
-            let Some(&(path, interface)) = self.scope.imports.get(alias.as_str()) else {
-                return Err(error(
-                    Code::UnimportedModule,
-                    *at,
-                    format!("no import names a module `{alias}`"),
-                ));
-            };
-            let export = interface.as_ref().ok_or(None)?.export(name);
+            let (path, interface) = self.scope.types.import(alias, *at)?;
+            let export = interface.export(name);
             let Some(export) = export else {
+                if interface.structs.iter().any(|s| s.def.name == name) {
+                    return Err(error(
+                        Code::WrongExportKind,
+                        callee.span,
+                        format!("`{name}` is a struct. Construct it as `{alias}::{name}(...)`"),
+                    ));
+                }
                 let message = format!("module `{path}` does not export `{name}`");
                 return Err(error(Code::NotExported, callee.span, message));
             };
             (path, Rc::from(name), &export.signature)
         } else if let Some((name, sig)) = self.scope.functions.get_key_value(name) {
-            (self.scope.path, name.clone(), sig)
+            (self.scope.path, name.clone(), sig.as_ref().ok_or(None)?)
         } else {
             return self
                 .scope
@@ -485,30 +699,53 @@ impl<'a> FnLower<'a> {
     /// parameter order.
     fn arguments(
         &mut self,
-        function: &str,
-        sig: &Signature,
+        callee: &ast::Callee,
+        params: &[(String, Ty)],
         args: &[Arg],
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<Vec<Operand>> {
-        let mut slots: Vec<Option<Operand>> = vec![None; sig.params.len()];
+        let function = &callee.name;
+        let fields = self.scope.types.constructor(callee);
+        let mut slots: Vec<Option<Operand>> = vec![None; params.len()];
         for (position, arg) in args.iter().enumerate() {
             let index = match &arg.name {
-                None if position < sig.params.len() => position,
+                None if fields => {
+                    return Err(error(
+                        Code::UnnamedField,
+                        arg.value.span,
+                        "give each field by name",
+                    ));
+                }
+                None if position < params.len() => position,
                 None => {
                     let message = format!(
                         "`{}` takes {} argument(s), but more were given",
                         function,
-                        sig.params.len()
+                        params.len()
                     );
                     return Err(error(Code::TooManyArguments, arg.value.span, message));
                 }
                 Some((name, name_span)) => {
-                    let Some(index) = sig.params.iter().position(|(p, _)| p == name) else {
+                    let Some(index) = params.iter().position(|(p, _)| p == name) else {
+                        if fields {
+                            return Err(error(
+                                Code::UnknownField,
+                                *name_span,
+                                format!("`{function}` has no field named `{name}`"),
+                            ));
+                        }
                         let message = format!("`{}` has no parameter named `{name}`", function);
                         return Err(error(Code::UnknownArgument, *name_span, message));
                     };
                     if slots[index].is_some() {
+                        if fields {
+                            return Err(error(
+                                Code::DuplicateField,
+                                *name_span,
+                                format!("field `{name}` is given more than once"),
+                            ));
+                        }
                         let message = format!("argument `{name}` is given more than once");
                         return Err(error(Code::DuplicateArgument, *name_span, message));
                     }
@@ -516,13 +753,11 @@ impl<'a> FnLower<'a> {
                 }
             };
             let (operand, ty) = self.operand(&arg.value, out)?;
-            let (param, param_ty) = &sig.params[index];
+            let (param, param_ty) = &params[index];
             if ty != *param_ty {
                 let message = format!(
                     "argument `{param}` of `{}` expects {}, found {}",
-                    function,
-                    param_ty.name(),
-                    ty.name()
+                    function, param_ty, ty
                 );
                 return Err(error(Code::TypeMismatch, arg.value.span, message));
             }
@@ -530,9 +765,16 @@ impl<'a> FnLower<'a> {
         }
         slots
             .into_iter()
-            .zip(&sig.params)
+            .zip(params)
             .map(|(slot, (param, _))| {
                 slot.ok_or_else(|| {
+                    if fields {
+                        return error(
+                            Code::MissingField,
+                            span,
+                            format!("missing field `{param}` in `{function}`"),
+                        );
+                    }
                     let message = format!("missing argument `{param}` in call to `{}`", function);
                     error(Code::MissingArgument, span, message)
                 })
@@ -547,7 +789,7 @@ impl<'a> FnLower<'a> {
         if let Rvalue::Use(operand) = rvalue {
             return Ok((operand, ty));
         }
-        let dst = self.temp(ty);
+        let dst = self.temp(ty.clone());
         out.push(Stmt::Assign { dst, value: rvalue });
         Ok((Operand::Local(dst), ty))
     }
@@ -568,7 +810,15 @@ impl<'a> FnLower<'a> {
                 let id = self
                     .lookup(name)
                     .ok_or_else(|| unknown_variable(name, span))?;
-                (Rvalue::Use(Operand::Local(id)), self.locals[id].ty)
+                (Rvalue::Use(Operand::Local(id)), self.locals[id].ty.clone())
+            }
+            ExprKind::Field(base, name) => {
+                let (operand, ty) = self.operand(base, out)?;
+                let (index, ty) = field(&ty, name, span)?;
+                let Operand::Local(base) = operand else {
+                    unreachable!("struct operands are locals")
+                };
+                (Rvalue::Field { base, index }, ty)
             }
             ExprKind::Neg(inner) => {
                 let operand = self.typed_operand(inner, Ty::Int, "unary `-`", out)?;
@@ -592,15 +842,36 @@ impl<'a> FnLower<'a> {
                         "`print` returns no value, so its result cannot be used",
                     ));
                 }
-                let (callee, sig) = self.function(callee)?;
-                let args = self.arguments(name, sig, args, span, out)?;
-                let Some(ty) = sig.ret else {
+                if self.scope.types.constructor(callee) {
+                    let ty = self.scope.types.resolve(callee)?;
+                    let Ty::Struct(def) = &ty else {
+                        unreachable!("a constructor names a struct")
+                    };
+                    let fields = self.arguments(callee, &def.fields, args, span, out)?;
+                    return Ok((
+                        Rvalue::Struct {
+                            def: def.clone(),
+                            fields,
+                        },
+                        ty,
+                    ));
+                }
+                let (target, sig) = self.function(callee)?;
+                let args = self.arguments(callee, &sig.params, args, span, out)?;
+                let Some(ty) = sig.ret.clone() else {
                     let message =
                         format!("`{name}` returns no value, so its result cannot be used");
                     return Err(error(Code::NoValue, span, message));
                 };
                 let span = Offset::between(self.origin, span);
-                (Rvalue::Call { callee, args, span }, ty)
+                (
+                    Rvalue::Call {
+                        callee: target,
+                        args,
+                        span,
+                    },
+                    ty,
+                )
             }
         })
     }
@@ -669,7 +940,7 @@ impl<'a> FnLower<'a> {
         };
         let equality = matches!(op, BinOp::Eq | BinOp::Ne);
         let valid = if equality {
-            lhs_ty == rhs_ty && lhs_ty != Ty::String
+            lhs_ty == rhs_ty && matches!(lhs_ty, Ty::Int | Ty::Bool)
         } else {
             lhs_ty == Ty::Int && rhs_ty == Ty::Int
         };
@@ -685,14 +956,12 @@ impl<'a> FnLower<'a> {
             } else if equality {
                 format!(
                     "`{symbol}` compares two Int or two Bool values, found {} and {}",
-                    lhs_ty.name(),
-                    rhs_ty.name()
+                    lhs_ty, rhs_ty
                 )
             } else {
                 format!(
                     "`{symbol}` expects Int operands, found {} and {}",
-                    lhs_ty.name(),
-                    rhs_ty.name()
+                    lhs_ty, rhs_ty
                 )
             };
             return Err(error(code, span, message));
@@ -710,7 +979,7 @@ impl<'a> FnLower<'a> {
     ) -> LResult<Operand> {
         let (operand, ty) = self.operand(expr, out)?;
         if ty != expected {
-            let message = format!("{what} expects {}, found {}", expected.name(), ty.name());
+            let message = format!("{what} expects {}, found {}", expected, ty);
             return Err(error(Code::TypeMismatch, expr.span, message));
         }
         Ok(operand)

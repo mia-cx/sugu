@@ -91,7 +91,7 @@ pub fn interfaces(path: &Path) -> Result<Vec<(PathBuf, Interface)>, Error> {
     let published = loaded.interfaces.into_iter();
     Ok(published
         .filter_map(|(name, interface)| Some((source_path(path, &name), interface?)))
-        .filter(|(_, interface)| !interface.exports.is_empty())
+        .filter(|(_, interface)| !interface.exports.is_empty() || !interface.structs.is_empty())
         .collect())
 }
 
@@ -102,8 +102,8 @@ fn in_file(path: &Path, error: CompileError) -> Error {
     }
 }
 
-/// Parsed modules and their interfaces. A module whose interface can't be
-/// published has no file here, and at least one problem.
+/// Keep every parsed file so its imports can be checked even if one of its
+/// exports prevents publication.
 #[derive(Default)]
 struct Loaded {
     files: BTreeMap<Rc<str>, ast::File>,
@@ -133,21 +133,26 @@ fn load(root: &Path, all: bool) -> Result<Loaded, Error> {
             continue;
         }
         let path = source_path(root, &name);
-        let published = read(&path).and_then(|source| {
+        let parsed = read(&path).and_then(|source| {
             parser::parse(lexer::lex(&source))
-                .map_err(|error| vec![*error])
-                .and_then(|file| Ok((Interface::publish(&name, &file)?, file)))
-                .map_err(|errors| Problem::Source(path, errors))
+                .map_err(|error| Problem::Source(path.clone(), vec![*error]))
         });
-        let (interface, file) = match published {
-            Ok(published) => published,
+        let file = match parsed {
+            Ok(file) => file,
             Err(problem) => {
                 loaded.interfaces.insert(name, None);
                 loaded.problems.push(problem);
                 continue;
             }
         };
-        loaded.interfaces.insert(name.clone(), Some(interface));
+        let interface = match Interface::publish(&name, &file) {
+            Ok(interface) => Some(interface),
+            Err(errors) => {
+                loaded.problems.push(Problem::Source(path, errors));
+                None
+            }
+        };
+        loaded.interfaces.insert(name.clone(), interface);
         if !all {
             for import in &file.imports {
                 let target = import.path.join("::");
@@ -197,6 +202,7 @@ fn package(root: &Path, check_all: bool) -> Result<Program, Error> {
             Ok(module) => {
                 modules.insert(name, module);
             }
+            Err(errors) if errors.is_empty() => {}
             Err(errors) => problems.push(Problem::Source(source_path(root, &name), errors)),
         }
     }

@@ -213,6 +213,7 @@ fn interface_text(interfaces: Vec<(PathBuf, Interface)>, docs: bool) -> String {
     let texts = interfaces.into_iter().map(|(path, mut interface)| {
         if !docs {
             interface.exports.iter_mut().for_each(|e| e.docs = None);
+            interface.structs.iter_mut().for_each(|s| s.docs = None);
         }
         format!("// {}\n{interface}", path.display())
     });

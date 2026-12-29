@@ -37,20 +37,42 @@ impl Offset {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The defining module and field order travel with the type, including
+/// across aliases. The interpreter and native targets use the same indices.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Struct {
+    pub module: Rc<str>,
+    pub name: String,
+    pub fields: Vec<(String, Ty)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Int,
     Bool,
     String,
+    Struct(Rc<Struct>),
 }
 
 impl Ty {
-    pub fn name(self) -> &'static str {
+    pub fn name(&self) -> &str {
         match self {
             Ty::Int => "Int",
             Ty::Bool => "Bool",
             Ty::String => "String",
+            Ty::Struct(def) => &def.name,
         }
+    }
+}
+
+impl std::fmt::Display for Ty {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        if let Ty::Struct(def) = self
+            && !def.module.is_empty()
+        {
+            write!(f, "{}::", def.module)?;
+        }
+        f.write_str(self.name())
     }
 }
 
@@ -131,6 +153,14 @@ pub enum Operand {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Rvalue {
     Use(Operand),
+    Struct {
+        def: Rc<Struct>,
+        fields: Vec<Operand>,
+    },
+    Field {
+        base: LocalId,
+        index: usize,
+    },
     Binary {
         op: BinOp,
         lhs: Operand,
@@ -154,6 +184,11 @@ pub enum Stmt {
     Assign {
         dst: LocalId,
         value: Rvalue,
+    },
+    SetField {
+        base: LocalId,
+        index: usize,
+        value: Operand,
     },
     /// A call whose result, if any, is discarded.
     Call {
@@ -195,7 +230,7 @@ pub enum BinOp {
 impl Function {
     pub fn operand_ty(&self, operand: Operand) -> Ty {
         match operand {
-            Operand::Local(id) => self.locals[id].ty,
+            Operand::Local(id) => self.locals[id].ty.clone(),
             Operand::Int(_) => Ty::Int,
             Operand::Bool(_) => Ty::Bool,
             Operand::Str(_) => Ty::String,

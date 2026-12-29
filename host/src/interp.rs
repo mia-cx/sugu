@@ -38,6 +38,7 @@ pub enum Value {
     Int(i32),
     Bool(bool),
     Str(Rc<str>),
+    Struct(Box<[Value]>),
 }
 
 /// Runs a host function. Arguments match its signature; the result must too.
@@ -183,6 +184,7 @@ impl<'a> Interp<'a, '_> {
                 Ty::Int => Value::Int(0),
                 Ty::Bool => Value::Bool(false),
                 Ty::String => Value::Str(Rc::from("")),
+                Ty::Struct(_) => Value::Struct(Box::default()),
             }));
         self.calls.push(Call {
             function,
@@ -251,6 +253,17 @@ impl<'a> Interp<'a, '_> {
                 Stmt::Assign { dst, value } => {
                     self.locals[base + *dst] = rvalue(locals, value, origin)?;
                 }
+                Stmt::SetField {
+                    base: id,
+                    index,
+                    value,
+                } => {
+                    let value = read(locals, *value);
+                    let Value::Struct(fields) = &mut self.locals[base + id] else {
+                        unreachable!("validated struct assignment")
+                    };
+                    fields[*index] = value;
+                }
                 Stmt::Call { callee, args, span } => {
                     self.invoke(callee, args, span.at(origin), None)?
                 }
@@ -260,6 +273,7 @@ impl<'a> Interp<'a, '_> {
                             self.env.out.write_all(b" ").map_err(Trap::Output)?;
                         }
                         match read(locals, *operand) {
+                            Value::Struct(_) => unreachable!("only scalars reach print"),
                             Value::Int(n) => write!(self.env.out, "{n}"),
                             Value::Bool(b) => write!(self.env.out, "{b}"),
                             Value::Str(text) => self.env.out.write_all(text.as_bytes()),
@@ -374,6 +388,15 @@ fn spend(fuel: &mut Option<u64>) -> Result<(), Trap> {
 fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
     Ok(match rvalue {
         Rvalue::Use(operand) => read(locals, *operand),
+        Rvalue::Struct { fields, .. } => {
+            Value::Struct(fields.iter().map(|arg| read(locals, *arg)).collect())
+        }
+        Rvalue::Field { base, index } => {
+            let Value::Struct(fields) = &locals.locals[*base] else {
+                unreachable!("validated struct access")
+            };
+            fields[*index].clone()
+        }
         Rvalue::Binary { op, lhs, rhs, span } => binary(
             *op,
             &read(locals, *lhs),
@@ -434,7 +457,9 @@ fn read(slots: Slots, operand: Operand) -> Value {
 fn int(value: &Value) -> i32 {
     match value {
         Value::Int(n) => *n,
-        Value::Bool(_) | Value::Str(_) => unreachable!("the validator checks operand types"),
+        Value::Bool(_) | Value::Str(_) | Value::Struct(_) => {
+            unreachable!("the validator checks operand types")
+        }
     }
 }
 

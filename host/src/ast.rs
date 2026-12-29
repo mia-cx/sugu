@@ -5,6 +5,7 @@ use crate::diag::Span;
 /// One source file, which is one module.
 pub struct File {
     pub imports: Vec<Import>,
+    pub structs: Vec<StructDecl>,
     pub functions: Vec<FnDecl>,
 }
 
@@ -16,6 +17,14 @@ pub struct Import {
     /// What this file calls the module: the alias, or else the last segment.
     pub name: String,
     pub name_span: Span,
+}
+
+pub struct StructDecl {
+    pub export: Option<Span>,
+    pub docs: Option<String>,
+    pub name: String,
+    pub span: Span,
+    pub fields: Vec<Param>,
 }
 
 pub struct FnDecl {
@@ -38,10 +47,7 @@ pub struct Param {
 }
 
 /// A type as written; the checker resolves it.
-pub struct TypeName {
-    pub name: String,
-    pub span: Span,
-}
+pub type TypeName = Callee;
 
 pub enum Stmt {
     Let {
@@ -51,6 +57,7 @@ pub enum Stmt {
         value: Expr,
     },
     Assign {
+        field: Option<(String, Span)>,
         name: String,
         span: Span,
         value: Expr,
@@ -88,6 +95,7 @@ pub enum ExprKind {
     Bool(bool),
     Str(String),
     Var(String),
+    Field(Box<Expr>, String),
     Neg(Box<Expr>),
     Not(Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
@@ -99,8 +107,9 @@ pub enum ExprKind {
     },
 }
 
-/// `name`, or `qualifier#name` for a function in an imported module.
+/// A local name, imported function (`m#f`) or imported type (`m::T`).
 pub struct Callee {
+    pub is_type: bool,
     pub qualifier: Option<(String, Span)>,
     pub name: String,
     /// The name after any qualifier.

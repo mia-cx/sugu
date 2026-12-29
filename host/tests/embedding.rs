@@ -67,6 +67,21 @@ fn main(n: Int) -> Int {
 }
 
 #[test]
+fn struct_values_stay_inside_the_script() {
+    let mut runtime = Runtime::new();
+    let script = runtime.compile(
+        "struct Pixel { r: Int }\nfn make() -> Pixel { print(1)\nreturn Pixel(r: 12) }\nfn red() -> Int { return make().r }"
+    ).unwrap();
+    assert!(matches!(
+        runtime.call(&script, "make", &[]),
+        Err(CallError::Arguments(_))
+    ));
+    assert!(runtime.take_output().is_empty());
+    assert_eq!(runtime.call(&script, "red", &[]).unwrap(), int(12));
+    assert_eq!(runtime.take_output(), "1\n");
+}
+
+#[test]
 fn host_functions_run_in_source_order_and_exchange_typed_values() {
     let log = Rc::new(RefCell::new(Vec::new()));
     let mut runtime = Runtime::new();
