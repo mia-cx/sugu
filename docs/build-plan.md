@@ -1,0 +1,96 @@
+# Build plan
+
+> **Status:** Proposed on 2026-12-29, waiting for Mia's go. Combined from
+> separate plans by Claude Opus 5.6 and GPT-6.3 Astra.
+
+From today's compiler, which handles whole numbers and functions in one file, to
+Ditherette written in Sugu. Every stage ends in something Mia can run or see.
+
+| Stage | What it adds | What Mia can run or see |
+| --- | --- | --- |
+| 1. Modules | Several files, imports, public interfaces, errors as JSON | A two-file program that prints Ditherette's 8×8 Bayer pattern |
+| 2. Real data | Structs, lists, text, ownership, automatic freeing | A program that edits and undoes an image tile 20,000 times while its memory stays flat |
+| 3. A real image | `needs` permissions, calls into the Rust engine, jobs, the first two plugins | One command that turns a photo into a dithered PNG through a Sugu resize and a Sugu dither |
+| 4. Web prototype | JavaScript output and the first interface elements | A small Ditherette in the browser |
+| 5. Native | Interface drawn by Sugu, GPU functions, Fast and Safe modes | The same editor on heph and on an Apple silicon Mac |
+| 6. Installable plugins | Packages, the helper process, plugin reload, the registry | A layers plugin installed without rebuilding the app, which survives a crash |
+| 7. Full Ditherette | The remaining features as plugins, Windows and mobile | A project with layers and a batch export on every platform |
+| 8. Later | Sugu's compiler written in Sugu | |
+
+## Rules for every stage
+
+- **Limits.** The [speed and memory limits](../DIRECTION.md#speed-and-memory-limits)
+  are measured at the end of each stage. A missed limit is written down with a
+  plan, never ignored.
+- **Expected results come first.** Each test states its result before the code
+  exists. Every way of running Sugu is compared with that result, not only with
+  the others, so one shared mistake can't pass everywhere. Some tests break the
+  compiler on purpose to prove that the suite notices.
+- **One owner for the typed IR.** Agents work in parallel on separate files, but
+  only one changes the compiler's internal program form at a time.
+- **Prototypes are evidence.** Their test cases move into the compiler. Their
+  code is rewritten.
+
+## What runs alongside
+
+- **The machine-code generator** starts after stage 1 changes the IR, for amd64
+  and ARM64 together. It is judged at the end of stage 2, once structs and
+  cleanup work.
+- **JavaScript output** starts at the same time, so stage 4 doesn't wait for it.
+- **Comparing with Blood** starts now, including the speed of compiled programs
+  and of the test runner, which nobody has measured.
+- **Open questions:** sharing the GPU with the engine
+  ([#30](https://github.com/mia-cx/sugu/issues/30)) before stage 5, plugin reload
+  ([#24](https://github.com/mia-cx/sugu/issues/24)) and registries
+  ([#28](https://github.com/mia-cx/sugu/issues/28)) before stage 6, and the first
+  version's features ([#12](https://github.com/mia-cx/sugu/issues/12)) before
+  stage 4.
+
+## Stage 1 in pieces
+
+Each piece is one issue that one agent finishes and tests alone.
+
+1. **Evidence first.** Move today's test programs into files with written
+   expected results. Add the Bayer pattern's 64 values. Add repeatable
+   measurements against Blood.
+2. **Positions inside functions.** Error positions count from the start of their
+   function, so adding a line above changes nothing below it.
+3. **Modules own their contents.** Functions get stable names, and each module
+   keeps its own text. Adding a function no longer renumbers the rest.
+4. **Read imports and exports.** Can run alongside 2.
+5. **Publish interfaces** as text, without private code.
+6. **Check one module at a time** from the interfaces it imports, and run the
+   two-file program in the interpreter.
+7. **One C file per module,** compiled in parallel.
+8. **Results for agents.** Stable error codes, errors as JSON, and a command that
+   prints a module's interface.
+
+Pieces 2 and 3 are cheap now and expensive once there is more code.
+
+**Left out:** a cache for unchanged modules. Checking everything already takes
+99 ms for 50,000 lines, so the cache waits until a limit is missed.
+
+## Stage 4, the smallest useful web version
+
+Open an image, halve its size, change the Bayer strength, preview, undo, and
+export with one fixed palette. Both plugins register the way any plugin would.
+Everything runs on the CPU at first.
+
+If it has to shrink, cut resize ratios other than half first, then palette
+editing. Keep the real plugins, Sugu's own controls, cancelling and exporting,
+because those are what it proves.
+
+Match the resize that Ditherette really uses, which weighs colour by
+transparency. The GPU research tested an older kind.
+
+## Known risks
+
+- **Copy order.** Today's compiler reads a variable when an operation runs, not
+  when the expression is reached. That is only correct while nothing can change
+  in between. Stage 2 has to fix it before `&mut` works.
+- **The fallback generator breaks a limit.** Cranelift adds about 5 MB, and the
+  compiler's limit is 2 MB. If Sugu's own generator fails its checkpoint, Mia
+  chooses between that limit and more time.
+- **The helper process may be too slow** for live previews. Passing a large image
+  through it takes 16 to 22 ms before any work happens. Measure the real
+  pipeline before other people build plugins on it.
