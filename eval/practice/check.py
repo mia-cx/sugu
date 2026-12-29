@@ -115,10 +115,15 @@ def after_followup(task, cases, later):
     return {n: c for n, c in cases.items() if n not in task["followup"]["replaces"]} | later
 
 
-def table_row(folder, task):
-    author = "GPT-6.3 Astra" if int(folder.name[:3]) % 2 else "Claude Opus 5.6"
+def table_row(folder, task, author="AUTHOR"):
     needs = ", ".join(task["needs"])
     return f"| [{folder.name}]({folder.name}/brief.md) | {author} | {task['kind']} | {task['size']} | {task['area']} | {needs} |"
+
+
+def in_table(folder, task):
+    """Whether README.md has the task's row, by whichever author."""
+    row = re.escape(table_row(folder, task)).replace("AUTHOR", r"[^|]*[^|\s][^|]*")
+    return re.search(f"^{row}$", (folder.parent / "README.md").read_text(), re.M)
 
 
 def structure_problems(folder, task, cases, later):
@@ -201,7 +206,7 @@ def check(folder):
     yield from problems
     if problems:
         return
-    if table_row(folder, task) not in (folder.parent / "README.md").read_text().splitlines():
+    if not in_table(folder, task):
         yield f"README.md needs the row {table_row(folder, task)}"
 
     for name, active in (("oracle", cases), ("followup-oracle", after_followup(task, cases, later))):

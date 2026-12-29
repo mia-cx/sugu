@@ -3,6 +3,10 @@
 from bisect import bisect_right
 from functools import lru_cache
 from math import gcd
+from sys import setrecursionlimit
+
+# Blocks can be 200 deep, and older Python versions count several calls for each.
+setrecursionlimit(10_000)
 
 
 class Mistake(Exception):
