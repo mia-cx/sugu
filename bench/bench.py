@@ -246,7 +246,8 @@ def print_table(sugu, blood):
 def main():
     if sys.platform != "linux":
         sys.exit("the limits are for Linux amd64")
-    subprocess.run(["cargo", "build", "--release", "--quiet"], cwd=REPO, check=True)
+    # Names the folder, so CARGO_TARGET_DIR can't leave an old compiler at SUGU.
+    subprocess.run(["cargo", "build", "--release", "--quiet", "--target-dir", REPO / "target"], cwd=REPO, check=True)
     has_blood = subprocess.run(["sh", REPO / "bench/tools.sh", TOOLS]).returncode == 0
     TOOLS.mkdir(parents=True, exist_ok=True)
     started, load = time.perf_counter(), os.getloadavg()[0]
