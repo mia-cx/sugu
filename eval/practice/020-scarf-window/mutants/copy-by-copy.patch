@@ -1,6 +1,6 @@
 --- a/main.py
 +++ b/main.py
-@@ -77,7 +77,7 @@ class Assembly:
+@@ -78,7 +78,7 @@ class Assembly:
              return counts[::-1] if flip == "sides" else counts
  
          copies, rest = divmod(height, block.height)
