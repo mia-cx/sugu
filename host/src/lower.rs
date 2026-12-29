@@ -5,7 +5,7 @@
 //! that is sound only because no expression can assign a variable, so nothing
 //! evaluated in between can change it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::ast::{self, Arg, Expr, ExprKind, FnDecl, TypeName};
@@ -176,7 +176,7 @@ pub(crate) fn signature(
 pub(crate) struct Types<'a> {
     pub local: BTreeMap<String, Rc<Struct>>,
     /// While publishing, distinguish a private type from a misspelling.
-    publishing: Option<&'a [ast::StructDecl]>,
+    private: Option<BTreeSet<&'a str>>,
     imports: BTreeMap<&'a str, (&'a Rc<str>, &'a Option<Interface>)>,
 }
 
@@ -200,6 +200,13 @@ impl<'a> Types<'a> {
     ) -> Result<Self, Vec<Diagnostic>> {
         let mut local = BTreeMap::new();
         let mut errors = Vec::new();
+        let private = public_only.then(|| {
+            file.structs
+                .iter()
+                .filter(|d| d.export.is_none())
+                .map(|d| d.name.as_str())
+                .collect::<BTreeSet<_>>()
+        });
         for decl in &file.structs {
             if public_only && decl.export.is_none() {
                 continue;
@@ -208,6 +215,9 @@ impl<'a> Types<'a> {
             if scalar(name).is_some()
                 || name == "print"
                 || local.contains_key(name)
+                || private
+                    .as_ref()
+                    .is_some_and(|names| names.contains(name.as_str()))
                 || file.functions.iter().any(|f| f.name == *name)
                 || hosts.iter().any(|h| h.name == *name)
             {
@@ -260,7 +270,7 @@ impl<'a> Types<'a> {
         }
         Ok(Self {
             local,
-            publishing: public_only.then_some(&file.structs),
+            private,
             imports: BTreeMap::new(),
         })
     }
@@ -279,7 +289,7 @@ impl<'a> Types<'a> {
     fn resolve(&self, ty: &TypeName) -> LResult<Ty> {
         let name = &ty.name;
         if let Some((alias, at)) = &ty.qualifier {
-            if self.publishing.is_some() {
+            if self.private.is_some() {
                 return Err(error(
                     Code::UnsupportedFeature,
                     ty.span,
@@ -303,8 +313,9 @@ impl<'a> Types<'a> {
             return Ok(Ty::Struct(def.clone()));
         }
         if self
-            .publishing
-            .is_some_and(|decls| decls.iter().any(|d| d.name == *name))
+            .private
+            .as_ref()
+            .is_some_and(|names| names.contains(name.as_str()))
         {
             return Err(error(
                 Code::PrivateType,

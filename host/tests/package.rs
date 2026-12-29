@@ -219,26 +219,51 @@ fn interface_prints_the_exports_of_a_file_or_of_every_module() {
     );
     dir.write("deep/other.sg", "/// Red.\nexport struct Pixel { r: Int }");
     let lib = dir.0.join("lib.sg");
-    let lib = lib.display();
     let other = dir.0.join("deep/other.sg");
     let package = sugu("interface", &dir.0);
     assert_eq!(package.status.code(), Some(0));
     assert_eq!(
         String::from_utf8(package.stdout).unwrap(),
         format!(
-            "// {}\n/// Red.\nstruct Pixel {{\n    r: Int\n}}\n\n// {lib}\n/// Rounds down.\nfn half(n: Int) -> Int\n",
-            other.display()
+            "// {}\n/// Red.\nstruct Pixel {{\n    r: Int\n}}\n\n// {}\n/// Rounds down.\nfn half(n: Int) -> Int\n",
+            other.display(),
+            lib.display()
         )
     );
-    let file = Command::new(env!("CARGO_BIN_EXE_sugu"))
-        .args(["interface", "--no-docs"])
-        .arg(&other)
-        .output()
-        .unwrap();
-    assert_eq!(
-        String::from_utf8(file.stdout).unwrap(),
-        format!("// {}\nstruct Pixel {{\n    r: Int\n}}\n", other.display())
-    );
+    for (path, expected) in [
+        (other, "struct Pixel {\n    r: Int\n}"),
+        (lib, "fn half(n: Int) -> Int"),
+    ] {
+        let file = Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .args(["interface", "--no-docs"])
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(file.stdout).unwrap(),
+            format!("// {}\n{expected}\n", path.display())
+        );
+    }
+}
+
+#[test]
+fn an_exported_struct_cannot_share_a_name_with_a_private_one() {
+    let dir = Package::new("duplicate-struct");
+    let public = "export struct Pixel { b: Bool }";
+    let private = "struct Pixel { r: Int }";
+    for source in [
+        format!("{public}\n{private}"),
+        format!("{private}\n{public}"),
+    ] {
+        dir.write("color.sg", &source);
+        let result = sugu("interface", &dir.0);
+        assert_eq!(result.status.code(), Some(1));
+        assert!(
+            String::from_utf8(result.stderr)
+                .unwrap()
+                .contains("the name `Pixel` is already taken")
+        );
+    }
 }
 
 #[test]
