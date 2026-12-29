@@ -148,6 +148,25 @@ export fn mirror(p: Point) -> Point { return p }
 }
 
 #[test]
+fn a_function_depends_on_its_parameter_and_result_layouts() {
+    let source = "\
+export struct P { r: Int }
+export struct Other { x: Int }
+export fn make() -> P { return P(r: 1) }
+export fn show(p: P) { print(p.r) }";
+    let before = interface(source);
+    let changed = interface(&source.replace("r: Int", "r: Bool"));
+    let unrelated = interface(&source.replace("x: Int", "x: Bool"));
+    let read = Interface::parse(&before.path, &before.to_string()).unwrap();
+    for name in ["make", "show"] {
+        let fingerprint = |m: &Interface| m.export(name).unwrap().fingerprint;
+        assert_ne!(fingerprint(&before), fingerprint(&changed), "{name}");
+        assert_eq!(fingerprint(&before), fingerprint(&unrelated), "{name}");
+        assert_eq!(fingerprint(&before), fingerprint(&read), "{name}");
+    }
+}
+
+#[test]
 fn mistakes_in_exported_declarations_and_documentation_are_reported() {
     assert_eq!(
         error("export fn f(a: Float) {\n}\nexport fn g(a: Int, a: Int) {\n}\n"),

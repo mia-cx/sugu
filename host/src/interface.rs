@@ -4,7 +4,8 @@
 //! file serves the checker, agents and people.
 //! `docs/research/module-interface.md` gives the reasons.
 
-use std::fmt;
+use std::collections::BTreeMap;
+use std::fmt::{self, Write};
 use std::rc::Rc;
 
 use crate::ast::File;
@@ -31,8 +32,8 @@ pub struct Export {
     pub fingerprint: Fingerprint,
 }
 
-/// A 128-bit hash of an export's full name and signature, without its
-/// documentation. It finds accidental differences and proves nothing about
+/// A 128-bit hash of an export's full name, signature and referenced layouts,
+/// without its documentation. It finds accidental differences and proves nothing about
 /// text written to deceive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Fingerprint(pub u128);
@@ -78,13 +79,16 @@ impl Interface {
         let mut errors = Vec::new();
         let types = lower::Types::new(path.into(), file, true, &[])?;
         let mut structs = Vec::new();
+        let mut layouts = BTreeMap::new();
         for decl in &file.structs {
             if decl.export.is_none() {
                 continue;
             }
             let def = types.local[&decl.name].clone();
+            let fingerprint = Fingerprint::of(&format!("{path}::{def}"));
+            layouts.insert(&decl.name, fingerprint);
             structs.push(StructExport {
-                fingerprint: Fingerprint::of(&format!("{path}::{def}")),
+                fingerprint,
                 docs: decl.docs.clone(),
                 def,
             });
@@ -96,11 +100,16 @@ impl Interface {
             }
             match lower::signature(function, &functions[..index], &[], &types) {
                 Ok(signature) => {
+                    // A caller can read `make().r` without ever naming the struct.
+                    let mut key = format!("{path}#{}{signature}", function.name);
+                    let params = signature.params.iter().map(|(_, ty)| ty);
+                    for ty in params.chain(&signature.ret) {
+                        if let Ty::Struct(def) = ty {
+                            write!(key, ":{:032x}", layouts[&def.name].0).unwrap();
+                        }
+                    }
                     exports.push(Export {
-                        fingerprint: Fingerprint::of(&format!(
-                            "{path}#{}{signature}",
-                            function.name
-                        )),
+                        fingerprint: Fingerprint::of(&key),
                         name: function.name.clone(),
                         signature,
                         docs: function.docs.clone(),
