@@ -42,5 +42,6 @@ meaning between versions; messages can change.
 | `missing-argument` | The call leaves out a parameter. Every parameter needs a value. |
 | `too-many-arguments` | The call has more values than the function has parameters. |
 | `unknown-argument` | The function has no parameter with this name. |
+| `named-argument` | Several values for `print` go in order, without names. |
 | `duplicate-argument` | The call gives one parameter two values. |
 | `positional-after-named` | Arguments without a name come before named ones. |

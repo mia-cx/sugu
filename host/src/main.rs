@@ -10,7 +10,8 @@ use std::thread;
 use sugu::diag::json_entry;
 use sugu::interface::Interface;
 use sugu::interp::{self, Trap};
-use sugu::{emit_c, ir, native, package};
+use sugu::package::{self, Problem};
+use sugu::{emit_c, ir, native};
 
 const USAGE: &str = "\
 Usage:
@@ -215,47 +216,49 @@ fn build(program: &ir::Program, root: &Path, output: &Path) -> ExitCode {
 }
 
 fn report(error: package::Error) -> ExitCode {
-    match error {
-        package::Error::File { message, .. } => fail(&message),
-        package::Error::Source(files) => {
-            for (path, diagnostics) in files {
-                for diagnostic in diagnostics {
-                    eprintln!("{}", diagnostic.render(&path.to_string_lossy()));
-                }
-            }
-            ExitCode::from(PROGRAM_ERROR)
-        }
+    let problems = match error {
+        package::Error::Program(problems) => problems,
         package::Error::Internal(message) => {
             eprintln!("sugu: {}", sugu::CompileError::Internal(message));
-            ExitCode::from(INTERNAL_ERROR)
+            return ExitCode::from(INTERNAL_ERROR);
+        }
+    };
+    for problem in problems {
+        match problem {
+            Problem::File { message, .. } => eprintln!("sugu: error: {message}"),
+            Problem::Source(path, errors) => {
+                for error in errors {
+                    eprintln!("{}", error.render(&path.to_string_lossy()));
+                }
+            }
         }
     }
+    ExitCode::from(PROGRAM_ERROR)
 }
 
 /// Prints an array with one error per line.
 fn report_json(error: package::Error) -> ExitCode {
-    let entries = match error {
-        package::Error::File {
+    let package::Error::Program(problems) = error else {
+        return report(error);
+    };
+    let entries = problems.iter().flat_map(|problem| match problem {
+        Problem::File {
             code,
             path,
             message,
         } => vec![json_entry(
-            code,
+            *code,
             &path.to_string_lossy(),
             None,
-            &message,
+            message,
             None,
         )],
-        package::Error::Source(files) => {
-            let entries = files.iter().flat_map(|(path, diagnostics)| {
-                let path = path.to_string_lossy();
-                diagnostics.iter().map(move |error| error.json(&path))
-            });
-            entries.collect()
+        Problem::Source(path, errors) => {
+            let path = path.to_string_lossy();
+            errors.iter().map(|error| error.json(&path)).collect()
         }
-        package::Error::Internal(_) => return report(error),
-    };
-    let text = format!("[{}]\n", entries.join(",\n"));
+    });
+    let text = format!("[{}]\n", entries.collect::<Vec<_>>().join(",\n"));
     match write_stdout(text.as_bytes()) {
         ExitCode::SUCCESS => ExitCode::from(PROGRAM_ERROR),
         failure => failure,

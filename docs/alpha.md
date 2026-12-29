@@ -25,8 +25,9 @@ sugu --version                  print the version (also -V)
 [package directory](#packages). Try `cargo run -- run examples/bayer`.
 
 `interface` prints exported functions as `fn` lines without their bodies, each
-module under a `// PATH` comment. `--no-docs` leaves out the documentation. For a
-package, every file must be free of syntax and signature errors.
+module under a `// PATH` comment. `--no-docs` leaves out the documentation. It
+reports syntax errors and mistakes in exported signatures, and leaves the rest to
+`check`.
 
 Each module becomes one C file. `build` compiles them in parallel and links
 them. The C goes to the compiler on standard input, and object files live in a
