@@ -218,6 +218,8 @@ impl<'a> Interp<'a, '_> {
                     });
                 }
                 Stmt::Loop(stmts) => {
+                    // The first iteration costs fuel like every later one.
+                    spend(&mut self.env.fuel)?;
                     self.control.push(Block {
                         stmts,
                         next: 0,

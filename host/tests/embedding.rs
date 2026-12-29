@@ -325,6 +325,14 @@ fn odd(n: Int) -> Bool {
     ));
     assert_eq!(*ticks.borrow(), 0);
 
+    // The loop and its first iteration use both units before the condition runs.
+    runtime.set_fuel(2);
+    assert!(matches!(
+        runtime.call(&script, "spin", &[]),
+        Err(CallError::OutOfFuel)
+    ));
+    assert_eq!(*ticks.borrow(), 0);
+
     runtime.set_fuel(u64::MAX);
     assert!(matches!(
         runtime.call(&script, "forever", &[]),
@@ -371,6 +379,21 @@ fn deep_recursion_through_nested_blocks_fits_a_default_thread_stack() {
         .unwrap();
 
     assert_eq!(dive, int(9999));
+}
+
+#[test]
+fn parentheses_and_the_operator_around_them_share_the_nesting_limit() {
+    // The function body and the returned expression use the first two levels.
+    let nested = |parens: usize| {
+        let source = format!(
+            "fn f() -> Int {{ return 1 + {}2{} }}",
+            "(".repeat(parens),
+            ")".repeat(parens)
+        );
+        Runtime::new().compile(&source).map(|_| ())
+    };
+    assert!(nested(197).is_ok());
+    assert!(matches!(nested(198), Err(CompileError::Source(_))));
 }
 
 #[test]

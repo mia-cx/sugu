@@ -302,8 +302,10 @@ impl Parser {
             Tok::Ident(name) => ExprKind::Var(name),
             Tok::LParen => {
                 self.bump();
-                let inner = self.expr()?;
+                let mut inner = self.expr()?;
                 self.expect(Tok::RParen, "`)`")?;
+                // Parentheses leave no node, but they still count as a level.
+                inner.height += 1;
                 return Ok(inner);
             }
             _ => return Err(self.unexpected("an expression")),
