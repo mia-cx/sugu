@@ -1,24 +1,24 @@
-# Chasm Language Design Notes
+# Sugu Language Design Notes
 
 > **Status:** Draft
 >
-> **Chasm** is a statically typed, data-oriented programming language designed to bridge interpreted development and native deployment.
+> **Sugu** is a statically typed, data-oriented programming language designed to bridge interpreted development and native deployment.
 >
 > **One language. One semantic model. Multiple execution backends.**
 
 ## Core Philosophy
 
-Chasm is guided by five principles:
+Sugu is guided by five principles:
 
 1. **Code should be easy to read at a glance.**
 2. **Syntax should communicate semantics.**
 3. **Data and behavior are separate concepts.**
 4. **The runtime should be honest about memory.**
-5. **Interpreted and compiled Chasm are the same language.**
+5. **Interpreted and compiled Sugu are the same language.**
 
 ## Goals
 
-Chasm aims to be:
+Sugu aims to be:
 
 - Written and read primarily by agents, while remaining readable to people
 - Easy to read and maintain
@@ -29,7 +29,7 @@ Chasm aims to be:
 - Interpretable and compilable
 - Embeddable
 
-Chasm intentionally avoids:
+Sugu intentionally avoids:
 
 - Macro-heavy language design
 - Excessive boilerplate
@@ -38,7 +38,7 @@ Chasm intentionally avoids:
 
 ## Runtime Model
 
-Chasm source code is compiled into a shared, typed intermediate representation. Multiple execution backends consume that representation.
+Sugu source code is compiled into a shared, typed intermediate representation. Multiple execution backends consume that representation.
 
 ```text
 Source
@@ -88,7 +88,7 @@ See [JavaScript Backend](javascript-backend.md) for the detailed design notes.
 
 ## Data-Oriented Design
 
-Chasm intentionally separates data from behavior.
+Sugu intentionally separates data from behavior.
 
 Instead of attaching behavior to an object:
 
@@ -96,15 +96,15 @@ Instead of attaching behavior to an object:
 enemy.damage(10)
 ```
 
-Chasm places behavior in namespaces and passes data explicitly:
+Sugu places behavior in namespaces and passes data explicitly:
 
-```chasm
+```sugu
 combat#damage(enemy, amount: 10)
 ```
 
 A namespace associated with a particular data type may also be used:
 
-```chasm
+```sugu
 Enemy#damage(enemy, amount: 10)
 ```
 
@@ -114,13 +114,13 @@ Behavior belongs to namespaces. Data belongs to structs.
 
 Runtime data access:
 
-```chasm
+```sugu
 player.position.x
 ```
 
 Behavior lookup and invocation:
 
-```chasm
+```sugu
 physics#integrate(world)
 ```
 
@@ -139,7 +139,7 @@ Each punctuation form has one consistent meaning.
 
 Examples:
 
-```chasm
+```sugu
 player.position.x
 
 std::fs#readText(path)
@@ -162,17 +162,17 @@ Every source file defines exactly one module, and the filesystem determines the 
 
 ```text
 src/
-    math.chasm            → math
+    math.sg            → math
     net/
-        http.chasm        → net::http
-        websocket.chasm   → net::websocket
+        http.sg        → net::http
+        websocket.sg   → net::websocket
 ```
 
 Ordinary source files require no `module` declaration. A file may declare nested modules, but these create nested namespaces rather than additional top-level modules.
 
-A directory may define a curated public API with a dedicated `module.chasm` barrel module. Barrels support explicit exports only; wildcard exports such as `export *` are not allowed.
+A directory may define a curated public API with a dedicated `module.sg` barrel module. Barrels support explicit exports only; wildcard exports such as `export *` are not allowed.
 
-```chasm
+```sugu
 export http#request
 export http::Client
 ```
@@ -189,7 +189,7 @@ module bindings; the [import rules](modules.md#imports) define their scope and r
 
 Structs are plain data.
 
-```chasm
+```sugu
 struct User {
     name: String
     age: Int
@@ -217,11 +217,11 @@ The exact trait syntax and dispatch model remain to be designed.
 
 ## Memory Model
 
-Chasm should stay close to actual memory layout. Struct layout should be predictable and inspectable.
+Sugu should stay close to actual memory layout. Struct layout should be predictable and inspectable.
 
 The language should expose operations such as:
 
-```chasm
+```sugu
 sizeOf(Type)
 
 alignOf(Type)
@@ -234,7 +234,7 @@ Potential future layout support includes:
 - Array of Structures (AoS)
 - Structure of Arrays (SoA)
 
-Chasm uses implicit regional memory with explicit promotion. The compiler places values in the narrowest region that satisfies their use.
+Sugu uses implicit regional memory with explicit promotion. The compiler places values in the narrowest region that satisfies their use.
 
 Every function conceptually receives a temporary region and a caller-owned result region. Local allocations use temporary memory that is reset once at function exit. Returned or stored values are constructed in, moved into, or explicitly promoted to a wider region. Named regions represent architectural lifetimes such as a request, frame, scene, document, plugin, or application.
 
@@ -250,7 +250,7 @@ named architectural region
 application region
 ```
 
-Chasm distinguishes values, safe borrows, and raw pointers:
+Sugu distinguishes values, safe borrows, and raw pointers:
 
 ```text
 T          owned local value
@@ -270,11 +270,11 @@ See [Regional Memory Management](memory-management.md) for the detailed design n
 
 ## Function Calls
 
-Chasm strongly encourages named parameters when they improve readability.
+Sugu strongly encourages named parameters when they improve readability.
 
 Prefer:
 
-```chasm
+```sugu
 std::fs#readFile(
     path: "notes.txt",
 )
@@ -282,7 +282,7 @@ std::fs#readFile(
 
 Over:
 
-```chasm
+```sugu
 std::fs#readFile("notes.txt")
 ```
 
@@ -290,7 +290,7 @@ std::fs#readFile("notes.txt")
 
 Positional arguments remain supported where their meaning is clear:
 
-```chasm
+```sugu
 math#max(4, 8)
 ```
 
@@ -298,7 +298,7 @@ Once a named argument appears, every following argument must also be named.
 
 Valid:
 
-```chasm
+```sugu
 image#resize(
     image,
     width: 800,
@@ -308,7 +308,7 @@ image#resize(
 
 Invalid:
 
-```chasm
+```sugu
 image#resize(
     image,
     width: 800,
@@ -330,7 +330,7 @@ Internally, every function conceptually takes exactly one argument: a parameter 
 
 For example:
 
-```chasm
+```sugu
 fn readFile(
     path: Path,
     encoding: Encoding = Utf8,
@@ -339,7 +339,7 @@ fn readFile(
 
 is equivalent to:
 
-```chasm
+```sugu
 struct ReadFileArgs {
     path: Path
     encoding: Encoding = Utf8
@@ -356,7 +356,7 @@ Function parameter objects are structurally typed. If a value contains every fie
 
 Given:
 
-```chasm
+```sugu
 struct ProjectConfig {
     path: Path
     encoding: Encoding
@@ -366,7 +366,7 @@ struct ProjectConfig {
 
 And:
 
-```chasm
+```sugu
 fn readFile(config: {
     path: Path
     encoding: Encoding
@@ -375,7 +375,7 @@ fn readFile(config: {
 
 This call is valid:
 
-```chasm
+```sugu
 std::fs#readFile(projectConfig)
 ```
 
@@ -399,7 +399,7 @@ open(path, encoding, retries)
 
 Prefer one function called in different ways:
 
-```chasm
+```sugu
 open(
     path: "...",
 )
@@ -419,7 +419,7 @@ open(
 
 Named arguments are intended for one-off configuration. Larger, reusable configurations should still use named structs.
 
-```chasm
+```sugu
 struct ServerConfig {
     port: Int
     host: String
@@ -427,7 +427,7 @@ struct ServerConfig {
 }
 ```
 
-```chasm
+```sugu
 server#listen(config)
 ```
 
@@ -435,7 +435,7 @@ server#listen(config)
 
 Passing a value gives the function an independent local value by default. Mutating that parameter does not mutate the caller's value.
 
-```chasm
+```sugu
 fn normalize(config: Config) {
     config.lineWidth = 100
 }
@@ -454,7 +454,7 @@ The compiler may optimize away physical copies through moves, copy elision, or s
 
 Read-only borrowing is explicit:
 
-```chasm
+```sugu
 fn inspect(config: &Config)
 
 inspect(&config)
@@ -462,7 +462,7 @@ inspect(&config)
 
 Caller-visible mutation requires an explicit mutable borrow from both the function and caller:
 
-```chasm
+```sugu
 fn normalize(config: &mut Config) {
     config.lineWidth = 100
 }
@@ -481,7 +481,7 @@ See [Parameter Passing and Structural Projection](parameter-passing.md) for the 
 
 ## Readability
 
-Chasm optimizes for code that explains itself.
+Sugu optimizes for code that explains itself.
 
 Measure agent efficiency as tokens per correct change, including context, diagnostics, and repair attempts.
 Preserve explicit function contracts and infer local types where unambiguous.
@@ -489,7 +489,7 @@ The [agent-authoring note](agent-authoring.md) describes token-efficiency candid
 
 Prefer:
 
-```chasm
+```sugu
 image#resize(
     image,
     width: 800,
@@ -506,9 +506,9 @@ resize(image, 800, 600, 2, true, false);
 
 ## Object-Oriented Programming
 
-Chasm intentionally avoids traditional object-oriented programming.
+Sugu intentionally avoids traditional object-oriented programming.
 
-Chasm does not have:
+Sugu does not have:
 
 - Inheritance
 - A hidden `this` parameter
@@ -523,7 +523,7 @@ Instead, it uses:
 
 ## Interoperability
 
-Chasm should expose one typed module surface over Chasm, native, JavaScript, and Lua implementations.
+Sugu should expose one typed module surface over Sugu, native, JavaScript, and Lua implementations.
 
 The initial interoperability layers are:
 
@@ -531,7 +531,7 @@ The initial interoperability layers are:
 - Typed JavaScript integration for browsers, Node.js, workers, and npm
 - Typed Lua integration for lightweight embedded scripting and plugins
 
-Chasm's structural parameter objects map naturally to JavaScript objects and Lua tables. Portable values may be converted across runtimes, temporary storage may cross as an explicit borrowed view, and objects that retain foreign identity remain typed foreign handles such as `JsValue` or `LuaValue`.
+Sugu's structural parameter objects map naturally to JavaScript objects and Lua tables. Portable values may be converted across runtimes, temporary storage may cross as an explicit borrowed view, and objects that retain foreign identity remain typed foreign handles such as `JsValue` or `LuaValue`.
 
 Language boundaries should be syntactically lightweight but remain explicit about type validation, ownership, garbage-collected foreign objects, callbacks, errors, and resource lifetimes.
 
@@ -539,7 +539,7 @@ See [Interoperability](interop.md) for the detailed design notes.
 
 ## Plugin System
 
-Compiled Chasm applications should be able to embed the Chasm VM. Applications can then execute Chasm bytecode for:
+Compiled Sugu applications should be able to embed the Sugu VM. Applications can then execute Sugu bytecode for:
 
 - Plugins
 - Scripting
@@ -574,11 +574,11 @@ There are no core semantic differences between these workflows. Host APIs and lo
 
 ## Self-Hosting
 
-The initial compiler is written in a temporary host language, then rewritten in Chasm:
+The initial compiler is written in a temporary host language, then rewritten in Sugu:
 
 1. Build the initial compiler in the host language.
-2. Rewrite the compiler in Chasm, pass by pass.
-3. Use the Chasm compiler to compile itself.
+2. Rewrite the compiler in Sugu, pass by pass.
+3. Use the Sugu compiler to compile itself.
 4. Retain the host compiler only as a bootstrap implementation.
 
 The [compiler plan](compiler-plan.md#compiler-host) recommends Rust provisionally, with stable F# as the fallback, and compares C# and other hosts. That choice is a recommendation, not a settled decision.
@@ -603,7 +603,7 @@ The [compiler plan](compiler-plan.md#compiler-host) recommends Rust provisionall
 - Traits
 - Strong typing
 
-Chasm does not aim to adopt Rust's macro system or syntax density.
+Sugu does not aim to adopt Rust's macro system or syntax density.
 
 ### TypeScript
 

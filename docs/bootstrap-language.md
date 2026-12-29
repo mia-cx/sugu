@@ -1,14 +1,14 @@
-# Chasm design notes: bootstrap language
+# Sugu design notes: bootstrap language
 
 > **Status:** Draft proposal, 2026-10-26
 >
-> The bootstrap subset is the smallest coherent Chasm that can express its own compiler. Every program in it has the same specified observations on the interpreter, native, and JavaScript lanes, within stated resource limits. Everything outside it waits behind a named gate.
+> The bootstrap subset is the smallest coherent Sugu that can express its own compiler. Every program in it has the same specified observations on the interpreter, native, and JavaScript lanes, within stated resource limits. Everything outside it waits behind a named gate.
 
 The labels match the [compiler plan](compiler-plan.md). **Recommended** is the default, **Open** is Mia's product decision with a working default, **Gated** waits for a condition, and **Hypothesis** is unshown. All syntax here is proposed. The [compiler audit](compiler-audit.md) supplies the failure cases these rules answer. The subset restricts the full design in the other notes for the bootstrap; it does not replace that design.
 
 ## A first look
 
-```chasm
+```sugu
 enum Expr {
     Number(value: Int)
     Add(left: Expr, right: Expr)
@@ -45,7 +45,7 @@ Every borrow is visible at the call, `match` must cover every variant, and `+` t
 | Ownership | copies, moves at last use, second-class `&` and `&mut` | borrow-returning functions; resources with finalizers |
 | Memory | inferred call regions | named regions and explicit promotion |
 | Errors | `Result`, `try`, `panic` | panic behavior once resources exist |
-| Modules | file and directory modules, absolute paths, `std` | imports, visibility, `module.chasm` barrels, packages |
+| Modules | file and directory modules, absolute paths, `std` | imports, visibility, `module.sg` barrels, packages |
 | State | module-level literal constants | mutable globals, recommended never |
 | Outside world | `print`, file read and write, process arguments, exit status | raw pointers, C ABI, JavaScript and Lua interop, async |
 | Testing | conformance files outside the language | first-class [behavior contracts](behavior-contracts.md), an open design track |
@@ -92,11 +92,11 @@ An item leaves the right column only with three things: a written rule, proof ca
 - No region syntax exists. A compiler pass puts each local root in the call's temporary region, or in the caller's result region when its value can reach the return.
 - A place lives in its root's region. A `&mut` borrow carries that region, so a store through it allocates where the borrowed value lives.
 - When a value must cross regions and the compiler could not build it in place, it is copied. A copy costs time proportional to the value's size. Values are trees, so no graph reconstruction ever happens.
-- `chasm explain copies` (proposed) lists every copy the compiler inserted, with its source span.
+- `sugu explain copies` (proposed) lists every copy the compiler inserted, with its source span.
 - Borrows cannot escape. With valid placements, region choice changes memory use and no specified observation. The validator and checked mode aim to catch a wrong placement; neither guarantees detection.
 - Signatures carry no region information. Every function places its results in the caller's result region, so separate compilation needs nothing more.
 
-**Known limit.** Arenas free nothing individually. In `while running { state = step(state) }`, each old `state` stays allocated until the enclosing call returns. A call is the subset's explicit lifetime boundary, so moving a loop body into a function bounds its temporaries. Replaced values still accumulate in the caller's region, so a long-lived map overwritten repeatedly retains every old value. A recursive parser's fallback copy-out can also copy successively larger subtrees unless destination propagation avoids it. That a batch compiler stays within budget is a **Hypothesis**, tested by the plan's [feasibility gates](compiler-plan.md#feasibility-gates) before the port. MLKit, a region-inference compiler, lets [tracing collection augment its regions](https://github.com/melsman/mlkit) for better memory behavior. Chasm excludes tracing collection, so it needs another answer.
+**Known limit.** Arenas free nothing individually. In `while running { state = step(state) }`, each old `state` stays allocated until the enclosing call returns. A call is the subset's explicit lifetime boundary, so moving a loop body into a function bounds its temporaries. Replaced values still accumulate in the caller's region, so a long-lived map overwritten repeatedly retains every old value. A recursive parser's fallback copy-out can also copy successively larger subtrees unless destination propagation avoids it. That a batch compiler stays within budget is a **Hypothesis**, tested by the plan's [feasibility gates](compiler-plan.md#feasibility-gates) before the port. MLKit, a region-inference compiler, lets [tracing collection augment its regions](https://github.com/melsman/mlkit) for better memory behavior. Sugu excludes tracing collection, so it needs another answer.
 
 **Gated: named regions and promotion.** This covers `region frame { ... }` blocks and explicit promotion syntax. The gate is the plan's Long-lived state measurements, the audit's sibling-region cases, and Mia's choice of syntax. Mia also decides how a deep promotion is acknowledged in source.
 
@@ -141,7 +141,7 @@ The boundary table is a proof case on every lane:
 | `9223372036854775807 + 1` | `I64` | panic: integer overflow |
 | `255 + 1` | `U8` | panic: integer overflow |
 
-**Open: `Int` width.** The default is 32-bit. A 64-bit `Int` makes every default integer on the JavaScript lane a `BigInt` or an emulated pair. Dart's web integers [lose precision past 53 bits](https://dart.dev/resources/language/number-representation) instead, a divergence Chasm's one-semantics rule forbids. A 32-bit `Int` caps counts and indices at 2,147,483,647, and large offsets need explicit `I64`.
+**Open: `Int` width.** The default is 32-bit. A 64-bit `Int` makes every default integer on the JavaScript lane a `BigInt` or an emulated pair. Dart's web integers [lose precision past 53 bits](https://dart.dev/resources/language/number-representation) instead, a divergence Sugu's one-semantics rule forbids. A 32-bit `Int` caps counts and indices at 2,147,483,647, and large offsets need explicit `I64`.
 
 ## Evaluation order
 
@@ -179,7 +179,7 @@ The compiler needs no projection, so the gate is self-hosting plus the audit's p
 
 **Recommended.**
 
-- A file is a module and a directory is a namespace, as in [Modules](modules.md). The package root is the directory given to `chasm`.
+- A file is a module and a directory is a namespace, as in [Modules](modules.md). The package root is the directory given to `sugu`.
 - Paths are absolute from the package root, such as `net::http#request`. `std` is reserved. The initial subset uses full paths, and every top-level declaration is visible across the package. The wider proposal defines [file-local imports and aliases](modules.md#imports); their implementation follows the initial subset.
 - Unqualified names resolve to locals, then the current module, then the prelude: `print`, `Some`, `None`, `Ok`, `Err`.
 - Variants are qualified, as in `Encoding::Utf8`. The bare `Utf8` shorthand in the existing notes is **Gated**, since it needs expected-type lookup.
@@ -196,7 +196,7 @@ The compiler needs no projection, so the gate is self-hosting plus the audit's p
 - Output comes as human text or JSON (proposed `--diagnostics json`).
 - Three verdicts stay distinct: the program is wrong, the input is not supported yet, and the compiler failed. Unsupported input fails closed, as in [Bend lessons](bend-lessons.md).
 - The checker reports every error in a module. The parser stops at the first syntax error in a file, and recovery comes later.
-- The host and the Chasm compiler must produce identical diagnostics on the corpus.
+- The host and the Sugu compiler must produce identical diagnostics on the corpus.
 
 **Planned built-in lint: unnecessary mutable borrow.** Follow the
 [parameter lint rules](parameter-passing.md#unnecessary-mutable-borrow-lint).

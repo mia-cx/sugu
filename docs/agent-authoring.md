@@ -1,6 +1,6 @@
 # Agent authoring
 
-Chasm is designed primarily for agents to write and read. People must still be
+Sugu is designed primarily for agents to write and read. People must still be
 able to understand the source. Token efficiency must preserve unambiguous syntax,
 explicit mutation, and ownership contracts.
 
@@ -46,12 +46,12 @@ The HTTP library, imports, resources, and argument shorthand are unimplemented.
 `http#respond` returns `Result<Int, http::Error>` here, with the sent status on success.
 The exact HTTP API and resource transfers remain subject to their lifetime and ownership gates.
 
-```chasm
+```sugu
 import std::net::http
 
 fn route(request: &http::Request) -> http::Response {
     if request.path == "/hello" {
-        return http#text(status: 200, body: "Hello from Chasm!")
+        return http#text(status: 200, body: "Hello from Sugu!")
     }
     return http#text(status: 404, body: "Not found")
 }

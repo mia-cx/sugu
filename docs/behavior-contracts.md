@@ -2,7 +2,7 @@
 
 > Status: open design proposal, 2026-10-26. No syntax or enforcement policy adopted.
 
-Mia proposes making Chasm itself test-driven: describe behavior before supplying
+Mia proposes making Sugu itself test-driven: describe behavior before supplying
 its implementation. A separate Opus review recommends a module contract with signatures,
 executable examples, and properties. Documentation and tooling consume that
 contract. Contract checks run separately from application execution.
@@ -34,7 +34,7 @@ cache assumptions.
 
 Portable contracts should agree across the reference evaluator, native output,
 and JavaScript. Host-specific contracts need their declared target environment.
-Requiring every application to run on every backend would conflict with Chasm's
+Requiring every application to run on every backend would conflict with Sugu's
 explicit target capabilities. Backend selection and the release gate need a
 precise policy before implementation.
 
@@ -42,7 +42,7 @@ precise policy before implementation.
 
 A passing example establishes the observed result for that example. A property
 run reports the inputs tried, seed, and counterexamples. Neither establishes a
-universal proof. A proof, if Chasm adds proofs later, covers only its stated
+universal proof. A proof, if Sugu adds proofs later, covers only its stated
 proposition under its trusted assumptions. Trivial contracts can pass trivially.
 
 Changing expected output, narrowing generated inputs, or changing a helper that

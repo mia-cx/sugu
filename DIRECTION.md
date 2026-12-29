@@ -4,7 +4,7 @@ Sugu is a readable, statically typed, data-oriented language for applications,
 with one core semantic model across interpreted, JIT, native, WebAssembly, and
 JavaScript execution.
 Runtime scripting and plugins are core use cases: applications must be able to
-load and execute Chasm source through an embedded runtime.
+load and execute Sugu source through an embedded runtime.
 It separates data from behavior and makes borrowing and caller-visible mutation
 explicit. Native execution should reclaim memory through inferred regions and
 deterministic resource cleanup, without a tracing collector.
@@ -13,9 +13,8 @@ Agents are the primary authors and readers. Human readability and unambiguous
 semantics remain requirements. Measure efficiency as tokens per correct change,
 including context, diagnostics, and repairs. Character count alone is insufficient.
 
-The language is named Sugu (formerly Chasm), with the command `sugu` and the
-source extension `.sg`. Code, commands, and file extensions still say Chasm
-until the rename lands.
+The language was renamed from Chasm to Sugu on 2026-12-29, with the command
+`sugu` and the source extension `.sg`.
 
 ## Goals
 
@@ -73,7 +72,7 @@ memory feasibility and performance gates remain unperformed.
 
 Make the existing interpreter embeddable for runtime scripts and plugins before
 self-hosting. Hosts need to load and check source, register typed host functions,
-call Chasm functions, and receive values and diagnostics without terminating the
+call Sugu functions, and receive values and diagnostics without terminating the
 host process. Runtime execution must work without an external C compiler.
 Interpretation is the initial execution strategy. JIT compilation is a goal on
 platforms that allow it; it follows the interpreter and passes the same semantic
@@ -87,7 +86,7 @@ expanding the language. Use conservative rejection where a rule is unresolved.
 Stage zero uses Rust, C emission for initial native execution, and an interpreter
 over typed IR as the semantic reference.
 Rust's checked borrowing supports the indexed compiler design; a cheap port to
-Chasm remains a hypothesis. Trial one parser/lowering pass before broad host
+Sugu remains a hypothesis. Trial one parser/lowering pass before broad host
 investment. Stable F# is the fallback if Rust needs excessive scaffolding.
 
 Check JavaScript against the same portable behavior. Explicitly model invalid
