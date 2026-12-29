@@ -93,6 +93,11 @@ costs in Rust or TypeScript. ([measurements](research/agent-tokens.md))
   that the whole 95% range of the cost ratio, compared task by task, lies above 1.
   A range that includes 1 decides nothing. It doesn't count as success.
 
+Tokens are only one part of the answer. Once there is a basic prototype, agents
+build the same things in several languages from many different prompts, compared
+on cost, time, completeness, speed, memory, compile time and more.
+([#45](https://github.com/mia-cx/sugu/issues/45))
+
 ## Stage 4, the smallest useful web version
 
 Open an image, halve its size, change the Bayer strength, preview, undo, and
