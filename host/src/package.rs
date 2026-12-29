@@ -127,7 +127,7 @@ pub fn format(path: &Path, write: bool) -> Result<(Vec<PathBuf>, Vec<Problem>), 
         if formatted == source {
             continue;
         }
-        if write && let Err(error) = replace(&file, &formatted) {
+        if write && let Err(error) = replace(&file, &source, &formatted) {
             problems.push(Problem::File {
                 code: Code::UnreadableFile,
                 message: format!("cannot write `{}`: {error}", file.display()),
@@ -140,8 +140,9 @@ pub fn format(path: &Path, write: bool) -> Result<(Vec<PathBuf>, Vec<Problem>), 
     Ok((changed, problems))
 }
 
-/// Swaps in the new text in one step, so an interruption can't leave half a file.
-fn replace(path: &Path, text: &str) -> std::io::Result<()> {
+/// Swaps `old` for the new text in one step, so an interruption can't leave half
+/// a file. Leaves a file alone that somebody saved in the meantime.
+fn replace(path: &Path, old: &str, text: &str) -> std::io::Result<()> {
     // Through links, so a link stays one.
     let path = fs::canonicalize(path)?;
     let name = path
@@ -155,6 +156,9 @@ fn replace(path: &Path, text: &str) -> std::io::Result<()> {
         file.write_all(text.as_bytes())?;
         // A script stays executable.
         file.set_permissions(fs::metadata(&path)?.permissions())?;
+        if fs::read(&path)? != old.as_bytes() {
+            return Err(std::io::Error::other("it changed while it was formatted"));
+        }
         fs::rename(&unfinished, &path)
     };
     write().inspect_err(|_| {
@@ -610,6 +614,20 @@ fn read(path: &Path) -> Result<String, Problem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn formatting_never_replaces_a_newer_version() {
+        let root = std::env::temp_dir().join(format!("sugu-newer-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let file = root.join("main.sg");
+        fs::write(&file, "newer").unwrap();
+        assert!(replace(&file, "older", "formatted").is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "newer");
+        replace(&file, "newer", "formatted").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "formatted");
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn a_private_edit_only_needs_ir_and_c_for_the_changed_module() {
