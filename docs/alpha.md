@@ -20,17 +20,22 @@ sugu help                       print usage (also -h, --help)
 sugu --version                  print the version (also -V)
 ```
 
-`PATH` can be a single source file with any extension. `check` and `run` also
-accept a [package directory](#packages). Try `cargo run -- run examples/bayer`.
+`PATH` can be a single source file with any extension, or a
+[package directory](#packages). Try `cargo run -- run examples/bayer`.
 
-`build` passes the generated C to the C compiler on standard input, so no
-temporary C file is written. The compiler is the program named by the `CC`
-environment variable, or `cc` when `CC` is unset or empty. `CC` names one
-program, run directly without a shell; it is not split into arguments. The
-command line is `$CC -std=c11 -O2 -x c - -o OUTPUT`. GCC and Clang are the
-supported compilers, because the generated code uses `__builtin_*_overflow`.
-`build` refuses an `OUTPUT` that is the source file itself, including through a
-symlink or hard link.
+Each module becomes one C file. `build` compiles them in parallel and links
+them. The C goes to the compiler on standard input, and object files live in a
+private temporary folder that is removed afterwards. The compiler is the program
+named by the `CC` environment variable, or `cc` when `CC` is unset or empty. `CC`
+names one program, run directly without a shell; it is not split into arguments.
+The options are `-std=c11 -O2`. GCC and Clang are the supported compilers,
+because the generated code uses `__builtin_*_overflow`. `build` refuses an
+`OUTPUT` that is a source file of the program or any other existing `.sg` file,
+including through a symlink.
+
+`emit c` prints a package's C files one after another, each starting with a
+`/* Module NAME */` comment. They are separate files, so the output of a package
+is for reading and doesn't compile as one file.
 
 ### Exit status
 
@@ -308,6 +313,9 @@ API.
 - The validator independently rechecks types, variable and string indices,
   `break` placement, and that value-returning functions return on every path. It
   catches some lowering bugs; it is not a soundness proof.
+- Generated C passes the number of active calls as a last argument, so the
+  [call depth limit](#runtime-behavior) counts across modules without shared
+  state.
 - The interpreter is the reference lane. Within the stated host resource and
   output limits, the C backend must match its stdout, stderr, and exit status.
 - Generated C uses `__builtin_*_overflow` for checked arithmetic and never uses

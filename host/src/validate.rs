@@ -25,6 +25,7 @@ pub fn validate(program: &Program) -> Result<(), String> {
         for (name, function) in &module.functions {
             let check = Checker {
                 program,
+                path,
                 module,
                 function,
             };
@@ -38,6 +39,7 @@ pub fn validate(program: &Program) -> Result<(), String> {
 
 struct Checker<'a> {
     program: &'a Program,
+    path: &'a str,
     module: &'a Module,
     function: &'a Function,
 }
@@ -147,6 +149,9 @@ impl Checker<'_> {
                     .get(*index)
                     .ok_or("unknown call target")?;
                 let function = resolve(self.program, symbol)?;
+                if *symbol.module != *self.path && !function.exported {
+                    return Err(format!("`{}#{}` is private", symbol.module, symbol.name));
+                }
                 let params = function.locals.iter().take(function.param_count);
                 let params = params.map(|local| local.ty).collect();
                 (&symbol.name, params, function.ret)

@@ -19,7 +19,7 @@ Usage:
   sugu help                   show this help
   sugu --version              show the version
 
-PATH is a .sg file. `check` and `run` also accept a folder with main.sg.
+PATH is a .sg file, or a folder with main.sg.
 `build` runs the C compiler named by $CC, or `cc`, without a shell.
 
 Exit status: 0 success, 1 program or build error, 2 usage error,
@@ -73,21 +73,12 @@ fn execute(args: &[OsString]) -> ExitCode {
             Ok(program) => run(program, &path),
             Err(error) => report(error),
         },
-        Cli::EmitC(path) => match package::compile_file(&path) {
-            Ok(program) => {
-                let c = emit_c::emit(&program, &path.to_string_lossy());
-                write_stdout(c.as_bytes())
-            }
+        Cli::EmitC(path) => match package::compile(&path) {
+            Ok(program) => write_stdout(units(&program, &path).join("\n").as_bytes()),
             Err(error) => report(error),
         },
-        Cli::Build { source, output } => match package::compile_file(&source) {
-            Ok(program) => {
-                let c = emit_c::emit(&program, &source.to_string_lossy());
-                match native::build(&c, &source, &output) {
-                    Ok(()) => ExitCode::SUCCESS,
-                    Err(message) => fail(&message),
-                }
-            }
+        Cli::Build { source, output } => match package::compile(&source) {
+            Ok(program) => build(&program, &source, &output),
             Err(error) => report(error),
         },
     }
@@ -164,6 +155,24 @@ fn parse_build(rest: &[&OsString]) -> Result<Cli, String> {
 
 fn is_option(arg: &OsString) -> bool {
     arg.to_string_lossy().starts_with('-')
+}
+
+fn units(program: &ir::Program, root: &Path) -> Vec<String> {
+    emit_c::emit(program, |module| {
+        let path = package::source_path(root, module);
+        path.to_string_lossy().into_owned()
+    })
+}
+
+fn build(program: &ir::Program, root: &Path, output: &Path) -> ExitCode {
+    let modules = program.modules.keys();
+    let sources: Vec<_> = modules
+        .map(|module| package::source_path(root, module))
+        .collect();
+    match native::build(&units(program, root), &sources, output) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => fail(&message),
+    }
 }
 
 fn report(error: package::Error) -> ExitCode {

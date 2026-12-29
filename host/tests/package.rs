@@ -181,3 +181,61 @@ fn check_includes_unused_files_and_run_reports_the_active_source() {
         )
     );
 }
+
+#[test]
+fn a_build_prints_the_same_and_never_replaces_source_files() {
+    let dir = Package::new("build");
+    dir.write(
+        "main.sg",
+        "import lib\nfn main() { print(lib#half(9), \"done\") }",
+    );
+    dir.write(
+        "lib.sg",
+        "export fn half(n: Int) -> Int { return n / two() }\nfn two() -> Int { return 2 }",
+    );
+    dir.write("draft.sg", "not imported yet");
+    let build = |output: &str| {
+        Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .args(["build", "-o"])
+            .arg(dir.0.join(output))
+            .arg(&dir.0)
+            .output()
+            .unwrap()
+    };
+
+    let built = build("program");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let native = Command::new(dir.0.join("program")).output().unwrap();
+    assert_eq!(native.stdout, b"4 done\n");
+    assert_eq!(sugu("run", &dir.0).stdout, native.stdout);
+
+    for source in ["lib.sg", "draft.sg"] {
+        let before = fs::read(dir.0.join(source)).unwrap();
+        let refused = build(source);
+        assert_eq!(refused.status.code(), Some(1));
+        assert!(
+            String::from_utf8(refused.stderr)
+                .unwrap()
+                .contains("refusing to overwrite the source file")
+        );
+        assert_eq!(fs::read(dir.0.join(source)).unwrap(), before);
+    }
+
+    #[cfg(unix)]
+    for (link, target) in [
+        ("linked.sg", "notes.txt"),
+        ("dangling.sg", "nowhere"),
+        ("innocent", "draft.sg"),
+    ] {
+        dir.write("notes.txt", "a source under another name");
+        std::os::unix::fs::symlink(target, dir.0.join(link)).unwrap();
+        let before = fs::read(dir.0.join(link)).ok();
+        assert_eq!(build(link).status.code(), Some(1), "{link}");
+        assert_eq!(fs::read_link(dir.0.join(link)).unwrap(), Path::new(target));
+        assert_eq!(fs::read(dir.0.join(link)).ok(), before);
+    }
+}
