@@ -42,6 +42,23 @@ fn check_json(name: &str, files: Files) -> (Option<i32>, String) {
 }
 
 #[test]
+fn repeating_a_nested_field_counts_both_copies_and_their_padding() {
+    // Each leaf takes eight bytes, including three after the boolean.
+    let mut source = String::from("fn main() {}\nstruct S0 { n: Int\n flag: Bool }\n");
+    for i in 1..=9 {
+        let child = i - 1;
+        source.push_str(&format!(
+            "struct S{i} {{ left: S{child}\n right: S{child} }}\n"
+        ));
+    }
+    assert!(errors(&source).is_empty());
+    source.push_str("struct Whole { left: S9\n right: S9 }");
+    let found = errors(&source);
+    assert_eq!(found[0].code, Code::TooLarge);
+    assert!(found[0].message.contains("8192 bytes"));
+}
+
+#[test]
 fn every_code_names_the_mistake_it_describes() {
     let deep = format!(
         "fn main() {{ print({}1{}) }}",
@@ -50,7 +67,18 @@ fn every_code_names_the_mistake_it_describes() {
     );
     let fields: String = (0..257).map(|n| format!("f{n}: String\n")).collect();
     let wide = format!("struct Wide {{\n{fields}}}\nfn main() {{}}");
+    let mut nested = String::from("fn main() {}\nstruct S0 { n: Int }\n");
+    for i in 1..32 {
+        nested.push_str(&format!("struct S{i} {{ n: S{} }}\n", i - 1));
+    }
+    assert!(errors(&nested).is_empty());
+    nested.push_str("struct S32 { n: S31 }");
     let in_one_file: &[(Code, &str)] = &[
+        (Code::StructDepth, &nested),
+        (
+            Code::RecursiveStruct,
+            "struct Node { next: Node }\nfn main() {}",
+        ),
         (Code::UnexpectedCharacter, "fn main() { print(1 ? 2) }"),
         (Code::UnexpectedToken, "fn main( { }"),
         (Code::UnsupportedFeature, "enum Pixel"),

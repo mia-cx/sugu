@@ -65,6 +65,40 @@ impl Drop for Project {
 }
 
 #[test]
+fn field_types_invalidate_callers_and_unused_declarations() {
+    let project = Project::new("nested");
+    project.write(
+        "main.sg",
+        "import lib\nfn main() { print(lib#make().start.p.x + 1) }",
+    );
+    project.write("lib.sg", "import point\nexport struct Line { start: point::End }\nexport fn make() -> Line { return Line(start: point#end()) }");
+    project.write("point.sg", "import coords as c\nexport struct End { p: c::Point }\nexport fn end() -> End { return End(p: c#origin()) }");
+    project.write(
+        "unused.sg",
+        "import coords\nstruct Unused { p: coords::Extra }",
+    );
+    let coords =
+        "export struct Point { x: Int }\nexport fn origin() -> Point { return Point(x: 3) }";
+    project.write(
+        "coords.sg",
+        &format!("{coords}\nexport struct Extra {{ b: Bool }}"),
+    );
+    assert!(project.check(COMPILER, true).status.success());
+    project.write(
+        "coords.sg",
+        &coords
+            .replace("x: Int", "x: Bool")
+            .replace("x: 3", "x: true"),
+    );
+    project.compare("changed a field three modules away and removed a private field's type");
+    let errors = String::from_utf8(project.check(COMPILER, true).stdout).unwrap();
+    assert!(
+        errors.contains("main.sg") && errors.contains("unused.sg"),
+        "{errors}"
+    );
+}
+
+#[test]
 fn cached_and_fresh_checks_agree_through_a_seeded_sequence_of_edits() {
     let project = Project::new("edits");
     assert!(project.check(COMPILER, true).status.success());

@@ -1,0 +1,3 @@
+status 1
+--- stderr
+{program}:6:24: error: overlapping borrows of `line` require two readers
