@@ -9,5 +9,6 @@ Everyone may read them. `python3 eval/practice/check.py` checks them all, and
 | [001-pickup-slate](001-pickup-slate/brief.md) | GPT-6.3 Astra | change | medium | 10 | shared-callers |
 | [002-seed-tags](002-seed-tags/brief.md) | Claude Opus 5.6 | new | small | 2 | non-ascii-malformed |
 | [003-spine-break](003-spine-break/brief.md) | GPT-6.3 Astra | repair | small | 1 | non-ascii-malformed |
+| [005-listening-booth](005-listening-booth/brief.md) | GPT-6.3 Astra | new | large | 9 | cancel-cleanup |
 | [010-meter-swap](010-meter-swap/brief.md) | Claude Opus 5.6 | change | small | 4 |  |
 | [020-scarf-window](020-scarf-window/brief.md) | Claude Opus 5.6 | new | medium | 8 | slow-method-fails |
