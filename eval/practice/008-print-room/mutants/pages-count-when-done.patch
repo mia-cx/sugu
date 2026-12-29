@@ -1,9 +1,9 @@
 --- a/jobs.py
 +++ b/jobs.py
-@@ -55,14 +55,13 @@ class Waiting:
-         self.rank(job.person, job.kind, job.urgent)
- 
+@@ -57,14 +57,13 @@ class Waiting:
      def started(self, job):
+         self.count[job.person] -= 1
+         self.total -= 1
 -        self.pages[job.person] += job.pages
          self.printing[job.person] += 1
          self.rank_all(job.person)

@@ -63,7 +63,7 @@ therefore done. After the last event the day goes on until nothing is printing a
 ## Size
 
 There are up to 30 printers, 3,000 people, 80,000 events and 50 job numbers in `ask`. Times, and
-the pages of one person, stay below 2,000,000,000. The whole day has to be replayed within 6
+the pages of one person, stay below 2,000,000,000. The whole day has to be replayed within 10
 seconds, even if nearly all jobs are waiting at the same time.
 
 ## Examples

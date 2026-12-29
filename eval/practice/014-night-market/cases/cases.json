@@ -59,6 +59,16 @@
     "input": {"players": ["Ana", "Ben"], "hands": {"Ana": ["G4", "B4", "R4", "R1"], "Ben": ["G5", "R2"]}, "market": [], "deck": [], "moves": [["lay", ["G4", "B4", "R4"]], ["add", 1, ["G5"]]]},
     "expected": {"foul": {"move": 2, "player": "Ben", "rule": "not a stall"}}
   },
+  "adding-to-the-second-stall": {
+    "requirement": "points",
+    "input": {"players": ["Ana", "Ben", "Cy"], "hands": {"Ana": ["G4", "G5", "G6", "R1"], "Ben": ["B4", "B5", "B6", "R2"], "Cy": ["B7", "R3"]}, "market": [], "deck": [], "moves": [["lay", ["G4", "G5", "G6"]], ["lay", ["B4", "B5", "B6"]], ["add", 2, ["B7"]]]},
+    "expected": {"finished": false, "scores": [{"player": "Ben", "points": 20, "left": 1, "place": 1}, {"player": "Ana", "points": 15, "left": 1, "place": 2}, {"player": "Cy", "points": 7, "left": 1, "place": 3}]}
+  },
+  "the-top-card-is-drawn": {
+    "requirement": "stalls",
+    "input": {"players": ["Ana", "Ben"], "hands": {"Ana": ["R4", "R5", "B9"], "Ben": ["G1"]}, "market": [], "deck": ["R6", "G2", "G3"], "moves": [["draw"], ["draw"], ["lay", ["R4", "R5", "R6"]]]},
+    "expected": {"finished": false, "scores": [{"player": "Ana", "points": 15, "left": 1, "place": 1}, {"player": "Ben", "points": 0, "left": 2, "place": 2}]}
+  },
   "own-stall-brings-no-share": {
     "requirement": "points",
     "input": {"players": ["Ana", "Ben"], "hands": {"Ana": ["G4", "G5", "G6", "G7", "G8", "R1"], "Ben": ["B1"]}, "market": [], "deck": ["Y1", "Y2"], "moves": [["lay", ["G4", "G5", "G6"]], ["draw"], ["add", 1, ["G7"]], ["draw"], ["add", 1, ["G8"]]]},

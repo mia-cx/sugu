@@ -107,7 +107,8 @@ that live elsewhere.
 - `limits` gives a case a limit in milliseconds. The brief states the same limit and how
   big the input gets. The reference solution needs less than a quarter of it. The slow
   method has to be hopeless in a compiled language too, not only in Python. Starting up and
-  reading the input don't count.
+  reading the input don't count. The checker counts processor time, so a busy machine doesn't
+  matter.
 - `replaces` lists the old cases that no longer apply after the follow-up.
 
 **`cases/cases.json`** and **`followup-cases/cases.json`** hold one object, keyed by the

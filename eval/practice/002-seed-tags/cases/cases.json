@@ -86,8 +86,8 @@
   },
   "bad-numbers": {
     "requirement": "problems",
-    "input": "a=~{}\na=~{0}\na=~{110000}\na=~{D800}\na=~{dfff}\na=~{1234567}\na=~{12\na=~{ 41}\na=~{+41}\na=~{4_1}",
-    "expected": [{"line": 1, "problem": "bad escape", "column": 3}, {"line": 2, "problem": "bad escape", "column": 3}, {"line": 3, "problem": "bad escape", "column": 3}, {"line": 4, "problem": "bad escape", "column": 3}, {"line": 5, "problem": "bad escape", "column": 3}, {"line": 6, "problem": "bad escape", "column": 3}, {"line": 7, "problem": "bad escape", "column": 3}, {"line": 8, "problem": "bad escape", "column": 3}, {"line": 9, "problem": "bad escape", "column": 3}, {"line": 10, "problem": "bad escape", "column": 3}]
+    "input": "a=~{}\na=~{0}\na=~{110000}\na=~{D800}\na=~{dfff}\na=~{1234567}\na=~{0000041}\na=~{12\na=~{ 41}\na=~{+41}\na=~{4_1}",
+    "expected": [{"line": 1, "problem": "bad escape", "column": 3}, {"line": 2, "problem": "bad escape", "column": 3}, {"line": 3, "problem": "bad escape", "column": 3}, {"line": 4, "problem": "bad escape", "column": 3}, {"line": 5, "problem": "bad escape", "column": 3}, {"line": 6, "problem": "bad escape", "column": 3}, {"line": 7, "problem": "bad escape", "column": 3}, {"line": 8, "problem": "bad escape", "column": 3}, {"line": 9, "problem": "bad escape", "column": 3}, {"line": 10, "problem": "bad escape", "column": 3}, {"line": 11, "problem": "bad escape", "column": 3}]
   },
   "bad-number-digits": {
     "requirement": "problems",

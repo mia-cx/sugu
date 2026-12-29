@@ -30,7 +30,7 @@ class Waiting:
 
     def __init__(self, at_once, patience):
         self.at_once, self.patience = at_once, patience
-        self.lines = defaultdict(list)
+        self.lines = defaultdict(dict)  # by person, then by (kind, urgent)
         self.oldest, self.fairest = defaultdict(list), defaultdict(list)
         self.count = Counter()  # waiting jobs by person
         self.total = 0
@@ -45,16 +45,18 @@ class Waiting:
         self.line_up(job)
 
     def line_up(self, job):
-        heappush(self.lines[job.person, job.kind, job.urgent], (job.place, job))
+        line = self.lines[job.person].setdefault((job.kind, job.urgent), [])
+        heappush(line, (job.place, job))
         self.rank(job.person, job.kind, job.urgent)
 
-    def remove(self, job):
-        """Call this after the job's state has changed."""
+    def withdrawn(self, job):
         self.count[job.person] -= 1
         self.total -= 1
         self.rank(job.person, job.kind, job.urgent)
 
     def started(self, job):
+        self.count[job.person] -= 1
+        self.total -= 1
         self.pages[job.person] += job.pages
         self.printing[job.person] += 1
         self.rank_all(job.person)
@@ -68,7 +70,7 @@ class Waiting:
     # Ranking
 
     def first(self, person, kind, urgent):
-        line = self.lines.get((person, kind, urgent))
+        line = self.lines[person].get((kind, urgent))
         while line:
             job = line[0][1]
             if job.state == "waiting" and job.urgent == urgent:
@@ -90,8 +92,8 @@ class Waiting:
                 heappush(self.fairest[kind], entry)
 
     def rank_all(self, person):
-        for kind in ("plain", "color", "large"):
-            for urgent in (False, True):
+        if self.printing[person] < self.at_once:
+            for kind, urgent in self.lines[person]:
                 self.rank(person, kind, urgent)
 
     def is_first(self, job):

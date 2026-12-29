@@ -79,7 +79,6 @@ class Room:
         printer.ready_at = now + job.pages * printer.pace
         del self.idle[printer.place]
         heappush(self.finishing, (printer.ready_at, printer.place, job.place, printer, job))
-        self.waiting.remove(job)
         self.waiting.started(job)
 
     # Events
@@ -108,7 +107,7 @@ class Room:
         was_waiting = job.state == "waiting"
         job.state, job.end = "cancelled", now
         if was_waiting:
-            self.waiting.remove(job)
+            self.waiting.withdrawn(job)
         else:
             self.stop(job.printer, now)
 

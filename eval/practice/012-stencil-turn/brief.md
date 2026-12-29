@@ -13,10 +13,11 @@ Please find out what is wrong and fix it. Everything else has to stay as it is.
 
 Rows and columns count from 1, starting at the top left.
 
-- `wall` is a list of rows of equal length. `.` is bare wall, a capital letter is paint.
-- `stencils` are sheets of card by name. In `sheet`, `#` is a hole and `.` is card. `pin` is
-  the row and column of the pin hole, always somewhere on the sheet, whether or not that spot
-  is a hole for paint.
+- `wall` is a list of rows of equal length, at least one row and one column. `.` is bare wall, a
+  capital letter is paint.
+- `stencils` are sheets of card by name. A `sheet` has rows of equal length, in which `#` is a
+  hole and `.` is card. `pin` is the row and column of the pin hole, always somewhere on the
+  sheet, whether or not that spot is a hole for paint.
 - `stamps` are worked through in order. The sheet is laid on its back first if `back` is true,
   which swaps left and right. Then it is turned clockwise by `turns` quarter turns, 0 to 3. The
   pin turns with the sheet, and it goes exactly on the wall square `at`. Every hole then paints

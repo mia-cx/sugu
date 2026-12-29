@@ -114,6 +114,11 @@
     "input": {"hives": {"north": [1, 2, 3], "south": [4]}, "room": 5, "commands": [["add", "south", 1], ["melt", 5], ["add", "south", 1], ["melt", 4], ["show"]]},
     "expected": [5, "ok", 6, "ok", {"north": [1, 2, 3], "south": [6]}]
   },
+  "first-number-after-a-gap": {
+    "requirement": "numbers",
+    "input": {"hives": {"north": [2, 9], "south": [4]}, "room": 5, "commands": [["add", "south", 1], ["melt", 9], ["add", "south", 1], ["show"]]},
+    "expected": [10, "ok", 11, {"north": [2], "south": [11, 10, 4]}]
+  },
   "empty-ledger": {
     "requirement": "numbers",
     "input": {"hives": {"a": []}, "room": 3, "commands": [["add", "a", 1], ["add", "a", 1], ["add", "a", 3], ["add", "a", 1], ["show"]]},

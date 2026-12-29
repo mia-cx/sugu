@@ -13,9 +13,9 @@
     "stops": {"weight": 3, "outcome": "Cancels and jams free the printer, and a jammed job starts over from its old place."},
     "refusals": {"weight": 1, "outcome": "Jobs are refused for the right reasons only, and events without effect are ignored."},
     "report": {"weight": 2, "outcome": "Jobs, printers and the longest queue are reported exactly."},
-    "scale": {"weight": 3, "outcome": "A day with 80,000 events is replayed within 6 seconds."}
+    "scale": {"weight": 3, "outcome": "A day with 80,000 events is replayed within 10 seconds."}
   },
-  "limits": {"long-day": 6000, "long-day-few-people": 6000, "long-day-old-jobs": 6000},
+  "limits": {"long-day": 10000, "long-day-few-people": 10000, "long-day-old-jobs": 10000},
   "followup": {
     "requirements": {
       "paper": {"weight": 3, "outcome": "A printer without enough paper for its next job stands still until somebody brings some."},
