@@ -1,0 +1,43 @@
+{
+  "family": "dark-hours",
+  "kind": "change",
+  "size": "medium",
+  "area": 4,
+  "needs": [
+    "shared-callers"
+  ],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "bands": {
+      "weight": 3,
+      "outcome": "Each started block costs the rate at its opening on the overnight clock."
+    },
+    "minimum": {
+      "weight": 2,
+      "outcome": "Charge the minimum only once and nothing for zero minutes."
+    },
+    "extend": {
+      "weight": 3,
+      "outcome": "Charge only the increase over the current booking."
+    },
+    "return": {
+      "weight": 2,
+      "outcome": "Refund the difference on return, closing the booking."
+    },
+    "errors": {
+      "weight": 1,
+      "outcome": "Rejected commands leave the booking intact and quotes stay available."
+    }
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "outages": {
+        "weight": 3,
+        "outcome": "Remove lost minutes before grouping observing time into blocks."
+      }
+    },
+    "replaces": []
+  }
+}

@@ -1,0 +1,9 @@
+--- a/main.py
++++ b/main.py
+@@ -26,5 +26,5 @@
+             return "short"
+         total = self.tariff.charge(self.start, end)
+-        extra = total - self.paid
++        extra = self.tariff.charge(self.end, end)
+         self.end = end
+         self.paid = total

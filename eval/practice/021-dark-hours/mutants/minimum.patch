@@ -1,0 +1,7 @@
+--- a/pricing.py
++++ b/pricing.py
+@@ -31,3 +31,3 @@
+                 index += 1
+             total += changes[index][1]
+-        return max(self.minimum, total)
++        return max(self.minimum, total) if total else 0
