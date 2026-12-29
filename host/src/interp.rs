@@ -42,6 +42,8 @@ pub enum Value {
     Struct(Box<[Value]>),
     /// Only in parameter slots. Points directly to the owning frame.
     Ref(Place),
+    /// A transfer emptied this local. A later assignment can fill it again.
+    Moved,
 }
 
 /// Runs a host function. Arguments match its signature; the result must too.
@@ -382,12 +384,32 @@ impl<'a> Interp<'a, '_> {
                     value: Rvalue::Call { callee, args, span },
                 } => self.invoke(callee, args, span.at(origin), Some(*dst))?,
                 Stmt::Assign { dst, value } => {
-                    *slot_mut(&mut self.locals, base + *dst) = rvalue(locals, value, origin)?;
+                    let result = match value {
+                        Rvalue::Use(op) => {
+                            consume(&mut self.locals, base, &call.function.strings, *op)
+                        }
+                        Rvalue::Struct { fields, .. } => Value::Struct(
+                            fields
+                                .iter()
+                                .map(|op| {
+                                    consume(&mut self.locals, base, &call.function.strings, *op)
+                                })
+                                .collect(),
+                        ),
+                        _ => rvalue(locals, value, origin)?,
+                    };
+                    *slot_mut(&mut self.locals, base + *dst) = result;
                 }
                 Stmt::SetField { place, value } => {
-                    let value = read(locals, *value);
+                    let value = consume(&mut self.locals, base, &call.function.strings, *value);
                     let root = slot_mut(&mut self.locals, base + place.root);
                     *root.project_mut(&place.path) = value;
+                }
+                Stmt::Replace { dst, place, next } => {
+                    let value = consume(&mut self.locals, base, &call.function.strings, *next);
+                    let root = slot_mut(&mut self.locals, base + place.root);
+                    let old = std::mem::replace(root.project_mut(&place.path), value);
+                    self.locals[base + dst] = old;
                 }
                 Stmt::Call { callee, args, span } => {
                     self.invoke(callee, args, span.at(origin), None)?
@@ -398,7 +420,7 @@ impl<'a> Interp<'a, '_> {
                             self.env.out.write_all(b" ").map_err(Trap::Output)?;
                         }
                         match read(locals, *operand) {
-                            Value::Struct(_) | Value::Ref(_) => {
+                            Value::Moved | Value::Struct(_) | Value::Ref(_) => {
                                 unreachable!("only scalars reach print")
                             }
                             Value::Int(n) => write!(self.env.out, "{n}"),
@@ -442,7 +464,9 @@ impl<'a> Interp<'a, '_> {
                     self.control.truncate(control_base + loop_index);
                 }
                 Stmt::Return(value) => {
-                    let value = value.map(|operand| read(locals, operand));
+                    let value = value.map(|operand| {
+                        consume(&mut self.locals, base, &call.function.strings, operand)
+                    });
                     let value = self.leave(value);
                     if self.calls.is_empty() {
                         return Ok(value);
@@ -501,7 +525,9 @@ impl<'a> Interp<'a, '_> {
                         strings,
                     };
                     self.locals[callee_base + index] = match arg {
-                        Argument::Value(value) => read(caller, *value),
+                        Argument::Value(value) => {
+                            consume(&mut self.locals, caller_base, strings, *value)
+                        }
                         Argument::Borrow { place, .. } => {
                             let slot = caller_base + place.root;
                             let (root, prefix) = match &caller.locals[slot] {
@@ -550,10 +576,7 @@ fn spend(fuel: &mut Option<u64>) -> Result<(), Trap> {
 
 fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
     Ok(match rvalue {
-        Rvalue::Use(operand) => read(locals, *operand),
-        Rvalue::Struct { fields, .. } => {
-            Value::Struct(fields.iter().map(|arg| read(locals, *arg)).collect())
-        }
+        Rvalue::Use(_) | Rvalue::Struct { .. } => unreachable!("assignments consume their inputs"),
         Rvalue::Field(place) => locals.get(place.root).project(&place.path).clone(),
         Rvalue::Binary { op, lhs, rhs, span } => binary(
             *op,
@@ -646,8 +669,29 @@ fn slot_mut(locals: &mut [Value], id: usize) -> &mut Value {
     }
 }
 
+/// Take the owner's actual allocation instead of cloning its fields.
+fn consume(locals: &mut [Value], base: usize, strings: &[Rc<str>], operand: Operand) -> Value {
+    if let Operand::Take(id) = operand {
+        let value = std::mem::replace(&mut locals[base + id], Value::Moved);
+        assert!(
+            !matches!(value, Value::Moved | Value::Ref(_)),
+            "invalid move"
+        );
+        return value;
+    }
+    read(
+        Slots {
+            locals,
+            base,
+            strings,
+        },
+        operand,
+    )
+}
+
 fn read(slots: Slots, operand: Operand) -> Value {
     match operand {
+        Operand::Take(_) => unreachable!("move in a read-only operation"),
         Operand::Local(id) => slots.get(id).clone(),
         Operand::Int(n) => Value::Int(n),
         Operand::Bool(b) => Value::Bool(b),
@@ -658,7 +702,7 @@ fn read(slots: Slots, operand: Operand) -> Value {
 fn int(value: &Value) -> i32 {
     match value {
         Value::Int(n) => *n,
-        Value::Bool(_) | Value::Str(_) | Value::Struct(_) | Value::Ref(_) => {
+        Value::Bool(_) | Value::Str(_) | Value::Struct(_) | Value::Ref(_) | Value::Moved => {
             unreachable!("the validator checks operand types")
         }
     }
