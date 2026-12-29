@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Measures Sugu and Blood against the limits in DIRECTION.md, and prints a table.
 
-usage: python3 bench/bench.py
+usage: python3 bench/bench.py [--sugu]
+
+--sugu leaves out Blood, which takes most of the time.
 
 Linux amd64 only. The first run downloads a pinned Blood into ~/.cache/sugu-bench
 (see tools.sh). The large program comes from docs/research/codegen/gen.py: 50,000
-lines of integer code in 50 modules. Run it on a quiet machine; it says how busy
+lines of integer code in 50 modules, and a small one that calls them. Run it on a quiet machine; it says how busy
 the machine was. It takes about a minute and a half."""
-import os, re, shutil, statistics, subprocess, sys, tempfile, time
+import argparse, os, re, shutil, statistics, subprocess, sys, tempfile, time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -15,6 +17,7 @@ RESEARCH = REPO / "docs/research"
 PROGRAMS = REPO / "bench/programs"
 SUGU = REPO / "target/release/sugu"
 TOOLS = Path.home() / ".cache/sugu-bench"
+CLANG_LIBRARIES = f"{TOOLS}/clang/usr/lib/x86_64-linux-gnu"
 KB, MB = 1024, 1024 * 1024
 
 # Name, Sugu source, and the answer, worked out without either compiler.
@@ -76,21 +79,25 @@ class Edits:
 
 
 def measure_sugu(work):
-    env = dict(os.environ, CC="gcc")
+    compiler, libraries = release_compiler()
+    cache = work / "sugu-cache"
+    env = dict(os.environ, CC=compiler, XDG_CACHE_HOME=str(cache)) | libraries
+    forget = lambda: shutil.rmtree(cache, ignore_errors=True)
     big, output = work / "big/sugu", work / "sugu.out"
-    edit = Edits(big / "main.sg", "fn m25_f49(")
-    check = [SUGU, "check", "main.sg"]
+    edit = Edits(big / "m25.sg", "fn step49(")
+    check = [SUGU, "check", "."]
     build = lambda source, to: [SUGU, "build", source, "-o", to]
-    got = {}
+    got = {"release compiler": Path(compiler).name}
     got["check"], check_memory = repeat(check, big)
-    _, emit_memory = repeat([SUGU, "emit", "c", "main.sg"], big)
+    _, emit_memory = repeat([SUGU, "emit", "c", "."], big)
     got["memory"] = max(check_memory, emit_memory)
-    got["release"], got["release memory"] = repeat(build("main.sg", output), big, env)
+    got["release"], got["release memory"] = repeat(build(".", output), big, env, before=forget)
     got["answer"] = answer(output)
+    got["release again"], _ = repeat(build(".", output), big, env)
     got["check edit"], _ = repeat(check, big, before=edit)
-    got["release edit"], _ = repeat(build("main.sg", output), big, env, before=edit)
+    got["release edit"], _ = repeat(build(".", output), big, env, before=edit)
     edit.finish()
-    run(build("main.sg", output), big, env)
+    run(build(".", output), big, env)
     got["edited answer"] = answer(output)
     got["compiler"] = SUGU.stat().st_size
 
@@ -105,9 +112,8 @@ def measure_sugu(work):
 
 def measure_blood(work):
     path = os.pathsep.join(map(str, [blood_directory(), TOOLS / "clang/bin", os.environ["PATH"]]))
-    libraries = f"{TOOLS}/clang/usr/lib/x86_64-linux-gnu"
     cache = work / "cache"
-    env = dict(os.environ, PATH=path, LD_LIBRARY_PATH=libraries, XDG_CACHE_HOME=str(cache))
+    env = dict(os.environ, PATH=path, LD_LIBRARY_PATH=CLANG_LIBRARIES, XDG_CACHE_HOME=str(cache))
     blood = str(blood_directory() / "blood")
     forget = lambda: shutil.rmtree(cache / "blood", ignore_errors=True)
     big, output = work / "big/blood", work / "blood.out"
@@ -165,6 +171,17 @@ def measure_blood(work):
     got["tests"], _ = repeat([blood, "test"], package, env, before=forget)
     got["tests edit"], _ = repeat([blood, "test"], package, env, before=edit_test)
     return got
+
+
+def release_compiler():
+    """Clang, from the machine or from tools.sh, and GCC without either. Also
+    returns the environment it needs."""
+    unpacked = TOOLS / "clang/bin/clang"
+    if installed := shutil.which("clang"):
+        return installed, {}
+    if unpacked.exists():
+        return str(unpacked), {"LD_LIBRARY_PATH": CLANG_LIBRARIES}
+    return "gcc", {}
 
 
 def blood_directory():
@@ -244,11 +261,14 @@ def print_table(sugu, blood):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--sugu", action="store_true", help="leave out Blood")
+    only_sugu = parser.parse_args().sugu
     if sys.platform != "linux":
         sys.exit("the limits are for Linux amd64")
     # Names the folder, so CARGO_TARGET_DIR can't leave an old compiler at SUGU.
     subprocess.run(["cargo", "build", "--release", "--quiet", "--target-dir", REPO / "target"], cwd=REPO, check=True)
-    has_blood = subprocess.run(["sh", REPO / "bench/tools.sh", TOOLS]).returncode == 0
+    has_blood = not only_sugu and subprocess.run(["sh", REPO / "bench/tools.sh", TOOLS]).returncode == 0
     TOOLS.mkdir(parents=True, exist_ok=True)
     started, load = time.perf_counter(), os.getloadavg()[0]
     with tempfile.TemporaryDirectory(dir=TOOLS, prefix="work-") as directory:
@@ -265,7 +285,7 @@ def main():
     print(f"\nLoad average {load:.1f} before and {os.getloadavg()[0]:.1f} after, on {os.cpu_count()} processors. "
           f"Took {time.perf_counter() - started:.0f} s.")
     print("Compiler memory isn't like for like yet: Sugu's is for checking and emitting C, Blood's for a development build.")
-    print(f"Sugu's release builds use GCC on one C file, which took up to {size(sugu['release memory'])} of memory.")
+    print(f"Sugu's release builds use {sugu['release compiler']}, and take {seconds(sugu['release again'])} when nothing changed. The largest compiler process took {size(sugu['release memory'])}.")
     print("Sugu is unavailable where it has no development build or `sugu test` yet.")
 
 

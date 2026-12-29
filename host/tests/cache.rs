@@ -1,0 +1,278 @@
+//! Builds that reuse objects: what is compiled again, and that the result never
+//! differs from a build without the cache.
+#![cfg(unix)]
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{Duration, SystemTime};
+
+/// Passes everything on to `cc`, and adds a line to `$CC_LOG` for each unit it
+/// compiles. A compiled program, because the cache doesn't trust scripts.
+const COUNTING_COMPILER: &str = r#"
+#include <fcntl.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    int compiles = 0;
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-c") == 0) compiles = 1;
+    }
+    for (int i = 1; i < argc; i++) {
+        /* Only asks what compiling would do. */
+        if (strcmp(argv[i], "-###") == 0) compiles = 0;
+    }
+    if (compiles) {
+        int log = open(getenv("CC_LOG"), O_WRONLY | O_CREAT | O_APPEND, 0600);
+        if (log < 0 || write(log, "\n", 1) != 1) return 99;
+    }
+    /* Like an option from a configuration file: the caller never sees it. */
+    char *hidden = getenv("HIDDEN_OPTION");
+    char **all = calloc(argc + 2, sizeof *all);
+    memcpy(all, argv, argc * sizeof *all);
+    all[0] = "cc";
+    all[argc] = hidden;
+    execvp("cc", all);
+    return 98;
+}
+"#;
+
+/// A program of two modules, its own cache, and a compiler that counts.
+struct Project(PathBuf);
+
+impl Project {
+    fn new(name: &str) -> Self {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("cache-{name}-{}", std::process::id()));
+        fs::create_dir_all(dir.join("package")).unwrap();
+        fs::write(dir.join("cc.c"), COUNTING_COMPILER).unwrap();
+        let project = Project(dir);
+        let compiled = Command::new("cc")
+            .arg(project.0.join("cc.c"))
+            .arg("-o")
+            .arg(project.compiler())
+            .status()
+            .unwrap();
+        assert!(compiled.success());
+        project.write("main.sg", "import lib\nfn main() { print(lib#number()) }");
+        project.write("lib.sg", "export fn number() -> Int { return 1 }");
+        project
+    }
+
+    fn compiler(&self) -> PathBuf {
+        self.0.join("counting-cc")
+    }
+
+    fn write(&self, name: &str, source: &str) {
+        fs::write(self.0.join("package").join(name), source).unwrap();
+    }
+
+    fn command(&self, output: &str) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sugu"));
+        command
+            .arg("build")
+            .arg(self.0.join("package"))
+            .arg("-o")
+            .arg(self.0.join(output))
+            .env("CC", self.compiler())
+            .env("CC_LOG", self.0.join("log"))
+            .env("XDG_CACHE_HOME", self.0.join("caches"));
+        command
+    }
+
+    /// Builds, and returns how many units were compiled and what the program prints.
+    fn build(&self, change: impl FnOnce(&mut Command)) -> (usize, String) {
+        let _ = fs::remove_file(self.0.join("log"));
+        let mut command = self.command("program");
+        change(&mut command);
+        succeeded(&command.output().unwrap());
+        let log = fs::read(self.0.join("log")).unwrap_or_default();
+        (log.len(), self.run("program"))
+    }
+
+    fn run(&self, program: &str) -> String {
+        let output = Command::new(self.0.join(program)).output().unwrap();
+        succeeded(&output);
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    fn entries(&self) -> Vec<PathBuf> {
+        let Ok(entries) = fs::read_dir(self.0.join("caches/sugu/objects")) else {
+            return Vec::new();
+        };
+        entries.map(|entry| entry.unwrap().path()).collect()
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn succeeded(output: &Output) {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+}
+
+#[test]
+fn only_the_changed_module_is_compiled_again() {
+    let project = Project::new("edit");
+    assert_eq!(project.build(|_| ()), (2, "1\n".into()));
+    assert_eq!(project.build(|_| ()), (0, "1\n".into()));
+    project.write("lib.sg", "export fn number() -> Int { return 2 }");
+    assert_eq!(project.build(|_| ()), (1, "2\n".into()));
+    // Going back finds the first version again.
+    project.write("lib.sg", "export fn number() -> Int { return 1 }");
+    assert_eq!(project.build(|_| ()), (0, "1\n".into()));
+}
+
+#[test]
+fn another_compiler_header_or_option_compiles_everything_again() {
+    let project = Project::new("compiler");
+    let all = (2, "1\n".into());
+    assert_eq!(project.build(|_| ()), all);
+
+    let headers = project.0.join("headers");
+    fs::create_dir(&headers).unwrap();
+    let with_headers = |command: &mut Command| {
+        command.env("CPATH", &headers);
+    };
+    for version in ["1", "2"] {
+        let text = format!("#include_next <stdlib.h>\n#define VERSION {version}\n");
+        fs::write(headers.join("stdlib.h"), text).unwrap();
+        assert_eq!(project.build(with_headers), all, "header {version}");
+        assert_eq!(project.build(with_headers).0, 0);
+    }
+
+    let with_option = |command: &mut Command| {
+        command.env("HIDDEN_OPTION", "-fno-unroll-loops");
+    };
+    assert_eq!(project.build(with_option), all);
+    assert_eq!(project.build(with_option).0, 0);
+
+    // An option may name a file that means something to the compiler.
+    let list = project.0.join("a list");
+    let with_file = |command: &mut Command| {
+        command.env("HIDDEN_OPTION", format!("-DLIST={}", list.display()));
+    };
+    for text in ["one", "another"] {
+        fs::write(&list, text).unwrap();
+        assert_eq!(project.build(with_file), all, "list of {text}");
+        assert_eq!(project.build(with_file).0, 0);
+    }
+
+    let compiler = fs::File::options()
+        .append(true)
+        .open(project.compiler())
+        .unwrap();
+    let yesterday = SystemTime::now() - Duration::from_secs(24 * 3600);
+    compiler.set_modified(yesterday).unwrap();
+    drop(compiler);
+    // Found by name, past a file that can't be run.
+    let decoy = project.0.join("decoy");
+    fs::create_dir(&decoy).unwrap();
+    fs::write(decoy.join("counting-cc"), "not a program").unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let path: Vec<_> = [decoy, project.0.clone()]
+        .into_iter()
+        .chain(std::env::split_paths(&path))
+        .collect();
+    let path = std::env::join_paths(path).unwrap();
+    let by_name = |command: &mut Command| {
+        command.env("CC", "counting-cc").env("PATH", &path);
+    };
+    assert_eq!(project.build(by_name), all);
+    assert_eq!(project.build(|_| ()).0, 0);
+}
+
+#[test]
+fn a_precompiled_header_is_never_used() {
+    let project = Project::new("precompiled");
+    let headers = project.0.join("headers");
+    fs::create_dir(&headers).unwrap();
+    let header = headers.join("inttypes.h");
+    // A program that uses the precompiled copy doesn't compile.
+    fs::write(
+        &header,
+        "#include_next <inttypes.h>\n#define sugu_panic 1 +\n",
+    )
+    .unwrap();
+    let precompiled = Command::new("cc")
+        .args(["-std=c11", "-O2", "-x", "c-header"])
+        .arg(&header)
+        .arg("-o")
+        .arg(headers.join("inttypes.h.gch"))
+        .status()
+        .unwrap();
+    assert!(precompiled.success());
+    fs::write(&header, "#include_next <inttypes.h>\n").unwrap();
+    let built = project.build(|command| {
+        command.env("CPATH", &headers);
+    });
+    assert_eq!(built, (2, "1\n".into()));
+}
+
+#[test]
+fn a_missing_or_damaged_cache_means_an_ordinary_build() {
+    let project = Project::new("damage");
+    let all = (2, "1\n".into());
+    assert_eq!(project.build(|_| ()), all);
+    let damage: [fn(&mut Vec<u8>); 3] = [
+        |bytes| bytes.truncate(bytes.len() / 2),
+        |bytes| *bytes.last_mut().unwrap() ^= 1,
+        Vec::clear,
+    ];
+    for harm in damage {
+        assert_eq!(project.entries().len(), 2);
+        for entry in project.entries() {
+            let mut bytes = fs::read(&entry).unwrap();
+            harm(&mut bytes);
+            fs::write(&entry, bytes).unwrap();
+        }
+        assert_eq!(project.build(|_| ()), all);
+        // The build repaired the entries.
+        assert_eq!(project.build(|_| ()).0, 0);
+    }
+
+    // An intact entry under another module's name must not be linked either.
+    let [one, other] = project.entries().try_into().unwrap();
+    fs::copy(one, other).unwrap();
+    assert_eq!(project.build(|_| ()), (1, "1\n".into()));
+
+    let not_a_folder = project.0.join("cc.c");
+    let without_cache = project.build(|command| {
+        command.env("XDG_CACHE_HOME", not_a_folder);
+    });
+    assert_eq!(without_cache, all);
+}
+
+#[test]
+fn no_cache_neither_reads_nor_writes() {
+    let project = Project::new("off");
+    let without_cache = |command: &mut Command| {
+        command.arg("--no-cache");
+    };
+    assert_eq!(project.build(without_cache).0, 2);
+    assert!(project.entries().is_empty());
+    assert_eq!(project.build(|_| ()).0, 2);
+    assert_eq!(project.build(without_cache).0, 2);
+}
+
+#[test]
+fn builds_at_the_same_time_share_a_cache_safely() {
+    let project = Project::new("together");
+    let programs: Vec<_> = (0..6).map(|n| format!("program{n}")).collect();
+    let builds: Vec<_> = programs
+        .iter()
+        .map(|program| project.command(program).spawn().unwrap())
+        .collect();
+    for build in builds {
+        succeeded(&build.wait_with_output().unwrap());
+    }
+    for program in &programs {
+        assert_eq!(project.run(program), "1\n");
+    }
+    assert_eq!(project.entries().len(), 2);
+}

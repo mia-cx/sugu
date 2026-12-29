@@ -5,6 +5,7 @@
 //! it. `docs/alpha.md` specifies the language and the CLI.
 
 mod ast;
+mod cache;
 mod embed;
 mod lexer;
 mod lower;

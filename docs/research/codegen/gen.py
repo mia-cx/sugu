@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Writes the same 50,000-line integer program in six languages.
 
-50 modules of 50 functions of 20 lines. Sugu's alpha reads one file, so its
-version puts every module in that file. usage: gen.py OUTPUT_DIR [MODULES]"""
+50 modules of 50 functions of 20 lines. usage: gen.py OUTPUT_DIR [MODULES]"""
 import sys
 from pathlib import Path
 
@@ -25,17 +24,17 @@ def body(lang, module, index):
             (lambda n, v: f"let {n} = {v};") if lang == "rust" else init
     rem = (lambda a, b: f"@rem({a}, {b})") if lang == "zig" else (lambda a, b: f"{a} % {b}")
     loop = "for" if lang == "go" else "while"
-    name = {"sugu": f"m{module}_f{index}", "c": f"m{module}_f{index}", "go": f"F{index}"}.get(lang, f"step{index}")
+    name = {"c": f"m{module}_f{index}", "go": f"F{index}"}.get(lang, f"step{index}")
     head = {
-        "sugu": f"fn {name}(a: Int, b: Int) -> Int {{", "blood": f"pub fn {name}(a: i32, b: i32) -> i32 {{",
+        "sugu": f"export fn {name}(a: Int, b: Int) -> Int {{", "blood": f"pub fn {name}(a: i32, b: i32) -> i32 {{",
         "go": f"func {name}(a, b int32) int32 {{", "rust": f"pub fn {name}(a: i32, b: i32) -> i32 {{",
         "zig": f"pub fn {name}(a: i32, b: i32) i32 {{", "c": f"int32_t {name}(int32_t a, int32_t b) {{",
     }[lang]
     if index:
-        prev = f"m{module}_f{index-1}" if lang in ("sugu", "c") else \
+        prev = f"m{module}_f{index-1}" if lang == "c" else \
                f"gen.m{module}.step{index-1}" if lang == "blood" else f"F{index-1}" if lang == "go" else f"step{index-1}"
     elif module:
-        prev = {"sugu": f"m{module-1}_f0", "c": f"m{module-1}_f0", "go": f"m{module-1}.F0",
+        prev = {"sugu": f"m{module-1}#step0", "c": f"m{module-1}_f0", "go": f"m{module-1}.F0",
                 "rust": f"crate::m{module-1}::step0", "zig": f"m{module-1}.step0", "blood": f"gen.m{module-1}.step0"}[lang]
     else:
         prev = None
@@ -69,19 +68,19 @@ def main():
     out, modules = Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 50
     code = lambda lang, m: "".join(body(lang, m, i) for i in range(FUNCTIONS))
     last = FUNCTIONS - 1
-    sugu = "".join(code("sugu", m) for m in range(modules))
-    calls = "".join(f"    sum = sum + m{m}_f{last}({m}, 1000)\n" for m in range(modules))
-    write(out / "sugu/main.sg", sugu + "fn main() {\n    let sum = 0\n" + calls + "    print(sum)\n}\n")
     for m in range(modules):
         prev = m - 1
         use = f'import "gen/m{prev}"\n\n' if m else ""
         write(out / f"go/m{m}/m.go", f"package m{m}\n\n" + use + code("go", m))
+        write(out / f"sugu/m{m}.sg", (f"import m{prev}\n\n" if m else "") + code("sugu", m))
         write(out / f"rust/src/m{m}.rs", code("rust", m))
         write(out / f"zig/m{m}.zig", (f'const m{prev} = @import("m{prev}.zig");\n\n' if m else "") + code("zig", m))
         write(out / f"blood/m{m}.blood", f"namespace gen.m{m}\n\n" + code("blood", m))
         protos = f"int32_t m{prev}_f0(int32_t a, int32_t b);\n" if m else ""
         write(out / f"c/m{m}.c", "#include <stdint.h>\n" + protos + code("c", m))
     each = lambda f: "".join(f(m) for m in range(modules))
+    write(out / "sugu/main.sg", each(lambda m: f"import m{m}\n") + "\nfn main() {\n    let sum = 0\n" +
+          each(lambda m: f"    sum = sum + m{m}#step{last}({m}, 1000)\n") + "    print(sum)\n}\n")
     write(out / "go/go.mod", "module gen\n\ngo 1.26\n")
     write(out / "go/main.go", 'package main\n\nimport (\n\t"fmt"\n' + each(lambda m: f'\t"gen/m{m}"\n') +
           ")\n\nfunc main() {\n\tvar sum int32\n" + each(lambda m: f"\tsum += m{m}.F{last}({m}, 1000)\n") + "\tfmt.Println(sum)\n}\n")

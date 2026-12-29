@@ -15,6 +15,7 @@ sugu run PATH                   check, then interpret the program
 sugu interface PATH             print what a file or package exports
 sugu emit c PATH                check, then print the generated C to stdout
 sugu build PATH -o OUTPUT       check, generate C, and compile it to a native executable
+                                (--no-cache compiles every module again)
 sugu help                       print usage (also -h, --help)
 sugu --version                  print the version (also -V)
 ```
@@ -36,6 +37,13 @@ The options are `-std=c11 -O2`. GCC and Clang are the supported compilers,
 because the generated code uses `__builtin_*_overflow`. `build` refuses an
 `OUTPUT` that is a source file of the program or any other existing `.sg` file,
 including through a symlink.
+
+`build` keeps object files in `$XDG_CACHE_HOME/sugu/objects`, or `~/.cache/sugu/objects`
+(`~/Library/Caches/sugu/objects` on macOS), and reuses those of modules that haven't
+changed. A new compiler, option or system header compiles everything again. The folder
+holds up to 256 MB, drops what was unused for longest, and can be deleted at any time.
+A `CC` that is a script gets no cache. If yours is another kind of wrapper that changes
+its own options, pass `--no-cache`.
 
 `emit c` prints a package's C files one after another, each starting with a
 `/* Module NAME */` comment. They are separate files, so the output of a package

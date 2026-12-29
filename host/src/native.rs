@@ -1,21 +1,35 @@
 //! Compiles generated C to a native executable with the system C compiler.
 
 use std::env;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::thread;
 
+use crate::cache::{Cache, Digest, sha256};
+use crate::emit_c;
+
+const FLAGS: [&str; 2] = ["-std=c11", "-O2"];
+
+/// Room for the objects of about six million lines.
+const CACHE_LIMIT: u64 = 256 << 20;
+
 /// Compiles each unit with `$CC` (default `cc`), several at a time, and links
 /// them into `output`. Refuses to overwrite any of `sources`, or any other
 /// `.sg` file, which the program may just not import yet. The compiler
 /// runs directly, never through a shell, so neither `CC` nor the paths are
-/// interpreted as shell syntax.
-pub fn build(units: &[String], sources: &[PathBuf], output: &Path) -> Result<(), String> {
+/// interpreted as shell syntax. With `reuse`, takes the objects of units that
+/// were compiled before from the user's cache.
+pub fn build(
+    units: &[String],
+    sources: &[PathBuf],
+    output: &Path,
+    reuse: bool,
+) -> Result<(), String> {
     let source = sources.iter().find(|source| same_file(source, output));
     if let Some(source) = source.cloned().or_else(|| existing_source(output)) {
         return Err(format!(
@@ -24,16 +38,40 @@ pub fn build(units: &[String], sources: &[PathBuf], output: &Path) -> Result<(),
         ));
     }
     let compiler = Compiler::from_env();
-    // One unit needs no files in between.
-    if let [unit] = units {
-        return compiler.compile(unit, &[], output);
-    }
     let objects = TempDir::new().map_err(|error| format!("cannot store object files: {error}"))?;
     let paths: Vec<PathBuf> = (0..units.len())
         .map(|index| objects.0.join(format!("{index}.o")))
         .collect();
-    compiler.compile_all(units, &paths)?;
-    compiler.link(&paths, output)
+    let cache = reuse.then(|| ObjectCache::open(&compiler)).flatten();
+    let built = compiler
+        .compile_all(units, &paths, cache.as_ref())
+        .and_then(|()| compiler.link(&paths, output));
+    // Also after a failure, which may have stored some objects first.
+    if let Some(cache) = cache {
+        cache.files.trim();
+    }
+    built
+}
+
+struct ObjectCache {
+    files: Cache,
+    /// Everything besides the C text that decides what an object contains.
+    compiler: Digest,
+}
+
+impl ObjectCache {
+    /// `None` leads to an ordinary build.
+    fn open(compiler: &Compiler) -> Option<Self> {
+        Some(ObjectCache {
+            files: Cache::open("objects", CACHE_LIMIT)?,
+            compiler: compiler.identity()?,
+        })
+    }
+
+    /// Takes a digest, so that finding an object doesn't need the C text itself.
+    fn key(&self, unit: &Digest) -> Digest {
+        sha256(&[&self.compiler, unit])
+    }
 }
 
 struct Compiler {
@@ -48,8 +86,83 @@ impl Compiler {
         Compiler { program }
     }
 
+    /// Changes when the compiler, its target, its options or a system header
+    /// does. `None` when that can't be known.
+    fn identity(&self) -> Option<Digest> {
+        let program = resolve(&self.program)?;
+        // A script may call anything, and nothing here would show a change in it.
+        let mut start = [0; 2];
+        fs::File::open(&program).ok()?.read_exact(&mut start).ok()?;
+        if &start == b"#!" {
+            return None;
+        }
+        // Asks everything at once, because starting a compiler takes a while.
+        let ask = |args: &[&str]| {
+            let mut command = Command::new(&self.program);
+            command
+                .args(args)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            command.spawn().ok()
+        };
+        // The text of every header with all macros, including those that tell
+        // the compiler's version and target.
+        let [standard, optimize] = FLAGS;
+        let headers = ask(&[standard, optimize, "-E", "-dD", "-x", "c", "-"]);
+        // The exact commands behind a compilation, with the options that come from
+        // configuration files and the environment. `-pipe` keeps GCC from naming
+        // a temporary file, which would differ every time. The output has a name that
+        // no program has, because `named_files` looks at every file mentioned.
+        let commands = ask(&[
+            standard,
+            optimize,
+            "-pipe",
+            "-###",
+            "-c",
+            "-x",
+            "c",
+            "-",
+            "-o",
+            "sugu-object-that-is-never-written.o",
+        ]);
+        // GCC does its work in separate programs, which can be replaced on
+        // their own. Clang answers with a name when the program is built in.
+        let parts = ["-print-prog-name=cc1", "-print-prog-name=as"].map(|part| ask(&[part]));
+
+        let mut headers = headers?;
+        // Short enough to fit in the pipe while nothing reads the output yet.
+        let sent = headers
+            .stdin
+            .take()
+            .expect("stdin is piped")
+            .write_all(emit_c::HEADERS.as_bytes());
+        let headers = headers.wait_with_output().ok()?;
+        let commands = commands?.wait_with_output().ok()?;
+        let parts = parts.map(|child| {
+            let name = String::from_utf8(child?.wait_with_output().ok()?.stdout).ok()?;
+            file_facts(&resolve(OsStr::new(name.trim_end()))?)
+        });
+        sent.ok()?;
+        if !headers.status.success() || !commands.status.success() {
+            return None;
+        }
+
+        let named = named_files(&String::from_utf8_lossy(&commands.stderr));
+        let files = format!("{:?} {parts:?} {named:?}", file_facts(&program)?);
+        // Hashed one by one, so nothing can move from one fact to the next.
+        let [files, commands, headers] =
+            [files.as_bytes(), &commands.stderr, &headers.stdout].map(|fact| sha256(&[fact]));
+        Some(sha256(&[&files, &commands, &headers]))
+    }
+
     /// Starts no new unit after one fails.
-    fn compile_all(&self, units: &[String], objects: &[PathBuf]) -> Result<(), String> {
+    fn compile_all(
+        &self,
+        units: &[String],
+        objects: &[PathBuf],
+        cache: Option<&ObjectCache>,
+    ) -> Result<(), String> {
         let next = AtomicUsize::new(0);
         let failure = Mutex::new(None);
         let work = || {
@@ -58,7 +171,7 @@ impl Compiler {
                 let Some(unit) = units.get(index) else {
                     return;
                 };
-                if let Err(error) = self.compile(unit, &["-c"], &objects[index]) {
+                if let Err(error) = self.object(unit, &objects[index], cache) {
                     next.store(units.len(), Ordering::Relaxed);
                     *failure.lock().expect("no worker panics") = Some(error);
                 }
@@ -76,14 +189,31 @@ impl Compiler {
             .map_or(Ok(()), Err)
     }
 
-    /// Compiles C from memory to `output`: an executable, or an object file
-    /// when `flags` say so.
-    fn compile(&self, source: &str, flags: &[&str], output: &Path) -> Result<(), String> {
+    /// Writes the object file of one unit, from the cache if it is there.
+    fn object(&self, unit: &str, output: &Path, cache: Option<&ObjectCache>) -> Result<(), String> {
+        let Some(cache) = cache else {
+            return self.compile(unit, output);
+        };
+        let key = cache.key(&sha256(&[unit.as_bytes()]));
+        // Links a private copy, so nothing can change the bytes after the check.
+        if let Some(object) = cache.files.load(&key)
+            && fs::write(output, object).is_ok()
+        {
+            return Ok(());
+        }
+        self.compile(unit, output)?;
+        if let Ok(object) = fs::read(output) {
+            cache.files.store(&key, &object);
+        }
+        Ok(())
+    }
+
+    /// Compiles C from memory to an object file.
+    fn compile(&self, source: &str, output: &Path) -> Result<(), String> {
         let mut command = Command::new(&self.program);
         command
-            .args(["-std=c11", "-O2"])
-            .args(flags)
-            .args(["-x", "c", "-", "-o"])
+            .args(FLAGS)
+            .args(["-c", "-x", "c", "-", "-o"])
             .arg(literal_path(output))
             .stdin(Stdio::piped());
         let mut child = self.spawn(&mut command)?;
@@ -123,6 +253,67 @@ impl std::fmt::Display for Compiler {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(&self.program.to_string_lossy())
     }
+}
+
+fn is_executable(path: &Path) -> bool {
+    let Ok(metadata) = fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    if std::os::unix::fs::PermissionsExt::mode(&metadata.permissions()) & 0o111 == 0 {
+        return false;
+    }
+    metadata.is_file()
+}
+
+/// The facts of every file that commands mention, on its own or as in
+/// `-fprofile-list=FILE`. An option can take its meaning from such a file.
+fn named_files(commands: &str) -> Vec<String> {
+    // Clang quotes every argument, GCC only some of them.
+    let arguments = commands.split('"').chain(commands.split_whitespace());
+    arguments
+        .flat_map(|argument| {
+            [
+                Some(argument),
+                argument.split_once('=').map(|(_, value)| value),
+            ]
+        })
+        .flatten()
+        .map(Path::new)
+        .filter(|path| path.is_file())
+        .filter_map(file_facts)
+        .collect()
+}
+
+/// Text that changes when the file is replaced or edited.
+fn file_facts(path: &Path) -> Option<String> {
+    let metadata = fs::metadata(path).ok()?;
+    let mut facts = format!(
+        "{path:?} {} {:?}",
+        metadata.len(),
+        metadata.modified().ok()?
+    );
+    // Copying a file can keep its modification time, but not these.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let changed = (metadata.ctime(), metadata.ctime_nsec());
+        facts += &format!(" {} {} {changed:?}", metadata.dev(), metadata.ino());
+    }
+    Some(facts)
+}
+
+/// The file that running `program` starts, through `PATH` and symlinks.
+fn resolve(program: &OsStr) -> Option<PathBuf> {
+    let named = Path::new(program);
+    if named.components().count() > 1 {
+        return fs::canonicalize(named).ok();
+    }
+    let path = env::var_os("PATH")?;
+    env::split_paths(&path)
+        .map(|dir| dir.join(named))
+        .find(|file| is_executable(file))
+        .and_then(|file| fs::canonicalize(file).ok())
 }
 
 /// A new, private folder that is removed when dropped.

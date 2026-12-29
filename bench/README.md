@@ -4,6 +4,9 @@
 python3 bench/bench.py
 ```
 
+`--sugu` leaves out Blood, which takes most of the time. The rows that have Blood's
+result as their limit are then unavailable.
+
 Prints every limit in [DIRECTION.md](../DIRECTION.md#speed-and-memory-limits) with
 Sugu's result, Blood's, and pass, miss or unavailable. It takes about a minute and
 a half on Linux amd64, and needs Python, Cargo, GCC and curl.
@@ -18,4 +21,6 @@ a half on Linux amd64, and needs Python, Cargo, GCC and curl.
   give the load.
 - Each speed program prints an answer that was worked out separately. A wrong
   answer stops the benchmark.
+- Sugu's release builds use Clang when it is there, and a cache of their own. A build of
+  everything starts with that cache empty.
 - It doesn't run in CI, where timings vary too much.
