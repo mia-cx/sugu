@@ -1,0 +1,26 @@
+// Counts the primes below 200,000 by trial division. Division-heavy code.
+fn is_prime(n: Int) -> Bool {
+    if n < 2 {
+        return false
+    }
+    let divisor = 2
+    while divisor * divisor <= n {
+        if n % divisor == 0 {
+            return false
+        }
+        divisor = divisor + 1
+    }
+    return true
+}
+
+fn main() {
+    let count = 0
+    let n = 0
+    while n < 200000 {
+        if is_prime(n) {
+            count = count + 1
+        }
+        n = n + 1
+    }
+    print(count)
+}

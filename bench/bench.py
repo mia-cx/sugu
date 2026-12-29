@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Measures Sugu and Blood against the limits in DIRECTION.md, and prints a table.
+
+usage: python3 bench/bench.py
+
+Linux amd64 only. The first run downloads a pinned Blood into ~/.cache/sugu-bench
+(see tools.sh). The large program comes from docs/research/codegen/gen.py: 50,000
+lines of integer code in 50 modules. Run it on a quiet machine; it says how busy
+the machine was. It takes about a minute and a half."""
+import os, re, shutil, statistics, subprocess, sys, tempfile, time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+RESEARCH = REPO / "docs/research"
+PROGRAMS = REPO / "bench/programs"
+SUGU = REPO / "target/release/sugu"
+TOOLS = Path.home() / ".cache/sugu-bench"
+KB, MB = 1024, 1024 * 1024
+
+# Name, Sugu source, and the answer, worked out without either compiler.
+SPEED = [
+    ("Function calls", RESEARCH / "codegen/calls.sg", "2178309"),
+    ("Error diffusion", RESEARCH / "mobile-plugins/diffuse.sg", "2129920"),
+    ("Prime counting", PROGRAMS / "primes.sg", "17984"),
+]
+PACKAGE = 'Package {\n    name: "gen"\n    version: "0.1.0"\n    entry: "gen.main"\n}\n'
+TESTS, TESTS_PER_FILE = 1000, 50
+
+
+def run(command, cwd, env=None):
+    """Runs one command. Returns seconds and the peak bytes of its largest process."""
+    with tempfile.TemporaryFile() as errors:
+        start = time.perf_counter()
+        child = subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=errors)
+        _, status, usage = os.wait4(child.pid, 0)
+        seconds = time.perf_counter() - start
+        child.returncode = os.waitstatus_to_exitcode(status)
+        if child.returncode:
+            errors.seek(0)
+            sys.exit(f"{command} failed:\n{errors.read().decode()[-800:]}")
+    return seconds, usage.ru_maxrss * KB
+
+
+def repeat(command, cwd, env=None, before=lambda: None, runs=5, enough=6):
+    """Median seconds and peak bytes. Stops after `enough` seconds, once it has two runs."""
+    samples = []
+    while len(samples) < runs and (len(samples) < 2 or sum(s for s, _ in samples) < enough):
+        before()
+        samples.append(run(command, cwd, env))
+    return statistics.median(s for s, _ in samples), max(m for _, m in samples)
+
+
+def answer(program):
+    return subprocess.run([program], capture_output=True, text=True, check=True).stdout.strip()
+
+
+class Edits:
+    """Changes one constant in one function in the middle of the large program."""
+
+    def __init__(self, path, function):
+        self.path, self.function, self.constant = path, function, 7
+
+    def __call__(self):
+        self.constant += 1
+        text = self.path.read_text()
+        at = text.index(self.function)
+        self.path.write_text(text[:at] + re.sub(r"\+ \d+\n", f"+ {self.constant}\n", text[at:], count=1))
+
+    def finish(self):
+        """Leaves the same program for both languages, so their answers can be compared."""
+        self.constant = 999
+        self()
+
+
+def measure_sugu(work):
+    env = dict(os.environ, CC="gcc")
+    big, output = work / "big/sugu", work / "sugu.out"
+    edit = Edits(big / "main.sg", "fn m25_f25(")
+    check = [SUGU, "check", "main.sg"]
+    build = lambda source, to: [SUGU, "build", source, "-o", to]
+    got = {}
+    got["check"], check_memory = repeat(check, big)
+    got["check edit"], _ = repeat(check, big, before=edit)
+    _, emit_memory = repeat([SUGU, "emit", "c", "main.sg"], big)
+    got["memory"] = max(check_memory, emit_memory)
+    got["release"], got["release memory"] = repeat(build("main.sg", output), big, env)
+    got["release edit"], _ = repeat(build("main.sg", output), big, env, before=edit)
+    edit.finish()
+    run(build("main.sg", output), big, env)
+    got["big answer"] = answer(output)
+    got["compiler"] = SUGU.stat().st_size
+
+    hello = work / "hello.out"
+    run(build(REPO / "examples/hello.sg", hello), work, env)
+    got |= footprint(work, hello)
+    for name, source, expected in SPEED:
+        run(build(source, output), work, env)
+        got[name] = speed(output, expected)
+    return got
+
+
+def measure_blood(work):
+    path = os.pathsep.join(map(str, [blood_directory(), TOOLS / "clang/bin", os.environ["PATH"]]))
+    libraries = f"{TOOLS}/clang/usr/lib/x86_64-linux-gnu"
+    cache = work / "cache"
+    env = dict(os.environ, PATH=path, LD_LIBRARY_PATH=libraries, XDG_CACHE_HOME=str(cache))
+    blood = str(blood_directory() / "blood")
+    forget = lambda: shutil.rmtree(cache / "blood", ignore_errors=True)
+    big, output = work / "big/blood", work / "blood.out"
+    edit = Edits(big / "m25.blood", "fn step25(")
+    build = lambda kind: [blood, "build", kind, "gen.main.main", "-o", output]
+    got = {}
+    got["check"], _ = repeat([blood, "check"], big, env, before=forget)
+    got["check edit"], _ = repeat([blood, "check"], big, env, before=edit)
+    got["dev"], got["memory"] = repeat(build("--dev"), big, env, before=forget)
+    got["dev edit"], _ = repeat(build("--dev"), big, env, before=edit)
+    got["release"], got["release memory"] = repeat(build("--release"), big, env, before=forget)
+    got["release edit"], _ = repeat(build("--release"), big, env, before=edit)
+    edit.finish()
+    run(build("--release"), big, env)
+    got["big answer"] = answer(output)
+    got["compiler"] = Path(blood).stat().st_size
+
+    def compile_program(name):
+        package = work / f"blood-{name}"
+        package.mkdir()
+        (package / "package.blood").write_text(PACKAGE)
+        shutil.copy(PROGRAMS / f"{name}.blood", package / "main.blood")
+        run(build("--release"), package, env)
+
+    compile_program("hello")
+    got |= footprint(work, output)
+    for name, source, expected in SPEED:
+        compile_program(source.stem)
+        got[name] = speed(output, expected)
+
+    package = work / "blood-tests"
+    package.mkdir()
+    (package / "package.blood").write_text(PACKAGE)
+    for file in range(TESTS // TESTS_PER_FILE):
+        name = "main" if file == 0 else f"t{file}"
+        text = f"namespace gen.{name}\n\npub fn double(n: i32) -> i32 {{\n    return n * 2 + 0\n}}\n"
+        if file == 0:
+            text += "\npub fn main() {}\n"
+        for test in range(TESTS_PER_FILE):
+            text += f'\ntest "doubles {test}" {{\n    assert double({test}) == {test * 2}\n}}\n'
+        (package / f"{name}.blood").write_text(text)
+    # Adding a different zero is an edit that every test in the file must survive.
+    target, zeros = package / "t7.blood", iter(range(1, 100))
+    original = target.read_text()
+
+    def edit_test():
+        n = next(zeros)
+        target.write_text(original.replace("+ 0", f"+ {n} - {n}"))
+
+    got["tests"], _ = repeat([blood, "test"], package, env, before=forget)
+    got["tests edit"], _ = repeat([blood, "test"], package, env, before=edit_test)
+    return got
+
+
+def blood_directory():
+    version = re.search(r"^BLOOD_VERSION=(.+)$", (REPO / "bench/tools.sh").read_text(), re.M)[1]
+    return TOOLS / f"blood-{version}"
+
+
+def footprint(work, program):
+    probe = work / "footprint"
+    if not probe.exists():
+        run(["cc", "-O2", "-o", probe, RESEARCH / "codegen/footprint.c"], work)
+    text = subprocess.run([probe, "200", program], capture_output=True, text=True, check=True).stdout
+    start, resident, private = re.fullmatch(r"start ([\d.]+) ms .*resident (\d+) KB, private (\d+) KB\n", text).groups()
+    return {"hello": program.stat().st_size, "start": float(start) / 1000,
+            "resident": int(resident) * KB, "private": int(private) * KB}
+
+
+def speed(program, expected):
+    if answer(program) != expected:
+        sys.exit(f"{program} printed {answer(program)}, expected {expected}")
+    return repeat([program], REPO, runs=30)[0]
+
+
+def seconds(value):
+    return f"{value * 1000:,.2f} ms" if value < 0.01 else f"{value * 1000:,.1f} ms" if value < 0.1 else f"{value * 1000:,.0f} ms"
+
+
+def size(value):
+    return f"{value / MB:,.1f} MB" if value >= MB else f"{value / KB:,.0f} KB"
+
+
+# Limit name, measurement, limit, and unit. Limits are copied from DIRECTION.md.
+LIMITS = [
+    ("Check everything", "check", 0.150, seconds),
+    ("Check after a one-line edit", "check edit", 0.010, seconds),
+    ("Development build of everything", "dev", 0.200, seconds),
+    ("Development build after a one-line edit", "dev edit", 0.025, seconds),
+    ("Release build of everything", "release", 2.5, seconds),
+    ("Release build after a one-line edit", "release edit", 0.500, seconds),
+    ("Compiler peak memory", "memory", 64 * MB, size),
+    ("Compiler size", "compiler", 2 * MB, size),
+    ("Smallest release program", "hello", 32 * KB, size),
+    ("Its start time", "start", 0.0005, seconds),
+    ("Its private memory", "private", 104 * KB, size),
+    ("Its resident memory", "resident", 1.7 * MB, size),
+]
+# These have no number in DIRECTION.md, so Blood's result is the limit.
+AGAINST_BLOOD = [(f"Speed: {name.lower()}", name) for name, _, _ in SPEED] + [
+    (f"Test runner: {TESTS:,} tests", "tests"),
+    ("Test runner after a one-line edit", "tests edit"),
+]
+
+
+def print_table(sugu, blood):
+    rows = [("", "Limit", "Sugu", "Blood", "Result")]
+    limits = LIMITS + [(name, key, blood.get(key), seconds) for name, key in AGAINST_BLOOD]
+    for name, key, limit, unit in limits:
+        ours, theirs = sugu.get(key), blood.get(key)
+        show = lambda value: "unavailable" if value is None else unit(value)
+        result = "unavailable" if ours is None or limit is None else "pass" if ours <= limit else "miss"
+        shown_limit = show(limit) if (name, key) not in AGAINST_BLOOD else "Blood"
+        rows.append((name, shown_limit, show(ours), show(theirs), result))
+    widths = [max(len(row[i]) for row in rows) for i in range(5)]
+    line = lambda row: "| " + " | ".join(cell.ljust(w) if i in (0, 4) else cell.rjust(w)
+                                          for i, (cell, w) in enumerate(zip(row, widths))) + " |"
+    rule = "| " + " | ".join("-" * w if i in (0, 4) else "-" * (w - 1) + ":" for i, w in enumerate(widths)) + " |"
+    print("\n".join([line(rows[0]), rule, *map(line, rows[1:])]))
+
+
+def main():
+    if sys.platform != "linux":
+        sys.exit("the limits are for Linux amd64")
+    subprocess.run(["cargo", "build", "--release", "--quiet"], cwd=REPO, check=True)
+    has_blood = subprocess.run(["sh", REPO / "bench/tools.sh", TOOLS]).returncode == 0
+    TOOLS.mkdir(parents=True, exist_ok=True)
+    started, load = time.perf_counter(), os.getloadavg()[0]
+    with tempfile.TemporaryDirectory(dir=TOOLS, prefix="work-") as directory:
+        work = Path(directory)
+        run([sys.executable, RESEARCH / "codegen/gen.py", work / "big"], work)
+        sugu = measure_sugu(work)
+        blood = measure_blood(work) if has_blood else {}
+    if blood and sugu["big answer"] != blood["big answer"]:
+        sys.exit(f"the large programs disagree: Sugu {sugu['big answer']}, Blood {blood['big answer']}")
+    print_table(sugu, blood)
+    print(f"\nLoad average {load:.1f} before and {os.getloadavg()[0]:.1f} after, on {os.cpu_count()} processors. "
+          f"Took {time.perf_counter() - started:.0f} s.")
+    print(f"Sugu's release builds use GCC on one C file, which took up to {size(sugu['release memory'])} of memory. "
+          "Its compiler memory above excludes GCC.")
+    print("Sugu is unavailable where it has no development build or `sugu test` yet.")
+
+
+main()
