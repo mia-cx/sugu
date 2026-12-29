@@ -44,6 +44,7 @@ impl Parser {
     fn file(mut self, interface: bool) -> PResult<File> {
         let mut functions = Vec::new();
         let mut structs = Vec::new();
+        let mut tests = Vec::new();
         loop {
             self.skip_newlines();
             let docs = self.docs()?;
@@ -52,10 +53,11 @@ impl Parser {
                     imports: self.imports,
                     structs,
                     functions,
+                    tests,
                 });
             }
             if !interface && *self.peek() == Tok::Import {
-                if !functions.is_empty() || !structs.is_empty() {
+                if !functions.is_empty() || !structs.is_empty() || !tests.is_empty() {
                     return Err(self.error(
                         Code::LateImport,
                         "imports go at the top of the file, before any declaration",
@@ -90,6 +92,17 @@ impl Parser {
                     functions.push(decl);
                     self.end_of("function")?;
                 }
+                // Only a string after it makes `test` special, so it stays an
+                // ordinary name everywhere else.
+                Tok::Ident(word)
+                    if word == "test"
+                        && !interface
+                        && export.is_none()
+                        && matches!(self.peek_at(1), Tok::Str(_)) =>
+                {
+                    tests.push(self.test()?);
+                    self.end_of("test")?;
+                }
                 _ if export.is_some() => {
                     return Err(self.unexpected(&format!("`fn` or `struct` after `{EXPORT}`")));
                 }
@@ -102,6 +115,24 @@ impl Parser {
                 _ => return Err(self.unexpected("`fn` or `struct`")),
             }
         }
+    }
+
+    fn test(&mut self) -> PResult<FnDecl> {
+        self.bump();
+        let span = self.span();
+        let Tok::Str(name) = self.peek().clone() else {
+            unreachable!("a string makes it a test");
+        };
+        self.bump();
+        Ok(FnDecl {
+            export: None,
+            docs: None,
+            name,
+            span,
+            params: Vec::new(),
+            ret: None,
+            body: self.block()?,
+        })
     }
 
     fn struct_decl(&mut self, docs: Option<String>, export: Option<Span>) -> PResult<StructDecl> {

@@ -148,7 +148,9 @@ impl Runtime {
         if !is_identifier(name) {
             return Err(RegisterError::InvalidName(name.into()));
         }
-        if name == "print" || self.hosts.iter().any(|host| host.sig.name == name) {
+        if crate::lower::PRELUDE.contains(&name)
+            || self.hosts.iter().any(|host| host.sig.name == name)
+        {
             return Err(RegisterError::Taken(name.into()));
         }
         let (params, ret) = F::signature();

@@ -101,7 +101,7 @@ pub fn json_entry(
     )
 }
 
-fn json_string(text: &str) -> String {
+pub fn json_string(text: &str) -> String {
     let mut out = String::from("\"");
     for c in text.chars() {
         match c {
@@ -186,6 +186,10 @@ codes! {
     NoValue "no-value" "The function returns nothing, so its result can't be used."
     ReturnValue "return-value" "`return` needs a value exactly when the function declares a return type."
     MissingReturn "missing-return" "The function declares a return type, but some path reaches its end without `return`."
+
+    MisplacedExpect "misplaced-expect" "`expect` works only inside a `test`."
+    ComputedExpectation "computed-expectation" "Write the expected value out, second. A value calculated by code can be wrong in the same way as the code it checks."
+    UselessTest "useless-test" "The test or check can't fail. Compare something the code produces with the value it should be."
 
     MissingArgument "missing-argument" "The call leaves out a parameter. Every parameter needs a value."
     TooManyArguments "too-many-arguments" "The call has more values than the function has parameters."

@@ -30,6 +30,8 @@ pub mod ir;
 pub mod native;
 #[doc(hidden)]
 pub mod package;
+#[doc(hidden)]
+pub mod testing;
 
 pub use diag::{Code, Diagnostic, Fix, Span};
 pub use embed::{
@@ -44,6 +46,20 @@ pub fn compile(
     hosts: &[ir::HostSig],
     require_main: bool,
 ) -> Result<ir::Program, CompileError> {
+    lowered(source, hosts, require_main, false)
+}
+
+/// Like `compile`, with the tests in the source and what `expect` calls.
+pub(crate) fn compile_tests(source: &str, require_main: bool) -> Result<ir::Program, CompileError> {
+    lowered(source, &lower::expectations(), require_main, true)
+}
+
+fn lowered(
+    source: &str,
+    hosts: &[ir::HostSig],
+    require_main: bool,
+    tests: bool,
+) -> Result<ir::Program, CompileError> {
     let file =
         parser::parse(lexer::lex(source)).map_err(|error| CompileError::Source(vec![*error]))?;
     if let Some(span) = module_syntax(&file) {
@@ -55,8 +71,15 @@ pub fn compile(
         return Err(CompileError::Source(vec![error]));
     }
     let path: std::rc::Rc<str> = "".into();
-    let module = lower::module(&path, &file, &Default::default(), hosts, require_main)
-        .map_err(CompileError::Source)?;
+    let module = lower::module(
+        &path,
+        &file,
+        &Default::default(),
+        hosts,
+        require_main,
+        tests,
+    )
+    .map_err(CompileError::Source)?;
     let program = ir::Program {
         main: require_main.then(|| ir::Symbol {
             module: path.clone(),
