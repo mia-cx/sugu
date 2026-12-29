@@ -92,7 +92,7 @@ when there is one certain edit. `CompileError::Internal` reports a compiler bug.
 | `UnknownFunction` | The script has no function by that name. | No |
 | `Arguments` | Wrong argument count or types, or a struct result. | No |
 | `ForeignScript` | Another runtime compiled the script. | No |
-| `Panic { message, span }` | `integer overflow`, `division by zero`, or `call depth limit exceeded`. | Yes |
+| `Panic { message, span }` | `integer overflow`, `division by zero`, `call depth limit exceeded`, or `out of stack space`. | Yes |
 | `OutOfFuel` | The call used up its fuel. | Yes |
 | `Host { function, message, span }` | A host function returned `Err`. | Yes |
 
@@ -114,6 +114,7 @@ fuel bounds how many lines one call can print.
 | --- | --- | --- |
 | Fuel | 1,000,000 per call | One unit per IR statement executed and per loop iteration. Configurable. |
 | Call depth | 10,000 active calls | The language's limit, counting the entry call and host calls. Not configurable. |
+| Call memory | 64 MB | What the variables of all active calls take together. Not configurable. |
 
 - **Fuel** is deterministic: the same script, arguments, and host results use
   the same fuel and fail at the same point, including loops whose conditions
@@ -131,9 +132,9 @@ fuel bounds how many lines one call can print.
   integration suite compiles and runs a 120-block recursive function on
   a 2 MiB thread in debug and release; arbitrary small host stacks are
   unsupported.
-- **Heap.** Memory grows with the active call depth times each function's
-  locals and nesting, plus string sizes and the output buffer. There is no
-  memory budget; allocation failure behaves as it does elsewhere in Rust.
+- **Call memory** past the limit is `CallError::Panic` with `out of stack space`.
+  Outside that limit are nesting inside a call, string sizes and the output
+  buffer. Allocation failure behaves as it does elsewhere in Rust.
 
 ## Trust model
 

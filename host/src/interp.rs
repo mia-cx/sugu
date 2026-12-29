@@ -10,8 +10,9 @@ use std::rc::Rc;
 
 use crate::diag::Span;
 use crate::ir::{
-    Argument, BinOp, Callee, Function, HostId, HostSig, LocalId, MAX_CALL_DEPTH, Operand,
-    PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, Place, Program, Rvalue, Stmt, Ty,
+    Argument, BinOp, Callee, Function, HostId, HostSig, LocalId, MAX_CALL_DEPTH, Mode, Operand,
+    PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, PANIC_STACK, Place, Program, Rvalue,
+    Stmt, Ty,
 };
 
 /// Why a run stopped early.
@@ -69,6 +70,21 @@ pub(crate) struct LinkedFunction {
     path: Rc<str>,
     strings: Rc<[Rc<str>]>,
     targets: Vec<usize>,
+    /// The memory one call takes.
+    size: usize,
+}
+
+/// The memory that active calls may take together, so that deep calls with large
+/// structs end in a panic as they do natively, and not in a full machine.
+const STACK: usize = 64 << 20;
+
+/// The memory a value takes here, which is much more than its native layout.
+fn memory(ty: &Ty) -> usize {
+    let inside = match ty {
+        Ty::Struct(def) => def.fields.iter().map(|(_, ty)| memory(ty)).sum(),
+        Ty::Int | Ty::Bool | Ty::String => 0,
+    };
+    size_of::<Value>() + inside
 }
 
 impl Executable {
@@ -80,7 +96,22 @@ impl Executable {
             let strings: Rc<[Rc<str>]> = module.strings.into();
             for (name, code) in module.functions {
                 ids.insert(name, functions.len());
+                // A borrowed parameter is a reference, whatever it points to.
+                let modes = code
+                    .param_modes
+                    .iter()
+                    .map(Some)
+                    .chain(std::iter::repeat(None));
+                let locals = code
+                    .locals
+                    .iter()
+                    .zip(modes)
+                    .map(|(local, mode)| match mode {
+                        Some(Mode::Read | Mode::Mut) => size_of::<Value>(),
+                        _ => memory(&local.ty),
+                    });
                 functions.push(LinkedFunction {
+                    size: size_of::<Call>() + locals.sum::<usize>(),
                     code,
                     path: path.clone(),
                     strings: strings.clone(),
@@ -140,6 +171,7 @@ pub(crate) fn call(
         locals: Vec::new(),
         calls: Vec::new(),
         control: Vec::new(),
+        stack: 0,
     };
     let base = interp.enter(func, None);
     for (slot, arg) in interp.locals[base..].iter_mut().zip(args) {
@@ -174,6 +206,8 @@ struct Interp<'a, 'e> {
     /// depth limit.
     calls: Vec<Call<'a>>,
     control: Vec<Block<'a>>,
+    /// The memory of all active calls, by `LinkedFunction::size`.
+    stack: usize,
 }
 
 impl<'a> Interp<'a, '_> {
@@ -181,6 +215,7 @@ impl<'a> Interp<'a, '_> {
     /// start.
     fn enter(&mut self, function: &'a LinkedFunction, dst: Option<usize>) -> usize {
         let locals_base = self.locals.len();
+        self.stack += function.size;
         self.locals
             .extend(function.code.locals.iter().map(|local| match local.ty {
                 Ty::Int => Value::Int(0),
@@ -206,6 +241,7 @@ impl<'a> Interp<'a, '_> {
     /// receives it: the entry call's result, or a discarded one.
     fn leave(&mut self, value: Option<Value>) -> Option<Value> {
         let call = self.calls.pop().expect("an active call");
+        self.stack -= call.function.size;
         // Return skips all pending branches and loops in this call, while its
         // caller's cursor already points to the statement after the call.
         self.control.truncate(call.control_base);
@@ -346,8 +382,11 @@ impl<'a> Interp<'a, '_> {
         let dst = dst.map(|dst| caller_base + dst);
         match callee {
             Callee::Fn(index) => {
-                let target = caller.function.targets[*index];
-                let callee_base = self.enter(&self.program.functions[target], dst);
+                let target = &self.program.functions[caller.function.targets[*index]];
+                if self.stack + target.size > STACK {
+                    return Err(panic(PANIC_STACK, span));
+                }
+                let callee_base = self.enter(target, dst);
                 // Arguments are already lowered operands. Read caller slots
                 // even when growing the shared vector relocated it.
                 for (index, arg) in args.iter().enumerate() {
