@@ -177,11 +177,17 @@ fn a_script_runs_by_its_path_or_starts_itself() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("script-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let text = "#!/usr/bin/env sugu\nfn main() {\n    print(\"hi\")\n    print(1 / 0)\n}\n";
-    // Without an extension, as shell scripts usually are.
+    fs::write(dir.join("script.sg"), text).unwrap();
+    // Without an extension, as shell scripts usually are. Copied by another
+    // process, because Linux refuses to run a file that is open for writing, and
+    // a process started by a test beside this one would briefly inherit ours.
     let script = dir.join("script");
-    fs::write(&script, text).unwrap();
+    let copied = Command::new("cp")
+        .arg(dir.join("script.sg"))
+        .arg(&script)
+        .status();
+    assert!(copied.unwrap().success());
     fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-    fs::copy(&script, dir.join("script.sg")).unwrap();
 
     let sugu = Path::new(env!("CARGO_BIN_EXE_sugu"));
     let command = |program: &Path, args: &[&str]| {
@@ -199,8 +205,20 @@ fn a_script_runs_by_its_path_or_starts_itself() {
         (command(sugu, &["./script"]), "./script"),
         (command(env, &["./script"]), "./script"),
     ];
+    // Linux allows any bytes in a name. macOS doesn't.
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let odd = dir.join(std::ffi::OsStr::from_bytes(b"odd-\xff.sg"));
+        fs::write(&odd, "fn main() { print(1) }").unwrap();
+        let run = Command::new(sugu).arg(&odd).output().unwrap();
+        assert_eq!(run.stdout, b"1\n", "{run:?}");
+    }
     let unknown = command(sugu, &["script"]);
     let with_argument = command(sugu, &["script.sg", "more"]);
+    // Written like an option, so never a program.
+    fs::copy(dir.join("script.sg"), dir.join("-x.sg")).unwrap();
+    let option = command(sugu, &["-x.sg"]);
     // Anywhere but at the very start it is not a script line.
     fs::write(dir.join("late.sg"), format!("\n{text}")).unwrap();
     let late = command(sugu, &["late.sg"]);
@@ -217,5 +235,6 @@ fn a_script_runs_by_its_path_or_starts_itself() {
     }
     assert_eq!(unknown.status.code(), Some(2));
     assert_eq!(with_argument.status.code(), Some(2));
+    assert_eq!(option.status.code(), Some(2));
     assert_eq!(late.status.code(), Some(1));
 }

@@ -160,7 +160,7 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
         Some("build") => parse_build(&rest),
         // No command looks like this. A script that starts itself comes with a
         // slash, whatever its extension.
-        Some(path) if path.ends_with(".sg") || (path.contains('/') && !is_option(command)) => {
+        _ if is_program(command) => {
             if !rest.is_empty() {
                 return Err("programs cannot take arguments yet".into());
             }
@@ -221,6 +221,12 @@ fn parse_build(rest: &[&OsString]) -> Result<Cli, String> {
         (None, _) => Err("`build` needs a PATH".into()),
         (Some(_), None) => Err("`build` needs `-o OUTPUT`".into()),
     }
+}
+
+/// Looks only at the ASCII in a path, whose other bytes may be anything.
+fn is_program(arg: &OsString) -> bool {
+    let path = arg.to_string_lossy();
+    !is_option(arg) && (path.ends_with(".sg") || path.contains('/'))
 }
 
 fn is_option(arg: &OsString) -> bool {
