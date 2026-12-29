@@ -1,0 +1,4 @@
+fn change(n: &Int) {
+    n = 1
+}
+fn main() {}

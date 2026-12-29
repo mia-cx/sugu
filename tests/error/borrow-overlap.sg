@@ -1,0 +1,6 @@
+struct Pixel { r: Int }
+fn see(p: &Pixel, r: &mut Int) {}
+fn main() {
+    let p = Pixel(r: 1)
+    see(&p, &mut p.r)
+}

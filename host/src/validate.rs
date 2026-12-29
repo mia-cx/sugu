@@ -1,10 +1,12 @@
 //! Independent checks on the IR every backend consumes.
 //!
-//! A rejection is a compiler bug. The checks cover types, indices, `break`
+//! A rejection is a compiler bug. The checks cover types, indices, borrows, `break`
 //! placement, and returns on every path. They catch some lowering mistakes;
 //! they do not show that lowering preserved the source program's meaning.
 
-use crate::ir::{BinOp, Callee, Function, Module, Operand, Program, Rvalue, Stmt, Symbol, Ty};
+use crate::ir::{
+    Argument, BinOp, Callee, Function, Mode, Module, Operand, Program, Rvalue, Stmt, Symbol, Ty,
+};
 use crate::lower::Interfaces;
 
 fn resolve<'a>(program: &'a Program, symbol: &Symbol) -> Result<&'a Function, String> {
@@ -23,7 +25,7 @@ pub fn validate(program: &Program) -> Result<(), String> {
 pub fn partial(program: &Program, interfaces: &Interfaces) -> Result<(), String> {
     if let Some(main) = &program.main {
         let main = resolve(program, main)?;
-        if main.param_count != 0 || main.ret.is_some() {
+        if !main.param_modes.is_empty() || main.ret.is_some() {
             return Err("`main` must take no parameters and return no value".into());
         }
     }
@@ -54,7 +56,7 @@ struct Checker<'a> {
 
 impl Checker<'_> {
     fn function(&self) -> Result<(), String> {
-        if self.function.param_count > self.function.locals.len() {
+        if self.function.param_modes.len() > self.function.locals.len() {
             return Err("more parameters than locals".into());
         }
         self.block(&self.function.body, 0)?;
@@ -71,18 +73,29 @@ impl Checker<'_> {
         Ok(())
     }
 
+    fn writable(&self, id: usize) -> Result<(), String> {
+        if self.function.param_modes.get(id) == Some(&Mode::Read) {
+            return Err(format!("write through read-only parameter {id}"));
+        }
+        Ok(())
+    }
+
     fn stmt(&self, stmt: &Stmt, loop_depth: u32) -> Result<(), String> {
         match stmt {
             Stmt::Assign { dst, value } => {
+                self.writable(*dst)?;
                 let dst_ty = self.local(*dst)?;
                 let value_ty = self.rvalue(value)?;
                 expect(dst_ty, value_ty, "assignment")
             }
-            Stmt::SetField { base, index, value } => expect(
-                self.field(*base, *index)?,
-                self.operand(*value)?,
-                "field assignment",
-            ),
+            Stmt::SetField { base, index, value } => {
+                self.writable(*base)?;
+                expect(
+                    self.field(*base, *index)?,
+                    self.operand(*value)?,
+                    "field assignment",
+                )
+            }
             Stmt::Call { callee, args, .. } => self.call(callee, args).map(|_| ()),
             Stmt::Print(values) => {
                 for value in values {
@@ -175,8 +188,8 @@ impl Checker<'_> {
         }
     }
 
-    fn call(&self, callee: &Callee, args: &[Operand]) -> Result<Option<Ty>, String> {
-        let (name, params, ret): (&str, Vec<Ty>, _) = match callee {
+    fn call(&self, callee: &Callee, args: &[Argument]) -> Result<Option<Ty>, String> {
+        let (name, params, ret): (&str, Vec<(Ty, Mode)>, _) = match callee {
             Callee::Fn(index) => {
                 let symbol = self
                     .function
@@ -188,8 +201,12 @@ impl Checker<'_> {
                     if *symbol.module != *self.path && !function.exported {
                         return Err(format!("`{}#{}` is private", symbol.module, symbol.name));
                     }
-                    let params = function.locals.iter().take(function.param_count);
-                    let params = params.map(|local| local.ty.clone()).collect();
+                    let params = function
+                        .locals
+                        .iter()
+                        .map(|local| local.ty.clone())
+                        .zip(function.param_modes.iter().copied())
+                        .collect();
                     (&symbol.name, params, function.ret.clone())
                 } else {
                     let export = self
@@ -205,6 +222,7 @@ impl Checker<'_> {
                         .params
                         .iter()
                         .map(|(_, ty)| ty.clone())
+                        .zip(export.signature.modes.iter().copied())
                         .collect();
                     (&symbol.name, params, export.signature.ret.clone())
                 }
@@ -215,14 +233,46 @@ impl Checker<'_> {
                     .hosts
                     .get(*id)
                     .ok_or("call to an unknown host function index")?;
-                (&host.name, host.params.clone(), host.ret.clone())
+                let params = host
+                    .params
+                    .iter()
+                    .map(|ty| (ty.clone(), Mode::Value))
+                    .collect();
+                (&host.name, params, host.ret.clone())
             }
         };
         if args.len() != params.len() {
             return Err(format!("wrong argument count for `{name}`"));
         }
-        for (arg, param) in args.iter().zip(params) {
-            expect(param, self.operand(*arg)?, "argument")?;
+        for (i, (&arg, (param, mode))) in args.iter().zip(params).enumerate() {
+            let (ty, actual) = match arg {
+                Argument::Value(value) => (self.operand(value)?, Mode::Value),
+                Argument::Borrow { place, mutable } => {
+                    if mutable {
+                        self.writable(place.root)?;
+                    }
+                    for earlier in &args[..i] {
+                        if let Argument::Borrow {
+                            place: other,
+                            mutable: writes,
+                        } = earlier
+                            && (mutable || *writes)
+                            && place.overlaps(*other)
+                        {
+                            return Err(format!("overlapping borrows in call to `{name}`"));
+                        }
+                    }
+                    let ty = match place.field {
+                        Some(index) => self.field(place.root, index)?,
+                        None => self.local(place.root)?,
+                    };
+                    (ty, if mutable { Mode::Mut } else { Mode::Read })
+                }
+            };
+            if actual != mode {
+                return Err(format!("wrong argument mode for `{name}`"));
+            }
+            expect(param, ty, "argument")?;
         }
         Ok(ret)
     }
@@ -274,4 +324,26 @@ fn returns(stmts: &[Stmt]) -> bool {
         | Stmt::Loop(_)
         | Stmt::Break => false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_lowering_error_cannot_give_two_writers_the_same_slot() {
+        let source = "fn swap(a: &mut Int, b: &mut Int) {}\nfn main() { let x = 1\nlet y = 2\nswap(&mut x, &mut y) }";
+        let mut program = crate::compile(source, &[], true).unwrap();
+        let functions = &mut program.modules.get_mut("").unwrap().functions;
+        let main = functions.get_mut("main").unwrap();
+        let Some(Stmt::Call { args, .. }) = main.body.last_mut() else {
+            panic!("expected swap")
+        };
+        args[1] = args[0];
+        assert!(
+            validate(&program)
+                .unwrap_err()
+                .contains("overlapping borrows")
+        );
+    }
 }

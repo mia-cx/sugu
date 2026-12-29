@@ -1,3 +1,3 @@
 status 1
 --- stderr
-{program}:2:17: error: this alpha does not support ...
+{program}:2:17: error: borrows are only allowed as call arguments

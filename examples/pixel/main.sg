@@ -2,7 +2,8 @@ import color
 
 fn main() {
     let original = color::Pixel(r: 12, g: 34, b: 56, a: 128)
-    let inverted = color#invert(original)
+    let inverted = original
+    color#invert(&mut inverted)
     print(original.r, original.g, original.b, original.a)
     print(inverted.r, inverted.g, inverted.b, inverted.a)
 }
