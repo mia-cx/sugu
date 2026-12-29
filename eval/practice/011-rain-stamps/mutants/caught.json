@@ -1,0 +1,5 @@
+{
+  "ignore-closure.patch": ["example-wheel", "late-credit", "all-finished", "open-ride", "all-open"],
+  "duplicate-credit.patch": ["late-credit", "after-finish"],
+  "no-late-credit.patch": ["after-finish"]
+}
