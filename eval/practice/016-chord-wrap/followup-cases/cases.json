@@ -1,0 +1,57 @@
+{
+  "up-two": {
+    "requirement": "moved",
+    "input": "60\n# Song {+2}\n[C]a b c [Am7]d e f [Bb]g h i [E]j k l [F#m]m",
+    "expected": "Song\n====\n\n    D     Bm7   C     F#    G#m\n1.  a b c d e f g h i j k l m"
+  },
+  "down-three": {
+    "requirement": "moved",
+    "input": "60\n# Song {-3}\n[C]a b c [Am7]d e f [Bb]g h i [Db]j k l [Cb]m n [B#]o [E#]p [Fb]q",
+    "expected": "Song\n====\n\n    A     F#m7  G     A#    G#  A D C#\n1.  a b c d e f g h i j k l m n o p q"
+  },
+  "bass-moves-too": {
+    "requirement": "moved",
+    "input": "60\n# Song {+1}\n[D/F#]a b c [C6/9]d e f [Am/Gb]g h i [G7/add4]j k l [E/B]m",
+    "expected": "Song\n====\n\n    D#/G  C#6/9 A#m/G G#7/add4 F/C\n1.  a b c d e f g h i j k l    m"
+  },
+  "what-follows-the-note-stays": {
+    "requirement": "moved",
+    "input": "70\n# Song {+5}\n[C#dim7]a b c [Dbsus4]d e f [GM7b5]g h i [A#9]j k l [Emaj7]m",
+    "expected": "Song\n====\n\n    F#dim7 F#sus4 CM7b5 D#9   Amaj7\n1.  a b c  d e f  g h i j k l m"
+  },
+  "not-a-note": {
+    "requirement": "moved",
+    "input": "60\n# Song {+1}\n[N.C.]a b [x/G]c d [c]e [(G)]f",
+    "expected": "Song\n====\n\n    N.C. x/G c (G)\n1.  a b  c d e f"
+  },
+  "zero-still-renames": {
+    "requirement": "moved",
+    "input": "60\n# Song {+0}\n[Bb]a [Eb/Ab]b c d [F]e",
+    "expected": "Song\n====\n\n    A# D#/G# F\n1.  a  b c d e"
+  },
+  "largest-shifts": {
+    "requirement": "moved",
+    "input": "60\n# Up {+11}\n[C]a [B]b\n# Down {-11}\n[C]a [B]b",
+    "expected": "Up\n==\n\n    B A#\n1.  a b\n\nDown\n====\n\n    C# C\n1.  a  b"
+  },
+  "longer-names-pull-further": {
+    "requirement": "moved",
+    "input": "20\n# Song {+1}\n[C]ab[D]cd [F]e [G]f\n\n[C]ab cd ef gh[D] i",
+    "expected": "Song\n====\n\n    C# D# F# G#\n1.  ab-cd e  f\n\n    C#         D#\n2.  ab cd ef gh i"
+  },
+  "shorter-names-pull-less": {
+    "requirement": "moved",
+    "input": "14\n# Song {+1}\n[F#m]ab[C#]cd [G#]ef",
+    "expected": "Song\n====\n\n    Gm D  A\n1.  ab-cd ef"
+  },
+  "each-song-its-own": {
+    "requirement": "songs",
+    "input": "40\n[C]a\n# One {+2}\n[C]b\n\n>[C]c\n# Two\n[C]d [Bb]e\n# Three {-1}\n[C]f",
+    "expected": "    C\n1.  a\n\nOne\n===\n\n    D\n1.  b\n\n      D\n      c\n\nTwo\n===\n\n    C Bb\n1.  d e\n\nThree\n=====\n\n    B\n1.  f"
+  },
+  "marks-that-are-none": {
+    "requirement": "songs",
+    "input": "40\n# One {+12}\n[C]a\n# Two{+2}\n[C]b\n# Three {2}\n[C]c\n# Four {+2} b\n[C]d\nx {+2}",
+    "expected": "One {+12}\n=========\n\n    C\n1.  a\n\nTwo{+2}\n=======\n\n    C\n1.  b\n\nThree {2}\n=========\n\n    C\n1.  c\n\nFour {+2} b\n===========\n\n    C\n1.  d\n    x {+2}"
+  }
+}

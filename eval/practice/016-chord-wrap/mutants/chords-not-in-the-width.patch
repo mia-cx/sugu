@@ -1,0 +1,11 @@
+--- a/layout.py
++++ b/layout.py
+@@ -29,7 +29,7 @@ class Row:
+         self.text, self.chords, self.empty = text, chords, False
+ 
+     def width(self):
+-        return max(len(self.text), len(self.chords))
++        return len(self.text)
+ 
+     def copy(self):
+         other = Row(self.text)
