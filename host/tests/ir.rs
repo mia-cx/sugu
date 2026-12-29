@@ -122,7 +122,8 @@ fn the_call_depth_limit_counts_across_modules() {
     assert!(interp::run(bouncing(9_999), &mut out).is_ok());
     assert_eq!(out, b"7\n");
 
-    // `ping` makes the odd calls, so `pong` in `a_b` makes the last one.
+    // `ping` runs the odd calls and makes the even ones, so the refused
+    // 10,000th call is in `a::b`.
     let output = run_native("depth-over", &bouncing(10_000));
     assert_eq!(output.status.code(), Some(101));
     assert_eq!(
