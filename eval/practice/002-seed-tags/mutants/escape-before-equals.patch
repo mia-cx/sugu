@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -59,7 +59,7 @@ def read_tag(line):
+             continue
+         name, *value = split(field, "=", 1)
+         start, first, _ = field[0]
+-        if not value and first is not None:
++        if not value and not any(c is None for _, c, _ in field):
+             raise Problem("no equals sign", start)
+         if not name:
+             raise Problem("no name", start)

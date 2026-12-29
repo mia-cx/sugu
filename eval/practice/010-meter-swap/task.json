@@ -1,0 +1,23 @@
+{
+  "family": "meter-swap",
+  "kind": "change",
+  "size": "small",
+  "area": 4,
+  "needs": [],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "unchanged": {"weight": 2, "outcome": "Plots without a swap are billed as before."},
+    "swaps": {"weight": 3, "outcome": "A swap closes the old meter and opens the new one, wherever it stands."},
+    "estimates": {"weight": 3, "outcome": "Unmeasured days are charged at the plot's measured average, rounded once."},
+    "report": {"weight": 1, "outcome": "Estimates are shown only where there are any, and impossible ones are named."}
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "prices": {"weight": 3, "outcome": "Water is charged at the price of the day it was used."},
+      "shares": {"weight": 2, "outcome": "Estimated litres are shared over the unmeasured days before they are priced."}
+    },
+    "replaces": []
+  }
+}

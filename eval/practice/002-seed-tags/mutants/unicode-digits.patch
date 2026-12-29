@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -2,7 +2,7 @@
+ 
+ import re
+ 
+-ESCAPE = re.compile(r"~(?:([;=~ ])|(n)|\{([0-9A-Fa-f]{1,6})\})")
++ESCAPE = re.compile(r"~(?:([;=~ ])|(n)|\{([\dA-Fa-f]{1,6})\})")
+ 
+ 
+ class Problem(Exception):
