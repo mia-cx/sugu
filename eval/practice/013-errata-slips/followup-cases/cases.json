@@ -1,4 +1,14 @@
 {
+  "tie-at-edge": {
+    "requirement": "near",
+    "input": {"page":"abc abc","slips":[["abc","","","Z",3]]},
+    "expected": {"page":"abc abc","results":["tie"]}
+  },
+  "balance-beats-estimate": {
+    "requirement": "near",
+    "input": {"page":"abQ- bQd","slips":[["Q","ab","d","!",3]]},
+    "expected": {"page":"abQ- b!d","results":[7]}
+  },
   "near-left": {
     "requirement": "near",
     "input": {"page":"ox ox ox","slips":[["ox","","","A",2]]},

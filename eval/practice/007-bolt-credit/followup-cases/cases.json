@@ -1,4 +1,9 @@
 {
+  "previous-exact": {
+    "requirement": "prior",
+    "input": {"sold":145,"rate":300,"pieces":[[45,0,0]],"previous":[100,80]},
+    "expected": [120]
+  },
   "used-half": {
     "requirement": "prior",
     "input": {"sold":145,"rate":101,"pieces":[[20,0,0],[60,0,0]],"previous":[55,30]},

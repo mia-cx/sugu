@@ -1,4 +1,9 @@
 {
+  "case-order": {
+    "requirement": "audit",
+    "input": {"slots":10,"heads":10,"faults":[],"commands":[["begin","a",["r"]],["step","a"],["step","a"],["begin","B",["s"]],["step","B"],["step","B"],["audit"],["shutdown"]]},
+    "expected": [[["begin"]],[["mount","r",1]],[["head",1,1]],[["begin"]],[["mount","s",2]],[["head",2,2]],[["B",[],0],["a",[],0]],[["cancel","B"],["drop",2],["eject",2],["cancel","a"],["drop",1],["eject",1]]]
+  },
   "example-repeat": {
     "requirement": "stage",
     "input": {"slots":1,"heads":1,"faults":[],"commands":[["begin","A",["x","x"]],["step","A"],["step","A"],["step","A"],["audit"],["step","A"],["stop","A"]]},

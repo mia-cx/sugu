@@ -1,4 +1,9 @@
 {
+  "case-and-arrival-order": {
+    "requirement": "load",
+    "input": {"crates":[["a",3,["z","y"]],["B",3,[]],["C",1,[]]],"commands":[["pack",[["a","B",["z","y"]]]],["cards"],["pack",[["B","C",["z","missing"]]]]]},
+    "expected": ["ok",[["B",["z","y"],null],["C",[],null],["a",[],null]],"object"]
+  },
   "example-ghost": {
     "requirement": "undo",
     "input": {"crates":[["A",1,["a"]],["B",1,[]],["C",1,[]],["D",1,[]]],"commands":[["pack",[["A","B",["a"]]]],["pack",[["B","C",["a"]]]],["pack",[["C","D",["a"]]]],["undo",1],["cards"],["route","a"]]},

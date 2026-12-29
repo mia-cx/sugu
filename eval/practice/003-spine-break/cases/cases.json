@@ -1,4 +1,14 @@
 {
+  "bar-then-cut": {
+    "requirement": "cuts",
+    "input": {"title":"\\||aa","width":2},
+    "expected": ["|","aa"]
+  },
+  "padded": {
+    "requirement": "literal",
+    "input": {"title":" a ","width":3},
+    "expected": [" a "]
+  },
   "example-poet": {
     "requirement": "cuts",
     "input": {"title":"詩|月光","width":2},

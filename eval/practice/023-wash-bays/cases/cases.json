@@ -1,4 +1,9 @@
 {
+  "brush-order-before-deadline": {
+    "requirement": "state",
+    "input": {"wash":2,"rinse":1,"brushes":2,"delay":5,"until":2,"events":[[0,"arrive","A",5,1],[0,"arrive","B",5,1],[1,"cancel","B"],[2,"cancel","A"]]},
+    "expected": {"log":[[0,"queued","A"],[0,"queued","B"],[0,"start","W",1,"A",1],[0,"start","W",2,"B",2],[1,"cancel","B"],[1,"cleaning",2],[2,"cancel","A"],[2,"cleaning",1]],"waiting":[],"transfer":[],"running":[],"down":[],"clean":[],"cleaning":[[1,7],[2,6]]}
+  },
   "example-transfer": {
     "requirement": "cancel",
     "input": {"wash":1,"rinse":1,"brushes":1,"delay":2,"until":3,"events":[[0,"arrive","A",1,1],[0,"arrive","B",2,1],[1,"cancel","A"]]},

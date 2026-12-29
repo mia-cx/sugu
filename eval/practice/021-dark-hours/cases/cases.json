@@ -1,4 +1,9 @@
 {
+  "zero-still-booked": {
+    "requirement": "errors",
+    "input": {"start":"18:00","rate":10,"minimum":0,"changes":[],"commands":[["book","18:00"],["book","18:30"]]},
+    "expected": [0,"booked"]
+  },
   "example-run": {
     "requirement": "bands",
     "input": {"start":"23:50","rate":30,"minimum":50,"changes":[["00:00",80]],"commands":[["quote","00:05"],["book","00:06"],["extend","00:20"],["return","00:05"]]},

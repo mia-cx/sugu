@@ -1,4 +1,9 @@
 {
+  "equal-left-and-right": {
+    "requirement": "context",
+    "input": {"page":"aQ Qb","slips":[["Q","a","b","X"],[" ","","","_"]]},
+    "expected": {"page":"aQ_Qb","results":["tie",3]}
+  },
   "example-port": {
     "requirement": "conflict",
     "input": {"page":"sea mist, sea fog","slips":[["sea",""," mist","ocean"],["sea",""," mist","bay"]]},

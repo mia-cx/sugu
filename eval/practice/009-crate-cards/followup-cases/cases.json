@@ -1,4 +1,19 @@
 {
+  "independent-receipts": {
+    "requirement": "receipts",
+    "input": {"crates":[["A",3,["a"]],["B",3,[]],["C",3,[]],["D",3,["d"]]],"commands":[["seal","A","x"],["seal","D","y"],["undo",1],["undo",2],["reinstate",3],["reinstate",4],["cards"]]},
+    "expected": ["ok","ok",[1],[2],[1],[2],[["A",["a"],"x"],["B",[],null],["C",[],null],["D",["d"],"y"]]]
+  },
+  "touch-last-destination": {
+    "requirement": "receipts",
+    "input": {"crates":[["A",3,["a"]],["B",3,[]],["C",3,[]],["D",3,["d"]]],"commands":[["pack",[["A","B",["a"]]]],["pack",[["B","C",["a"]]]],["undo",1],["pack",[["D","C",["d"]]]],["reinstate",3]]},
+    "expected": ["ok","ok",[1,2],"ok","void"]
+  },
+  "later-undo-reaches-receipt": {
+    "requirement": "receipts",
+    "input": {"crates":[["A",3,["a"]],["B",3,[]],["C",3,[]],["D",3,["d"]]],"commands":[["pack",[["A","B",["a"]]]],["pack",[["B","C",["a"]]]],["pack",[["C","D",["a"]]]],["undo",3],["undo",1],["reinstate",4]]},
+    "expected": ["ok","ok","ok",[3],[1,2],"void"]
+  },
   "restore-cascade": {
     "requirement": "receipts",
     "input": {"crates":[["A",3,["a","b"]],["B",3,["c"]],["C",3,[]],["D",3,["d"]]],"commands":[["pack",[["A","B",["a"]]]],["pack",[["B","C",["a"]]]],["seal","C","U"],["undo",1],["cards"],["reinstate",4],["cards"],["route","a"],["seal-log","U"],["reinstate",4],["undo",2],["cards"]]},

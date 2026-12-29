@@ -1,4 +1,9 @@
 {
+  "two-separate-gaps": {
+    "requirement": "outages",
+    "input": {"start":"18:00","rate":10,"minimum":0,"changes":[],"outages":[["18:00","18:10"],["18:20","18:30"]],"commands":[["quote","18:35"]]},
+    "expected": [10]
+  },
   "interrupted": {
     "requirement": "outages",
     "input": {"start":"23:50","rate":30,"minimum":10,"changes":[["00:05",80]],"commands":[["book","00:10"],["extend","00:25"],["return","00:16"]],"outages":[["23:55","00:05"]]},

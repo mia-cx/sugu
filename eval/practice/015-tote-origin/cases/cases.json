@@ -1,4 +1,9 @@
 {
+  "same-start": {
+    "requirement": "errors",
+    "input": {"batches":[["L",1,4],["M",1,2]],"totes":[["T",6]],"recall":[]},
+    "expected": {"error":"duplicate"}
+  },
   "contained": {
     "requirement": "recall",
     "input": {"batches":[["P",1,9]],"totes":[["X",9]],"recall":[[1,9],[3,4]]},

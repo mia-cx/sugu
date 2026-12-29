@@ -1,4 +1,9 @@
 {
+  "zero-piece": {
+    "requirement": "cut",
+    "input": {"sold":100,"rate":500,"pieces":[[0,0,0],[0,1,0]]},
+    "expected": {"piece":2,"error":"trim"}
+  },
   "example-cut": {
     "requirement": "cut",
     "input": {"sold":140,"rate":300,"pieces":[[37,2,4],[30,0,0]]},

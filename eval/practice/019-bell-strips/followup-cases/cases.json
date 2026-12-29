@@ -1,4 +1,9 @@
 {
+  "echo-keeps-spaces": {
+    "requirement": "echo",
+    "input": "\" go \",~",
+    "expected": "\" go \"*2"
+  },
   "echo-used": {
     "requirement": "echo",
     "input": "A,~",
