@@ -55,34 +55,39 @@ pub fn module(
                 import.span,
                 format!("no module named `{target}`"),
             ));
+            // Calls into it add nothing to this error. The rest is checked.
+            imports.insert(import.name.as_str(), (path, &None));
         }
     }
+    let mut valid = true;
     let mut sigs = BTreeMap::new();
     for (index, decl) in decls.iter().enumerate() {
         match signature(decl, &decls[..index], hosts) {
             Ok(sig) => {
                 sigs.insert(Rc::from(decl.name.as_str()), sig);
             }
-            Err(error) => errors.extend(error.map(|error| *error)),
+            Err(error) => {
+                valid = false;
+                errors.extend(error.map(|error| *error));
+            }
         }
     }
-    if !errors.is_empty() {
-        return Err(errors);
-    }
-
     if require_main {
-        let Some(main) = decls.iter().find(|f| f.name == "main") else {
-            let start = Span { line: 1, col: 1 };
-            return Err(vec![Diagnostic::new(
-                Code::MissingMain,
-                start,
-                "the program has no `fn main()`",
-            )]);
-        };
-        if !main.params.is_empty() || main.ret.is_some() {
-            let message = "`main` must take no parameters and return no value";
-            return Err(vec![Diagnostic::new(Code::InvalidMain, main.span, message)]);
+        match decls.iter().find(|f| f.name == "main") {
+            None => {
+                let start = Span { line: 1, col: 1 };
+                let message = "the program has no `fn main()`";
+                errors.push(Diagnostic::new(Code::MissingMain, start, message));
+            }
+            Some(main) if !main.params.is_empty() || main.ret.is_some() => {
+                let message = "`main` must take no parameters and return no value";
+                errors.push(Diagnostic::new(Code::InvalidMain, main.span, message));
+            }
+            Some(_) => {}
         }
+    }
+    if !valid {
+        return Err(errors);
     }
 
     // Host parameters have no names, so calls fill them by position.
@@ -122,7 +127,7 @@ pub fn module(
             }
         }
     }
-    if !complete {
+    if !complete || !errors.is_empty() {
         return Err(errors);
     }
     Ok(Module { functions, strings })

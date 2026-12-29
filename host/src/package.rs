@@ -158,6 +158,22 @@ fn load(root: &Path, all: bool) -> Result<Loaded, Error> {
         }
         loaded.files.insert(name, file);
     }
+    // A folder that can't be listed may well hold what is imported from it.
+    let imports = loaded.files.values().flat_map(|file| &file.imports);
+    let hidden: Vec<Rc<str>> = imports
+        .map(|import| Rc::from(import.path.join("::")))
+        .filter(|name| !loaded.interfaces.contains_key(name))
+        .filter(|name| {
+            let source = source_path(root, name);
+            loaded.problems.iter().any(|problem| {
+                matches!(problem, Problem::File { code: Code::UnreadableFile, path, .. }
+                    if source.starts_with(path))
+            })
+        })
+        .collect();
+    loaded
+        .interfaces
+        .extend(hidden.into_iter().map(|name| (name, None)));
     Ok(loaded)
 }
 
