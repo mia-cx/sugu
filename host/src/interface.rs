@@ -8,9 +8,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
 
-use crate::ast::File;
+use crate::ast::{File, Import};
 use crate::cache::{Digest, sha256};
-use crate::diag::{Diagnostic, Span};
+use crate::diag::{Code, Diagnostic, Span};
 use crate::ir::{Mode, Struct, Ty};
 use crate::{lexer, lower, parser};
 
@@ -50,49 +50,105 @@ pub struct Interface {
     /// The module's full path, such as `net::http`. Empty for a program that
     /// is a single file.
     pub path: String,
+    /// Defining module to the spelling used by public declarations.
+    pub imports: BTreeMap<String, String>,
     /// In source order.
     pub exports: Vec<Export>,
     pub structs: Vec<StructExport>,
 }
 
-impl Interface {
-    /// Publishes a parsed module. Reports errors in exported declarations
-    /// only; checking the module finds the rest.
-    pub(crate) fn publish(path: &str, file: &File) -> Result<Self, Vec<Diagnostic>> {
-        Self::collect(path, file)
-    }
+/// Imports a reader needs even when no function bodies are present.
+pub(crate) fn public_imports(file: &File) -> impl Iterator<Item = &Import> {
+    let names: std::collections::BTreeSet<_> = file
+        .functions
+        .iter()
+        .filter(|f| f.export.is_some())
+        .flat_map(|f| f.params.iter().map(|p| &p.ty).chain(&f.ret))
+        .filter_map(|ty| ty.qualifier.as_ref().map(|(alias, _)| alias))
+        .collect();
+    file.imports
+        .iter()
+        .filter(move |import| names.contains(&import.name))
+}
 
+impl Interface {
     /// Reads the text that `Display` writes. The text does not name its
     /// module: agents copy what they see into new source files, where such a
     /// line is an error.
     pub fn parse(path: &str, text: &str) -> Result<Self, Vec<Diagnostic>> {
+        Self::parse_with(path, text, &[])
+    }
+
+    /// Reads an interface with the public declarations of the modules it names.
+    pub fn parse_with(
+        path: &str,
+        text: &str,
+        dependencies: &[&Self],
+    ) -> Result<Self, Vec<Diagnostic>> {
         let file = parser::parse_interface(lexer::lex(text)).map_err(|error| vec![*error])?;
-        Self::collect(path, &file)
+        let imports = dependencies
+            .iter()
+            .map(|i| (Rc::from(i.path.as_str()), Some((*i).clone())))
+            .collect();
+        Self::publish(path, &file, &imports)
     }
 
     pub fn export(&self, name: &str) -> Option<&Export> {
         self.exports.iter().find(|export| export.name == name)
     }
 
-    fn collect(path: &str, file: &File) -> Result<Self, Vec<Diagnostic>> {
-        let mut exports = Vec::new();
-        let mut errors = Vec::new();
-        let types = lower::Types::new(path.into(), file, true, &[])?;
+    fn declarations(path: &str, file: &File, types: &lower::Types) -> Self {
         let mut structs = Vec::new();
-        let mut layouts = BTreeMap::new();
         for decl in &file.structs {
             if decl.export.is_none() {
                 continue;
             }
             let def = types.local[&decl.name].clone();
-            let fingerprint = sha256(&[format!("{path}::{def}").as_bytes()]);
-            layouts.insert(&decl.name, fingerprint);
+            let fingerprint = def.fingerprint();
             structs.push(StructExport {
                 fingerprint,
                 docs: decl.docs.clone(),
                 def,
             });
         }
+        Self {
+            path: path.into(),
+            structs,
+            exports: Vec::new(),
+            imports: BTreeMap::new(),
+        }
+    }
+
+    /// Public data types are available even in a cycle of function signatures.
+    pub(crate) fn declarations_only(path: &str, file: &File) -> Result<Self, Vec<Diagnostic>> {
+        let types = lower::Types::new(path.into(), file, true, &[])?;
+        Ok(Self::declarations(path, file, &types))
+    }
+
+    pub(crate) fn publish(
+        path: &str,
+        file: &File,
+        declarations: &lower::Interfaces,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let mut types = lower::Types::new(path.into(), file, true, &[])?;
+        let mut result = Self::declarations(path, file, &types);
+        for import in public_imports(file) {
+            let target = import.path.join("::");
+            let Some((module, interface)) = declarations.get_key_value(target.as_str()) else {
+                return Err(vec![Diagnostic::new(
+                    Code::UnknownModule,
+                    import.span,
+                    format!("no module named `{target}`"),
+                )]);
+            };
+            types.bind(&import.name, module, interface);
+            result
+                .imports
+                .entry(target)
+                .or_insert_with(|| import.name.clone());
+        }
+        let mut errors = Vec::new();
+        let mut complete = true;
         let functions = &file.functions;
         for (index, function) in functions.iter().enumerate() {
             if function.export.is_none() {
@@ -105,10 +161,10 @@ impl Interface {
                     let params = signature.params.iter().map(|(_, ty)| ty);
                     for ty in params.chain(&signature.ret) {
                         if let Ty::Struct(def) = ty {
-                            key.extend_from_slice(&layouts[&def.name]);
+                            key.extend_from_slice(&def.fingerprint());
                         }
                     }
-                    exports.push(Export {
+                    result.exports.push(Export {
                         fingerprint: sha256(&[&key]),
                         name: function.name.clone(),
                         signature,
@@ -116,23 +172,34 @@ impl Interface {
                         span: function.span,
                     });
                 }
-                Err(error) => errors.extend(error.map(|error| *error)),
+                Err(error) => {
+                    complete = false;
+                    errors.extend(error.map(|error| *error));
+                }
             }
         }
-        if !errors.is_empty() {
+        if !complete {
             return Err(errors);
         }
-        Ok(Interface {
-            path: path.into(),
-            structs,
-            exports,
-        })
+        Ok(result)
     }
 }
 
-/// `(x: Int, y: Int) -> Int`, as written after a function's name.
+impl Struct {
+    pub(crate) fn fingerprint(&self) -> Fingerprint {
+        sha256(&[format!("{}::{self}", self.module).as_bytes()])
+    }
+}
+
+/// Fingerprints use canonical names. Printed interfaces use the file's aliases.
 impl fmt::Display for Signature {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        self.write(f, |ty| ty.to_string())
+    }
+}
+
+impl Signature {
+    fn write(&self, f: &mut fmt::Formatter, name_of: impl Fn(&Ty) -> String) -> fmt::Result {
         f.write_str("(")?;
         for (index, (name, ty)) in self.params.iter().enumerate() {
             let separator = if index == 0 { "" } else { ", " };
@@ -140,12 +207,12 @@ impl fmt::Display for Signature {
                 f,
                 "{separator}{name}: {}{}",
                 self.modes[index].prefix(),
-                ty.name()
+                name_of(ty)
             )?;
         }
         f.write_str(")")?;
         match &self.ret {
-            Some(ty) => write!(f, " -> {}", ty.name()),
+            Some(ty) => write!(f, " -> {}", name_of(ty)),
             None => Ok(()),
         }
     }
@@ -175,6 +242,14 @@ fn docs(f: &mut fmt::Formatter, docs: &Option<String>) -> fmt::Result {
 impl fmt::Display for Interface {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let mut gap = "";
+        for (path, alias) in &self.imports {
+            write!(f, "import {path}")?;
+            if path.rsplit("::").next() != Some(alias) {
+                write!(f, " as {alias}")?;
+            }
+            writeln!(f)?;
+            gap = "\n";
+        }
         for export in &self.structs {
             f.write_str(gap)?;
             docs(f, &export.docs)?;
@@ -184,7 +259,14 @@ impl fmt::Display for Interface {
         for export in &self.exports {
             f.write_str(gap)?;
             docs(f, &export.docs)?;
-            writeln!(f, "fn {}{}", export.name, export.signature)?;
+            write!(f, "fn {}", export.name)?;
+            export.signature.write(f, |ty| match ty {
+                Ty::Struct(def) if def.module.as_ref() != self.path => {
+                    format!("{}::{}", self.imports[def.module.as_ref()], def.name)
+                }
+                _ => ty.name().into(),
+            })?;
+            writeln!(f)?;
             gap = "\n";
         }
         Ok(())

@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sugu | An early programming language for apps and plugins</title>
-<meta name="description" content="Try Sugu, an early programming language for apps and plugins. Edit a small Sugu function and watch it change the waves.">
+<title>Sugu | An early programming language for agents</title>
+<meta name="description" content="Try Sugu, an early programming language for agents. Edit a small Sugu function and watch it change the waves.">
 <link rel="canonical" href="https://sugu.sh/">
 <meta property="og:title" content="Sugu">
-<meta property="og:description" content="An early programming language for apps and plugins.">
+<meta property="og:description" content="An early programming language for agents.">
 <meta property="og:url" content="https://sugu.sh/">
 <meta property="og:image" content="https://sugu.sh/social.jpg">
 <meta property="og:image:alt" content="The word Sugu beside a red sun setting over a mountain lake">
@@ -45,7 +45,7 @@ nav a,.actions a{min-height:44px;gap:6px}
 h1{display:flex;gap:4.7%;align-items:flex-start}
 .word{width:83%;color:var(--ink);fill:currentColor}
 .seal{display:block;font:700 clamp(24px,2.38vw,43px)/1.07 Zen,sans-serif;border:.085em solid var(--sun);color:var(--sun);padding:.07em .065em .145em;border-radius:.16em;margin-top:1%;transform:rotate(5deg)}
-.intro p{font-size:clamp(20px,1.75vw,32px);max-width:21.8em;line-height:1.36;letter-spacing:-.043em;font-weight:510;margin-top:3.5%}
+.intro p{text-wrap:balance;font-size:clamp(20px,1.75vw,32px);max-width:21.8em;line-height:1.36;letter-spacing:-.043em;font-weight:510;margin-top:3.5%}
 .actions{margin-top:5.7%;gap:clamp(26px,2.6vw,52px)}
 .primary{background:var(--ink);color:var(--paper);font-weight:640;gap:.74em;letter-spacing:inherit;padding:.9em 1.48em;border-radius:4em;min-height:50px}
 .primary:hover{background:#193e59}
@@ -166,7 +166,7 @@ footer a{gap:.4em;min-height:44px;font-weight:650;flex-shrink:0}
     </svg>
     <span class="seal" aria-hidden="true" lang="ja">す<br>ぐ</span>
    </h1>
-   <p>Sugu is an early programming language for apps and plugins. The goal is code that agents can write and people can read at a glance.</p>
+   <p>Sugu is an early programming language made for agents. The goal is correct, fast, safe code that's cheap to write and easy to add to, without piling up duplicates.</p>
    <div class="actions">
     <button class="primary" id="edit" aria-controls="editor" aria-expanded="false"><svg viewBox="0 0 24 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 5 1 10l5.5 5m11-10 5.5 5-5.5 5M14.5 1l-5 18"/></svg>Edit the waves</button>
     <a href="https://github.com/mia-cx/sugu/blob/main/docs/alpha.md">Read the docs <svg class="out" aria-hidden="true"><use href="#out"/></svg></a>
@@ -214,6 +214,9 @@ footer a{gap:.4em;min-height:44px;font-weight:650;flex-shrink:0}
  <div class="topics">
   <article><h3>Fit the whole language in one prompt</h3>
    <p>No model has been trained on Sugu. Keep it small enough to explain to an agent in one short prompt, and easy for people to read.</p>
+  </article>
+  <article><h3>Point out what already exists</h3>
+   <p>Agents lose track of a growing project and build the same thing twice. Warn when new code resembles existing code, and point to it.</p>
   </article>
   <article><h3>Show what code can touch</h3>
    <p>Put side effects in the signature: <code>&amp;mut Photo</code> to change a photo, <code>needs {FileRead}</code> to read files. Make it easy to check any code, including its dependencies.</p>

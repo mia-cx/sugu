@@ -167,11 +167,11 @@ fn every_code_names_the_mistake_it_describes() {
             ],
         ),
         (
-            Code::UnsupportedFeature,
+            Code::NotExported,
             &[
                 main,
                 ("lib.sg", b"import color\nexport fn go(p: color::Pixel) {}"),
-                ("color.sg", b"export struct Pixel { r: Int }"),
+                ("color.sg", b"struct Pixel { r: Int }"),
             ],
         ),
         (
