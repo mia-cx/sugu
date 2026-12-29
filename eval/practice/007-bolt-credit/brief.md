@@ -7,9 +7,10 @@ of up to 100 triples `[length, left, right]`, all whole centimetres from
 0 to 10,000. The last two numbers are the damaged ends we have to cut off.
 
 Check pieces in order. If the ends add up to more than the piece, return
-`{"piece": n, "error": "trim"}`. Otherwise, if the running length **before**
-trimming exceeds what we sold, use `"length"` instead. Stop at the first
-error and return only that object. Number pieces from 1.
+`{"piece": n, "error": "trim"}`. Otherwise, if the total untrimmed length
+up to and including this piece exceeds what we sold, use `"length"`
+instead. Stop at the first error and return only that object. Number
+pieces from 1.
 
 Trim each piece and round what's left down to a multiple of 10 cm.
 We can't sew offcuts together. On the original sale we charged full price

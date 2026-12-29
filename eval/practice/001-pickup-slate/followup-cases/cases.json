@@ -1,4 +1,9 @@
 {
+  "same-initial": {
+    "requirement": "actor",
+    "input": {"mode":"breath","lines":[["Ma",0,1,"open"],["Me",1,2,"open"],["Ma",2,3,"open"]],"actions":[["click",1],["next"]]},
+    "expected": [[1],[3]]
+  },
   "skip-other-actor": {
     "requirement": "actor",
     "input": {

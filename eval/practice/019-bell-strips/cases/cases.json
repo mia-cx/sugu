@@ -1,4 +1,19 @@
 {
+  "lowercase-bare": {
+    "requirement": "invalid",
+    "input": "go",
+    "expected": "BAD 1"
+  },
+  "digit-in-bare": {
+    "requirement": "invalid",
+    "input": "GO2",
+    "expected": "BAD 1"
+  },
+  "leading-space": {
+    "requirement": "invalid",
+    "input": " GO",
+    "expected": "BAD 1"
+  },
   "example-call": {
     "requirement": "runs",
     "input": "GO,\"GO\",/,GO",

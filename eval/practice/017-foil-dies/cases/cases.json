@@ -1,4 +1,9 @@
 {
+  "deep-top-flap": {
+    "requirement": "layers",
+    "input": {"size":[3,5],"marks":[["m","B",1,0],["M","B",2,1]],"commands":[["fold","T",2,"over"],["punch",0,0,["#"]]]},
+    "expected": {"proofs":[],"final":{"top":["-..","...","..."],"bottom":["-..","...","..."],"thickest":[2,5],"marks":[["m","T",1,1],["M","T",2,0]],"waste":[]}}
+  },
   "example-flap": {
     "requirement": "fold",
     "input": {"size":[4,1],"marks":[["a","B",0,0]],"commands":[["stamp","R","T",1,0,["#"]],["fold","L",1,"over"]]},

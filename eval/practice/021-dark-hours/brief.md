@@ -7,8 +7,9 @@ A desk session comes in as JSON with these fields.
 
 - `start` is the proposed start for the whole session, on one observing
   night from 18:00 to 06:00 the following morning, both endpoints allowed.
-- `rate` is the initial price per block. `minimum` is the minimum for a
-  nonempty booking. All prices are whole cents from 0 to 10,000.
+- `rate` is the price per block at 18:00 before applying any changes.
+  `minimum` is the minimum for a nonempty booking. All prices are whole
+  cents from 0 to 10,000.
 - `changes` lists up to 100 `[time, price]` pairs on that night. A new
   rate applies from that time until the next change in night order.
   The list may be unsorted. At equal times the last entry in the list

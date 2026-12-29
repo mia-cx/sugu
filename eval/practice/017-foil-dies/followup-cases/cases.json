@@ -1,4 +1,14 @@
 {
+  "peel-enters-sheet": {
+    "requirement": "peel",
+    "input": {"size":[1,1],"marks":[],"commands":[["peel","T",-1,0,["##"]]]},
+    "expected": {"proofs":[],"final":{"top":["-"],"bottom":["-"],"thickest":[0,0],"marks":[],"waste":[]}}
+  },
+  "bad-peel-symbol": {
+    "requirement": "peel",
+    "input": {"size":[1,1],"marks":[],"commands":[["peel","T",0,0,["?"]]]},
+    "expected": {"command":1,"error":"symbol"}
+  },
   "foil-returns": {
     "requirement": "peel",
     "input": {"size":[4,2],"marks":[["z","B",0,0],["a","T",2,0],["r","B",0,0],["g","T",3,1]],"commands":[["stamp","R","T",0,0,["##..","..##"]],["stamp","G","B",0,0,["#.#.","###."]],["fold","L",2,"over"],["proof"],["peel","T",0,0,["##",".#"]]]},

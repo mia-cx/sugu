@@ -1,4 +1,9 @@
 {
+  "first-line-extend": {
+    "requirement": "line",
+    "input": {"mode":"line","lines":[["H",0,10,"open"],["H",10,20,"open"]],"actions":[["extend",2],["extend",1]]},
+    "expected": [[2],[1,2]]
+  },
   "example-sentence": {
     "requirement": "breath",
     "input": {

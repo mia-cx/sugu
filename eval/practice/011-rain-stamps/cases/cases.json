@@ -1,4 +1,19 @@
 {
+  "open-ride-finished-twice": {
+    "requirement": "scans",
+    "input": {"stamps":[["t","X"]],"scans":[["board","t"],["finish","t"],["finish","t"]],"closed":[]},
+    "expected": {"scan":3,"reason":"order"}
+  },
+  "credit-twice": {
+    "requirement": "scans",
+    "input": {"stamps":[["t","X"]],"scans":[["credit","t"],["credit","t"]],"closed":[]},
+    "expected": {"scan":2,"reason":"credited"}
+  },
+  "board-after-credit": {
+    "requirement": "scans",
+    "input": {"stamps":[["t","X"]],"scans":[["credit","t"],["board","t"]],"closed":[]},
+    "expected": {"scan":2,"reason":"credited"}
+  },
   "example-wheel": {
     "requirement": "aboard",
     "input": {"stamps":[["c","X"],["a","Y"],["b","X"],["d","X"]],"closed":["X"],"scans":[["board","b"],["board","c"],["finish","c"],["board","a"]]},

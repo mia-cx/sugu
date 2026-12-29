@@ -1,4 +1,9 @@
 {
+  "bar-wins": {
+    "requirement": "hyphen",
+    "input": {"title":"A~|BC","width":2},
+    "expected": ["A","BC"]
+  },
   "tilde-hidden": {
     "requirement": "hyphen",
     "input": {"title":"a~b","width":4},
