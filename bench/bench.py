@@ -212,7 +212,7 @@ LIMITS = [
     ("Development build of everything", "dev", 0.200, seconds),
     ("Development build after a one-line edit", "dev edit", 0.025, seconds),
     ("Release build of everything", "release", 2.5, seconds),
-    ("Release build after a one-line edit", "release edit", 0.500, seconds),
+    ("Release build after a one-line edit", "release edit", 0.360, seconds),
     ("Compiler peak memory", "memory", 64 * MB, size),
     ("Compiler size", "compiler", 2 * MB, size),
     ("Smallest release program", "hello", 32 * KB, size),
