@@ -4,11 +4,11 @@
 //! result in a variable. A backend executes statements in order and evaluates
 //! nothing implicitly, so source evaluation order survives unchanged.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::diag::Span;
 
-pub type FuncId = usize;
 pub type HostId = usize;
 pub type LocalId = usize;
 pub type StrId = usize;
@@ -55,14 +55,28 @@ impl Ty {
 }
 
 pub struct Program {
-    pub functions: Vec<Function>,
+    /// Canonical module paths, with the empty path for a standalone file.
+    pub modules: BTreeMap<Rc<str>, Module>,
     /// Host functions the program was checked against, indexed by `HostId`.
     pub hosts: Vec<HostSig>,
+    /// `fn main()`, when compiled as a program rather than a library.
+    pub main: Option<Symbol>,
+}
+
+/// A checked file with its own function definitions and literal pool.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Module {
+    pub functions: BTreeMap<Rc<str>, Function>,
     /// String literal contents, indexed by `StrId`. Shared so a running
     /// program can hand a literal around without copying it.
     pub strings: Vec<Rc<str>>,
-    /// `fn main()`, when compiled as a program rather than a library.
-    pub main: Option<FuncId>,
+}
+
+/// A function's canonical identity, independent of aliases and declaration order.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Symbol {
+    pub module: Rc<str>,
+    pub name: Rc<str>,
 }
 
 /// The signature of a function the embedding application provides.
@@ -74,8 +88,8 @@ pub struct HostSig {
     pub ret: Option<Ty>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub struct Function {
-    pub name: String,
     /// File position of the name, shared by all operations in this function.
     pub origin: Span,
     /// Parameters are locals `0..param_count`.
@@ -86,6 +100,7 @@ pub struct Function {
     pub body: Vec<Stmt>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub struct Local {
     /// Source name, or a description for compiler temporaries.
     pub name: String,
@@ -94,9 +109,9 @@ pub struct Local {
 
 /// The function a call runs: one defined in the program, or one the host
 /// registered.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Callee {
-    Fn(FuncId),
+    Fn(Symbol),
     Host(HostId),
 }
 

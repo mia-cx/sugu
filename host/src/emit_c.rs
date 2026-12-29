@@ -17,31 +17,40 @@ use crate::ir::{
 pub fn emit(program: &Program, source_path: &str) -> String {
     let mut c = String::new();
     c.push_str(&runtime(source_path));
-    if !program.strings.is_empty() {
-        c.push_str("\nstatic const sugu_str sugu_strings[] = {\n");
-        for text in &program.strings {
-            let _ = writeln!(
-                c,
-                "    {{ {}, {} }},",
-                string_literal(text.as_bytes()),
-                text.len()
-            );
+    for (path, module) in &program.modules {
+        let prefix = module_prefix(path);
+        for (name, function) in &module.functions {
+            let _ = writeln!(c, "{};", signature(&prefix, name, function));
         }
-        c.push_str("};\n");
     }
-    c.push('\n');
-    for function in &program.functions {
-        let _ = writeln!(c, "{};", signature(function));
+    for (path, module) in &program.modules {
+        let prefix = module_prefix(path);
+        if !module.strings.is_empty() {
+            let _ = writeln!(c, "\nstatic const sugu_str sugu_strings{prefix}[] = {{");
+            for text in &module.strings {
+                let _ = writeln!(
+                    c,
+                    "    {{ {}, {} }},",
+                    string_literal(text.as_bytes()),
+                    text.len()
+                );
+            }
+            c.push_str("};\n");
+        }
+        for (name, function) in &module.functions {
+            c.push('\n');
+            emit_function(&mut c, &prefix, name, function);
+        }
     }
-    for function in &program.functions {
-        c.push('\n');
-        emit_function(&mut c, program, function);
-    }
-    let main = program.main.expect("the CLI compiles programs with `main`");
-    let main = &program.functions[main].name;
+    let main = program
+        .main
+        .as_ref()
+        .expect("the CLI compiles programs with `main`");
     let _ = write!(
         c,
-        "\nint main(void) {{\n    sugu_fn_{main}();\n    return 0;\n}}\n"
+        "\nint main(void) {{\n    sugu_fn_{}{}();\n    return 0;\n}}\n",
+        module_prefix(&main.module),
+        main.name
     );
     c
 }
@@ -129,7 +138,17 @@ static inline void sugu_print_str(sugu_str value) {{
     )
 }
 
-fn signature(function: &Function) -> String {
+/// Lengths distinguish paths like `a::b` and `a_b` even when names contain
+/// underscores. An unqualified function name can never start with a digit.
+fn module_prefix(path: &str) -> String {
+    let mut prefix = String::new();
+    for part in path.split_terminator("::") {
+        let _ = write!(prefix, "{}_{part}_", part.len());
+    }
+    prefix
+}
+
+fn signature(prefix: &str, name: &str, function: &Function) -> String {
     let ret = function.ret.map_or("void", c_type);
     let params: Vec<String> = function.locals[..function.param_count]
         .iter()
@@ -141,11 +160,11 @@ fn signature(function: &Function) -> String {
     } else {
         params.join(", ")
     };
-    format!("static {ret} sugu_fn_{}({params})", function.name)
+    format!("static {ret} sugu_fn_{prefix}{name}({params})")
 }
 
-fn emit_function(c: &mut String, program: &Program, function: &Function) {
-    let _ = writeln!(c, "{} {{", signature(function));
+fn emit_function(c: &mut String, prefix: &str, name: &str, function: &Function) {
+    let _ = writeln!(c, "{} {{", signature(prefix, name, function));
     for (id, local) in function.locals.iter().enumerate() {
         if id >= function.param_count {
             let zero = match local.ty {
@@ -165,7 +184,7 @@ fn emit_function(c: &mut String, program: &Program, function: &Function) {
     }
     let mut emitter = Emitter {
         c,
-        program,
+        prefix,
         function,
     };
     emitter.block(&function.body, 1);
@@ -174,7 +193,7 @@ fn emit_function(c: &mut String, program: &Program, function: &Function) {
 
 struct Emitter<'a> {
     c: &'a mut String,
-    program: &'a Program,
+    prefix: &'a str,
     function: &'a Function,
 }
 
@@ -199,7 +218,7 @@ impl Emitter<'_> {
                 dst,
                 value: Rvalue::Call { callee, args, span },
             } => {
-                let call = self.call(*callee, args);
+                let call = self.call(callee, args);
                 let span = span.at(self.function.origin);
                 self.line(depth, &format!("sugu_enter({}, {});", span.line, span.col));
                 self.line(depth, &format!("l{dst} = {call};"));
@@ -210,7 +229,7 @@ impl Emitter<'_> {
                 self.line(depth, &format!("l{dst} = {value};"));
             }
             Stmt::Call { callee, args, span } => {
-                let call = self.call(*callee, args);
+                let call = self.call(callee, args);
                 let span = span.at(self.function.origin);
                 self.line(depth, &format!("sugu_enter({}, {});", span.line, span.col));
                 self.line(depth, &format!("{call};"));
@@ -222,7 +241,7 @@ impl Emitter<'_> {
                     Ty::Bool => "sugu_print_bool",
                     Ty::String => "sugu_print_str",
                 };
-                let operand = operand_c(*operand);
+                let operand = self.operand(*operand);
                 self.line(depth, &format!("{helper}({operand});"));
             }
             Stmt::If {
@@ -230,7 +249,7 @@ impl Emitter<'_> {
                 then_body,
                 else_body,
             } => {
-                self.line(depth, &format!("if ({}) {{", operand_c(*cond)));
+                self.line(depth, &format!("if ({}) {{", self.operand(*cond)));
                 self.block(then_body, depth + 1);
                 if !else_body.is_empty() {
                     self.line(depth, "} else {");
@@ -246,7 +265,7 @@ impl Emitter<'_> {
             Stmt::Break => self.line(depth, "break;"),
             Stmt::Return(None) => self.line(depth, "return;"),
             Stmt::Return(Some(value)) => {
-                let value = operand_c(*value);
+                let value = self.operand(*value);
                 self.line(depth, &format!("return {value};"));
             }
         }
@@ -254,10 +273,10 @@ impl Emitter<'_> {
 
     fn rvalue(&self, rvalue: &Rvalue) -> String {
         match rvalue {
-            Rvalue::Use(operand) => operand_c(*operand),
+            Rvalue::Use(operand) => self.operand(*operand),
             Rvalue::Binary { op, lhs, rhs, span } => {
                 let span = span.at(self.function.origin);
-                let (lhs, rhs) = (operand_c(*lhs), operand_c(*rhs));
+                let (lhs, rhs) = (self.operand(*lhs), self.operand(*rhs));
                 let checked =
                     |helper: &str| format!("{helper}({lhs}, {rhs}, {}, {})", span.line, span.col);
                 let compare = |symbol: &str| format!("({lhs} {symbol} {rhs})");
@@ -279,34 +298,38 @@ impl Emitter<'_> {
                 let span = span.at(self.function.origin);
                 format!(
                     "sugu_neg({}, {}, {})",
-                    operand_c(*operand),
+                    self.operand(*operand),
                     span.line,
                     span.col
                 )
             }
-            Rvalue::Not(operand) => format!("!{}", operand_c(*operand)),
-            Rvalue::Call { callee, args, .. } => self.call(*callee, args),
+            Rvalue::Not(operand) => format!("!{}", self.operand(*operand)),
+            Rvalue::Call { callee, args, .. } => self.call(callee, args),
         }
     }
 
-    fn call(&self, callee: Callee, args: &[Operand]) -> String {
+    fn call(&self, callee: &Callee, args: &[Operand]) -> String {
         let Callee::Fn(func) = callee else {
             unreachable!("the CLI registers no host functions")
         };
-        let args: Vec<String> = args.iter().map(|arg| operand_c(*arg)).collect();
-        let name = &self.program.functions[func].name;
-        format!("sugu_fn_{name}({})", args.join(", "))
+        let args: Vec<String> = args.iter().map(|arg| self.operand(*arg)).collect();
+        format!(
+            "sugu_fn_{}{}({})",
+            module_prefix(&func.module),
+            func.name,
+            args.join(", ")
+        )
     }
-}
 
-fn operand_c(operand: Operand) -> String {
-    match operand {
-        Operand::Local(id) => format!("l{id}"),
-        Operand::Int(i32::MIN) => "INT32_MIN".into(),
-        Operand::Int(n) if n < 0 => format!("({n})"),
-        Operand::Int(n) => n.to_string(),
-        Operand::Bool(b) => b.to_string(),
-        Operand::Str(id) => format!("sugu_strings[{id}]"),
+    fn operand(&self, operand: Operand) -> String {
+        match operand {
+            Operand::Local(id) => format!("l{id}"),
+            Operand::Int(i32::MIN) => "INT32_MIN".into(),
+            Operand::Int(n) if n < 0 => format!("({n})"),
+            Operand::Int(n) => n.to_string(),
+            Operand::Bool(b) => b.to_string(),
+            Operand::Str(id) => format!("sugu_strings{}[{id}]", self.prefix),
+        }
     }
 }
 

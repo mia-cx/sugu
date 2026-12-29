@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use crate::diag::Span;
 use crate::ir::{
-    BinOp, Callee, FuncId, HostId, LocalId, MAX_CALL_DEPTH, Operand, PANIC_CALL_DEPTH,
+    BinOp, Callee, Function, HostId, LocalId, MAX_CALL_DEPTH, Module, Operand, PANIC_CALL_DEPTH,
     PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, Program, Rvalue, Stmt, Ty,
 };
 
@@ -55,21 +55,32 @@ pub struct Env<'e> {
 /// Runs `main` with unlimited fuel and no host functions, writing `print`
 /// output to `out`.
 pub fn run(program: &Program, out: &mut dyn Write) -> Result<(), Trap> {
-    let main = program.main.expect("the CLI compiles programs with `main`");
+    let main = program
+        .main
+        .as_ref()
+        .expect("the CLI compiles programs with `main`");
+    let module = &program.modules[&main.module];
     let mut no_hosts = |_, _| unreachable!("the CLI registers no host functions");
     let env = Env {
         out,
         host: &mut no_hosts,
         fuel: None,
     };
-    call(program, main, Vec::new(), env).map(|_| ())
+    call(
+        program,
+        module,
+        &module.functions[&main.name],
+        Vec::new(),
+        env,
+    )
+    .map(|_| ())
 }
 
-/// Calls `func` with arguments that match its parameters and returns its
-/// result.
-pub fn call(
+/// Calls `func` in its defining module with arguments matching its parameters.
+pub(crate) fn call(
     program: &Program,
-    func: FuncId,
+    module: &Module,
+    func: &Function,
     args: Vec<Value>,
     env: Env,
 ) -> Result<Option<Value>, Trap> {
@@ -80,14 +91,15 @@ pub fn call(
         calls: Vec::new(),
         control: Vec::new(),
     };
-    let base = interp.enter(func, None);
+    let base = interp.enter(module, func, None);
     for (slot, arg) in interp.locals[base..].iter_mut().zip(args) {
         *slot = arg;
     }
     interp.execute()
 }
 
-struct Call {
+struct Call<'a> {
+    strings: &'a [Rc<str>],
     origin: Span,
     locals_base: usize,
     control_base: usize,
@@ -108,15 +120,14 @@ struct Interp<'a, 'e> {
     locals: Vec<Value>,
     /// Active calls, counting the entry call; no tail-call elision at the
     /// depth limit.
-    calls: Vec<Call>,
+    calls: Vec<Call<'a>>,
     control: Vec<Block<'a>>,
 }
 
 impl<'a> Interp<'a, '_> {
-    /// Pushes a call to `func` with zeroed locals and returns where they
+    /// Pushes a call with zeroed locals and returns where they
     /// start.
-    fn enter(&mut self, func: FuncId, dst: Option<usize>) -> usize {
-        let function = &self.program.functions[func];
+    fn enter(&mut self, module: &'a Module, function: &'a Function, dst: Option<usize>) -> usize {
         let locals_base = self.locals.len();
         self.locals
             .extend(function.locals.iter().map(|local| match local.ty {
@@ -125,6 +136,7 @@ impl<'a> Interp<'a, '_> {
                 Ty::String => Value::Str(Rc::from("")),
             }));
         self.calls.push(Call {
+            strings: &module.strings,
             origin: function.origin,
             locals_base,
             control_base: self.control.len(),
@@ -180,18 +192,18 @@ impl<'a> Interp<'a, '_> {
             spend(&mut self.env.fuel)?;
             let locals = Slots {
                 locals: &self.locals[base..],
-                strings: &self.program.strings,
+                strings: call.strings,
             };
             match stmt {
                 Stmt::Assign {
                     dst,
                     value: Rvalue::Call { callee, args, span },
-                } => self.invoke(*callee, args, span.at(call.origin), Some(*dst))?,
+                } => self.invoke(callee, args, span.at(call.origin), Some(*dst))?,
                 Stmt::Assign { dst, value } => {
                     self.locals[base + *dst] = rvalue(locals, value, call.origin)?;
                 }
                 Stmt::Call { callee, args, span } => {
-                    self.invoke(*callee, args, span.at(call.origin), None)?
+                    self.invoke(callee, args, span.at(call.origin), None)?
                 }
                 Stmt::Print(operand) => {
                     let result = match read(locals, *operand) {
@@ -250,7 +262,7 @@ impl<'a> Interp<'a, '_> {
 
     fn invoke(
         &mut self,
-        callee: Callee,
+        callee: &Callee,
         args: &[Operand],
         span: Span,
         dst: Option<LocalId>,
@@ -258,17 +270,20 @@ impl<'a> Interp<'a, '_> {
         if self.calls.len() >= MAX_CALL_DEPTH as usize {
             return Err(panic(PANIC_CALL_DEPTH, span));
         }
-        let caller_base = self.calls.last().expect("an active caller").locals_base;
+        let caller = self.calls.last().expect("an active caller");
+        let caller_base = caller.locals_base;
+        let strings = caller.strings;
         let dst = dst.map(|dst| caller_base + dst);
         match callee {
             Callee::Fn(func) => {
-                let callee_base = self.enter(func, dst);
+                let module = &self.program.modules[&func.module];
+                let callee_base = self.enter(module, &module.functions[&func.name], dst);
                 // Arguments are already lowered operands. Read caller slots
                 // even when growing the shared vector relocated it.
                 for (index, arg) in args.iter().enumerate() {
                     let caller = Slots {
                         locals: &self.locals[caller_base..callee_base],
-                        strings: &self.program.strings,
+                        strings,
                     };
                     self.locals[callee_base + index] = read(caller, *arg);
                 }
@@ -276,11 +291,11 @@ impl<'a> Interp<'a, '_> {
             Callee::Host(host) => {
                 let caller = Slots {
                     locals: &self.locals[caller_base..],
-                    strings: &self.program.strings,
+                    strings,
                 };
                 let args = args.iter().map(|arg| read(caller, *arg)).collect();
-                let result = (self.env.host)(host, args).map_err(|message| Trap::Host {
-                    host,
+                let result = (self.env.host)(*host, args).map_err(|message| Trap::Host {
+                    host: *host,
                     message,
                     span,
                 })?;
@@ -348,7 +363,7 @@ fn binary(op: BinOp, lhs: &Value, rhs: &Value, span: Span) -> Result<Value, Trap
     })
 }
 
-/// What an operand can name: the active call's locals and the program's
+/// What an operand can name: the active call's locals and its module's
 /// string literals.
 #[derive(Clone, Copy)]
 struct Slots<'s> {
