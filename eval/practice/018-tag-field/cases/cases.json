@@ -94,6 +94,11 @@
     "input": {"columns": 6, "text": "a bcd@{x|Long}e", "actions": [["look"], ["up", false], ["look"]]},
     "expected": [{"rows": ["a ", "bcd", "[Long]", "e"], "caret": [4, 1], "selected": ""}, {"rows": ["a ", "bcd", "[Long]", "e"], "caret": [3, 0], "selected": ""}]
   },
+  "word-that-just-fits-the-next-row": {
+    "requirement": "moving",
+    "input": {"columns": 3, "text": " bcd\n @{x|Y}", "actions": [["look"]]},
+    "expected": [{"rows": [" ", "bcd", " ", "[Y]"], "caret": [4, 3], "selected": ""}]
+  },
   "broken-row-after-a-newline": {
     "requirement": "moving",
     "input": {"columns": 4, "text": "abc\ndefgh", "actions": [["look"], ["up", false], ["look"]]},
