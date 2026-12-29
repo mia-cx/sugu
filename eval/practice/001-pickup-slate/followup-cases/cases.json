@@ -1,0 +1,38 @@
+{
+  "skip-other-actor": {
+    "requirement": "actor",
+    "input": {
+      "mode": "breath",
+      "lines": [["A",0,1,"open"], ["B",1,2,"open"], ["B",2,3,"open"], ["A",3,4,"open"]],
+      "actions": [["next"], ["next"], ["next"]]
+    },
+    "expected": [[1],[4],"end"]
+  },
+  "backwards-across-cast": {
+    "requirement": "actor",
+    "input": {
+      "mode": "breath",
+      "lines": [["Ben",0,1,"open"], ["Ben",1,2,"open"], ["Al",2,3,"open"], ["Ben",3,4,"open"], ["Ben",4,5,"open"], ["Al",5,6,"open"]],
+      "actions": [["click",6], ["extend",1], ["next"], ["extend",6], ["next"], ["extend",3]]
+    },
+    "expected": [[6],[1,2,3,4,5,6],[4,5],[4,5,6],"end",[3,4,5]]
+  },
+  "skip-closed-and-lookalikes": {
+    "requirement": "actor",
+    "input": {
+      "mode": "breath",
+      "lines": [["M",0,1,"open"], ["M",1,2,"signed"], ["m",2,3,"open"], ["M",3,4,"hidden"], ["M",4,5,"open"], ["M",5,6,"open"]],
+      "actions": [["click",1], ["next"], ["click",3], ["next"], ["next"]]
+    },
+    "expected": [[1],[5,6],[3],"end","end"]
+  },
+  "focus-switch": {
+    "requirement": "actor",
+    "input": {
+      "mode": "breath",
+      "lines": [["K",0,10,"open"], ["B",10,20,"open"], ["K",20,30,"open"], ["B",30,40,"open"], ["K",40,50,"open"]],
+      "actions": [["next"], ["extend",2], ["next"], ["click",3], ["next"]]
+    },
+    "expected": [[1],[1,2],[4],[3],[5]]
+  }
+}

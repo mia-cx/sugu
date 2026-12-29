@@ -1,0 +1,5 @@
+{
+  "moving-anchor.patch": ["example-check", "cross-anchor", "range-reversal", "stay-at-end"],
+  "next-after-selection.patch": ["reverse-next", "unavailable"],
+  "strict-gap.patch": ["quarter-second"]
+}
