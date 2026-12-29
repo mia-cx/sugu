@@ -1,0 +1,203 @@
+//! Runs the tests of a program in the reference interpreter. Each one starts
+//! with nothing from the others and reaches nothing outside the program.
+
+use std::fmt::Write as _;
+use std::io;
+use std::rc::Rc;
+
+use crate::diag::Span;
+use crate::interp::{self, Env, Executable, Trap, Value};
+use crate::ir::Program;
+use crate::lower;
+
+/// Statements and loop iterations one test may execute.
+const STEPS: u64 = 10_000_000;
+
+/// What is kept of the text a test prints. The rest is only counted.
+const OUTPUT_LIMIT: usize = 16 << 10;
+
+pub struct Failure {
+    /// The name of the test, and where it stands. Other files may have a test
+    /// with the same name.
+    pub test: String,
+    pub test_module: Rc<str>,
+    pub test_span: Span,
+    /// The module where it failed, which may be one that the test calls.
+    pub module: Rc<str>,
+    pub span: Span,
+    pub message: String,
+    /// The two sides of the `expect` that failed.
+    pub difference: Option<Difference>,
+    /// What the test printed.
+    pub output: String,
+}
+
+#[derive(Clone)]
+pub struct Difference {
+    /// Written as in Sugu source.
+    pub expected: String,
+    pub actual: String,
+}
+
+/// Runs every test in the order of the modules and their source. Returns how
+/// many passed.
+pub fn run(program: Program) -> (usize, Vec<Failure>) {
+    let mut tests = Vec::new();
+    for (path, module) in &program.modules {
+        let first = tests.len();
+        for (name, function) in &module.functions {
+            if let Some(test) = lower::test_in(name) {
+                tests.push((
+                    path.clone(),
+                    name.clone(),
+                    test.to_string(),
+                    function.origin,
+                ));
+            }
+        }
+        tests[first..].sort_by_key(|(.., span)| (span.line, span.col));
+    }
+    let program = Executable::link(program);
+    let mut failures = Vec::new();
+    let mut passed = 0;
+    for (module, function, test, span) in tests {
+        let mut output = Output::default();
+        match run_one(&program, &module, &function, &mut output) {
+            Ok(()) => passed += 1,
+            Err(problem) => failures.push(Failure {
+                test,
+                test_module: module.clone(),
+                test_span: span,
+                module: problem.module.unwrap_or(module),
+                span: problem.span.unwrap_or(span),
+                message: problem.message,
+                difference: problem.difference,
+                output: output.text(),
+            }),
+        }
+    }
+    (passed, failures)
+}
+
+/// Why a test failed. Without a place, it is about the test as a whole.
+struct Problem {
+    module: Option<Rc<str>>,
+    span: Option<Span>,
+    message: String,
+    difference: Option<Difference>,
+}
+
+fn run_one(
+    program: &Executable,
+    module: &str,
+    function: &str,
+    output: &mut Output,
+) -> Result<(), Problem> {
+    let mut checks = 0u64;
+    let mut difference = None;
+    let mut expect = |_, values: Vec<Value>| {
+        checks += 1;
+        let [actual, expected, field] = values.as_slice() else {
+            unreachable!("the validator checks argument counts");
+        };
+        if actual == expected {
+            return Ok(None);
+        }
+        let found = Difference {
+            expected: written(expected),
+            actual: written(actual),
+        };
+        let place = match field {
+            Value::Str(field) if !field.is_empty() => format!("field `{field}`: "),
+            _ => String::new(),
+        };
+        let message = format!("{place}expected {}, got {}", found.expected, found.actual);
+        difference = Some(found);
+        Err(message)
+    };
+    let env = Env {
+        out: output,
+        host: &mut expect,
+        fuel: Some(STEPS),
+    };
+    let entry = program.function(module, function).expect("listed above");
+    let whole = |message: String| Problem {
+        module: None,
+        span: None,
+        message,
+        difference: None,
+    };
+    match interp::call(program, entry, Vec::new(), env) {
+        Ok(_) if checks == 0 => Err(whole("it finished without reaching an `expect`".into())),
+        Ok(_) => Ok(()),
+        Err((_, Trap::OutOfFuel)) => Err(whole(format!("stopped after {STEPS} steps"))),
+        Err((_, Trap::Output(_))) => unreachable!("output is kept in memory"),
+        Err((module, Trap::Panic { message, span })) => Err(Problem {
+            module: Some(module),
+            span: Some(span),
+            message: format!("panic: {message}"),
+            difference: None,
+        }),
+        Err((module, Trap::Host { message, span, .. })) => Err(Problem {
+            module: Some(module),
+            span: Some(span),
+            message,
+            difference,
+        }),
+    }
+}
+
+/// A value as it would stand in Sugu source.
+fn written(value: &Value) -> String {
+    match value {
+        Value::Int(n) => n.to_string(),
+        Value::Bool(b) => b.to_string(),
+        Value::Str(text) => {
+            let mut out = String::from("\"");
+            for c in text.chars() {
+                match c {
+                    '\n' => out.push_str("\\n"),
+                    '\r' => out.push_str("\\r"),
+                    '\t' => out.push_str("\\t"),
+                    '"' | '\\' => out.extend(['\\', c]),
+                    c => out.push(c),
+                }
+            }
+            out + "\""
+        }
+        Value::Struct(_) | Value::Ref(_) => {
+            unreachable!("structs are compared field by field, and borrows never get here")
+        }
+    }
+}
+
+/// Keeps the start of what a test prints.
+#[derive(Default)]
+struct Output {
+    kept: Vec<u8>,
+    dropped: u64,
+}
+
+impl Output {
+    fn text(&self) -> String {
+        let mut text = String::from_utf8_lossy(&self.kept).into_owned();
+        if self.dropped > 0 {
+            let _ = write!(text, "\n... and {} more bytes\n", self.dropped);
+        }
+        text
+    }
+}
+
+impl io::Write for Output {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let room = OUTPUT_LIMIT - self.kept.len();
+        let kept = bytes.len().min(room);
+        self.kept.extend_from_slice(&bytes[..kept]);
+        self.dropped += (bytes.len() - kept) as u64;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}

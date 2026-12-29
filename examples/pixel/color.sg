@@ -10,3 +10,9 @@ export fn invert(p: &mut Pixel) {
     p.g = 255 - p.g
     p.b = 255 - p.b
 }
+
+test "inverting flips the colours and keeps alpha" {
+    let p = Pixel(r: 12, g: 34, b: 56, a: 128)
+    invert(&mut p)
+    expect(p, Pixel(r: 243, g: 221, b: 199, a: 128))
+}

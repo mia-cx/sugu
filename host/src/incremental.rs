@@ -34,7 +34,7 @@ impl Checks {
         Some(Self {
             cache,
             compiler: sha256(&[
-                b"check-v3\0",
+                b"check-v4\0",
                 env!("CARGO_PKG_VERSION").as_bytes(),
                 b"\0",
                 facts.as_bytes(),
@@ -42,10 +42,13 @@ impl Checks {
         })
     }
 
-    pub fn key(&self, path: &Path, name: &str, source: &str) -> Digest {
+    /// `tests` keeps a check, which covers tests, apart from a build, which
+    /// leaves them out.
+    pub fn key(&self, path: &Path, name: &str, source: &str, tests: bool) -> Digest {
         // The spelling of the source path appears in native panic messages.
         sha256(&[
             &self.compiler,
+            &[u8::from(tests)],
             path.as_os_str().as_encoded_bytes(),
             b"\0",
             name.as_bytes(),

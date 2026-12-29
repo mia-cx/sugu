@@ -31,6 +31,30 @@ struct Scope<'a> {
     hosts: Vec<(&'a str, Signature)>,
 }
 
+/// Functions every program has. No other function or type may take their names.
+pub const PRELUDE: [&str; 2] = ["print", "expect"];
+
+/// What `expect` calls in the end, by the type it compares. The arguments are the
+/// actual value, the expected one, and the name of the field they come from.
+pub fn expectations() -> Vec<HostSig> {
+    let compare = |ty: Ty| HostSig {
+        name: format!("expect {ty}"),
+        params: vec![ty.clone(), ty, Ty::String],
+        ret: None,
+    };
+    [Ty::Int, Ty::Bool, Ty::String].map(compare).into()
+}
+
+/// The name a test has among the functions of its module. No source can call it.
+pub fn test_name(name: &str) -> String {
+    format!("test {name}")
+}
+
+/// The name of the test, if this is one.
+pub fn test_in(function: &str) -> Option<&str> {
+    function.strip_prefix("test ")
+}
+
 /// Checks one module independently of all other bodies. The list of errors is
 /// empty when all that keeps it from compiling is a broken import.
 pub fn module(
@@ -39,6 +63,7 @@ pub fn module(
     interfaces: &Interfaces,
     hosts: &[HostSig],
     require_main: bool,
+    tests: bool,
 ) -> Result<Module, Vec<Diagnostic>> {
     let decls = &file.functions;
     let mut errors = Vec::new();
@@ -100,6 +125,15 @@ pub fn module(
             Some(_) => {}
         }
     }
+    if tests {
+        for (index, test) in file.tests.iter().enumerate() {
+            let earlier = &file.tests[..index];
+            if let Some(first) = earlier.iter().find(|first| first.name == test.name) {
+                let message = format!("line {} has a test with this name", first.span.line);
+                errors.push(Diagnostic::new(Code::DuplicateName, test.span, message));
+            }
+        }
+    }
     if !valid {
         return Err(errors);
     }
@@ -136,9 +170,25 @@ pub fn module(
             complete = false;
             continue;
         };
-        match lower_function(&scope, decl, sig, &mut strings) {
+        match lower_function(&scope, decl, sig, &mut strings, false) {
             Ok(function) => {
                 functions.insert(name.clone(), function);
+            }
+            Err(error) => {
+                complete = false;
+                errors.extend(error.map(|error| *error));
+            }
+        }
+    }
+    let nothing = Signature {
+        params: Vec::new(),
+        modes: Vec::new(),
+        ret: None,
+    };
+    for test in file.tests.iter().filter(|_| tests) {
+        match lower_function(&scope, test, &nothing, &mut strings, true) {
+            Ok(function) => {
+                functions.insert(test_name(&test.name).into(), function);
             }
             Err(error) => {
                 complete = false;
@@ -158,8 +208,11 @@ pub(crate) fn signature(
     hosts: &[HostSig],
     types: &Types,
 ) -> LResult<Signature> {
-    if decl.name == "print" {
-        let message = "`print` is a prelude function and cannot be redefined";
+    if PRELUDE.contains(&decl.name.as_str()) {
+        let message = format!(
+            "`{}` is a prelude function and cannot be redefined",
+            decl.name
+        );
         return Err(error(Code::DuplicateName, decl.span, message));
     }
     if hosts.iter().any(|host| host.name == decl.name) {
@@ -226,7 +279,7 @@ impl<'a> Types<'a> {
             }
             let name = &decl.name;
             if scalar(name).is_some()
-                || name == "print"
+                || PRELUDE.contains(&name.as_str())
                 || local.contains_key(name)
                 || private
                     .as_ref()
@@ -373,8 +426,14 @@ fn lower_function(
     decl: &FnDecl,
     sig: &Signature,
     strings: &mut Vec<Rc<str>>,
+    test: bool,
 ) -> LResult<Function> {
+    if test && !checks_something(&decl.body) {
+        let message = "this test has no `expect`, so it cannot fail";
+        return Err(error(Code::UselessTest, decl.span, message));
+    }
     let mut lower = FnLower {
+        test,
         scope,
         origin: decl.span,
         name: &decl.name,
@@ -424,7 +483,29 @@ fn always_returns(stmts: &[ast::Stmt]) -> bool {
     })
 }
 
+/// Whether an `expect` stands anywhere in these statements.
+fn checks_something(stmts: &[ast::Stmt]) -> bool {
+    stmts.iter().any(|stmt| match stmt {
+        ast::Stmt::Expr(expr) => {
+            matches!(&expr.kind, ExprKind::Call { callee, .. } if is_expect(callee))
+        }
+        ast::Stmt::If {
+            then_body,
+            else_body,
+            ..
+        } => checks_something(then_body) || checks_something(else_body),
+        ast::Stmt::While { body, .. } => checks_something(body),
+        ast::Stmt::Let { .. } | ast::Stmt::Assign { .. } | ast::Stmt::Return { .. } => false,
+    })
+}
+
+fn is_expect(callee: &ast::Callee) -> bool {
+    !callee.is_type && callee.qualifier.is_none() && callee.name == "expect"
+}
+
 struct FnLower<'a> {
+    /// Whether this is a test, where `expect` may be used.
+    test: bool,
     scope: &'a Scope<'a>,
     origin: Span,
     name: &'a str,
@@ -602,6 +683,9 @@ impl<'a> FnLower<'a> {
             out.push(Stmt::Print(values));
             return Ok(());
         }
+        if is_expect(callee) {
+            return self.expect(args, span, out);
+        }
         let (target, sig) = self.function(callee)?;
         let args = self.arguments(callee, &sig.params, &sig.modes, args, span, out)?;
         let span = Offset::between(self.origin, span);
@@ -611,6 +695,109 @@ impl<'a> FnLower<'a> {
             span,
         });
         Ok(())
+    }
+
+    /// `expect(actual, expected)`. Both are evaluated once, and a struct is then
+    /// compared field by field.
+    fn expect(&mut self, args: &[Arg], span: Span, out: &mut Vec<Stmt>) -> LResult<()> {
+        if !self.test {
+            let message = "`expect` works only inside a `test`";
+            return Err(error(Code::MisplacedExpect, span, message));
+        }
+        let mut values = [None, None];
+        for (position, arg) in args.iter().enumerate() {
+            let slot = match &arg.name {
+                None => position,
+                Some((name, _)) if name == "actual" => 0,
+                Some((name, _)) if name == "expected" => 1,
+                Some((name, at)) => {
+                    let message = format!("`expect` has no parameter named `{name}`");
+                    return Err(error(Code::UnknownArgument, *at, message));
+                }
+            };
+            let Some(value) = values.get_mut(slot) else {
+                let message = "`expect` takes the actual value and the expected one";
+                return Err(error(Code::TooManyArguments, arg.value.span, message));
+            };
+            Self::check_mode(arg, Mode::Value, ["actual", "expected"][slot])?;
+            if value.replace(&arg.value).is_some() {
+                let message = "`expect` has two values for one parameter";
+                return Err(error(Code::DuplicateArgument, arg.value.span, message));
+            }
+        }
+        let [Some(actual), Some(expected)] = values else {
+            let message = "`expect` needs the actual value and the expected one";
+            return Err(error(Code::MissingArgument, span, message));
+        };
+        if !self.written_out(expected) {
+            let message = "write the expected value out, as in `expect(half(7), 3)`";
+            return Err(error(Code::ComputedExpectation, expected.span, message));
+        }
+        if self.written_out(actual) {
+            let message = "both values are written out, so this checks no code";
+            return Err(error(Code::UselessTest, span, message));
+        }
+        let (actual, ty) = self.operand(actual, out)?;
+        let (wanted, wanted_ty) = self.operand(expected, out)?;
+        if ty != wanted_ty {
+            let message = format!("the actual value is {ty}, but this is {wanted_ty}");
+            return Err(error(Code::TypeMismatch, expected.span, message));
+        }
+        let Ty::Struct(def) = &ty else {
+            self.compare(&ty, actual, wanted, "", span, out);
+            return Ok(());
+        };
+        for (index, (field, ty)) in def.fields.iter().enumerate() {
+            let mut read = |of: Operand| {
+                let Operand::Local(base) = of else {
+                    unreachable!("struct operands are locals")
+                };
+                let dst = self.temp(ty.clone());
+                let value = Rvalue::Field { base, index };
+                out.push(Stmt::Assign { dst, value });
+                Operand::Local(dst)
+            };
+            let (actual, wanted) = (read(actual), read(wanted));
+            self.compare(ty, actual, wanted, field, span, out);
+        }
+        Ok(())
+    }
+
+    fn compare(
+        &mut self,
+        ty: &Ty,
+        actual: Operand,
+        expected: Operand,
+        field: &str,
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) {
+        let host = match ty {
+            Ty::Int => 0,
+            Ty::Bool => 1,
+            Ty::String => 2,
+            Ty::Struct(_) => unreachable!("fields are scalars"),
+        };
+        self.strings.push(field.into());
+        out.push(Stmt::Call {
+            callee: Callee::Host(host),
+            args: [actual, expected, Operand::Str(self.strings.len() - 1)]
+                .map(Argument::Value)
+                .into(),
+            span: Offset::between(self.origin, span),
+        });
+    }
+
+    /// Whether a value stands in the source as it is, with nothing to calculate.
+    fn written_out(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => true,
+            ExprKind::Call { callee, args } => {
+                self.scope.types.constructor(callee)
+                    && args.iter().all(|arg| self.written_out(&arg.value))
+            }
+            _ => false,
+        }
     }
 
     fn print_arguments(
@@ -950,6 +1137,10 @@ impl<'a> FnLower<'a> {
                         span,
                         "`print` returns no value, so its result cannot be used",
                     ));
+                }
+                if is_expect(callee) {
+                    let message = "`expect` returns no value, so its result cannot be used";
+                    return Err(error(Code::NoValue, span, message));
                 }
                 if self.scope.types.constructor(callee) {
                     let ty = self.scope.types.resolve(callee)?;

@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::thread;
 
-use sugu::diag::json_entry;
+use sugu::diag::{json_entry, json_string};
 use sugu::interface::Interface;
 use sugu::interp::{self, Trap};
 use sugu::package::{self, Problem};
+use sugu::testing::{self, Failure};
 use sugu::{emit_c, ir, native};
 
 const USAGE: &str = "\
@@ -18,6 +19,7 @@ Usage:
   sugu check [--json] PATH    check a program
   sugu run PATH               check, then interpret a program
   sugu PATH                   the same, when PATH ends in .sg or has a slash
+  sugu test [--json] PATH     run the tests in a file or package
   sugu fmt [--check] PATH     lay out a file or package, or list what isn't
   sugu interface PATH         print what a file or package exports
   sugu emit c PATH            print the generated C to stdout
@@ -49,6 +51,10 @@ enum Cli {
         reuse: bool,
     },
     Run(PathBuf),
+    Test {
+        source: PathBuf,
+        json: bool,
+    },
     Format {
         source: PathBuf,
         write: bool,
@@ -97,10 +103,17 @@ fn execute(args: &[OsString]) -> ExitCode {
             (Ok(()), false) => ExitCode::SUCCESS,
             (Ok(()), true) => write_stdout(b"[]\n"),
             (Err(error), false) => report(error),
-            (Err(error), true) => report_json(error),
+            (Err(error), true) => report_json(error, "", ""),
         },
         Cli::Run(path) => match package::compile(&path) {
             Ok(program) => run(program, &path),
+            Err(error) => report(error),
+        },
+        Cli::Test { source, json } => match package::compile_tests(&source) {
+            Ok(program) => test(program, &source, json),
+            Err(error) if json => {
+                report_json(error, r#"{"errors":"#, r#","passed":0,"failed":[]}"#)
+            }
             Err(error) => report(error),
         },
         Cli::Format { source, write } => match package::format(&source, write) {
@@ -146,6 +159,10 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
             })
         }
         Some("run") => Ok(Cli::Run(single_path("run", &rest)?)),
+        Some("test") => {
+            let (json, source) = flag_and_path("test", "--json", &rest)?;
+            Ok(Cli::Test { source, json })
+        }
         Some("fmt") => {
             let (check, source) = flag_and_path("fmt", "--check", &rest)?;
             Ok(Cli::Format {
@@ -304,8 +321,8 @@ fn report(error: package::Error) -> ExitCode {
     ExitCode::from(PROGRAM_ERROR)
 }
 
-/// Prints an array with one error per line.
-fn report_json(error: package::Error) -> ExitCode {
+/// Prints an array with one error per line, between two pieces of text.
+fn report_json(error: package::Error, before: &str, after: &str) -> ExitCode {
     let package::Error::Program(problems) = error else {
         return report(error);
     };
@@ -326,11 +343,70 @@ fn report_json(error: package::Error) -> ExitCode {
             errors.iter().map(|error| error.json(&path)).collect()
         }
     });
-    let text = format!("[{}]\n", entries.collect::<Vec<_>>().join(",\n"));
+    let entries = entries.collect::<Vec<_>>().join(",\n");
+    let text = format!("{before}[{entries}]{after}\n");
     match write_stdout(text.as_bytes()) {
         ExitCode::SUCCESS => ExitCode::from(PROGRAM_ERROR),
         failure => failure,
     }
+}
+
+fn test(program: ir::Program, root: &Path, json: bool) -> ExitCode {
+    let (passed, failures) = testing::run(program);
+    let path = |module: &str| {
+        let path = package::source_path(root, module);
+        path.to_string_lossy().into_owned()
+    };
+    let mut text = String::new();
+    if json {
+        let entry = |f: &Failure| failure_json(f, &path(&f.module), &path(&f.test_module));
+        let entries: Vec<_> = failures.iter().map(entry).collect();
+        let entries = entries.join(",\n");
+        text = format!(r#"{{"errors":[],"passed":{passed},"failed":[{entries}]}}"#) + "\n";
+    } else {
+        for failure in &failures {
+            let Failure {
+                span,
+                message,
+                test,
+                ..
+            } = failure;
+            let (file, line, col) = (path(&failure.module), span.line, span.col);
+            text += &format!("{file}:{line}:{col}: failed: {test:?}: {message}\n");
+            // In its own file, the name says enough.
+            if failure.module != failure.test_module {
+                let (file, place) = (path(&failure.test_module), failure.test_span);
+                text += &format!("    the test is at {file}:{}:{}\n", place.line, place.col);
+            }
+            for line in failure.output.lines() {
+                text += &format!("    | {line}\n");
+            }
+        }
+        let failed = failures.len();
+        text += &format!("{passed} passed, {failed} failed\n");
+    }
+    match write_stdout(text.as_bytes()) {
+        ExitCode::SUCCESS if !failures.is_empty() => ExitCode::from(PROGRAM_ERROR),
+        status => status,
+    }
+}
+
+fn failure_json(failure: &Failure, path: &str, test_path: &str) -> String {
+    let text = |value: Option<&String>| value.map_or("null".into(), |value| json_string(value));
+    let difference = failure.difference.as_ref();
+    format!(
+        r#"{{"test":{},"test_file":{},"test_line":{},"file":{},"line":{},"column":{},"message":{},"expected":{},"actual":{},"output":{}}}"#,
+        json_string(&failure.test),
+        json_string(test_path),
+        failure.test_span.line,
+        json_string(path),
+        failure.span.line,
+        failure.span.col,
+        json_string(&failure.message),
+        text(difference.map(|d| &d.expected)),
+        text(difference.map(|d| &d.actual)),
+        json_string(&failure.output),
+    )
 }
 
 /// `--check` lists the files to format on stdout and fails if there are any.

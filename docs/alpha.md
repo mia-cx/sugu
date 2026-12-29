@@ -14,6 +14,7 @@ sugu check [--json] PATH        check a program; print nothing on success
                                 (--no-cache checks every module again)
 sugu run PATH                   check, then interpret the program
 sugu PATH                       the same, when PATH ends in .sg or has a slash
+sugu test [--json] PATH         run the tests in a file or package
 sugu fmt [--check] PATH         lay out a file, or every file of a package
 sugu interface PATH             print what a file or package exports
 sugu emit c PATH                check, then print the generated C to stdout
@@ -210,10 +211,11 @@ fn invert(p: &mut Pixel) {
 ### Grammar
 
 ```ebnf
-file      = { import FN_END } { ( fn_decl | struct_decl ) FN_END } ;  (* FN_END: newline or end of file *)
+file      = { import FN_END } { ( fn_decl | struct_decl | test ) FN_END } ;  (* FN_END: newline or end of file *)
 import    = "import" IDENT { "::" IDENT } [ "as" IDENT ] ;
 struct_decl = [ "export" ] "struct" IDENT "{" field { field } "}" ;
 field     = IDENT ":" ( "Int" | "Bool" | "String" ) END ;
+test      = "test" STRING block ;
 fn_decl   = [ "export" ] "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
 params    = param { "," param } [ "," ] ;
 param     = IDENT ":" [ mode ] type ;
@@ -252,6 +254,44 @@ adds a level. In a chain such as `1 + 2 + 3`, each operator nests everything
 to its left one level deeper, so a chain of more than about 200 operators in
 one expression is rejected. Parentheses do not reset the count. Split long
 expressions with `let`.
+
+### Tests
+
+```sugu
+export fn half(n: Int) -> Int {
+    return n / 2
+}
+
+test "half rounds towards zero" {
+    expect(half(7), 3)
+    expect(half(-7), -3)
+}
+```
+
+`sugu test` runs the tests of a file, or of every file in a package. It prints each
+failure with its place and both values, and exits with 1 if there is one. A file that is
+only tested needs no `main`.
+
+- `expect(actual, expected)` compares two values of one type, a struct field by field. The
+  test ends at the first difference.
+- The expected value must be written out: a number, text, `true`, `false`, or a struct made
+  of those. To check something that has no single answer, compare it yourself, as in
+  `expect(sum == total, true)`.
+- A test without an `expect` is an error. One that finishes without reaching an `expect`
+  fails.
+- Each test runs alone in the interpreter, reaches nothing outside the program, and is
+  stopped after 10,000,000 statements and loop rounds. A panic or a stop fails that test
+  only. What a test prints is shown when it fails, up to 16 KB.
+- `check` also checks tests. `run`, `build`, `emit c`, `interface` and embedded scripts
+  leave them out.
+- `test` is special only at the top level, before a string. The names of the tests in a
+  file must differ. No function or struct can be called `expect`.
+
+`test --json` prints one object: `errors` is the list `check --json` gives, `passed` is a
+number, and `failed` lists the failures with `test`, `test_file`, `test_line`, `file`,
+`line`, `column`, `message`, `expected`, `actual` and `output`. The first two places are
+where the test stands, the others where it failed, which can be in code it calls. The two values are written as in Sugu, and `null` when
+no `expect` failed.
 
 ### Packages
 

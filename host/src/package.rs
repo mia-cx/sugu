@@ -65,9 +65,22 @@ pub fn check(path: &Path, reuse: bool) -> Result<(), Error> {
         let checks = reuse.then(Checks::open).flatten();
         package(path, true, checks.as_ref(), false)?;
     } else {
-        compile_file(path)?;
+        file_with_tests(path, true)?;
     }
     Ok(())
+}
+
+/// Compiles a file or a whole package, with its tests. A file needs no `main`.
+pub fn compile_tests(path: &Path) -> Result<Program, Error> {
+    if path.is_dir() {
+        Ok(package(path, true, None, false)?.program)
+    } else {
+        file_with_tests(path, false)
+    }
+}
+
+fn file_with_tests(path: &Path, require_main: bool) -> Result<Program, Error> {
+    crate::compile_tests(&read(path)?, require_main).map_err(|error| in_file(path, error))
 }
 
 /// Compiles a single file or the modules reachable from a package's main.sg.
@@ -221,10 +234,10 @@ struct Input {
 
 /// Reading and hashing the whole package costs most of a warm check. Use a
 /// few workers for independent lookups, leaving small batches on this thread.
-fn lookup(checks: &Checks, inputs: &mut [Input]) {
+fn lookup(checks: &Checks, inputs: &mut [Input], tests: bool) {
     let fill = |chunk: &mut [Input]| {
         for input in chunk {
-            let key = checks.key(&input.path, &input.name, &input.source);
+            let key = checks.key(&input.path, &input.name, &input.source, tests);
             input.checked = Some((key, checks.load(&key)));
         }
     };
@@ -284,7 +297,7 @@ fn load(root: &Path, all: bool, checks: Option<&Checks>) -> Result<Loaded, Error
             }
         }
         if let Some(checks) = checks {
-            lookup(checks, &mut inputs);
+            lookup(checks, &mut inputs, all);
         }
         for input in inputs {
             let name: Rc<str> = input.name.into();
@@ -427,10 +440,18 @@ fn package(
         });
     }
 
+    // Tests are checked with everything else, and left out of what runs.
+    let tests = check_all;
+    let hosts = if tests {
+        lower::expectations()
+    } else {
+        Vec::new()
+    };
     let mut modules = BTreeMap::new();
     let mut entries = Vec::new();
     for (name, file) in files {
-        match lower::module(&name, &file, &interfaces, &[], name.as_ref() == "main") {
+        let main = name.as_ref() == "main";
+        match lower::module(&name, &file, &interfaces, &hosts, main, tests) {
             Ok(module) => {
                 // Drop each syntax tree as its IR takes its place.
                 if let Some(key) = keys.get(&name) {
@@ -448,7 +469,7 @@ fn package(
             name: "main".into(),
         }),
         modules,
-        hosts: Vec::new(),
+        hosts,
     };
     validate::partial(&program, &interfaces)
         .map_err(|error| Error::Internal(format!("invalid IR {error}")))?;

@@ -8,6 +8,8 @@ pub struct File {
     pub imports: Vec<Import>,
     pub structs: Vec<StructDecl>,
     pub functions: Vec<FnDecl>,
+    /// Each `test "name" { ... }`, as a function without parameters.
+    pub tests: Vec<FnDecl>,
 }
 
 /// `import a::b` or `import a::b as c`. Later phases resolve `name` to `path`;

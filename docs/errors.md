@@ -46,6 +46,9 @@ meaning between versions; messages can change.
 | `no-value` | The function returns nothing, so its result can't be used. |
 | `return-value` | `return` needs a value exactly when the function declares a return type. |
 | `missing-return` | The function declares a return type, but some path reaches its end without `return`. |
+| `misplaced-expect` | `expect` works only inside a `test`. |
+| `computed-expectation` | Write the expected value out, second. A value calculated by code can be wrong in the same way as the code it checks. |
+| `useless-test` | The test or check can't fail. Compare something the code produces with the value it should be. |
 | `missing-argument` | The call leaves out a parameter. Every parameter needs a value. |
 | `too-many-arguments` | The call has more values than the function has parameters. |
 | `unknown-argument` | The function has no parameter with this name. |
