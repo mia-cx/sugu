@@ -8,4 +8,4 @@
 +        return shifted(row, copy * drift)[::-1] if flip == "sides" else shifted(row, copy * drift)
  
      @lru_cache(None)
-     def before(self, color, at):
+     def before(self, color):

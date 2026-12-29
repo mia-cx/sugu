@@ -51,19 +51,20 @@ class Assembly:
         return shifted(row[::-1] if flip == "sides" else row, copy * drift)
 
     @lru_cache(None)
-    def before(self, color, at):
-        """Column counts of all steps before step number `at`."""
-        if at == 0:
-            return [0] * self.width
-        whole = self.starts[at] - self.starts[at - 1]
-        return add([self.before(color, at - 1), self.within(color, at - 1, whole)], self.width)
+    def before(self, color):
+        """For each step, the column counts of all steps before it. The last item is the total."""
+        counts = [[0] * self.width]
+        for at in range(len(self.steps)):
+            whole = self.starts[at + 1] - self.starts[at]
+            counts.append(add([counts[-1], self.within(color, at, whole)], self.width))
+        return counts
 
     @lru_cache(None)
     def counts(self, color, height):
         at = bisect_right(self.starts, height) - 1
         if self.starts[at] == height:
-            return self.before(color, at)
-        return add([self.before(color, at), self.within(color, at, height - self.starts[at])], self.width)
+            return self.before(color)[at]
+        return add([self.before(color)[at], self.within(color, at, height - self.starts[at])], self.width)
 
     def within(self, color, at, height):
         """Column counts of the first `height` rows of one step."""

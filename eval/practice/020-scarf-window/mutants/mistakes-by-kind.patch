@@ -1,6 +1,6 @@
 --- a/main.py
 +++ b/main.py
-@@ -92,8 +92,6 @@ def read_blocks(pattern):
+@@ -93,8 +93,6 @@ def read_blocks(pattern):
      width, blocks = pattern["width"], {}
      for block in pattern["blocks"]:
          name = block["name"]
@@ -9,7 +9,7 @@
          if "rows" in block:
              if any(len(row) != width for row in block["rows"]):
                  raise Mistake("wrong width", name)
-@@ -103,6 +101,10 @@ def read_blocks(pattern):
+@@ -104,6 +102,10 @@ def read_blocks(pattern):
                  if step["block"] not in blocks:
                      raise Mistake("unknown block", step["block"])
              blocks[name] = Assembly(block["steps"], blocks, width)
