@@ -1,0 +1,28 @@
+// The same program as primes.sg.
+namespace gen.main
+
+pub fn is_prime(n: i32) -> bool {
+    if n < 2 {
+        return false
+    }
+    let divisor: i32 = 2
+    while divisor * divisor <= n {
+        if n % divisor == 0 {
+            return false
+        }
+        divisor = divisor + 1
+    }
+    return true
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let count: i32 = 0
+    let n: i32 = 0
+    while n < 200000 {
+        if is_prime(n) {
+            count = count + 1
+        }
+        n = n + 1
+    }
+    std.sys.Stdio.write_out("$count\n")?
+}

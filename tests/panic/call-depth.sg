@@ -1,0 +1,11 @@
+// One call more than run/deepest-recursion.sg.
+fn down(calls: Int) {
+    if calls > 1 {
+        down(calls - 1)
+    }
+}
+
+fn main() {
+    down(10000)
+    print("unreachable")
+}

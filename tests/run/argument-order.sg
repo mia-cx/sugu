@@ -1,0 +1,13 @@
+// Arguments run in the order written, then fill the parameters they name.
+fn mark(n: Int) -> Int {
+    print(n)
+    return n
+}
+
+fn pair(a: Int, b: Int) -> Int {
+    return a * 10 + b
+}
+
+fn main() {
+    print(pair(b: mark(2), a: mark(1)))
+}

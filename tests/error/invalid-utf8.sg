@@ -1,0 +1,4 @@
+// 👋 The bad byte follows valid characters of more than one byte.
+fn main() {
+    print("é�")
+}

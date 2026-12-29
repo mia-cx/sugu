@@ -1,0 +1,6 @@
+// Output printed before a panic is kept.
+fn main() {
+    print("before")
+    print(1 / 0)
+    print("after")
+}

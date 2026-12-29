@@ -1,0 +1,26 @@
+// Ditherette's 8 by 8 Bayer matrix, one rank per line, row by row.
+// Each coordinate bit adds two bits to the rank, lowest coordinate bit first.
+fn rank(x: Int, y: Int) -> Int {
+    let value = 0
+    let bit = 1
+    while bit < 8 {
+        let rx = x / bit % 2
+        let ry = y / bit % 2
+        let differ = (rx + ry) % 2
+        value = value * 4 + differ * 2 + ry
+        bit = bit * 2
+    }
+    return value
+}
+
+fn main() {
+    let y = 0
+    while y < 8 {
+        let x = 0
+        while x < 8 {
+            print(rank(x, y))
+            x = x + 1
+        }
+        y = y + 1
+    }
+}

@@ -1,0 +1,19 @@
+// Sibling blocks reuse a name, and a function may share a variable's name.
+fn count(count: Int) -> Int {
+    return count + 1
+}
+
+fn main() {
+    if true {
+        let value = 1
+        print(value)
+    }
+    if false {
+        print("skipped")
+    } else if true {
+        let value = "text"
+        print(value)
+    }
+    let count = 5
+    print(count(count))
+}

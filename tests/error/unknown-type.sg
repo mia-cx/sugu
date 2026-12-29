@@ -1,0 +1,4 @@
+// The type is reported before the mistake in the value.
+fn main() {
+    let x: Foo = nope
+}
