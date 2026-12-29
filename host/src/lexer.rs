@@ -83,17 +83,25 @@ pub fn is_identifier(name: &str) -> bool {
 
 /// Lexes the whole file. The returned list always ends in `Eof` or `Invalid`.
 pub fn lex(src: &str) -> Vec<Token> {
-    let mut lexer = Lexer {
-        chars: src.chars().collect(),
-        pos: 0,
-        line: 1,
-        col: 1,
-        paren_depth: 0,
-        brace_depth: 0,
-        tokens: Vec::new(),
-    };
+    let mut lexer = Lexer::new(src, None);
     lexer.run();
     lexer.tokens
+}
+
+/// A token or comment exactly as it was written, for the formatter.
+pub struct Piece {
+    /// `None` for a comment or a `#!` line.
+    pub tok: Option<Tok>,
+    pub text: String,
+    pub line: u32,
+}
+
+/// Lexes a file without errors, keeping comments and leaving out newlines that
+/// end statements: the lines of the pieces tell where those were.
+pub fn pieces(src: &str) -> Vec<Piece> {
+    let mut lexer = Lexer::new(src, Some(Vec::new()));
+    lexer.run();
+    lexer.pieces.expect("asked for above")
 }
 
 struct Lexer {
@@ -104,17 +112,44 @@ struct Lexer {
     paren_depth: u32,
     brace_depth: u32,
     tokens: Vec<Token>,
+    pieces: Option<Vec<Piece>>,
 }
 
 impl Lexer {
+    fn new(src: &str, pieces: Option<Vec<Piece>>) -> Self {
+        Lexer {
+            chars: src.chars().collect(),
+            pos: 0,
+            line: 1,
+            col: 1,
+            paren_depth: 0,
+            brace_depth: 0,
+            tokens: Vec::new(),
+            pieces,
+        }
+    }
+
+    /// Records what was read since `start`, if anyone wants to know.
+    fn keep(&mut self, tok: Option<&Tok>, start: usize, line: u32) {
+        if let Some(pieces) = &mut self.pieces {
+            pieces.push(Piece {
+                tok: tok.cloned(),
+                text: self.chars[start..self.pos].iter().collect(),
+                line,
+            });
+        }
+    }
+
     fn run(&mut self) {
         // `#!/usr/bin/env sugu` tells the system how to start the file.
         if self.chars.starts_with(&['#', '!']) {
             while self.peek(0).is_some_and(|c| c != '\n') {
                 self.bump();
             }
+            self.keep(None, 0, 1);
         }
         loop {
+            let start = self.pos;
             let span = self.span();
             let Some(c) = self.peek(0) else {
                 self.push(Tok::Eof, span);
@@ -133,7 +168,9 @@ impl Lexer {
                     continue;
                 }
                 '/' if self.peek(1) == Some('/') => {
-                    let Some(doc) = self.comment() else {
+                    let doc = self.comment();
+                    let Some(doc) = doc else {
+                        self.keep(None, start, span.line);
                         continue;
                     };
                     Tok::Doc(doc)
@@ -143,6 +180,7 @@ impl Lexer {
                 c if c.is_ascii_alphabetic() || c == '_' => self.word(span),
                 _ => self.punct(c, span),
             };
+            self.keep(Some(&tok), start, span.line);
             let stop = matches!(tok, Tok::Invalid(_));
             self.push(tok, span);
             if stop {
@@ -400,17 +438,15 @@ impl Lexer {
     }
 
     fn last_ends_statement(&self) -> bool {
-        let last = self.tokens.last().map(|token| &token.tok);
-        self.last_ends_operand() || matches!(last, Some(Tok::Return | Tok::RBrace))
+        self.tokens
+            .last()
+            .is_some_and(|last| ends_statement(&last.tok))
     }
 
     fn last_ends_operand(&self) -> bool {
-        self.tokens.last().is_some_and(|token| {
-            matches!(
-                token.tok,
-                Tok::Ident(_) | Tok::Int(_) | Tok::Str(_) | Tok::True | Tok::False | Tok::RParen
-            )
-        })
+        self.tokens
+            .last()
+            .is_some_and(|last| ends_operand(&last.tok))
     }
 
     fn push(&mut self, tok: Tok, span: Span) {
@@ -446,4 +482,16 @@ fn invalid(code: Code, span: Span, message: impl Into<String>) -> Tok {
 fn unsupported(what: &str, span: Span) -> Tok {
     let message = format!("this alpha does not support {what}");
     invalid(Code::UnsupportedFeature, span, message)
+}
+
+/// Whether a newline after this token ends a statement, outside parentheses.
+pub fn ends_statement(tok: &Tok) -> bool {
+    ends_operand(tok) || matches!(tok, Tok::Return | Tok::RBrace)
+}
+
+pub fn ends_operand(tok: &Tok) -> bool {
+    matches!(
+        tok,
+        Tok::Ident(_) | Tok::Int(_) | Tok::Str(_) | Tok::True | Tok::False | Tok::RParen
+    )
 }

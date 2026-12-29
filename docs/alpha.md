@@ -14,6 +14,7 @@ sugu check [--json] PATH        check a program; print nothing on success
                                 (--no-cache checks every module again)
 sugu run PATH                   check, then interpret the program
 sugu PATH                       the same, when PATH ends in .sg or has a slash
+sugu fmt [--check] PATH         lay out a file, or every file of a package
 sugu interface PATH             print what a file or package exports
 sugu emit c PATH                check, then print the generated C to stdout
 sugu build PATH -o OUTPUT       check, generate C, and compile it to a native executable
@@ -31,6 +32,14 @@ it used still match. An edit to a private function only rechecks its file.
 Results live in `check` beside the object cache described below, up to 64 MiB.
 You can delete them at any time. `--no-cache` skips both reading and writing
 the cache and works with `--json`.
+
+`fmt` gives every program one layout, whatever its line breaks and spacing were. A
+statement or signature stays on one line if it fits in 100 columns. Otherwise it breaks
+after its loosest operators, or without any, inside its last brackets with one item per
+line. Blocks always break, and `{}` is an empty one. Comments stay with the code they
+stand beside or above, and at most one blank line is kept between statements. A file with
+a syntax error is reported and left as it is. `fmt --check` changes nothing, prints the
+files that would change and exits with 1 if there are any.
 
 `interface` prints exported structs followed by exported function signatures,
 with each module under a `// PATH` comment. `--no-docs` leaves out the

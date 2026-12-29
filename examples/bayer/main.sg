@@ -4,10 +4,14 @@ fn main() {
     let y = 0
     while y < 8 {
         print(
-            pattern#rank(0, y), pattern#rank(1, y),
-            pattern#rank(2, y), pattern#rank(3, y),
-            pattern#rank(4, y), pattern#rank(5, y),
-            pattern#rank(6, y), pattern#rank(7, y),
+            pattern#rank(0, y),
+            pattern#rank(1, y),
+            pattern#rank(2, y),
+            pattern#rank(3, y),
+            pattern#rank(4, y),
+            pattern#rank(5, y),
+            pattern#rank(6, y),
+            pattern#rank(7, y),
         )
         y = y + 1
     }
