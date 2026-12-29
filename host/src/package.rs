@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -148,10 +149,12 @@ fn replace(path: &Path, text: &str) -> std::io::Result<()> {
         .expect("a file has a name")
         .to_string_lossy();
     let unfinished = path.with_file_name(format!(".{name}.{}", std::process::id()));
-    let write = || {
-        fs::write(&unfinished, text)?;
+    // Fails if the name is taken, by a file or by a link to somewhere else.
+    let mut file = fs::File::create_new(&unfinished)?;
+    let mut write = || {
+        file.write_all(text.as_bytes())?;
         // A script stays executable.
-        fs::set_permissions(&unfinished, fs::metadata(&path)?.permissions())?;
+        file.set_permissions(fs::metadata(&path)?.permissions())?;
         fs::rename(&unfinished, &path)
     };
     write().inspect_err(|_| {
