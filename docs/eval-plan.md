@@ -72,6 +72,11 @@ set may be harder. Languages that weren't tuned show which.
 - **No choosing a winner halfway.** The number of runs is fixed in advance, and so is the
   smallest difference that matters. A result that could go either way is reported as
   undecided.
+- **Too easy to tell apart is a result too.** When both languages fully complete at least
+  95% of the same tasks, completeness doesn't rank them. Time, tokens and retries on correct
+  solutions still can. If more separation is needed, a separate blind set of harder tasks
+  is written by a rule fixed beforehand. Tasks are never picked or dropped by which
+  language or model failed them, and the first result stays published.
 - **Two kinds of spread are kept apart:** how much attempts at one task vary, and how sure
   the difference between two languages is. The second comes from comparing languages on the
   same tasks.
