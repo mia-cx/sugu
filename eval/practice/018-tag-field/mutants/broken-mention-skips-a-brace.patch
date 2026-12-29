@@ -1,0 +1,11 @@
+--- a/markup.py
++++ b/markup.py
+@@ -4,7 +4,7 @@ import re
+ 
+ from cells import Mention, split
+ 
+-PIECE = re.compile(r"@@|@\{([a-z0-9-]+)\|([^|{}\n]+)\}")
++PIECE = re.compile(r"@@|@\{([a-z0-9-]+)\|([^|}\n]+)\}")
+ 
+ 
+ def read(text):

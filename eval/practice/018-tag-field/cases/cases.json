@@ -1,0 +1,187 @@
+{
+  "example-tablet-accent": {
+    "requirement": "joining",
+    "input": {"columns": 12, "text": "Ask @{mo-1|Mo\u00eb} about \ud83c\udf31", "actions": [["look"], ["click", 1, 7, false], ["back"], ["type", "e"], ["type", "\u0301"], ["look"], ["back"], ["look"]]},
+    "expected": [{"rows": ["Ask [Mo\u00eb] ", "about \ud83c\udf31"], "caret": [2, 7], "selected": ""}, {"rows": ["Ask e\u0301 about ", "\ud83c\udf31"], "caret": [1, 5], "selected": ""}, {"rows": ["Ask  about \ud83c\udf31"], "caret": [1, 4], "selected": ""}]
+  },
+  "example-program-code": {
+    "requirement": "malformed",
+    "input": {"columns": 30, "text": "", "actions": [["paste", "if @{x} then @{a|b"], ["look"], ["all"], ["paste", "a@@b @{7|Z}"], ["left", true], ["look"], ["send"]]},
+    "expected": [{"rows": ["if @{x} then @{a|b"], "caret": [1, 18], "selected": ""}, {"rows": ["a@b [Z]"], "caret": [1, 4], "selected": "@{7|Z}"}, "a@@b @{7|Z}"]
+  },
+  "plain-typing": {
+    "requirement": "moving",
+    "input": {"columns": 10, "text": "", "actions": [["type", "ab c"], ["look"], ["left", false], ["back"], ["look"], ["delete"], ["look"], ["type", "\n"], ["look"], ["send"], ["look"]]},
+    "expected": [{"rows": ["ab c"], "caret": [1, 4], "selected": ""}, {"rows": ["abc"], "caret": [1, 2], "selected": ""}, {"rows": ["ab"], "caret": [1, 2], "selected": ""}, {"rows": ["ab", ""], "caret": [2, 0], "selected": ""}, "ab\n", {"rows": [""], "caret": [1, 0], "selected": ""}]
+  },
+  "plain-rows": {
+    "requirement": "moving",
+    "input": {"columns": 8, "text": "one two three four", "actions": [["look"], ["home", false], ["look"], ["end", false], ["look"], ["up", false], ["up", false], ["look"], ["end", false], ["look"], ["home", false], ["look"]]},
+    "expected": [{"rows": ["one two ", "three ", "four"], "caret": [3, 4], "selected": ""}, {"rows": ["one two ", "three ", "four"], "caret": [3, 0], "selected": ""}, {"rows": ["one two ", "three ", "four"], "caret": [3, 4], "selected": ""}, {"rows": ["one two ", "three ", "four"], "caret": [1, 4], "selected": ""}, {"rows": ["one two ", "three ", "four"], "caret": [1, 7], "selected": ""}, {"rows": ["one two ", "three ", "four"], "caret": [1, 0], "selected": ""}]
+  },
+  "word-longer-than-a-row": {
+    "requirement": "moving",
+    "input": {"columns": 4, "text": "abcdefghij kl", "actions": [["look"], ["up", false], ["look"], ["end", false], ["up", false], ["look"]]},
+    "expected": [{"rows": ["abcd", "efgh", "ij ", "kl"], "caret": [4, 2], "selected": ""}, {"rows": ["abcd", "efgh", "ij ", "kl"], "caret": [3, 2], "selected": ""}, {"rows": ["abcd", "efgh", "ij ", "kl"], "caret": [2, 2], "selected": ""}]
+  },
+  "spaces-over-the-edge": {
+    "requirement": "moving",
+    "input": {"columns": 3, "text": "abc   de  f", "actions": [["look"], ["click", 1, 9, false], ["look"], ["right", false], ["look"]]},
+    "expected": [{"rows": ["abc   ", "de  ", "f"], "caret": [3, 1], "selected": ""}, {"rows": ["abc   ", "de  ", "f"], "caret": [1, 5], "selected": ""}, {"rows": ["abc   ", "de  ", "f"], "caret": [2, 0], "selected": ""}]
+  },
+  "newlines": {
+    "requirement": "moving",
+    "input": {"columns": 5, "text": "\na\n\nbcd\n", "actions": [["look"], ["up", false], ["up", false], ["look"], ["end", false], ["right", false], ["right", false], ["look"], ["back"], ["look"]]},
+    "expected": [{"rows": ["", "a", "", "bcd", ""], "caret": [5, 0], "selected": ""}, {"rows": ["", "a", "", "bcd", ""], "caret": [3, 0], "selected": ""}, {"rows": ["", "a", "", "bcd", ""], "caret": [4, 1], "selected": ""}, {"rows": ["", "a", "", "cd", ""], "caret": [4, 0], "selected": ""}]
+  },
+  "column-kept-over-short-rows": {
+    "requirement": "moving",
+    "input": {"columns": 20, "text": "abcdef\nx\n\nabcdefgh\nabc", "actions": [["click", 4, 7, false], ["up", false], ["look"], ["up", false], ["look"], ["up", false], ["look"], ["down", false], ["down", false], ["down", false], ["look"], ["down", false], ["look"]]},
+    "expected": [{"rows": ["abcdef", "x", "", "abcdefgh", "abc"], "caret": [3, 0], "selected": ""}, {"rows": ["abcdef", "x", "", "abcdefgh", "abc"], "caret": [2, 1], "selected": ""}, {"rows": ["abcdef", "x", "", "abcdefgh", "abc"], "caret": [1, 6], "selected": ""}, {"rows": ["abcdef", "x", "", "abcdefgh", "abc"], "caret": [4, 7], "selected": ""}, {"rows": ["abcdef", "x", "", "abcdefgh", "abc"], "caret": [5, 3], "selected": ""}]
+  },
+  "column-forgotten-after-another-key": {
+    "requirement": "moving",
+    "input": {"columns": 20, "text": "abcdef\nx\nabcdef", "actions": [["click", 3, 5, false], ["up", false], ["left", false], ["right", false], ["up", false], ["look"]]},
+    "expected": [{"rows": ["abcdef", "x", "abcdef"], "caret": [1, 1], "selected": ""}]
+  },
+  "up-on-the-first-row-drops-the-selection": {
+    "requirement": "moving",
+    "input": {"columns": 20, "text": "abc\nde", "actions": [["click", 1, 1, false], ["right", true], ["look"], ["up", false], ["look"], ["down", true], ["down", true], ["look"]]},
+    "expected": [{"rows": ["abc", "de"], "caret": [1, 2], "selected": "b"}, {"rows": ["abc", "de"], "caret": [1, 2], "selected": ""}, {"rows": ["abc", "de"], "caret": [2, 2], "selected": "c\nde"}]
+  },
+  "select-backwards-and-replace": {
+    "requirement": "moving",
+    "input": {"columns": 20, "text": "one two", "actions": [["left", true], ["left", true], ["left", true], ["look"], ["copy"], ["type", "2"], ["look"], ["home", true], ["cut"], ["look"]]},
+    "expected": [{"rows": ["one two"], "caret": [1, 4], "selected": "two"}, "two", {"rows": ["one 2"], "caret": [1, 5], "selected": ""}, "one 2", {"rows": [""], "caret": [1, 0], "selected": ""}]
+  },
+  "arrows-leave-a-selection": {
+    "requirement": "moving",
+    "input": {"columns": 20, "text": "one two", "actions": [["click", 1, 2, false], ["click", 1, 5, true], ["left", false], ["look"], ["click", 1, 5, true], ["right", false], ["look"], ["all"], ["right", false], ["look"]]},
+    "expected": [{"rows": ["one two"], "caret": [1, 2], "selected": ""}, {"rows": ["one two"], "caret": [1, 5], "selected": ""}, {"rows": ["one two"], "caret": [1, 7], "selected": ""}]
+  },
+  "mention-is-one-thing": {
+    "requirement": "mentions",
+    "input": {"columns": 20, "text": "a @{x|Bo} c", "actions": [["look"], ["left", false], ["left", false], ["look"], ["left", true], ["copy"], ["back"], ["look"], ["mention", "y-2", "Al Ex"], ["look"], ["back"], ["look"]]},
+    "expected": [{"rows": ["a [Bo] c"], "caret": [1, 8], "selected": ""}, {"rows": ["a [Bo] c"], "caret": [1, 6], "selected": ""}, "@{x|Bo}", {"rows": ["a  c"], "caret": [1, 2], "selected": ""}, {"rows": ["a [Al Ex] c"], "caret": [1, 9], "selected": ""}, {"rows": ["a  c"], "caret": [1, 2], "selected": ""}]
+  },
+  "click-on-the-halves-of-a-mention": {
+    "requirement": "mentions",
+    "input": {"columns": 20, "text": "a@{x|Bo}@{y|Bob}c", "actions": [["click", 1, 2, false], ["look"], ["click", 1, 3, false], ["look"], ["click", 1, 6, false], ["look"], ["click", 1, 7, false], ["look"], ["click", 1, 8, false], ["look"]]},
+    "expected": [{"rows": ["a[Bo][Bob]c"], "caret": [1, 1], "selected": ""}, {"rows": ["a[Bo][Bob]c"], "caret": [1, 5], "selected": ""}, {"rows": ["a[Bo][Bob]c"], "caret": [1, 5], "selected": ""}, {"rows": ["a[Bo][Bob]c"], "caret": [1, 5], "selected": ""}, {"rows": ["a[Bo][Bob]c"], "caret": [1, 10], "selected": ""}]
+  },
+  "mention-wider-than-the-field": {
+    "requirement": "mentions",
+    "input": {"columns": 6, "text": "ab @{x|Robert} c@{y|Bo}", "actions": [["look"], ["up", false], ["look"], ["click", 2, 9, false], ["look"]]},
+    "expected": [{"rows": ["ab ", "[Robert] ", "c[Bo]"], "caret": [3, 5], "selected": ""}, {"rows": ["ab ", "[Robert] ", "c[Bo]"], "caret": [2, 8], "selected": ""}, {"rows": ["ab ", "[Robert] ", "c[Bo]"], "caret": [2, 8], "selected": ""}]
+  },
+  "at-signs-double": {
+    "requirement": "mentions",
+    "input": {"columns": 30, "text": "a@@b@c@@@@", "actions": [["look"], ["all"], ["copy"], ["type", "@@{x|y}"], ["send"]]},
+    "expected": [{"rows": ["a@b@c@@"], "caret": [1, 7], "selected": ""}, "a@@b@@c@@@@", "@@@@{x|y}"]
+  },
+  "accent-joins-what-was-there": {
+    "requirement": "joining",
+    "input": {"columns": 20, "text": "cafe", "actions": [["type", "\u0301"], ["look"], ["left", false], ["look"], ["right", false], ["back"], ["look"]]},
+    "expected": [{"rows": ["cafe\u0301"], "caret": [1, 4], "selected": ""}, {"rows": ["cafe\u0301"], "caret": [1, 3], "selected": ""}, {"rows": ["caf"], "caret": [1, 3], "selected": ""}]
+  },
+  "accent-in-the-middle": {
+    "requirement": "joining",
+    "input": {"columns": 20, "text": "abc", "actions": [["left", false], ["left", false], ["type", "\u0301\u0302"], ["look"], ["back"], ["look"]]},
+    "expected": [{"rows": ["a\u0301\u0302bc"], "caret": [1, 1], "selected": ""}, {"rows": ["bc"], "caret": [1, 0], "selected": ""}]
+  },
+  "family-typed-in-pieces": {
+    "requirement": "joining",
+    "input": {"columns": 20, "text": "", "actions": [["type", "\ud83d\udc69"], ["type", "\u200d"], ["type", "\ud83c\udf3e"], ["look"], ["type", "!"], ["left", false], ["left", false], ["look"], ["delete"], ["look"]]},
+    "expected": [{"rows": ["\ud83d\udc69\u200d\ud83c\udf3e"], "caret": [1, 1], "selected": ""}, {"rows": ["\ud83d\udc69\u200d\ud83c\udf3e!"], "caret": [1, 0], "selected": ""}, {"rows": ["!"], "caret": [1, 0], "selected": ""}]
+  },
+  "glue-pulls-in-what-follows": {
+    "requirement": "joining",
+    "input": {"columns": 20, "text": "\ud83d\udc69\ud83c\udf3ex", "actions": [["left", false], ["left", false], ["type", "\u200d"], ["look"], ["back"], ["look"]]},
+    "expected": [{"rows": ["\ud83d\udc69\u200d\ud83c\udf3ex"], "caret": [1, 1], "selected": ""}, {"rows": ["x"], "caret": [1, 0], "selected": ""}]
+  },
+  "skin-tone-after-paste": {
+    "requirement": "joining",
+    "input": {"columns": 20, "text": "\ud83d\udc4d", "actions": [["paste", "\ud83c\udffd ok"], ["look"], ["click", 1, 1, false], ["back"], ["look"]]},
+    "expected": [{"rows": ["\ud83d\udc4d\ud83c\udffd ok"], "caret": [1, 4], "selected": ""}, {"rows": [" ok"], "caret": [1, 0], "selected": ""}]
+  },
+  "deleting-lets-things-join": {
+    "requirement": "joining",
+    "input": {"columns": 20, "text": "e\n\u0301x", "actions": [["click", 1, 1, false], ["delete"], ["look"], ["left", false], ["delete"], ["look"]]},
+    "expected": [{"rows": ["e\u0301x"], "caret": [1, 1], "selected": ""}, {"rows": ["x"], "caret": [1, 0], "selected": ""}]
+  },
+  "deleting-a-selection-lets-things-join": {
+    "requirement": "joining",
+    "input": {"columns": 20, "text": "ab@{x|Y}\u0301c", "actions": [["click", 1, 2, false], ["click", 1, 5, true], ["cut"], ["look"], ["back"], ["look"]]},
+    "expected": ["@{x|Y}", {"rows": ["ab\u0301c"], "caret": [1, 2], "selected": ""}, {"rows": ["ac"], "caret": [1, 1], "selected": ""}]
+  },
+  "nothing-joins-a-mention-or-newline": {
+    "requirement": "joining",
+    "input": {"columns": 20, "text": "@{x|Y}\n", "actions": [["type", "\u0301"], ["look"], ["back"], ["left", false], ["type", "\ufe0f\ufe0f"], ["look"], ["back"], ["look"]]},
+    "expected": [{"rows": ["[Y]", "\u0301"], "caret": [2, 1], "selected": ""}, {"rows": ["[Y]\ufe0f\ufe0f", ""], "caret": [1, 4], "selected": ""}, {"rows": ["[Y]", ""], "caret": [1, 3], "selected": ""}]
+  },
+  "accent-at-the-start": {
+    "requirement": "joining",
+    "input": {"columns": 20, "text": "", "actions": [["type", "\u0301"], ["type", "\u0301"], ["type", "a"], ["look"], ["home", false], ["type", "e"], ["look"], ["back"], ["look"]]},
+    "expected": [{"rows": ["\u0301\u0301a"], "caret": [1, 2], "selected": ""}, {"rows": ["e\u0301\u0301a"], "caret": [1, 1], "selected": ""}, {"rows": ["a"], "caret": [1, 0], "selected": ""}]
+  },
+  "mention-between-glue-and-character": {
+    "requirement": "joining",
+    "input": {"columns": 20, "text": "\ud83d\udc69\u200d", "actions": [["mention", "a", "B"], ["type", "\ud83c\udf3e"], ["look"], ["left", false], ["back"], ["look"]]},
+    "expected": [{"rows": ["\ud83d\udc69\u200d[B]\ud83c\udf3e"], "caret": [1, 5], "selected": ""}, {"rows": ["\ud83d\udc69\u200d\ud83c\udf3e"], "caret": [1, 1], "selected": ""}]
+  },
+  "emoji-rows": {
+    "requirement": "columns",
+    "input": {"columns": 5, "text": "\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3e ab \ud83d\udc69\u200d\ud83c\udf3ec", "actions": [["look"], ["click", 1, 2, false], ["look"], ["click", 1, 4, false], ["look"], ["click", 2, 2, false], ["look"]]},
+    "expected": [{"rows": ["\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3e ", "ab \ud83d\udc69\u200d\ud83c\udf3ec"], "caret": [2, 5], "selected": ""}, {"rows": ["\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3e ", "ab \ud83d\udc69\u200d\ud83c\udf3ec"], "caret": [1, 2], "selected": ""}, {"rows": ["\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3e ", "ab \ud83d\udc69\u200d\ud83c\udf3ec"], "caret": [1, 4], "selected": ""}, {"rows": ["\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3e ", "ab \ud83d\udc69\u200d\ud83c\udf3ec"], "caret": [2, 2], "selected": ""}]
+  },
+  "accents-in-rows": {
+    "requirement": "columns",
+    "input": {"columns": 6, "text": "e\u0301e\u0301e\u0301 a\u0302\u0301b cd", "actions": [["look"], ["click", 1, 3, false], ["look"], ["down", false], ["look"]]},
+    "expected": [{"rows": ["e\u0301e\u0301e\u0301 a\u0302\u0301b ", "cd"], "caret": [2, 2], "selected": ""}, {"rows": ["e\u0301e\u0301e\u0301 a\u0302\u0301b ", "cd"], "caret": [1, 3], "selected": ""}, {"rows": ["e\u0301e\u0301e\u0301 a\u0302\u0301b ", "cd"], "caret": [2, 2], "selected": ""}]
+  },
+  "accents-in-a-name": {
+    "requirement": "columns",
+    "input": {"columns": 9, "text": "x @{a|Ze\u0301\u0302e} y", "actions": [["look"], ["click", 1, 4, false], ["look"], ["click", 1, 5, false], ["look"], ["right", false], ["look"]]},
+    "expected": [{"rows": ["x [Ze\u0301\u0302e] y"], "caret": [1, 9], "selected": ""}, {"rows": ["x [Ze\u0301\u0302e] y"], "caret": [1, 2], "selected": ""}, {"rows": ["x [Ze\u0301\u0302e] y"], "caret": [1, 7], "selected": ""}, {"rows": ["x [Ze\u0301\u0302e] y"], "caret": [1, 8], "selected": ""}]
+  },
+  "up-and-down-past-emoji": {
+    "requirement": "columns",
+    "input": {"columns": 20, "text": "\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3eab\nabcdef", "actions": [["click", 2, 4, false], ["up", false], ["look"], ["down", false], ["look"], ["click", 1, 2, false], ["down", false], ["look"]]},
+    "expected": [{"rows": ["\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3eab", "abcdef"], "caret": [1, 4], "selected": ""}, {"rows": ["\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3eab", "abcdef"], "caret": [2, 4], "selected": ""}, {"rows": ["\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3e\ud83d\udc69\u200d\ud83c\udf3eab", "abcdef"], "caret": [2, 2], "selected": ""}]
+  },
+  "code-point-pairs-count-once": {
+    "requirement": "columns",
+    "input": {"columns": 4, "text": "\ud83c\udf31\ud83c\udf31\ud83c\udf31\ud83c\udf31\ud83c\udf31", "actions": [["look"], ["click", 1, 3, false], ["look"]]},
+    "expected": [{"rows": ["\ud83c\udf31\ud83c\udf31\ud83c\udf31\ud83c\udf31", "\ud83c\udf31"], "caret": [2, 1], "selected": ""}, {"rows": ["\ud83c\udf31\ud83c\udf31\ud83c\udf31\ud83c\udf31", "\ud83c\udf31"], "caret": [1, 3], "selected": ""}]
+  },
+  "half-a-mention": {
+    "requirement": "malformed",
+    "input": {"columns": 30, "text": "hi", "actions": [["paste", " @{mo-1|Mo"], ["look"], ["send"]]},
+    "expected": [{"rows": ["hi @{mo-1|Mo"], "caret": [1, 12], "selected": ""}, "hi @@{mo-1|Mo"]
+  },
+  "broken-then-proper": {
+    "requirement": "malformed",
+    "input": {"columns": 50, "text": "", "actions": [["paste", "@{x|a|b} @{|n} @{x|} @{Xy|n} @{x} @{z|{n} @{ok|Fine}"], ["look"], ["send"]]},
+    "expected": [{"rows": ["@{x|a|b} @{|n} @{x|} @{Xy|n} @{x} @{z|{n} [Fine]"], "caret": [1, 48], "selected": ""}, "@@{x|a|b} @@{|n} @@{x|} @@{Xy|n} @@{x} @@{z|{n} @{ok|Fine}"]
+  },
+  "mention-inside-a-broken-one": {
+    "requirement": "malformed",
+    "input": {"columns": 40, "text": "@{x|a@{y|Bo} } z", "actions": [["look"], ["left", false], ["left", false], ["left", false], ["left", false], ["look"]]},
+    "expected": [{"rows": ["@{x|a[Bo] } z"], "caret": [1, 13], "selected": ""}, {"rows": ["@{x|a[Bo] } z"], "caret": [1, 9], "selected": ""}]
+  },
+  "broken-by-a-newline": {
+    "requirement": "malformed",
+    "input": {"columns": 40, "text": "", "actions": [["paste", "@{x|a\nb}c"], ["look"]]},
+    "expected": [{"rows": ["@{x|a", "b}c"], "caret": [2, 3], "selected": ""}]
+  },
+  "at-signs-before-a-brace": {
+    "requirement": "malformed",
+    "input": {"columns": 40, "text": "", "actions": [["paste", "@@{x|a} @@@{x|a} @"], ["look"], ["all"], ["copy"]]},
+    "expected": [{"rows": ["@{x|a} @[a] @"], "caret": [1, 13], "selected": ""}, "@@{x|a} @@@{x|a} @@"]
+  },
+  "json-in-a-message": {
+    "requirement": "malformed",
+    "input": {"columns": 40, "text": "{\"to\":\"@{name}\",\"n\":{}} @{", "actions": [["look"], ["back"], ["back"], ["look"]]},
+    "expected": [{"rows": ["{\"to\":\"@{name}\",\"n\":{}} @{"], "caret": [1, 26], "selected": ""}, {"rows": ["{\"to\":\"@{name}\",\"n\":{}} "], "caret": [1, 24], "selected": ""}]
+  }
+}

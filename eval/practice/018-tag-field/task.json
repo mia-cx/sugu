@@ -1,0 +1,24 @@
+{
+  "family": "tag-field",
+  "kind": "repair",
+  "size": "large",
+  "area": 10,
+  "needs": ["non-ascii-malformed"],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "joining": {"weight": 3, "outcome": "Characters that come together in several steps are one thing for the cursor and for deleting."},
+    "columns": {"weight": 3, "outcome": "Rows break and clicks land by characters as people see them."},
+    "malformed": {"weight": 3, "outcome": "Marked-up text that isn't a proper mention stays, to the last character."},
+    "mentions": {"weight": 1, "outcome": "Mentions are shown, moved over, deleted and copied as one thing."},
+    "moving": {"weight": 2, "outcome": "Keys, mouse and selection work as described on broken rows."}
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "limit": {"weight": 3, "outcome": "A message never gets longer than its limit, and nothing is cut in two."},
+      "words": {"weight": 2, "outcome": "A double click selects the word or the mention it is on."}
+    },
+    "replaces": []
+  }
+}
