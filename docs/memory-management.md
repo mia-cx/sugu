@@ -1,12 +1,12 @@
-# Chasm Design Notes: Regional Memory Management
+# Sugu Design Notes: Regional Memory Management
 
 > **Status:** Draft
 >
-> Chasm uses compiler-inferred memory regions, chooses the narrowest valid lifetime by default, and requires explicit promotion only when a lifetime boundary cannot be inferred safely. Ordinary memory is reclaimed in batches; resources still receive deterministic cleanup.
+> Sugu uses compiler-inferred memory regions, chooses the narrowest valid lifetime by default, and requires explicit promotion only when a lifetime boundary cannot be inferred safely. Ordinary memory is reclaimed in batches; resources still receive deterministic cleanup.
 
 ## Central Rule
 
-> **Values live in the narrowest region that satisfies their use. Returning, storing, or explicitly promoting a value widens its required region. Whenever possible, Chasm constructs the value directly in its destination region.**
+> **Values live in the narrowest region that satisfies their use. Returning, storing, or explicitly promoting a value widens its required region. Whenever possible, Sugu constructs the value directly in its destination region.**
 
 This model aims to provide arena-style allocation and batch reclamation without requiring routine allocator plumbing in application code.
 
@@ -21,7 +21,7 @@ result region       supplied by and belongs to the caller
 
 Ordinary local allocations use the temporary region:
 
-```chasm
+```sugu
 fn parse(path: Path) -> Project {
     let source = fs#readFile(path: path)
     let tokens = parser#tokenize(source)
@@ -41,17 +41,17 @@ These are logical allocation targets, not a requirement that every call create t
 
 ## Destination-Directed Construction
 
-Promotion should not imply that Chasm blindly relocates an already-built object graph. Memory containing internal pointers generally cannot be moved safely without fixups or reconstruction.
+Promotion should not imply that Sugu blindly relocates an already-built object graph. Memory containing internal pointers generally cannot be moved safely without fixups or reconstruction.
 
 When the destination lifetime is statically known, the compiler should construct the value directly in the destination region:
 
-```chasm
+```sugu
 app.projects#append(project)
 ```
 
 If `app.projects` belongs to the application region, the required lifetime of `project` is at least that long. The compiler can propagate this destination backward into the expression that creates `project`.
 
-If a value has already been materialized in a narrower region, Chasm must do one of the following explicitly defined operations:
+If a value has already been materialized in a narrower region, Sugu must do one of the following explicitly defined operations:
 
 1. Move it without relocation when its backing storage is already compatible.
 2. Reconstruct or copy the value and its owned graph into the wider region.
@@ -65,7 +65,7 @@ Most code should not name regions. Explicit allocation is reserved for ambiguous
 
 One possible call-site form is:
 
-```chasm
+```sugu
 let project = parser#parse(
     source: source,
     in: app.memory,
@@ -74,7 +74,7 @@ let project = parser#parse(
 
 A declaration-oriented form may be cleaner:
 
-```chasm
+```sugu
 let project in app.memory = parser#parse(source: source)
 ```
 
@@ -98,13 +98,13 @@ application region
 
 The named architectural regions are examples, not a single mandatory global hierarchy. Programs define regions where grouped lifetimes are meaningful.
 
-```chasm
+```sugu
 fn handleRequest(request: &Request) -> Response {
     // Temporary allocations use function- or request-lifetime memory.
 }
 ```
 
-```chasm
+```sugu
 region scene {
     let meshes = assets#loadScene(path: path)
     renderer#run(meshes)
@@ -119,7 +119,7 @@ Value semantics and allocation regions answer different questions:
 - Value semantics determine whether mutating a parameter can affect the caller.
 - Regions determine where dynamically allocated backing storage lives and when it is reclaimed.
 
-Passing `String`, `Array`, or another container by value must not accidentally create shared mutable state merely because its backing storage is regional. Chasm still guarantees independent observable value semantics unless the program uses an explicit borrow. A proposed refinement limits that guarantee to ordinary copyable data and gives resources move-only ownership ([Bootstrap language](bootstrap-language.md#values-copies-and-moves)).
+Passing `String`, `Array`, or another container by value must not accidentally create shared mutable state merely because its backing storage is regional. Sugu still guarantees independent observable value semantics unless the program uses an explicit borrow. A proposed refinement limits that guarantee to ordinary copyable data and gives resources move-only ownership ([Bootstrap language](bootstrap-language.md#values-copies-and-moves)).
 
 The implementation may use moves, copy-on-write, uniqueness analysis, or copy elision to avoid unnecessary deep copies, provided those optimizations do not change observable behavior.
 
@@ -135,14 +135,14 @@ Resetting an arena can discard ordinary memory in one operation, but some values
 
 These resources still receive deterministic cleanup:
 
-```chasm
+```sugu
 fn process() {
     let file = fs#open(path: path)
     // file closes on every exit from this scope
 }
 ```
 
-Chasm tracks finalizable resources separately from ordinary arena allocations. Destroying a region performs two phases:
+Sugu tracks finalizable resources separately from ordinary arena allocations. Destroying a region performs two phases:
 
 1. Run registered resource finalizers, each while its dependencies are still alive.
 2. Reset or release the region's memory blocks.
@@ -187,7 +187,7 @@ Many independently allocated owned values can still require individual destructo
 
 Odin is manually memory-managed and exposes allocator selection through explicit parameters and its implicit `context`. Its context distinguishes a general allocator from a temporary allocator, making arena and grouped-allocation patterns practical while leaving lifetime discipline and release/reset operations to the programmer.
 
-### Chasm
+### Sugu
 
 ```text
 compiler-inferred regions
@@ -198,7 +198,7 @@ deterministic cleanup only where resources require it
 no tracing garbage collector
 ```
 
-Chasm's intended middle ground is automatic regional allocation with explicit, visible lifetime widening rather than per-value allocator selection or pervasive per-value destruction.
+Sugu's intended middle ground is automatic regional allocation with explicit, visible lifetime widening rather than per-value allocator selection or pervasive per-value destruction.
 
 ## Open Semantic Questions
 

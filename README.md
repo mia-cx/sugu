@@ -15,9 +15,7 @@ Sugu is a statically typed, data-oriented programming language with one semantic
 
 Sugu comes from Japanese すぐ, "immediately; straight", and the classical 挿ぐ,
 "to affix one thing to another": a fast compiler, straightforward code, and
-plugins that attach to a host. The language was previously called Chasm. The
-compiler, the `chasm` command, and `.chasm` files keep that name until the
-rename lands.
+plugins that attach to a host. The language was previously called Chasm.
 
 Reserved for Sugu:
 
@@ -32,9 +30,9 @@ Install [Rust](https://rustup.rs/) and GCC or Clang. The repository pins the
 Rust toolchain; native builds use `cc`, or the program named by `CC`.
 
 ```sh
-cargo run -- run examples/hello.chasm
-cargo run -- check examples/factorial.chasm
-cargo run -- build examples/factorial.chasm -o factorial
+cargo run -- run examples/hello.sg
+cargo run -- check examples/factorial.sg
+cargo run -- build examples/factorial.sg -o factorial
 ./factorial
 ```
 
@@ -72,7 +70,7 @@ toward the bootstrap subset; their additional language rules remain recommendati
 
 ## Goals
 
-Chasm should be:
+Sugu should be:
 
 - Designed primarily for agents to write and read, while remaining readable to people
 - Easy to read at a glance
@@ -84,7 +82,7 @@ Chasm should be:
 - Embeddable
 - Honest about memory and resource lifetimes
 
-Chasm intentionally avoids:
+Sugu intentionally avoids:
 
 - Hidden mutation
 - Hidden receiver semantics
@@ -100,7 +98,7 @@ and an illustrative HTTP server. No token savings have been measured yet.
 
 ## One language, multiple backends
 
-Chasm source is lowered into a shared typed intermediate representation:
+Sugu source is lowered into a shared typed intermediate representation:
 
 ```text
 Source
@@ -122,10 +120,10 @@ Typed IR
 ```
 
 Runtime scripting and plugins are core requirements. An application should be
-able to load Chasm source, check it, and execute it through an embedded runtime
+able to load Sugu source, check it, and execute it through an embedded runtime
 without an external C compiler. The typed-IR interpreter is the initial path;
 a bytecode VM or JIT can improve execution speed later. Embedding comes before
-self-hosting. The alpha currently provides CLI interpretation through `chasm run`;
+self-hosting. The alpha currently provides CLI interpretation through `sugu run`;
 it has no public embedding API or JIT.
 
 The runtime also supports the planned REPL, hot module replacement, and local development. Native compilation supports release binaries, servers, desktop applications, and command-line tools. JavaScript compilation supports browsers, Node.js, and worker runtimes without requiring WebAssembly.
@@ -147,7 +145,7 @@ Access and call expressions use distinct punctuation:
 | `#` | Look up a callable. |
 | `()` | Invoke a callable. |
 
-```chasm
+```sugu
 player.position.x
 
 std::fs#readFile(
@@ -163,7 +161,7 @@ These distinctions are semantic, not decorative. In expressions, a reader and pa
 
 Structs contain data:
 
-```chasm
+```sugu
 struct User {
     name: String
     age: Int
@@ -172,13 +170,13 @@ struct User {
 
 Behavior lives in namespaces and receives data explicitly:
 
-```chasm
+```sugu
 combat#damage(enemy, amount: 10)
 ```
 
 A namespace associated with a type may group its behavior:
 
-```chasm
+```sugu
 Enemy#damage(enemy, amount: 10)
 ```
 
@@ -192,17 +190,17 @@ Each source file defines exactly one module. The filesystem defines the module h
 
 ```text
 src/
-    math.chasm             -> math
+    math.sg             -> math
     net/
-        http.chasm         -> net::http
-        websocket.chasm    -> net::websocket
+        http.sg         -> net::http
+        websocket.sg    -> net::websocket
 ```
 
 Ordinary source files need no module declaration. A file may declare nested namespaces without creating another top-level module.
 
 Imports bind the final path component as a file-local module name. `as` supplies an explicit alias:
 
-```chasm
+```sugu
 import std::net::http
 import vendor::net::http as http2
 ```
@@ -210,16 +208,16 @@ import vendor::net::http as http2
 Use `http#listen(...)` for a callable and `http::Request` for a type.
 Imports resolve at compile time. Naming conflicts require an explicit alias.
 
-A directory may provide a curated public API through `module.chasm`:
+A directory may provide a curated public API through `module.sg`:
 
 ```text
 net/
-    http.chasm
-    websocket.chasm
-    module.chasm
+    http.sg
+    websocket.sg
+    module.sg
 ```
 
-```chasm
+```sugu
 export http#request
 export http::Client
 export websocket#connect
@@ -227,15 +225,13 @@ export websocket#connect
 
 Consumers may then use `net#request(...)`, `net::Client`, and `net#connect(...)`. Barrel modules allow explicit exports only. Wildcard exports are not supported.
 
-The retained conversation also records `.chsm` as a source extension. The canonical notes use `.chasm` exclusively. Whether `.chsm` is an alias or has a separate role remains open.
-
 See [Modules](docs/modules.md).
 
 ## Calls and parameter objects
 
 Every function conceptually receives one parameter object. Ordinary parameter syntax is sugar over that model. Named call arguments initialize fields of the conceptual object:
 
-```chasm
+```sugu
 fn readFile(
     path: Path,
     encoding: Encoding = Utf8,
@@ -244,7 +240,7 @@ fn readFile(
 
 Conceptually matches:
 
-```chasm
+```sugu
 struct ReadFileArgs {
     path: Path
     encoding: Encoding = Utf8
@@ -255,13 +251,13 @@ fn readFile(args: ReadFileArgs)
 
 Positional arguments are supported when their meaning is clear:
 
-```chasm
+```sugu
 math#max(4, 8)
 ```
 
 Named arguments are part of the public API:
 
-```chasm
+```sugu
 std::fs#readFile(
     path: "notes.txt",
     encoding: Utf8,
@@ -270,7 +266,7 @@ std::fs#readFile(
 
 A positional prefix may be followed by named arguments:
 
-```chasm
+```sugu
 image#resize(
     image,
     width: 800,
@@ -284,7 +280,7 @@ The retained conversation summary recorded a stricter rule where a call must be 
 
 Named-argument shorthand is proposed as `name:` for `name: name`:
 
-```chasm
+```sugu
 http#respond(request, response:)
 ```
 
@@ -297,7 +293,7 @@ The recovered “type projection” decision is structural parameter projection.
 
 If a value contains every field required by a function's parameter object, it may satisfy that parameter shape directly:
 
-```chasm
+```sugu
 struct ProjectConfig {
     path: Path
     encoding: Encoding
@@ -322,7 +318,7 @@ std::fs#readFile(projectConfig)
 
 This lets independent tools project the parts they need from one larger configuration:
 
-```chasm
+```sugu
 formatter#run(project)
 compiler#build(project)
 tests#run(project)
@@ -336,7 +332,7 @@ See [Parameter Passing and Structural Projection](docs/parameter-passing.md).
 
 Passing `T` gives a function an independent local value. Mutating that parameter does not mutate the caller's value:
 
-```chasm
+```sugu
 fn normalize(config: Config) {
     config.lineWidth = 100
 }
@@ -354,14 +350,14 @@ This is an observable guarantee, not a requirement to perform a physical copy. T
 
 Read-only borrowing is explicit:
 
-```chasm
+```sugu
 fn inspect(config: &Config)
 inspect(&config)
 ```
 
 Caller-visible mutation requires an explicit mutable borrow in both the function and the call:
 
-```chasm
+```sugu
 fn normalize(config: &mut Config) {
     config.lineWidth = 100
 }
@@ -375,7 +371,7 @@ reborrows existing access. Owned local values remain locally mutable.
 The planned built-in lint warns when `&mut T` only needs read access.
 See [permission and reborrowing](docs/parameter-passing.md#permission-and-reborrowing).
 
-Chasm distinguishes safe language values and borrows from raw pointers:
+Sugu distinguishes safe language values and borrows from raw pointers:
 
 ```text
 T          owned local value
@@ -389,7 +385,7 @@ Raw pointers are reserved for FFI, manual memory work, unsafe code, and pointer 
 
 ## Memory and resources
 
-Chasm semantics do not require a tracing garbage collector. Native and VM backends reclaim memory through scopes and regions. A garbage-collected host such as JavaScript may still perform the physical reclamation of host objects.
+Sugu semantics do not require a tracing garbage collector. Native and VM backends reclaim memory through scopes and regions. A garbage-collected host such as JavaScript may still perform the physical reclamation of host objects.
 
 The compiler places values in the narrowest region that satisfies their use.
 
@@ -404,7 +400,7 @@ Locals use temporary memory. Returned or stored values are constructed in, moved
 
 One possible named-region syntax is:
 
-```chasm
+```sugu
 region scene {
     let meshes = assets#loadScene(path: path)
     renderer#run(meshes)
@@ -430,7 +426,7 @@ The exact function-type, closure, capture, and callable-value invocation syntax 
 
 ## Interoperability and plugins
 
-Chasm presents one typed module model over Chasm, native, JavaScript, and Lua implementations.
+Sugu presents one typed module model over Sugu, native, JavaScript, and Lua implementations.
 
 The initial external interfaces are:
 
@@ -438,9 +434,9 @@ The initial external interfaces are:
 - Typed JavaScript host contracts for browsers, Node.js, workers, and npm
 - Typed Lua host contracts for embedded scripting and plugins
 
-Values cross runtime boundaries as portable copies, temporary borrowed views, or explicit foreign handles such as `JsValue` and `LuaValue`. Foreign exceptions, rejected promises, Lua errors, and C status codes must become Chasm errors at the boundary. No incompatible exception or panic may unwind across an ABI.
+Values cross runtime boundaries as portable copies, temporary borrowed views, or explicit foreign handles such as `JsValue` and `LuaValue`. Foreign exceptions, rejected promises, Lua errors, and C status codes must become Sugu errors at the boundary. No incompatible exception or panic may unwind across an ABI.
 
-Compiled Chasm applications may embed the VM and load Chasm bytecode plugins. JavaScript and Lua plugins use the same typed contracts. Every plugin receives explicit capabilities and owns a region or runtime context.
+Compiled Sugu applications may embed the VM and load Sugu bytecode plugins. JavaScript and Lua plugins use the same typed contracts. Every plugin receives explicit capabilities and owns a region or runtime context.
 
 Untrusted plugins require process isolation and resource controls. Loading Node.js code does not make it sandboxed.
 
@@ -489,12 +485,12 @@ The language direction is established. These areas still need precise specificat
 3. Borrow aliasing, lifetime inference, ownership graphs, cycles, and promotion costs.
 4. Errors, panics, stack traces, and propagation.
 5. Async execution, cancellation, concurrency, and thread safety.
-6. Package boundaries, initialization, and `.chsm` behavior.
+6. Package boundaries and initialization.
 7. Native ABI, bytecode format, VM instruction set, and compile-time evaluation.
 8. Reflection, attributes, package management, formatting, testing, documentation, and debugging.
-9. Validation of the proposed Rust bootstrap and staged port to a self-hosted Chasm compiler.
+9. Validation of the proposed Rust bootstrap and staged port to a self-hosted Sugu compiler.
 
-Every decision should preserve the central promise: Chasm code makes structure, behavior, data access, ownership, and mutation visible where they happen.
+Every decision should preserve the central promise: Sugu code makes structure, behavior, data access, ownership, and mutation visible where they happen.
 
 ## Detailed notes
 

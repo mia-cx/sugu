@@ -20,12 +20,12 @@ impl Fixture {
             .unwrap()
             .as_nanos();
         let directory = std::env::temp_dir().join(format!(
-            "chasm-test-{}-{timestamp}-{}",
+            "sugu-test-{}-{timestamp}-{}",
             std::process::id(),
             NEXT_FIXTURE.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir(&directory).unwrap();
-        let source_path = directory.join("program with spaces.chasm");
+        let source_path = directory.join("program with spaces.sg");
         fs::write(&source_path, source).unwrap();
         Self {
             directory,
@@ -34,7 +34,7 @@ impl Fixture {
     }
 
     fn command(&self, command: &str) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_chasm"))
+        Command::new(env!("CARGO_BIN_EXE_sugu"))
             .arg(command)
             .arg(&self.source)
             .output()
@@ -43,7 +43,7 @@ impl Fixture {
 
     fn native(&self) -> Output {
         let executable = self.directory.join("native with spaces");
-        let build = Command::new(env!("CARGO_BIN_EXE_chasm"))
+        let build = Command::new(env!("CARGO_BIN_EXE_sugu"))
             .arg("build")
             .arg(&self.source)
             .arg("-o")
@@ -178,7 +178,7 @@ fn invalid_or_unsupported_source_has_a_diagnostic() {
         assert!(!output.status.success(), "accepted: {source}");
         let diagnostic = String::from_utf8_lossy(&output.stderr);
         assert!(
-            diagnostic.contains(".chasm:"),
+            diagnostic.contains(".sg:"),
             "missing source location: {diagnostic}"
         );
         assert!(
@@ -250,7 +250,7 @@ fn invalid_utf8_has_a_character_based_source_location() {
 fn help_and_version_reject_extra_arguments_as_usage_errors() {
     // Proves valid commands with extra arguments remain recognizable in diagnostics.
     for command in ["help", "-h", "--help", "--version", "-V"] {
-        let output = Command::new(env!("CARGO_BIN_EXE_chasm"))
+        let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
             .args([command, "extra"])
             .output()
             .unwrap();
@@ -270,7 +270,7 @@ fn help_and_version_report_output_failure_without_panicking() {
             .write(true)
             .open("/dev/full")
             .unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_chasm"))
+        let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
             .arg(command)
             .stdout(full)
             .output()
@@ -287,7 +287,7 @@ fn building_cannot_destroy_the_input_program() {
     // Proves accidentally choosing the source as the output leaves the source intact.
     let source = "fn main() { print(42) }";
     let fixture = Fixture::new(source);
-    let output = Command::new(env!("CARGO_BIN_EXE_chasm"))
+    let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
         .arg("build")
         .arg(&fixture.source)
         .arg("-o")
@@ -304,7 +304,7 @@ fn emitted_c_works_under_optimization_and_undefined_behavior_checks() {
     let fixture = Fixture::new(
         "fn fib(n: Int) -> Int {\nif n < 2 { return n }\nreturn fib(n - 1) + fib(n - 2)\n}\nfn main() { print(fib(10)) }",
     );
-    let emitted = Command::new(env!("CARGO_BIN_EXE_chasm"))
+    let emitted = Command::new(env!("CARGO_BIN_EXE_sugu"))
         .args(["emit", "c"])
         .arg(&fixture.source)
         .output()
