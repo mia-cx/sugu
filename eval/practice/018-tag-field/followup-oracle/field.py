@@ -1,5 +1,7 @@
 """The message field: what the keys and the mouse do."""
 
+from itertools import accumulate, takewhile
+
 import markup
 from cells import Mention, length, rejoin, split
 from layout import Layout
@@ -41,6 +43,12 @@ class Field:
 
     def put_in(self, cells):
         count = len(cells)
+        if self.limit is not None:
+            # At most one character joins at either end, so longer beginnings can't fit.
+            start, end = self.selection()
+            room = self.limit - length(self.cells[:start]) - length(self.cells[end:]) + 2
+            sizes = accumulate(length([cell]) for cell in cells)
+            count = sum(1 for _ in takewhile(lambda size: size <= room, sizes))
         while count and not self.fits(cells[:count]):
             count -= 1
         self.replace(*self.selection(), cells[:count])

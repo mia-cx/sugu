@@ -139,6 +139,11 @@
     "input": {"printers": [{"name": "p", "kinds": ["plain"], "pace": 1}], "most_pages": 100, "most_waiting": 50, "at_once": 9, "patience": 25, "events": [[0, "submit", 1, "a", 30, "plain"], [1, "submit", 2, "b", 2, "plain"], [3, "rush", 2], [25, "jam", "p"], [25, "clear", "p"]], "ask": [1, 2]},
     "expected": {"jobs": [{"state": "done", "printer": "p", "start": 25, "end": 55, "tries": 2}, {"state": "done", "printer": "p", "start": 55, "end": 57, "tries": 1}], "printers": [{"name": "p", "jobs": 2, "pages": 32, "busy": 57}], "longest_queue": 1}
   },
+  "numbers-in-any-order-asked-twice": {
+    "requirement": "report",
+    "input": {"printers": [{"name": "p", "kinds": ["plain"], "pace": 1}], "most_pages": 100, "most_waiting": 50, "at_once": 9, "patience": 1000000, "events": [[0, "submit", 7, "a", 1, "plain"], [0, "submit", 3, "b", 1, "plain"]], "ask": [7, 3, 7]},
+    "expected": {"jobs": [{"state": "done", "printer": "p", "start": 0, "end": 1, "tries": 1}, {"state": "done", "printer": "p", "start": 1, "end": 2, "tries": 1}, {"state": "done", "printer": "p", "start": 0, "end": 1, "tries": 1}], "printers": [{"name": "p", "jobs": 2, "pages": 2, "busy": 2}], "longest_queue": 1}
+  },
   "never-cleared": {
     "requirement": "stops",
     "input": {"printers": [{"name": "p", "kinds": ["plain"], "pace": 1}], "most_pages": 100, "most_waiting": 50, "at_once": 9, "patience": 1000000, "events": [[0, "submit", 1, "a", 10, "plain"], [5, "jam", "p"], [6, "submit", 2, "b", 1, "plain"]], "ask": [1, 2]},

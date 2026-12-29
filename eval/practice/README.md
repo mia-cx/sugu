@@ -6,6 +6,7 @@ Everyone may read them. `python3 eval/practice/check.py` checks them all, and
 
 Each task folder has a `solve.md`: how a fresh session on the other author's model did, working
 from the brief and the starter alone, and what changed because of it.
+Cases that were added later aren't in its counts. The same solutions pass those too.
 
 ## The spread
 

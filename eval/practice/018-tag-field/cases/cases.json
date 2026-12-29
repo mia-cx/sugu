@@ -54,6 +54,21 @@
     "input": {"columns": 20, "text": "one two", "actions": [["left", true], ["left", true], ["left", true], ["look"], ["copy"], ["type", "2"], ["look"], ["home", true], ["cut"], ["look"]]},
     "expected": [{"rows": ["one two"], "caret": [1, 4], "selected": "two"}, "two", {"rows": ["one 2"], "caret": [1, 5], "selected": ""}, "one 2", {"rows": [""], "caret": [1, 0], "selected": ""}]
   },
+  "delete-takes-only-the-selection": {
+    "requirement": "moving",
+    "input": {"columns": 10, "text": "abcd", "actions": [["click", 1, 1, false], ["right", true], ["delete"], ["send"]]},
+    "expected": ["acd"]
+  },
+  "copy-keeps-the-column": {
+    "requirement": "moving",
+    "input": {"columns": 10, "text": "ab\nc\nde", "actions": [["up", false], ["copy"], ["up", false], ["look"]]},
+    "expected": ["", {"rows": ["ab", "c", "de"], "caret": [1, 2], "selected": ""}]
+  },
+  "click-at-the-end-of-a-broken-row": {
+    "requirement": "mentions",
+    "input": {"columns": 4, "text": "@{x|Bo}z", "actions": [["click", 1, 3, false], ["look"], ["click", 1, 4, false], ["look"]]},
+    "expected": [{"rows": ["[Bo]", "z"], "caret": [1, 0], "selected": ""}, {"rows": ["[Bo]", "z"], "caret": [1, 0], "selected": ""}]
+  },
   "arrows-leave-a-selection": {
     "requirement": "moving",
     "input": {"columns": 20, "text": "one two", "actions": [["click", 1, 2, false], ["click", 1, 5, true], ["left", false], ["look"], ["click", 1, 5, true], ["right", false], ["look"], ["all"], ["right", false], ["look"]]},
