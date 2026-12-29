@@ -1,0 +1,24 @@
+{
+  "family": "hive-ledger",
+  "kind": "repair",
+  "size": "medium",
+  "area": 5,
+  "needs": ["cancel-cleanup"],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "abandon": {"weight": 3, "outcome": "Abandoning puts every frame back in its place, wherever the inspection was broken off."},
+    "nested": {"weight": 2, "outcome": "Inner inspections are put back alone or together with the one around them."},
+    "redo": {"weight": 3, "outcome": "Only a finished step takes away what could be done again."},
+    "numbers": {"weight": 1, "outcome": "Numbers of frames that were taken back are given out again."},
+    "kept": {"weight": 2, "outcome": "Changes, steps and problems work as before."}
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "marks": {"weight": 3, "outcome": "Going back to a mark puts back exactly what came after it."},
+      "nested-marks": {"weight": 2, "outcome": "Marks belong to their inspection, and move outward when it closes."}
+    },
+    "replaces": []
+  }
+}

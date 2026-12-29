@@ -1,0 +1,6 @@
+{
+  "earliest-first.patch": ["example-put-back", "two-out-of-one-hive", "two-into-one-hive", "same-frame-twice", "new-frame-moved-then-melted", "problem-inside-then-abandon", "inner-abandoned-outer-closed", "inner-closed-outer-abandoned", "three-deep", "closed-then-undone", "redo-gone-when-changes-cancel-out", "numbers-given-again"],
+  "closing-clears-always.patch": ["redo-survives-empty-inspection", "redo-after-inner-abandoned"],
+  "inner-close-is-a-step.patch": ["inner-closed-outer-abandoned", "three-deep"],
+  "numbers-not-given-back.patch": ["new-frame-moved-then-melted", "numbers-given-again"]
+}
