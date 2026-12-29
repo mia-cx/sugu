@@ -13,8 +13,11 @@ use crate::ir::{
     PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, Program, Rvalue, Stmt, Ty,
 };
 
-/// Every unit includes these and nothing else.
+/// Every unit includes these and nothing else. GCC would silently use a
+/// precompiled copy of the first header, which may be out of date, unless a
+/// declaration comes before it.
 pub const HEADERS: &str = "\
+struct sugu_no_precompiled_headers;
 #include <inttypes.h>
 #include <stdbool.h>
 #include <stddef.h>

@@ -177,6 +177,33 @@ fn another_compiler_header_or_option_compiles_everything_again() {
 }
 
 #[test]
+fn a_precompiled_header_is_never_used() {
+    let project = Project::new("precompiled");
+    let headers = project.0.join("headers");
+    fs::create_dir(&headers).unwrap();
+    let header = headers.join("inttypes.h");
+    // A program that uses the precompiled copy doesn't compile.
+    fs::write(
+        &header,
+        "#include_next <inttypes.h>\n#define sugu_panic 1 +\n",
+    )
+    .unwrap();
+    let precompiled = Command::new("cc")
+        .args(["-std=c11", "-O2", "-x", "c-header"])
+        .arg(&header)
+        .arg("-o")
+        .arg(headers.join("inttypes.h.gch"))
+        .status()
+        .unwrap();
+    assert!(precompiled.success());
+    fs::write(&header, "#include_next <inttypes.h>\n").unwrap();
+    let built = project.build(|command| {
+        command.env("CPATH", &headers);
+    });
+    assert_eq!(built, (2, "1\n".into()));
+}
+
+#[test]
 fn a_missing_or_damaged_cache_means_an_ordinary_build() {
     let project = Project::new("damage");
     let all = (2, "1\n".into());

@@ -43,12 +43,14 @@ pub fn build(
         .map(|index| objects.0.join(format!("{index}.o")))
         .collect();
     let cache = reuse.then(|| ObjectCache::open(&compiler)).flatten();
-    compiler.compile_all(units, &paths, cache.as_ref())?;
-    compiler.link(&paths, output)?;
+    let built = compiler
+        .compile_all(units, &paths, cache.as_ref())
+        .and_then(|()| compiler.link(&paths, output));
+    // Also after a failure, which may have stored some objects first.
     if let Some(cache) = cache {
         cache.files.trim();
     }
-    Ok(())
+    built
 }
 
 struct ObjectCache {

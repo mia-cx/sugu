@@ -79,9 +79,9 @@ class Edits:
 
 
 def measure_sugu(work):
-    compiler = release_compiler()
+    compiler, libraries = release_compiler()
     cache = work / "sugu-cache"
-    env = dict(os.environ, CC=compiler, XDG_CACHE_HOME=str(cache), LD_LIBRARY_PATH=CLANG_LIBRARIES)
+    env = dict(os.environ, CC=compiler, XDG_CACHE_HOME=str(cache)) | libraries
     forget = lambda: shutil.rmtree(cache, ignore_errors=True)
     big, output = work / "big/sugu", work / "sugu.out"
     edit = Edits(big / "m25.sg", "fn step49(")
@@ -174,9 +174,14 @@ def measure_blood(work):
 
 
 def release_compiler():
-    """Clang, from the machine or from tools.sh, and GCC without either."""
+    """Clang, from the machine or from tools.sh, and GCC without either. Also
+    returns the environment it needs."""
     unpacked = TOOLS / "clang/bin/clang"
-    return shutil.which("clang") or (str(unpacked) if unpacked.exists() else "gcc")
+    if installed := shutil.which("clang"):
+        return installed, {}
+    if unpacked.exists():
+        return str(unpacked), {"LD_LIBRARY_PATH": CLANG_LIBRARIES}
+    return "gcc", {}
 
 
 def blood_directory():
