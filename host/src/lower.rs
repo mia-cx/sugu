@@ -417,7 +417,7 @@ impl<'a> FnLower<'a> {
             if let Some((name, at)) = &arg.name {
                 if args.len() > 1 {
                     return Err(error(
-                        Code::UnknownArgument,
+                        Code::NamedArgument,
                         *at,
                         "pass multiple values to `print` by position",
                     ));

@@ -369,8 +369,9 @@ impl Lexer {
         let blank = rest.iter().take_while(|c| matches!(c, ' ' | '\t' | '\r'));
         let ends_line = match &rest[blank.count()..] {
             [] | ['\n', ..] => true,
-            // `///` could become documentation.
-            ['/', '/', after @ ..] => after.first() != Some(&'/'),
+            // Outside a function, `///` would become documentation.
+            ['/', '/', '/', after @ ..] => self.brace_depth > 0 || after.first() == Some(&'/'),
+            ['/', '/', ..] => true,
             _ => false,
         };
         if ends_line && self.paren_depth == 0 && self.last_ends_statement() {

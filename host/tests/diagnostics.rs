@@ -87,6 +87,7 @@ fn every_code_names_the_mistake_it_describes() {
             Code::UnknownArgument,
             "fn main() { a(m: 1) }\nfn a(n: Int) { }",
         ),
+        (Code::NamedArgument, "fn main() { print(1, value: 2) }"),
         (
             Code::DuplicateArgument,
             "fn main() { a(1, n: 1) }\nfn a(n: Int) { }",
@@ -105,7 +106,10 @@ fn every_code_names_the_mistake_it_describes() {
     let in_a_package: &[(Code, Files)] = &[
         (Code::UnreadableFile, &[]),
         (Code::MissingMainFile, &[("lib.sg", b"")]),
-        (Code::InvalidModulePath, &[("not-a-name.sg", b"")]),
+        (
+            Code::InvalidModulePath,
+            &[("main.sg", b"fn main() { }"), ("not-a-name.sg", b"")],
+        ),
         (Code::InvalidUtf8, &[("main.sg", b"\xff")]),
         (Code::UnknownModule, &[main]),
         (Code::NotExported, &[main, ("lib.sg", b"fn go() { }")]),
@@ -161,6 +165,7 @@ fn applying_fixes_leads_to_a_program_that_checks() {
         "\
 fn main() {
     let text = \"é\"; // kept
+    print(text); /// kept
 }
 fn a(x: Bool, y: Bool) -> Bool {
     let z = x&&y || x &&y;\t
@@ -174,7 +179,7 @@ fn a(x: Bool, y: Bool) -> Bool {
         source.replace_range(fix.start..fix.end, &fix.replacement);
         fixes += 1;
     }
-    assert_eq!(fixes, 6);
+    assert_eq!(fixes, 7);
     assert!(
         source.contains("let z = x and y or x and y\t\n    return z\n"),
         "{source}"
@@ -222,4 +227,32 @@ fn the_documentation_lists_every_code() {
         fs::write(&path, &page).unwrap();
     }
     assert_eq!(fs::read_to_string(&path).unwrap_or_default(), page);
+}
+
+#[test]
+fn a_file_that_cannot_be_loaded_hides_no_other_error() {
+    let (_, json) = check_json(
+        "beside",
+        &[
+            ("bad.sg", b"fn ("),
+            ("color-mix.sg", b""),
+            ("lib.sg", b"fn a() { b() }"),
+        ],
+    );
+    let found: Vec<_> = json
+        .lines()
+        .map(|line| {
+            let fields: Vec<_> = line.split('"').collect();
+            (fields[3], fields[7])
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("unexpected-token", "DIR/bad.sg"),
+            ("invalid-module-path", "DIR/color-mix.sg"),
+            ("unknown-function", "DIR/lib.sg"),
+            ("missing-main-file", "DIR/main.sg"),
+        ]
+    );
 }
