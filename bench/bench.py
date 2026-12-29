@@ -55,7 +55,10 @@ def answer(program):
 
 
 class Edits:
-    """Changes one constant in one function in the middle of the large program."""
+    """Changes one constant in one function in the middle of the large program.
+
+    Each module's last function is the one `main` calls, so this changes the
+    answer. Without that, a stale executable would look correct."""
 
     def __init__(self, path, function):
         self.path, self.function, self.constant = path, function, 7
@@ -75,19 +78,20 @@ class Edits:
 def measure_sugu(work):
     env = dict(os.environ, CC="gcc")
     big, output = work / "big/sugu", work / "sugu.out"
-    edit = Edits(big / "main.sg", "fn m25_f25(")
+    edit = Edits(big / "main.sg", "fn m25_f49(")
     check = [SUGU, "check", "main.sg"]
     build = lambda source, to: [SUGU, "build", source, "-o", to]
     got = {}
     got["check"], check_memory = repeat(check, big)
-    got["check edit"], _ = repeat(check, big, before=edit)
     _, emit_memory = repeat([SUGU, "emit", "c", "main.sg"], big)
     got["memory"] = max(check_memory, emit_memory)
     got["release"], got["release memory"] = repeat(build("main.sg", output), big, env)
+    got["answer"] = answer(output)
+    got["check edit"], _ = repeat(check, big, before=edit)
     got["release edit"], _ = repeat(build("main.sg", output), big, env, before=edit)
     edit.finish()
     run(build("main.sg", output), big, env)
-    got["big answer"] = answer(output)
+    got["edited answer"] = answer(output)
     got["compiler"] = SUGU.stat().st_size
 
     hello = work / "hello.out"
@@ -107,18 +111,23 @@ def measure_blood(work):
     blood = str(blood_directory() / "blood")
     forget = lambda: shutil.rmtree(cache / "blood", ignore_errors=True)
     big, output = work / "big/blood", work / "blood.out"
-    edit = Edits(big / "m25.blood", "fn step25(")
+    edit = Edits(big / "m25.blood", "fn step49(")
     build = lambda kind: [blood, "build", kind, "gen.main.main", "-o", output]
     got = {}
     got["check"], _ = repeat([blood, "check"], big, env, before=forget)
-    got["check edit"], _ = repeat([blood, "check"], big, env, before=edit)
     got["dev"], got["memory"] = repeat(build("--dev"), big, env, before=forget)
-    got["dev edit"], _ = repeat(build("--dev"), big, env, before=edit)
     got["release"], got["release memory"] = repeat(build("--release"), big, env, before=forget)
+    got["answer"] = answer(output)
+    # Fill Blood's cache for each command, so an edit is measured against it.
+    run([blood, "check"], big, env)
+    got["check edit"], _ = repeat([blood, "check"], big, env, before=edit)
+    run(build("--dev"), big, env)
+    got["dev edit"], _ = repeat(build("--dev"), big, env, before=edit)
+    run(build("--release"), big, env)
     got["release edit"], _ = repeat(build("--release"), big, env, before=edit)
     edit.finish()
     run(build("--release"), big, env)
-    got["big answer"] = answer(output)
+    got["edited answer"] = answer(output)
     got["compiler"] = Path(blood).stat().st_size
 
     def compile_program(name):
@@ -167,10 +176,19 @@ def footprint(work, program):
     probe = work / "footprint"
     if not probe.exists():
         run(["cc", "-O2", "-o", probe, RESEARCH / "codegen/footprint.c"], work)
-    text = subprocess.run([probe, "200", program], capture_output=True, text=True, check=True).stdout
-    start, resident, private = re.fullmatch(r"start ([\d.]+) ms .*resident (\d+) KB, private (\d+) KB\n", text).groups()
-    return {"hello": program.stat().st_size, "start": float(start) / 1000,
-            "resident": int(resident) * KB, "private": int(private) * KB}
+    # The environment is copied into every process, so an empty one keeps the
+    # machine's own variables out of the result.
+    samples = []
+    for _ in range(9):
+        text = subprocess.run([probe, "30", program], env={}, capture_output=True, text=True, check=True).stdout
+        found = re.fullmatch(r"start ([\d.]+) ms .*resident (\d+) KB, private (\d+) KB\n", text)
+        samples.append([float(value) for value in found.groups()])
+    # The probe prints 0 when it could not read the memory.
+    median = lambda values: statistics.median(values) if min(values) > 0 else None
+    start, resident, private = map(median, zip(*samples))
+    scale = lambda value, unit: None if value is None else value * unit
+    return {"hello": program.stat().st_size, "start": scale(start, 0.001),
+            "resident": scale(resident, KB), "private": scale(private, KB)}
 
 
 def speed(program, expected):
@@ -237,13 +255,16 @@ def main():
         run([sys.executable, RESEARCH / "codegen/gen.py", work / "big"], work)
         sugu = measure_sugu(work)
         blood = measure_blood(work) if has_blood else {}
-    if blood and sugu["big answer"] != blood["big answer"]:
-        sys.exit(f"the large programs disagree: Sugu {sugu['big answer']}, Blood {blood['big answer']}")
+    if sugu["answer"] == sugu["edited answer"]:
+        sys.exit("the edit did not change the large program's answer, so a stale build would go unnoticed")
+    for key in ("answer", "edited answer"):
+        if blood and sugu[key] != blood[key]:
+            sys.exit(f"the large programs disagree on the {key}: Sugu {sugu[key]}, Blood {blood[key]}")
     print_table(sugu, blood)
     print(f"\nLoad average {load:.1f} before and {os.getloadavg()[0]:.1f} after, on {os.cpu_count()} processors. "
           f"Took {time.perf_counter() - started:.0f} s.")
-    print(f"Sugu's release builds use GCC on one C file, which took up to {size(sugu['release memory'])} of memory. "
-          "Its compiler memory above excludes GCC.")
+    print("Compiler memory isn't like for like yet: Sugu's is for checking and emitting C, Blood's for a development build.")
+    print(f"Sugu's release builds use GCC on one C file, which took up to {size(sugu['release memory'])} of memory.")
     print("Sugu is unavailable where it has no development build or `sugu test` yet.")
 
 
