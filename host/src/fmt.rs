@@ -500,7 +500,7 @@ fn space_before(nodes: &[Node], at: usize) -> bool {
         (_, Node::Tok(Tok::Comma | Tok::Colon | Tok::ColonColon | Tok::Hash | Tok::Dot, _)) => {
             false
         }
-        (Node::Tok(Tok::ColonColon | Tok::Hash | Tok::Dot, _), _) => false,
+        (Node::Tok(Tok::ColonColon | Tok::Hash | Tok::Dot | Tok::Amp, _), _) => false,
         (Node::Tok(Tok::Minus, _), _) => at >= 2 && ends_operand(&nodes[at - 2]),
         (_, Node::Brackets(brackets)) => !brackets.list,
         _ => true,
