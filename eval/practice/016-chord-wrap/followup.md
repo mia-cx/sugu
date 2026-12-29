@@ -8,7 +8,7 @@ brackets and the space before them don't get printed.
 
 A chord starts with a note: a capital letter A to G, perhaps with `#` or `b` right behind it. What
 comes after that stays as it is, like the `m7` in `C#m7`. Only if there's a slash, a note
-directly behind it moves too: `D/F#` moved up by 1 is `D#/G`. If it's not a note behind the
+directly behind the first one moves too: `D/F#` moved up by 1 is `D#/G`. If it's not a note behind the
 slash, as in `C6/9`, leave that part. Something in brackets that doesn't start with a note, like
 `[N.C.]`, never changes.
 

@@ -7,8 +7,9 @@ when something is put in its place.
 - If typed or pasted things don't all fit, put in the longest beginning with which the message
   as it then stands is within the limit. A beginning is made of whole characters and mentions,
   and can be empty. What was selected is gone in any case.
-- If a mention from `["mention", …]` doesn't fit, nothing happens at all, and what is selected stays
-  selected.
+- If a mention from `["mention", …]` doesn't fit, the message, the cursor and what is selected stay as
+  they are. Like every action except `look` and `copy`, it still interrupts several `up` and `down`
+  in a row.
 - The text at the start is always within the limit.
 
 **Double click.** `["double", row, column]` selects the word at that place, with the cursor at its

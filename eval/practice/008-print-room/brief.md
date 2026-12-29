@@ -6,7 +6,7 @@ on it.
 
 ## Printers and jobs
 
-Each printer has a `name`, a list of `kinds` of paper it can print (`"plain"`, `"color"`, `"large"`),
+Each printer has a `name` of its own, a list of `kinds` of paper it can print (`"plain"`, `"color"`, `"large"`),
 and a `pace`, the whole seconds it needs per page, 1 or more. A job belongs to a person, has a number of
 pages, 1 or more, and needs one kind of paper. Printing takes pages times pace, and a printer prints one
 job at a time.
@@ -22,7 +22,7 @@ have the same time.
 | `[time, "jam", printer]` | The printer stops. The job that was printing goes back to waiting and has to start from the first page, on whichever printer gets it. The printer takes no jobs until it is cleared |
 | `[time, "clear", printer]` | The jam is cleared |
 
-A submitted job is **refused** if it has more than `most_pages` pages, if no printer has its kind of
+Events only name printers from the list. A submitted job is **refused** if it has more than `most_pages` pages, if no printer has its kind of
 paper (a jammed one still counts), or if the person already has `most_waiting` jobs waiting.
 A job that a jam sends back is never refused, but it counts as waiting. Events that can't have an
 effect are ignored: rushing or cancelling a job that was refused, is done, was cancelled or
@@ -51,7 +51,8 @@ therefore done. After the last event the day goes on until nothing is printing a
 
 ## The report
 
-- `jobs`: for each job number in `ask`, in that order, an object with
+- `jobs`: for each job number in `ask`, in that order, an object with the fields below. All of them
+  were submitted, and one can be asked for twice.
   - `state`: `"done"`, `"refused"`, `"cancelled"` or `"waiting"`, at the end of the day
   - `printer` and `start`: where and when it was last started, or `null` if it never was or if a jam sent
     it back and it has not been started since

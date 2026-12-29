@@ -14,6 +14,11 @@
     "input": "60\n# Song {+1}\n[D/F#]a b c [C6/9]d e f [Am/Gb]g h i [G7/add4]j k l [E/B]m",
     "expected": "Song\n====\n\n    D#/G  C#6/9 A#m/G G#7/add4 F/C\n1.  a b c d e f g h i j k l    m"
   },
+  "what-follows-the-bass-stays": {
+    "requirement": "moved",
+    "input": "40\n# Tune {+2}\n[C/G7]a b c [C6/9/G]d",
+    "expected": "Tune\n====\n\n    D/A7  D6/9/G\n1.  a b c d"
+  },
   "what-follows-the-note-stays": {
     "requirement": "moved",
     "input": "70\n# Song {+5}\n[C#dim7]a b c [Dbsus4]d e f [GM7b5]g h i [A#9]j k l [Emaj7]m",

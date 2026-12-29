@@ -20,7 +20,8 @@ of log rows.
 - `["read", name, readings]` gives what the probes of that firing show, the top one first. A glaze
   firing goes by the average of its two, rounded down. While it burns, it is stopped as
   `uneven` when they are more than `spread` apart. At its target, a firing gives its valves back
-  and cools down. At 100 degrees or less it is done and gives the rest back. A tile is done as
+  and cools down. From then on, a reading of
+  100 degrees or less means that it is done and gives the rest back. A tile is done as
   soon as it reaches its target.
 - `["swap", name, place]` takes another probe for that place (1 is the top) and then gives the old
   one back.

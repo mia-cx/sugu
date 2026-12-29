@@ -14,6 +14,11 @@
     "input": {"printers": [{"name": "p", "kinds": ["plain"], "pace": 1, "paper": 3}], "most_pages": 100, "most_waiting": 50, "at_once": 9, "patience": 1000000, "events": [[0, "submit", 1, "a", 4, "plain"], [1, "submit", 2, "b", 2, "plain"], [1, "rush", 2], [2, "paper", "p", 0], [3, "submit", 3, "c", 1, "plain"]], "ask": [1, 2, 3]},
     "expected": {"jobs": [{"state": "waiting", "printer": null, "start": null, "end": null, "tries": 0}, {"state": "done", "printer": "p", "start": 2, "end": 4, "tries": 1}, {"state": "waiting", "printer": null, "start": null, "end": null, "tries": 0}], "printers": [{"name": "p", "jobs": 1, "pages": 2, "busy": 2, "paper": 1, "stood_still": 2}], "longest_queue": 2}
   },
+  "no-sheets-delivered": {
+    "requirement": "paper",
+    "input": {"printers": [{"name": "p", "kinds": ["plain"], "pace": 1, "paper": 0}], "most_pages": 100, "most_waiting": 50, "at_once": 9, "patience": 1000000, "events": [[0, "submit", 1, "a", 1, "plain"], [1, "paper", "p", 0]], "ask": [1]},
+    "expected": {"jobs": [{"state": "waiting", "printer": null, "start": null, "end": null, "tries": 0}], "printers": [{"name": "p", "jobs": 0, "pages": 0, "busy": 0, "paper": 0, "stood_still": 2}], "longest_queue": 1}
+  },
   "exactly-enough": {
     "requirement": "paper",
     "input": {"printers": [{"name": "p", "kinds": ["plain"], "pace": 1, "paper": 3}], "most_pages": 100, "most_waiting": 50, "at_once": 9, "patience": 1000000, "events": [[0, "submit", 1, "a", 3, "plain"], [1, "submit", 2, "b", 1, "plain"]], "ask": [1, 2]},

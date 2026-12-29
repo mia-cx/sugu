@@ -79,6 +79,11 @@
     "input": "40\n[Csus4]a[G]b[Am]cde",
     "expected": "    Csus4 G Am\n1.  a-----b-cde"
   },
+  "two-pulls-at-one-spot": {
+    "requirement": "apart",
+    "input": "40\n[Long]a[C][D]b",
+    "expected": "    Long C D\n1.  a------b"
+  },
   "pulled-apart-between-words": {
     "requirement": "apart",
     "input": "40\n[Csus4]a [G]b[Am] c [D7]e",

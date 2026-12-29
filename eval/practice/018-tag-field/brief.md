@@ -43,9 +43,12 @@ before its last thing, which can be the newline.
 **Pointing at a place** by row and column picks a place in that row. If the column is inside a
 mention, it is the place before it for the left half, and the one behind it from exactly the
 middle on. A row number that is too high means the last row, one that is too low the first. A
-column too far to the right means the last place in the row.
+column too far to the right means the last place in the row, and so does a place that would
+belong to the next row.
 
 ## The session
+
+A session has up to 500 actions, and no text in it has more than 5,000 code points.
 
 `text` is the marked-up text in the field at the start, with the cursor at its end. The answer
 has one entry for each action that shows something. What is selected lies between the cursor and
