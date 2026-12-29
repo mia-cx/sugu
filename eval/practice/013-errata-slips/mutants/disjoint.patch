@@ -1,0 +1,12 @@
+--- a/main.py
++++ b/main.py
+@@ -34,6 +34,6 @@
+     while start != -1:
+         yield Mark(start, start + len(quote), text)
+-        start = page.find(quote, start + 1)
++        start = page.find(quote, start + len(quote))
+-
++
+-
++
+ def locate(page, slip):
