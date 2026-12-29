@@ -1,0 +1,17 @@
+// A line goes on after an operator, a comma, `=` or an open parenthesis.
+fn add(
+    a: Int,
+    b: Int,
+) -> Int {
+    return a +
+        b
+}
+
+fn main() {
+    let sum =
+        add(
+            1,
+            2,
+        )
+    print(sum) // A comment runs to the end of its line only.
+}

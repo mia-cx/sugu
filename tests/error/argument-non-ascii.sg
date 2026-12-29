@@ -1,0 +1,6 @@
+// A mistake in the text after a named argument keeps its own message.
+fn f(a: Int, b: Int) {}
+
+fn main() {
+    f(a: 1, é: 2)
+}

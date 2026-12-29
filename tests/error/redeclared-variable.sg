@@ -1,0 +1,5 @@
+// The name is reported before the mistake in its value.
+fn main() {
+    let x = 1
+    let x = nope
+}

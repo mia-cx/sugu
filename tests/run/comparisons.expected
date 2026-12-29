@@ -1,0 +1,25 @@
+status 0
+--- stdout
+true
+true
+false
+false
+false
+true
+equal
+false
+true
+false
+true
+true
+false
+larger
+false
+false
+true
+true
+false
+true
+Bool
+true
+false

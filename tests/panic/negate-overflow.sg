@@ -1,0 +1,4 @@
+fn main() {
+    let smallest = -2147483648
+    print(-smallest)
+}

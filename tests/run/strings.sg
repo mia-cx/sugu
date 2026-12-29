@@ -1,0 +1,18 @@
+// Strings are bound, assigned, passed, returned and printed unchanged.
+fn choose(first: Bool, a: String, b: String) -> String {
+    if first {
+        return a
+    }
+    return b
+}
+
+fn main() {
+    let text = "Hello, Mia 👋"
+    print(text)
+    text = choose(false, a: text, b: "100% %d %s")
+    print(text)
+    print("")
+    print("\"); puts(\"injected\"); //")
+    print("back\\slash??/")
+    print("two\nlines")
+}
