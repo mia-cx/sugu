@@ -1,0 +1,37 @@
+#!/usr/bin/env sugu
+// About this file.
+
+
+import a::b as   c // the c
+import d
+/// Docs.
+
+/// More.
+export fn   long_name(first_parameter:Int,second_parameter : Int, third_parameter: Int, fourth_parameter: Bool)->Int{return -first_parameter - -second_parameter*(third_parameter+1)}
+fn e() {}
+fn g() { // beside
+
+
+  // alone
+  let x = c#go( 1 , // one
+     // two is special
+     2,
+     name:"a  \t b", // last
+
+     // the end
+  )
+  if x==1 and not (x<2) or x > 3{print("a")}else if x==2 { print("b") } else {}   // after
+
+
+  let y = some_function_with_a_name(x, 1) + another_function_with_a_long_name(argument: x, other: y) * final_function(z)
+  while a_rather_long_condition(x, 1) and another_rather_long_condition(argument: x) or final_condition_here(z) { x = x-1 }
+  let z = 1 + // why
+    2
+  let deep = outer_function(inner_function(aaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbbbbbbbbbbbbb), inner_function(cccccccccccccccc, ddddddddddddd))
+  p.r = 255-p.r
+  return
+}
+struct Pixel {
+r: Int // red
+g:Int }
+// Trailing.

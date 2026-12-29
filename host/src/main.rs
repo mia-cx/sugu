@@ -18,6 +18,7 @@ Usage:
   sugu check [--json] PATH    check a program
   sugu run PATH               check, then interpret a program
   sugu PATH                   the same, when PATH ends in .sg or has a slash
+  sugu fmt [--check] PATH     lay out a file or package, or list what isn't
   sugu interface PATH         print what a file or package exports
   sugu emit c PATH            print the generated C to stdout
   sugu build PATH -o OUTPUT   compile a program to a native executable
@@ -48,6 +49,10 @@ enum Cli {
         reuse: bool,
     },
     Run(PathBuf),
+    Format {
+        source: PathBuf,
+        write: bool,
+    },
     Interface {
         source: PathBuf,
         docs: bool,
@@ -98,6 +103,10 @@ fn execute(args: &[OsString]) -> ExitCode {
             Ok(program) => run(program, &path),
             Err(error) => report(error),
         },
+        Cli::Format { source, write } => match package::format(&source, write) {
+            Ok((changed, problems)) => format_result(&changed, problems, write),
+            Err(error) => report(error),
+        },
         Cli::Interface { source, docs } => match package::interfaces(&source) {
             Ok(interfaces) => write_stdout(interface_text(interfaces, docs).as_bytes()),
             Err(error) => report(error),
@@ -137,6 +146,13 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
             })
         }
         Some("run") => Ok(Cli::Run(single_path("run", &rest)?)),
+        Some("fmt") => {
+            let (check, source) = flag_and_path("fmt", "--check", &rest)?;
+            Ok(Cli::Format {
+                source,
+                write: !check,
+            })
+        }
         Some("interface") => {
             let (no_docs, source) = flag_and_path("interface", "--no-docs", &rest)?;
             Ok(Cli::Interface {
@@ -314,6 +330,28 @@ fn report_json(error: package::Error) -> ExitCode {
     match write_stdout(text.as_bytes()) {
         ExitCode::SUCCESS => ExitCode::from(PROGRAM_ERROR),
         failure => failure,
+    }
+}
+
+/// `--check` lists the files to format on stdout and fails if there are any.
+fn format_result(changed: &[PathBuf], problems: Vec<Problem>, write: bool) -> ExitCode {
+    if !write {
+        let list: String = changed
+            .iter()
+            .map(|path| format!("{}\n", path.display()))
+            .collect();
+        let written = write_stdout(list.as_bytes());
+        if written != ExitCode::SUCCESS {
+            return written;
+        }
+    }
+    if !problems.is_empty() {
+        return report(package::Error::Program(problems));
+    }
+    if write || changed.is_empty() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(PROGRAM_ERROR)
     }
 }
 

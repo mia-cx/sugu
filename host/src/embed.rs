@@ -427,7 +427,7 @@ impl fmt::Display for CompileError {
                 f.write_str(&lines.join("\n"))
             }
             CompileError::Internal(error) => {
-                write!(f, "internal compiler error: invalid IR {error}")
+                write!(f, "internal compiler error: {error}")
             }
         }
     }

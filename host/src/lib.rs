@@ -19,6 +19,8 @@ pub mod diag;
 #[doc(hidden)]
 pub mod emit_c;
 #[doc(hidden)]
+pub mod fmt;
+#[doc(hidden)]
 pub mod interface;
 #[doc(hidden)]
 pub mod interp;
@@ -63,7 +65,8 @@ pub fn compile(
         modules: [(path, module)].into(),
         hosts: hosts.to_vec(),
     };
-    validate::validate(&program).map_err(CompileError::Internal)?;
+    validate::validate(&program)
+        .map_err(|error| CompileError::Internal(format!("invalid IR {error}")))?;
     Ok(program)
 }
 

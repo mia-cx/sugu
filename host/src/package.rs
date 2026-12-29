@@ -13,7 +13,7 @@ use crate::incremental::{self, Checks};
 use crate::interface::Interface;
 use crate::ir::{Program, Symbol};
 use crate::native::Unit;
-use crate::{Code, CompileError, Diagnostic, Span, ast, lexer, lower, parser, validate};
+use crate::{Code, CompileError, Diagnostic, Span, ast, fmt, lexer, lower, parser, validate};
 
 /// Everything wrong with a program, or a compiler bug.
 #[derive(Debug)]
@@ -95,6 +95,68 @@ pub fn build_inputs(path: &Path, reuse: bool) -> Result<Vec<(PathBuf, Unit)>, Er
     let checks = reuse.then(Checks::open).flatten();
     let compiled = package(path, false, checks.as_ref(), true)?;
     Ok(compiled.into_inputs(path))
+}
+
+/// Formats a file, or every file of a package, and with `write` saves it. Returns
+/// the files whose layout changes, and what is wrong with files left as they are.
+pub fn format(path: &Path, write: bool) -> Result<(Vec<PathBuf>, Vec<Problem>), Error> {
+    let mut problems = Vec::new();
+    let files = if path.is_dir() {
+        sources(path, &mut problems)?
+    } else {
+        vec![path.to_owned()]
+    };
+    let mut changed = Vec::new();
+    for file in files {
+        let source = match read(&file) {
+            Ok(source) => source,
+            Err(problem) => {
+                problems.push(problem);
+                continue;
+            }
+        };
+        if let Err(error) = parser::parse(lexer::lex(&source)) {
+            problems.push(Problem::Source(file, vec![*error]));
+            continue;
+        }
+        let Some(formatted) = fmt::format(&source) else {
+            let message = format!("formatting would change what `{}` means", file.display());
+            return Err(Error::Internal(message));
+        };
+        if formatted == source {
+            continue;
+        }
+        if write && let Err(error) = replace(&file, &formatted) {
+            problems.push(Problem::File {
+                code: Code::UnreadableFile,
+                message: format!("cannot write `{}`: {error}", file.display()),
+                path: file,
+            });
+            continue;
+        }
+        changed.push(file);
+    }
+    Ok((changed, problems))
+}
+
+/// Swaps in the new text in one step, so an interruption can't leave half a file.
+fn replace(path: &Path, text: &str) -> std::io::Result<()> {
+    // Through links, so a link stays one.
+    let path = fs::canonicalize(path)?;
+    let name = path
+        .file_name()
+        .expect("a file has a name")
+        .to_string_lossy();
+    let unfinished = path.with_file_name(format!(".{name}.{}", std::process::id()));
+    let write = || {
+        fs::write(&unfinished, text)?;
+        // A script stays executable.
+        fs::set_permissions(&unfinished, fs::metadata(&path)?.permissions())?;
+        fs::rename(&unfinished, &path)
+    };
+    write().inspect_err(|_| {
+        let _ = fs::remove_file(&unfinished);
+    })
 }
 
 /// Compiles a standalone file without resolving any imports.
@@ -381,7 +443,8 @@ fn package(
         modules,
         hosts: Vec::new(),
     };
-    validate::partial(&program, &interfaces).map_err(Error::Internal)?;
+    validate::partial(&program, &interfaces)
+        .map_err(|error| Error::Internal(format!("invalid IR {error}")))?;
     if build && problems.is_empty() {
         for (name, module) in &program.modules {
             let path = source_path(root, name);
