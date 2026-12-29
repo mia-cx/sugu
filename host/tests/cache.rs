@@ -205,6 +205,22 @@ fn cached_objects_preserve_source_paths_for_panics_and_overwrite_checks() {
 }
 
 #[test]
+fn a_script_compiler_sees_each_module_only_once_after_an_edit() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let project = Project::new("script");
+    let script = project.0.join("wrapper");
+    fs::write(&script, "#!/bin/sh\nexec \"$DRIVER\" \"$@\"\n").unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+    let wrapper = |command: &mut Command| {
+        command.env("CC", &script).env("DRIVER", project.compiler());
+    };
+    assert_eq!(project.build(wrapper), (2, "1\n".into()));
+    project.write("lib.sg", "export fn number() -> Int { return 7 }");
+    assert_eq!(project.build(wrapper), (2, "7\n".into()));
+}
+
+#[test]
 fn another_compiler_header_or_option_compiles_everything_again() {
     let project = Project::new("compiler");
     let all = (2, "1\n".into());

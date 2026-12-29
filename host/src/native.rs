@@ -43,19 +43,21 @@ pub fn build(units: &[(PathBuf, Unit)], output: &Path, reuse: bool) -> Result<bo
         .map(|index| objects.0.join(format!("{index}.o")))
         .collect();
     let compiler = Compiler::from_env();
+    let program = reuse.then(|| compiler.cacheable_program()).flatten();
+    let open = || ObjectCache::open(&compiler, program.as_deref()?);
     // Start the driver for a lone changed module while asking about the
     // toolchain. Wait for the cache lookup before sending it any source.
     let mut fresh = units
         .iter()
         .enumerate()
         .filter(|(_, (_, unit))| matches!(unit, Unit::Source(_)));
-    let (cache, started) = if reuse
+    let (cache, started) = if program.is_some()
         && units.len() > 1
         && let Some((index, _)) = fresh.next()
         && fresh.next().is_none()
     {
         thread::scope(|scope| {
-            let query = scope.spawn(|| ObjectCache::open(&compiler));
+            let query = scope.spawn(open);
             let started = compiler
                 .start(&paths[index])
                 .ok()
@@ -63,8 +65,18 @@ pub fn build(units: &[(PathBuf, Unit)], output: &Path, reuse: bool) -> Result<bo
             (query.join().unwrap(), started)
         })
     } else {
-        (reuse.then(|| ObjectCache::open(&compiler)).flatten(), None)
+        (open(), None)
     };
+    if cache.is_none()
+        && units
+            .iter()
+            .any(|(_, unit)| matches!(unit, Unit::Cached(_)))
+    {
+        if let Some((_, child)) = started {
+            compiler.discard(child)?;
+        }
+        return Ok(false);
+    }
     let built = compiler
         .compile_all(units, &paths, cache.as_ref(), started)
         .and_then(|ready| {
@@ -87,10 +99,10 @@ struct ObjectCache {
 
 impl ObjectCache {
     /// `None` leads to an ordinary build.
-    fn open(compiler: &Compiler) -> Option<Self> {
+    fn open(compiler: &Compiler, program: &Path) -> Option<Self> {
         Some(ObjectCache {
             files: Cache::open("objects", CACHE_LIMIT)?,
-            compiler: compiler.identity()?,
+            compiler: compiler.identity(program)?,
         })
     }
 
@@ -112,16 +124,17 @@ impl Compiler {
         Compiler { program }
     }
 
-    /// Changes when the compiler, its target, its options or a system header
-    /// does. `None` when that can't be known.
-    fn identity(&self) -> Option<Digest> {
+    /// A script may call anything. Never start one speculatively.
+    fn cacheable_program(&self) -> Option<PathBuf> {
         let program = resolve(&self.program)?;
-        // A script may call anything, and nothing here would show a change in it.
         let mut start = [0; 2];
         fs::File::open(&program).ok()?.read_exact(&mut start).ok()?;
-        if &start == b"#!" {
-            return None;
-        }
+        (&start != b"#!").then_some(program)
+    }
+
+    /// Changes when the compiler, its target, its options or a system header
+    /// does. `None` when that can't be known.
+    fn identity(&self, program: &Path) -> Option<Digest> {
         // Asks everything at once, because starting a compiler takes a while.
         let ask = |args: &[&str]| {
             let mut command = Command::new(&self.program);
@@ -175,7 +188,7 @@ impl Compiler {
         }
 
         let named = named_files(&String::from_utf8_lossy(&commands.stderr));
-        let files = format!("{:?} {parts:?} {named:?}", file_facts(&program)?);
+        let files = format!("{:?} {parts:?} {named:?}", file_facts(program)?);
         // Hashed one by one, so nothing can move from one fact to the next.
         let [files, commands, headers] =
             [files.as_bytes(), &commands.stderr, &headers.stdout].map(|fact| sha256(&[fact]));
@@ -242,12 +255,8 @@ impl Compiler {
             (&cache.files, cache.key(&digest))
         });
         if let Some(bytes) = entry.and_then(|(files, key)| files.load(&key)) {
-            if let Some(mut child) = started {
-                // wait closes stdin. The empty unit must finish writing before
-                // the cached object takes its place.
-                child
-                    .wait()
-                    .map_err(|error| format!("cannot wait for `{self}`: {error}"))?;
+            if let Some(child) = started {
+                self.discard(child)?;
             }
             fs::write(output, bytes).map_err(|e| format!("cannot write object: {e}"))?;
             return Ok(true);
@@ -270,6 +279,15 @@ impl Compiler {
             files.store(&key, &object);
         }
         Ok(true)
+    }
+
+    /// wait closes stdin. The empty unit must finish writing before the
+    /// cached object takes its place. Its exit status is immaterial.
+    fn discard(&self, mut child: Child) -> Result<(), String> {
+        child
+            .wait()
+            .map(|_| ())
+            .map_err(|error| format!("cannot wait for `{self}`: {error}"))
     }
 
     fn start(&self, output: &Path) -> Result<Child, String> {
