@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -8,7 +8,7 @@ def new_stall():
+ 
+ 
+ def worst_day(short_on):
+-    day = max(sorted(short_on), key=short_on.get, default=None)
++    day = max(sorted(short_on, reverse=True), key=short_on.get, default=None)
+     return day if day is not None and short_on[day] > 0 else None
+ 
+ 

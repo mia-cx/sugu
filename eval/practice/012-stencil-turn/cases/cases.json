@@ -1,0 +1,102 @@
+{
+  "example-lily-twice": {
+    "requirement": "place",
+    "input": {"wall": ["........", "........", "........", "........"], "stencils": {"lily": {"sheet": ["##..", ".###"], "pin": [1, 2]}}, "stamps": [{"stencil": "lily", "at": [1, 2], "back": false, "turns": 0, "paint": "W"}, {"stencil": "lily", "at": [4, 7], "back": false, "turns": 2, "paint": "G"}]},
+    "expected": {"wall": ["WW......", ".WWW....", "....GGG.", "......GG"], "refused": []}
+  },
+  "example-lily-once": {
+    "requirement": "place",
+    "input": {"wall": ["....", "....", "....", "...."], "stencils": {"lily": {"sheet": ["##..", ".###"], "pin": [1, 2]}}, "stamps": [{"stencil": "lily", "at": [2, 3], "back": false, "turns": 1, "paint": "R"}, {"stencil": "lily", "at": [3, 3], "back": false, "turns": 1, "paint": "B"}]},
+    "expected": {"wall": ["..R.", ".RR.", ".R..", ".R.."], "refused": [2]}
+  },
+  "three-turns": {
+    "requirement": "place",
+    "input": {"wall": [".......", ".......", ".......", ".......", ".......", ".......", "......."], "stencils": {"lily": {"sheet": ["##..", ".###"], "pin": [1, 2]}}, "stamps": [{"stencil": "lily", "at": [4, 4], "back": false, "turns": 3, "paint": "A"}]},
+    "expected": {"wall": [".......", "....A..", "....A..", "...AA..", "...A...", ".......", "......."], "refused": []}
+  },
+  "all-four-ways": {
+    "requirement": "place",
+    "input": {"wall": [".........", ".........", ".........", ".........", ".........", ".........", ".........", ".........", "........."], "stencils": {"lily": {"sheet": ["##..", ".###"], "pin": [1, 2]}}, "stamps": [{"stencil": "lily", "at": [5, 5], "back": false, "turns": 0, "paint": "A"}, {"stencil": "lily", "at": [5, 5], "back": false, "turns": 1, "paint": "B"}, {"stencil": "lily", "at": [5, 5], "back": false, "turns": 2, "paint": "C"}, {"stencil": "lily", "at": [5, 5], "back": false, "turns": 3, "paint": "D"}]},
+    "expected": {"wall": [".........", ".........", ".....D...", "..CCCD...", "...BDD...", "...BDAA..", "...B.....", ".........", "........."], "refused": []}
+  },
+  "pin-in-a-corner": {
+    "requirement": "place",
+    "input": {"wall": [".........", ".........", ".........", ".........", ".........", ".........", ".........", ".........", "........."], "stencils": {"q": {"sheet": ["#.#", "...", "..#", "#.#"], "pin": [4, 3]}}, "stamps": [{"stencil": "q", "at": [5, 5], "back": false, "turns": 3, "paint": "D"}, {"stencil": "q", "at": [5, 5], "back": false, "turns": 2, "paint": "C"}, {"stencil": "q", "at": [5, 5], "back": false, "turns": 1, "paint": "B"}, {"stencil": "q", "at": [5, 5], "back": false, "turns": 0, "paint": "A"}]},
+    "expected": {"wall": [".........", "..A.A....", "....B..B.", "....A....", ".DADABCB.", "....C....", ".D..D....", "....C.C..", "........."], "refused": []}
+  },
+  "one-row-sheet": {
+    "requirement": "place",
+    "input": {"wall": [".........", ".........", ".........", ".........", ".........", ".........", ".........", ".........", "........."], "stencils": {"r": {"sheet": ["##.##"], "pin": [1, 1]}}, "stamps": [{"stencil": "r", "at": [5, 5], "back": false, "turns": 0, "paint": "A"}, {"stencil": "r", "at": [5, 5], "back": false, "turns": 1, "paint": "B"}, {"stencil": "r", "at": [5, 5], "back": false, "turns": 2, "paint": "C"}, {"stencil": "r", "at": [5, 5], "back": false, "turns": 3, "paint": "D"}]},
+    "expected": {"wall": ["....D....", "....D....", ".........", "....D....", "CC.CDA.AA", "....B....", ".........", "....B....", "....B...."], "refused": []}
+  },
+  "pole-twice": {
+    "requirement": "place",
+    "input": {"wall": ["...", "...", "...", "...", "...", "...", "...", "..."], "stencils": {"pole": {"sheet": ["#", "#", ".", "#"], "pin": [4, 1]}}, "stamps": [{"stencil": "pole", "at": [2, 2], "back": false, "turns": 2, "paint": "A"}]},
+    "expected": {"wall": ["...", ".A.", "...", ".A.", ".A.", "...", "...", "..."], "refused": []}
+  },
+  "square-sheets": {
+    "requirement": "kept",
+    "input": {"wall": [".......", ".......", ".......", ".......", ".......", ".......", "......."], "stencils": {"sun": {"sheet": [".#.", "###", ".#."], "pin": [2, 2]}, "clover": {"sheet": ["##", ".#"], "pin": [2, 1]}}, "stamps": [{"stencil": "sun", "at": [4, 4], "back": false, "turns": 2, "paint": "Y"}, {"stencil": "clover", "at": [2, 2], "back": false, "turns": 3, "paint": "G"}, {"stencil": "clover", "at": [6, 6], "back": true, "turns": 2, "paint": "G"}, {"stencil": "sun", "at": [2, 6], "back": false, "turns": 1, "paint": "R"}]},
+    "expected": {"wall": ["GG...R.", "G...RRR", "...Y.R.", "..YYY..", "...Y...", "......G", ".....GG"], "refused": []}
+  },
+  "back-upright": {
+    "requirement": "kept",
+    "input": {"wall": ["......", "......", "......", "......"], "stencils": {"lily": {"sheet": ["##..", ".###"], "pin": [1, 2]}}, "stamps": [{"stencil": "lily", "at": [2, 4], "back": true, "turns": 0, "paint": "A"}]},
+    "expected": {"wall": ["......", "...AA.", ".AAA..", "......"], "refused": []}
+  },
+  "back-turned-once": {
+    "requirement": "kept",
+    "input": {"wall": ["......", "......", "......", "......", "......", "......"], "stencils": {"lily": {"sheet": ["##..", ".###"], "pin": [1, 2]}}, "stamps": [{"stencil": "lily", "at": [2, 3], "back": true, "turns": 1, "paint": "A"}]},
+    "expected": {"wall": ["......", "......", "......", "......", "......", "......"], "refused": [1]}
+  },
+  "back-turned-twice": {
+    "requirement": "back",
+    "input": {"wall": ["........", "........", "........", "........", "........", "........"], "stencils": {"lily": {"sheet": ["##..", ".###"], "pin": [1, 2]}}, "stamps": [{"stencil": "lily", "at": [3, 3], "back": true, "turns": 2, "paint": "A"}]},
+    "expected": {"wall": ["........", "..AAA...", ".AA.....", "........", "........", "........"], "refused": []}
+  },
+  "back-all-ways": {
+    "requirement": "back",
+    "input": {"wall": [".........", ".........", ".........", ".........", ".........", ".........", ".........", ".........", "........."], "stencils": {"q": {"sheet": ["##", "#.", "#.", "..", "#."], "pin": [2, 2]}}, "stamps": [{"stencil": "q", "at": [5, 5], "back": true, "turns": 0, "paint": "A"}, {"stencil": "q", "at": [5, 5], "back": true, "turns": 1, "paint": "B"}, {"stencil": "q", "at": [5, 5], "back": true, "turns": 2, "paint": "C"}, {"stencil": "q", "at": [5, 5], "back": true, "turns": 3, "paint": "D"}]},
+    "expected": {"wall": [".........", "...C.....", ".........", "...DDD.D.", "...D.B...", ".B.CCB...", ".........", ".....A...", "........."], "refused": []}
+  },
+  "room-after-all": {
+    "requirement": "refuse",
+    "input": {"wall": ["..", "..", "..", ".."], "stencils": {"lily": {"sheet": ["##..", ".###"], "pin": [1, 2]}}, "stamps": [{"stencil": "lily", "at": [3, 1], "back": false, "turns": 3, "paint": "A"}]},
+    "expected": {"wall": [".A", ".A", "AA", "A."], "refused": []}
+  },
+  "really-too-low": {
+    "requirement": "refuse",
+    "input": {"wall": ["....", "....", "....", "...."], "stencils": {"lily": {"sheet": ["##..", ".###"], "pin": [1, 2]}}, "stamps": [{"stencil": "lily", "at": [1, 3], "back": false, "turns": 2, "paint": "A"}, {"stencil": "lily", "at": [2, 3], "back": false, "turns": 2, "paint": "B"}, {"stencil": "lily", "at": [3, 2], "back": false, "turns": 2, "paint": "C"}]},
+    "expected": {"wall": ["BBB.", "..BB", "....", "...."], "refused": [1, 3]}
+  },
+  "card-may-stick-out": {
+    "requirement": "refuse",
+    "input": {"wall": ["..", ".."], "stencils": {"c": {"sheet": ["....", ".##.", "...."], "pin": [2, 2]}}, "stamps": [{"stencil": "c", "at": [1, 1], "back": false, "turns": 0, "paint": "A"}, {"stencil": "c", "at": [2, 2], "back": false, "turns": 2, "paint": "B"}, {"stencil": "c", "at": [1, 2], "back": false, "turns": 1, "paint": "C"}, {"stencil": "c", "at": [2, 1], "back": false, "turns": 3, "paint": "D"}]},
+    "expected": {"wall": ["DC", "DC"], "refused": []}
+  },
+  "pin-on-card": {
+    "requirement": "place",
+    "input": {"wall": [".....", ".....", ".....", ".....", "....."], "stencils": {"c": {"sheet": ["#..", "..."], "pin": [2, 3]}}, "stamps": [{"stencil": "c", "at": [3, 3], "back": false, "turns": 0, "paint": "A"}, {"stencil": "c", "at": [3, 3], "back": false, "turns": 1, "paint": "B"}, {"stencil": "c", "at": [3, 3], "back": false, "turns": 2, "paint": "C"}, {"stencil": "c", "at": [3, 3], "back": false, "turns": 3, "paint": "D"}]},
+    "expected": {"wall": ["...B.", "A....", ".....", "....C", ".D..."], "refused": []}
+  },
+  "no-holes": {
+    "requirement": "refuse",
+    "input": {"wall": ["."], "stencils": {"c": {"sheet": ["..", "..", ".."], "pin": [1, 1]}}, "stamps": [{"stencil": "c", "at": [1, 1], "back": false, "turns": 2, "paint": "A"}]},
+    "expected": {"wall": ["."], "refused": []}
+  },
+  "refused-paints-nothing": {
+    "requirement": "kept",
+    "input": {"wall": ["AB", "CD"], "stencils": {"sun": {"sheet": [".#.", "###", ".#."], "pin": [2, 2]}}, "stamps": [{"stencil": "sun", "at": [1, 1], "back": false, "turns": 0, "paint": "Z"}, {"stencil": "sun", "at": [2, 2], "back": false, "turns": 0, "paint": "Z"}]},
+    "expected": {"wall": ["AB", "CD"], "refused": [1, 2]}
+  },
+  "later-paint-covers": {
+    "requirement": "kept",
+    "input": {"wall": ["QQQQ", "QQQQ"], "stencils": {"lily": {"sheet": ["##..", ".###"], "pin": [1, 2]}}, "stamps": [{"stencil": "lily", "at": [1, 2], "back": false, "turns": 0, "paint": "A"}, {"stencil": "lily", "at": [1, 3], "back": false, "turns": 1, "paint": "Z"}, {"stencil": "lily", "at": [1, 2], "back": false, "turns": 0, "paint": "B"}]},
+    "expected": {"wall": ["BBQQ", "QBBB"], "refused": [2]}
+  },
+  "no-stamps": {
+    "requirement": "kept",
+    "input": {"wall": ["A.", ".B"], "stencils": {}, "stamps": []},
+    "expected": {"wall": ["A.", ".B"], "refused": []}
+  }
+}

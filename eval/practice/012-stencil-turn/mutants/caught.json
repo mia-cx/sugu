@@ -1,0 +1,6 @@
+{
+  "width-instead.patch": ["example-lily-twice", "example-lily-once", "three-turns", "all-four-ways", "pin-in-a-corner", "one-row-sheet", "pole-twice", "back-turned-twice", "back-all-ways", "room-after-all", "really-too-low", "card-may-stick-out", "pin-on-card"],
+  "other-way-round.patch": ["example-lily-once", "three-turns", "all-four-ways", "pin-in-a-corner", "one-row-sheet", "square-sheets", "back-turned-once", "back-all-ways", "room-after-all", "card-may-stick-out", "pin-on-card"],
+  "refuse-by-card.patch": ["card-may-stick-out", "no-holes"],
+  "turn-before-back.patch": ["back-turned-once", "back-all-ways"]
+}

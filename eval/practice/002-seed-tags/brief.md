@@ -27,10 +27,13 @@ name=Käferbohne; from=Graz; sown=2024
 
 | Written | Means |
 | --- | --- |
-| `~;` `~=` `~~` | that character, with no special meaning |
-| `~` and a space | a space that is never dropped |
+| `~;` `~=` `~~` | that character |
+| `~` and a space | a space |
 | `~n` | a newline |
 | `~{1F331}` | the character with that Unicode number: 1 to 6 hexadecimal digits, upper or lower case |
+
+A character written with an escape never has a special meaning and is never dropped, whichever
+escape it is: `~{3B}` is a plain semicolon and `~{20}` a space that stays.
 
 A `~` followed by anything else, or by nothing, is a bad escape. So is a number that is 0, is
 above 10FFFF, or lies from D800 to DFFF. The characters after the `~` of a bad escape have

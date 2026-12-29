@@ -1,0 +1,15 @@
+--- a/main.py
++++ b/main.py
+@@ -16,10 +16,10 @@ def quarter_turn(sheet, pin):
+ def holes(stencil, stamp):
+     """The wall squares that this stamp paints, counted from 0."""
+     sheet, pin = stencil["sheet"], (stencil["pin"][0] - 1, stencil["pin"][1] - 1)
+-    if stamp["back"]:
+-        sheet, pin = turn_back(sheet, pin)
+     for _ in range(stamp["turns"]):
+         sheet, pin = quarter_turn(sheet, pin)
++    if stamp["back"]:
++        sheet, pin = turn_back(sheet, pin)
+     top, left = stamp["at"][0] - 1 - pin[0], stamp["at"][1] - 1 - pin[1]
+     return [
+         (top + row, left + column)
