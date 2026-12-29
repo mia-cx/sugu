@@ -1,0 +1,9 @@
+--- a/main.py
++++ b/main.py
+@@ -35,5 +35,5 @@
+             count += right - max(low, start) + 1
+             pos += 1
+-        if first > last:
++        if first < last:
+             left, right = right, left
+         return count, left, right
