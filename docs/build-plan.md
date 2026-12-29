@@ -35,6 +35,13 @@ Layers, a project format and the other features of a full image editor are dropp
   compiler on purpose to prove that the suite notices.
 - **One owner for the typed IR.** Agents work in parallel on separate files, but
   only one changes the compiler's internal program form at a time.
+- **Attack what is new.** Each stage tests what it adds against somebody who means harm:
+  hostile source, packages, cache entries, files and plugin data. Programs are started
+  with a list of arguments, never a shell string. From stage 2 on, a fuzzer feeds the
+  compiler random source and compares every way of running it.
+- **Nothing underneath by default.** Numbers, plain structs and borrows work without an
+  allocator, an operating system or a runtime. Whatever may allocate, also when copying
+  or freeing, is marked, so a build without an allocator can refuse it.
 - **Prototypes are evidence.** Their test cases move into the compiler. Their
   code is rewritten.
 
@@ -120,6 +127,23 @@ until a real script needs it.
   question is never read from the script's own input.
 - **Starting another program counts as full access,** because that program can ignore every
   limit. The question says so.
+
+## Low-level code
+
+Sugu is safe by default, and code that follows the explicit steps can do anything, up to
+firmware.
+
+- Raw addresses, device registers and similar operations are allowed only in marked blocks
+  of a module that is declared low-level. Its package says so, and whoever builds or hosts
+  it has to accept that.
+- Such code carries `needs {Native}`, and so does everything that uses it, also through a
+  safe wrapper. The report of what a program touches shows the path to it, and says that
+  nothing beyond that point is limited. Plugins never get it.
+- How a panic is reported and how the program stops is up to the target.
+- **Stage 2** proves that functions with numbers and borrows link without the C library and
+  without a heap.
+- **Stage 3** boots a tiny image in QEMU whose Sugu code prints a line on the serial port,
+  and panics once through the target's own handler.
 
 ## Stage 4, the smallest useful web version
 

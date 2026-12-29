@@ -29,6 +29,9 @@ Language:
 - Secure, private and safe by default, with nothing out of reach. Code that follows
   the explicit steps can do anything the machine can, up to firmware such as a BIOS.
   Those steps are visible in the source, and to whoever checks what the code touches.
+- Secure in the real world, not only on paper. The language rules out common
+  vulnerabilities, and the compiler, caches and package tools withstand source,
+  packages and data from somebody who means harm.
 
 Toolchain:
 
