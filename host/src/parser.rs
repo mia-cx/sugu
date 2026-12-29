@@ -380,28 +380,23 @@ impl Parser {
                 Code::MisplacedElse,
                 "`else` must be on the same line as the `}` that closes the `if` block",
             )),
-            Tok::Ident(name)
-                if self.peek_at(1) == &Tok::Assign
-                    || self.peek_at(1) == &Tok::Dot && self.peek_at(3) == &Tok::Assign =>
-            {
-                let name = name.clone();
-                let span = self.span();
-                self.bump();
-                let field = if self.eat(&Tok::Dot) {
-                    Some(self.ident("a field name")?)
-                } else {
-                    None
-                };
-                self.bump();
-                let value = self.expr()?;
+            _ => {
+                let target = self.expr()?;
+                if !self.eat(&Tok::Assign) {
+                    return Ok(Stmt::Expr(target));
+                }
+                if !matches!(target.projection().0.kind, ExprKind::Var(_)) {
+                    return Err(error_at(
+                        Code::UnexpectedToken,
+                        target.span,
+                        "assign to a variable or one of its fields",
+                    ));
+                }
                 Ok(Stmt::Assign {
-                    name,
-                    span,
-                    field,
-                    value,
+                    target: Box::new(target),
+                    value: self.expr()?,
                 })
             }
-            _ => Ok(Stmt::Expr(self.expr()?)),
         }
     }
 

@@ -180,6 +180,21 @@ fn a_layout_change_reaches_a_caller_that_only_imports_the_plugin() {
 }
 
 #[test]
+fn a_native_caller_sees_the_new_order_of_fields_inside_an_imported_struct() {
+    let project = Project::new("nested");
+    project.write(
+        "main.sg",
+        "import lib\nfn main() { print(lib#make().pixel.r) }",
+    );
+    project.write("lib.sg", "import color as c\nexport struct Sample { pixel: c::Pixel }\nexport fn make() -> Sample { return Sample(pixel: c::Pixel(r: 7, g: 3)) }");
+    project.write("color.sg", "export struct Pixel { r: Int\n g: Int }");
+    assert_eq!(project.build(|_| ()), (3, "7\n".into()));
+    assert_eq!(project.build(|_| ()), (0, "7\n".into()));
+    project.write("color.sg", "export struct Pixel { g: Int\n r: Int }");
+    assert_eq!(project.build(|_| ()), (2, "7\n".into()));
+}
+
+#[test]
 fn a_warm_build_follows_imports_and_rechecks_callers_after_layout_changes() {
     let project = Project::new("layout");
     let main = "import lib\nfn main() { print(lib#make(n: 7).r) }";
