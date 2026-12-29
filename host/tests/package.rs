@@ -264,7 +264,7 @@ fn a_build_prints_the_same_and_never_replaces_source_files() {
     dir.write("draft.sg", "not imported yet");
     let build = |output: &str| {
         Command::new(env!("CARGO_BIN_EXE_sugu"))
-            .args(["build", "-o"])
+            .args(["build", "--no-cache", "-o"])
             .arg(dir.0.join(output))
             .arg(&dir.0)
             .output()

@@ -24,7 +24,8 @@ Usage:
 
 PATH is a .sg file, or a folder with main.sg.
 `interface --no-docs` leaves out the documentation.
-`build` runs the C compiler named by $CC, or `cc`, without a shell.
+`build` runs the C compiler named by $CC, or `cc`, without a shell. It reuses
+modules it compiled before, unless you pass `--no-cache`.
 
 Exit status: 0 success, 1 program or build error, 2 usage error,
 70 internal compiler error, 101 runtime panic.";
@@ -39,11 +40,21 @@ const PANIC_STATUS: u8 = 101;
 const STACK_BYTES: usize = 512 << 20;
 
 enum Cli {
-    Check { source: PathBuf, json: bool },
+    Check {
+        source: PathBuf,
+        json: bool,
+    },
     Run(PathBuf),
-    Interface { source: PathBuf, docs: bool },
+    Interface {
+        source: PathBuf,
+        docs: bool,
+    },
     EmitC(PathBuf),
-    Build { source: PathBuf, output: PathBuf },
+    Build {
+        source: PathBuf,
+        output: PathBuf,
+        reuse: bool,
+    },
     Help,
     Version,
 }
@@ -88,8 +99,12 @@ fn execute(args: &[OsString]) -> ExitCode {
             Ok(program) => write_stdout(units(&program, &path).join("\n").as_bytes()),
             Err(error) => report(error),
         },
-        Cli::Build { source, output } => match package::compile(&source) {
-            Ok(program) => build(&program, &source, &output),
+        Cli::Build {
+            source,
+            output,
+            reuse,
+        } => match package::compile(&source) {
+            Ok(program) => build(&program, &source, &output, reuse),
             Err(error) => report(error),
         },
     }
@@ -151,10 +166,11 @@ fn flag_and_path(command: &str, flag: &str, rest: &[&OsString]) -> Result<(bool,
     Ok((!flags.is_empty(), single_path(command, &paths)?))
 }
 
-/// Accepts `PATH -o OUTPUT` with the option before or after the path.
+/// Accepts `PATH -o OUTPUT [--no-cache]` in any order.
 fn parse_build(rest: &[&OsString]) -> Result<Cli, String> {
     let mut source = None;
     let mut output = None;
+    let mut reuse = true;
     let mut args = rest.iter();
     while let Some(arg) = args.next() {
         if arg.to_str() == Some("-o") {
@@ -164,6 +180,8 @@ fn parse_build(rest: &[&OsString]) -> Result<Cli, String> {
             if output.replace(PathBuf::from(path)).is_some() {
                 return Err("`-o` is given more than once".into());
             }
+        } else if arg.to_str() == Some("--no-cache") {
+            reuse = false;
         } else if is_option(arg) {
             return Err(format!(
                 "unknown option `{}` for `build`",
@@ -174,7 +192,11 @@ fn parse_build(rest: &[&OsString]) -> Result<Cli, String> {
         }
     }
     match (source, output) {
-        (Some(source), Some(output)) => Ok(Cli::Build { source, output }),
+        (Some(source), Some(output)) => Ok(Cli::Build {
+            source,
+            output,
+            reuse,
+        }),
         (None, _) => Err("`build` needs a PATH".into()),
         (Some(_), None) => Err("`build` needs `-o OUTPUT`".into()),
     }
@@ -203,12 +225,12 @@ fn units(program: &ir::Program, root: &Path) -> Vec<String> {
     })
 }
 
-fn build(program: &ir::Program, root: &Path, output: &Path) -> ExitCode {
+fn build(program: &ir::Program, root: &Path, output: &Path, reuse: bool) -> ExitCode {
     let modules = program.modules.keys();
     let sources: Vec<_> = modules
         .map(|module| package::source_path(root, module))
         .collect();
-    match native::build(&units(program, root), &sources, output) {
+    match native::build(&units(program, root), &sources, output, reuse) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => fail(&message),
     }

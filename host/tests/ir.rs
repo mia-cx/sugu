@@ -72,7 +72,7 @@ impl Package {
     fn run_native(&self) -> Output {
         let exe = self.0.join("program");
         let units = emit_c::emit(&self.compile(), |module| format!("{module}.sg"));
-        native::build(&units, &[], &exe).unwrap();
+        native::build(&units, &[], &exe, false).unwrap();
         Command::new(exe).output().unwrap()
     }
 }

@@ -29,7 +29,13 @@ const LANES: &[Lane] = &[
         name: "native",
         run: |case, scratch| {
             let executable = scratch.join("program");
-            let build = sugu(&["build", &case.program, "-o", executable.to_str().unwrap()]);
+            let build = sugu(&[
+                "build",
+                "--no-cache",
+                &case.program,
+                "-o",
+                executable.to_str().unwrap(),
+            ]);
             if build.status != Some(0) {
                 return build;
             }

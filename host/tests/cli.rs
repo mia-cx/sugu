@@ -56,7 +56,7 @@ fn commands_accept_paths_with_spaces() {
     let fixture = Fixture::new("fn main() { print(1 / 0) }");
     let executable = fixture.directory.join("native with spaces");
     let build = Command::new(env!("CARGO_BIN_EXE_sugu"))
-        .arg("build")
+        .args(["build", "--no-cache"])
         .arg(&fixture.source)
         .arg("-o")
         .arg(&executable)
@@ -120,7 +120,7 @@ fn building_cannot_destroy_the_input_program() {
     let source = "fn main() { print(42) }";
     let fixture = Fixture::new(source);
     let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
-        .arg("build")
+        .args(["build", "--no-cache"])
         .arg(&fixture.source)
         .arg("-o")
         .arg(&fixture.source)
