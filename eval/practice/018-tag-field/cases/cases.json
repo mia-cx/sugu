@@ -84,6 +84,26 @@
     "input": {"columns": 20, "text": "a@{x|Bo}@{y|Bob}c", "actions": [["click", 1, 2, false], ["look"], ["click", 1, 3, false], ["look"], ["click", 1, 6, false], ["look"], ["click", 1, 7, false], ["look"], ["click", 1, 8, false], ["look"]]},
     "expected": [{"rows": ["a[Bo][Bob]c"], "caret": [1, 1], "selected": ""}, {"rows": ["a[Bo][Bob]c"], "caret": [1, 5], "selected": ""}, {"rows": ["a[Bo][Bob]c"], "caret": [1, 5], "selected": ""}, {"rows": ["a[Bo][Bob]c"], "caret": [1, 5], "selected": ""}, {"rows": ["a[Bo][Bob]c"], "caret": [1, 10], "selected": ""}]
   },
+  "wide-mention-comes-first": {
+    "requirement": "mentions",
+    "input": {"columns": 4, "text": "@{x|Robert}ab cd", "actions": [["look"], ["home", false], ["look"]]},
+    "expected": [{"rows": ["[Robert]", "ab ", "cd"], "caret": [3, 2], "selected": ""}, {"rows": ["[Robert]", "ab ", "cd"], "caret": [3, 0], "selected": ""}]
+  },
+  "wide-mention-after-a-long-word": {
+    "requirement": "mentions",
+    "input": {"columns": 6, "text": "a bcd@{x|Long}e", "actions": [["look"], ["up", false], ["look"]]},
+    "expected": [{"rows": ["a ", "bcd", "[Long]", "e"], "caret": [4, 1], "selected": ""}, {"rows": ["a ", "bcd", "[Long]", "e"], "caret": [3, 0], "selected": ""}]
+  },
+  "broken-row-after-a-newline": {
+    "requirement": "moving",
+    "input": {"columns": 4, "text": "abc\ndefgh", "actions": [["look"], ["up", false], ["look"]]},
+    "expected": [{"rows": ["abc", "defg", "h"], "caret": [3, 1], "selected": ""}, {"rows": ["abc", "defg", "h"], "caret": [2, 1], "selected": ""}]
+  },
+  "click-above-and-below": {
+    "requirement": "moving",
+    "input": {"columns": 10, "text": "abc\ndefg", "actions": [["click", 9, 2, false], ["look"], ["click", 0, 2, false], ["look"], ["click", -3, 9, false], ["look"]]},
+    "expected": [{"rows": ["abc", "defg"], "caret": [2, 2], "selected": ""}, {"rows": ["abc", "defg"], "caret": [1, 2], "selected": ""}, {"rows": ["abc", "defg"], "caret": [1, 3], "selected": ""}]
+  },
   "mention-wider-than-the-field": {
     "requirement": "mentions",
     "input": {"columns": 6, "text": "ab @{x|Robert} c@{y|Bo}", "actions": [["look"], ["up", false], ["look"], ["click", 2, 9, false], ["look"]]},
@@ -128,6 +148,16 @@
     "requirement": "joining",
     "input": {"columns": 20, "text": "ab@{x|Y}\u0301c", "actions": [["click", 1, 2, false], ["click", 1, 5, true], ["cut"], ["look"], ["back"], ["look"]]},
     "expected": ["@{x|Y}", {"rows": ["ab\u0301c"], "caret": [1, 2], "selected": ""}, {"rows": ["ac"], "caret": [1, 1], "selected": ""}]
+  },
+  "edges-of-the-joining-ranges": {
+    "requirement": "joining",
+    "input": {"columns": 40, "text": "", "actions": [["type", "a\u02ffb\u0300c\u036fd\u0370"], ["type", "e\ufdfff\ufe00g\ufe0fh\ufe10"], ["type", "i\ud83c\udffaj\ud83c\udffbk\ud83c\udfffl\ud83d\udc00"], ["look"]]},
+    "expected": [{"rows": ["a\u02ffb\u0300c\u036fd\u0370e\ufdfff\ufe00g\ufe0fh\ufe10i\ud83c\udffaj\ud83c\udffbk\ud83c\udfffl\ud83d\udc00"], "caret": [1, 18], "selected": ""}]
+  },
+  "newline-after-glue": {
+    "requirement": "joining",
+    "input": {"columns": 20, "text": "a\u200d", "actions": [["type", "\nb"], ["look"], ["left", false], ["left", false], ["back"], ["look"]]},
+    "expected": [{"rows": ["a\u200d", "b"], "caret": [2, 1], "selected": ""}, {"rows": ["", "b"], "caret": [1, 0], "selected": ""}]
   },
   "nothing-joins-a-mention-or-newline": {
     "requirement": "joining",

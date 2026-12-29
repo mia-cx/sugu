@@ -1,5 +1,5 @@
 Next time there will be more than two of us, so `phones` can now have any number of lists, from
-one on. Merge them all at once, by the same rules: what no phone changed stays. If all phones that
+one to ten. Merge them all at once, by the same rules: what no phone changed stays. If all phones that
 changed something came to the same result, that's it. If not, it's a conflict. `problems` has one
 list for each phone.
 

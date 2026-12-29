@@ -204,8 +204,9 @@ Both authors of a set share one table of who writes which kind, size and area.
    wrong. Change the task only when the brief was unclear or a case is wrong, and record it.
 5. No case checks something the brief doesn't say.
 6. The other author tries to write plausible wrong versions of both parts that pass every case,
-   and looks for a valid input that breaks an oracle. Each one found becomes a case.
+   and looks for a valid input that breaks an oracle. A version whose result differs on some
+   valid input gets a case that catches it.
 
-Check each oracle against a second, deliberately simple implementation on many small random
+Check both oracles against a second, deliberately simple implementation on many small random
 inputs before writing down expected outputs. The brief says how large inputs get, also when
 there is no time limit.
