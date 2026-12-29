@@ -1,0 +1,1 @@
+{"kind": "repair after an interface change", "edit": "dither", "deps": ["pixels", "palette"], "diagnostics": true}

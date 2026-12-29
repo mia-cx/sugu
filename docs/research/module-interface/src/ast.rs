@@ -106,10 +106,13 @@ pub struct Expr<'a> {
     pub line: u32,
 }
 
+/// The checker ignores literal values; the interpreter in `eval/modules` reads them.
+#[allow(dead_code)]
 pub enum Kind<'a> {
-    Int,
-    Bool,
-    Str,
+    Int(i64),
+    Bool(bool),
+    /// As written, with quotes and escapes.
+    Str(&'a str),
     /// `name`, `module#name`; a call's `module::Name` sets `is_type`.
     Name {
         module: Option<&'a str>,
@@ -503,9 +506,9 @@ impl<'a> Parser<'a, '_> {
         let tok = self.peek();
         self.pos += 1;
         let kind = match tok {
-            Tok::Int(_) => Kind::Int,
-            Tok::Str(_) => Kind::Str,
-            Tok::Key("true" | "false") => Kind::Bool,
+            Tok::Int(value) => Kind::Int(value),
+            Tok::Str(text) => Kind::Str(text),
+            Tok::Key(word @ ("true" | "false")) => Kind::Bool(word == "true"),
             Tok::Ident(first) => {
                 let is_type = self.peek() == Tok::P("::");
                 if is_type || self.peek() == Tok::P("#") {

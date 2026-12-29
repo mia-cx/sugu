@@ -1,0 +1,44 @@
+FILE src/selection.rs
+<<<<<<< SEARCH
+=======
+use crate::pixels::{Pixels, Size};
+
+/// Pixels lifted out of an image.
+pub struct Selection {
+    held: Pixels,
+}
+
+impl Selection {
+    /// Takes a rectangle out of `image` and leaves transparent black behind.
+    pub fn lift(image: &mut Pixels, x: i32, y: i32, width: i32, height: i32) -> Self {
+        let clear = Pixels::new(Size { width, height }, [0; 4]);
+        let mut held = clear.clone();
+        held.paste(image, -x, -y);
+        image.paste(&clear, x, y);
+        Selection { held }
+    }
+
+    /// Flips the pixels left to right.
+    pub fn mirror(&mut self) {
+        let before = self.held.clone();
+        let size = before.size();
+        for y in 0..size.height {
+            for x in 0..size.width {
+                for channel in 0..4 {
+                    self.held.write(x, y, channel, before.read(size.width - 1 - x, y, channel));
+                }
+            }
+        }
+    }
+
+    /// How many pixels are held.
+    pub fn area(&self) -> i32 {
+        self.held.size().width * self.held.size().height
+    }
+
+    /// Puts the pixels down with their top left corner at `x`, `y`.
+    pub fn drop_on(self, image: &mut Pixels, x: i32, y: i32) {
+        image.paste(&self.held, x, y);
+    }
+}
+>>>>>>> REPLACE

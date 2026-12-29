@@ -1,0 +1,39 @@
+FILE src/dither.rs
+<<<<<<< SEARCH
+use crate::pixels::Pixels;
+=======
+use crate::pixels::{Pixels, Point, Rgba};
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+    let current = image.read(x, y, channel);
+    image.write(x, y, channel, current + amount);
+=======
+    let at = Point { x, y };
+    let mut value = image.read(at);
+    match channel {
+        0 => value.red += amount,
+        1 => value.green += amount,
+        _ => value.blue += amount,
+    }
+    image.write(at, value);
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+    Color {
+        red: image.read(x, y, 0),
+        green: image.read(x, y, 1),
+        blue: image.read(x, y, 2),
+    }
+=======
+    let Rgba { red, green, blue, .. } = image.read(Point { x, y });
+    Color { red, green, blue }
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+    image.write(x, y, 0, color.red);
+    image.write(x, y, 1, color.green);
+    image.write(x, y, 2, color.blue);
+=======
+    let at = Point { x, y };
+    let Color { red, green, blue } = color;
+    let alpha = image.read(at).alpha;
+    image.write(at, Rgba { red, green, blue, alpha });
+>>>>>>> REPLACE

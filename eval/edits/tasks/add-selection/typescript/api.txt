@@ -1,0 +1,5 @@
+class `Selection`
+static method `Selection.lift(image, x, y, width, height)` returns a `Selection`
+method `mirror()`
+method `area()` returns a number
+method `drop(image, x, y)`

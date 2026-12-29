@@ -1,0 +1,35 @@
+FILE src/ditherette/dither.sg
+<<<<<<< SEARCH
+    let current = pixels#read(&image, x, y, channel)
+    pixels#write(&mut image, x, y, channel, current + amount)
+=======
+    let at = pixels::Point(x: x, y: y)
+    let value = pixels#read(&image, at)
+    if channel == 0 {
+        value.red = value.red + amount
+    } else if channel == 1 {
+        value.green = value.green + amount
+    } else {
+        value.blue = value.blue + amount
+    }
+    pixels#write(&mut image, at, value)
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+    return palette::Color(
+        red: pixels#read(&image, x, y, 0),
+        green: pixels#read(&image, x, y, 1),
+        blue: pixels#read(&image, x, y, 2),
+    )
+=======
+    let value = pixels#read(&image, pixels::Point(x: x, y: y))
+    return palette::Color(red: value.red, green: value.green, blue: value.blue)
+>>>>>>> REPLACE
+<<<<<<< SEARCH
+    pixels#write(&mut image, x, y, 0, color.red)
+    pixels#write(&mut image, x, y, 1, color.green)
+    pixels#write(&mut image, x, y, 2, color.blue)
+=======
+    let at = pixels::Point(x: x, y: y)
+    let alpha = pixels#read(&image, at).alpha
+    pixels#write(&mut image, at, pixels::Rgba(red: color.red, green: color.green, blue: color.blue, alpha: alpha))
+>>>>>>> REPLACE

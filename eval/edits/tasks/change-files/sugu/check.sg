@@ -1,0 +1,37 @@
+import ditherette::palette
+import ditherette::palette_files
+import std::files
+
+fn show(loaded: palette_files::Loaded) {
+    print(loaded.missing)
+    print(loaded.palette.name)
+    let at = 0
+    while at < Array#length(&loaded.palette.colors) {
+        print(loaded.palette.colors[at].red * 65536 + loaded.palette.colors[at].green * 256 + loaded.palette.colors[at].blue)
+        at = at + 1
+    }
+    print(Array#length(&loaded.badLines))
+    let bad = 0
+    while bad < Array#length(&loaded.badLines) {
+        print(loaded.badLines[bad])
+        bad = bad + 1
+    }
+}
+
+fn report(finished: Int) {
+    print(finished)
+}
+
+export fn run() needs {FileRead, FileWrite, Log} {
+    files#write("dusk", "; dusk\n#392e52\n\nnope\n#FFAA00\n#392E52\n#12345\n")
+    files#write("empty", "")
+    show(palette_files#load("dusk"))
+    show(palette_files#load("empty"))
+    show(palette_files#load("gone"))
+    show(palette_files#parse("#010203\n#zzzzzz"))
+    let all = palette_files#loadAll(["dusk", "lost", "empty"], report)
+    print(Array#length(&all))
+    show(all[1])
+    palette_files#save(&all[0].palette, "copy")
+    show(palette_files#load("copy"))
+}

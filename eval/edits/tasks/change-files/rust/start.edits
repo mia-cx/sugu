@@ -1,0 +1,16 @@
+FILE src/files.rs
+<<<<<<< SEARCH
+/// Reads a whole text file. A missing file reads as empty text.
+pub fn read(name: &str) -> String {
+    FILES.with_borrow(|files| files.get(name).cloned().unwrap_or_default())
+}
+=======
+/// Reads a whole text file, or returns `None` and logs the name of a missing one.
+pub fn read(name: &str) -> Option<String> {
+    let text = FILES.with_borrow(|files| files.get(name).cloned());
+    if text.is_none() {
+        println!("{name}");
+    }
+    text
+}
+>>>>>>> REPLACE

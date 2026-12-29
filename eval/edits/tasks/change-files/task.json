@@ -1,0 +1,1 @@
+{"kind": "repair after an interface change", "edit": "palette_files", "deps": ["palette"], "host": ["files", "text"], "diagnostics": true}

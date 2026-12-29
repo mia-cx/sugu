@@ -1,0 +1,2 @@
+type `Contact` with the public fields `image`, `labels` (a `Vec<String>`) and `skipped` (a `usize`)
+`contact_sheet(images: &[Pixels], names: &[&str], size: Size)` returns a `Contact`
