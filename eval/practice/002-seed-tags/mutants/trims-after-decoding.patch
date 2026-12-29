@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -40,7 +40,7 @@ def split(characters, mark, times=-1):
+ 
+ 
+ def trim(characters):
+-    kept = [i for i, (_, c, escaped) in enumerate(characters) if c != " " or escaped]
++    kept = [i for i, (_, c, escaped) in enumerate(characters) if c != " "]
+     return characters[kept[0]:kept[-1] + 1] if kept else []
+ 
+ 

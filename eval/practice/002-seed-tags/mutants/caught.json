@@ -1,0 +1,6 @@
+{
+  "trims-after-decoding.patch": ["escaped-spaces-stay", "numbers", "number-spells-a-mark", "no-name-of-spaces"],
+  "escape-before-equals.patch": ["number-cut-by-a-semicolon", "leftmost-wins"],
+  "any-line-end.patch": ["odd-line-ends"],
+  "unicode-digits.patch": ["bad-number-digits"]
+}

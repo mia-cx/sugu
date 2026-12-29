@@ -1,0 +1,24 @@
+{
+  "family": "seed-tags",
+  "kind": "new",
+  "size": "small",
+  "area": 2,
+  "needs": ["non-ascii-malformed"],
+  "input": "text",
+  "output": "json",
+  "requirements": {
+    "fields": {"weight": 3, "outcome": "Names and values are split and trimmed as described."},
+    "escapes": {"weight": 3, "outcome": "Every escape gives the character it stands for, and escaped characters lose their meaning."},
+    "lines": {"weight": 1, "outcome": "Only a newline ends a line, and skipped lines still count."},
+    "problems": {"weight": 3, "outcome": "Each kind of problem is recognised, and the leftmost one is reported."},
+    "columns": {"weight": 2, "outcome": "Columns are right after characters beyond ASCII and after escapes."}
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "continued": {"weight": 3, "outcome": "A tag goes on over several lines."},
+      "places": {"weight": 2, "outcome": "Lines and columns match the file, also in continued tags."}
+    },
+    "replaces": ["escape-at-the-end"]
+  }
+}

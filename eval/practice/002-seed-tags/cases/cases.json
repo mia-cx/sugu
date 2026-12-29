@@ -1,0 +1,127 @@
+{
+  "example-good-and-bad": {
+    "requirement": "fields",
+    "input": "name=K\u00e4ferbohne; from=Graz; sown=2024\n\nname = Pea ~; bean mix;note=2 = 1~{bd} jars;\n\ud83c\udf31 name=Mangold; Mangold",
+    "expected": [{"line": 1, "tag": {"name": "K\u00e4ferbohne", "from": "Graz", "sown": "2024"}}, {"line": 3, "tag": {"name": "Pea ; bean mix", "note": "2 = 1\u00bd jars"}}, {"line": 4, "problem": "no equals sign", "column": 17}]
+  },
+  "example-leftmost": {
+    "requirement": "problems",
+    "input": "from=Graz; from=Linz; sown=~x\n=2024",
+    "expected": [{"line": 1, "problem": "name used twice", "column": 12}, {"line": 2, "problem": "no name", "column": 1}]
+  },
+  "spaces-and-empty-fields": {
+    "requirement": "fields",
+    "input": "  ;; a =  ;b=  x  y  ; ;",
+    "expected": [{"line": 1, "tag": {"a": "", "b": "x  y"}}]
+  },
+  "only-semicolons": {
+    "requirement": "fields",
+    "input": ";; ;",
+    "expected": [{"line": 1, "tag": {}}]
+  },
+  "nothing": {
+    "requirement": "lines",
+    "input": "",
+    "expected": []
+  },
+  "later-equals": {
+    "requirement": "fields",
+    "input": "a==b=;c= = ",
+    "expected": [{"line": 1, "tag": {"a": "=b=", "c": "="}}]
+  },
+  "names-differ-by-case-and-spelling": {
+    "requirement": "fields",
+    "input": "Caf\u00e9=1;caf\u00e9=2;Cafe\u0301=3",
+    "expected": [{"line": 1, "tag": {"Caf\u00e9": "1", "caf\u00e9": "2", "Cafe\u0301": "3"}}]
+  },
+  "other-white-space-stays": {
+    "requirement": "fields",
+    "input": "a=\t1\t;\u00a0b=\u00a02\u3000",
+    "expected": [{"line": 1, "tag": {"a": "\t1\t", "\u00a0b": "\u00a02\u3000"}}]
+  },
+  "plain-escapes": {
+    "requirement": "escapes",
+    "input": "a~;b=1~;2;c~=d=3~=4;~~=~~",
+    "expected": [{"line": 1, "tag": {"a;b": "1;2", "c=d": "3=4", "~": "~"}}]
+  },
+  "escaped-spaces-stay": {
+    "requirement": "escapes",
+    "input": "a=~  x ~  ;~ =y; b = ~ ",
+    "expected": [{"line": 1, "tag": {"a": "  x  ", " ": "y", "b": " "}}]
+  },
+  "newline-escape": {
+    "requirement": "escapes",
+    "input": "a=one~ntwo~n;n~n=1",
+    "expected": [{"line": 1, "tag": {"a": "one\ntwo\n", "n\n": "1"}}]
+  },
+  "numbers": {
+    "requirement": "escapes",
+    "input": "a=~{41}~{1f331}~{00000a}~{10FFFF};b=~{D7FF}~{e000}~{3B}~{20}",
+    "expected": [{"line": 1, "tag": {"a": "A\ud83c\udf31\n\udbff\udfff", "b": "\ud7ff\ue000; "}}]
+  },
+  "number-spells-a-mark": {
+    "requirement": "escapes",
+    "input": "a~{3D}b=1~{3B}2; ~{20}c=~{7E}n",
+    "expected": [{"line": 1, "tag": {"a=b": "1;2", " c": "~n"}}]
+  },
+  "line-numbers": {
+    "requirement": "lines",
+    "input": "\n   \na=1\n\nb=2\n",
+    "expected": [{"line": 3, "tag": {"a": "1"}}, {"line": 5, "tag": {"b": "2"}}]
+  },
+  "odd-line-ends": {
+    "requirement": "lines",
+    "input": "a=1\u2028b=2\r\na=1\u000bb\f;c=3\u0085\n\r",
+    "expected": [{"line": 1, "tag": {"a": "1\u2028b=2\r"}}, {"line": 2, "tag": {"a": "1\u000bb\f", "c": "3\u0085"}}, {"line": 3, "problem": "no equals sign", "column": 1}]
+  },
+  "escape-at-the-end": {
+    "requirement": "problems",
+    "input": "a=1~\nb=2",
+    "expected": [{"line": 1, "problem": "bad escape", "column": 4}, {"line": 2, "tag": {"b": "2"}}]
+  },
+  "escape-ends-the-text": {
+    "requirement": "problems",
+    "input": "a=1;b=~~~",
+    "expected": [{"line": 1, "problem": "bad escape", "column": 9}]
+  },
+  "bad-numbers": {
+    "requirement": "problems",
+    "input": "a=~{}\na=~{0}\na=~{110000}\na=~{D800}\na=~{dfff}\na=~{1234567}\na=~{12\na=~{ 41}\na=~{+41}\na=~{4_1}",
+    "expected": [{"line": 1, "problem": "bad escape", "column": 3}, {"line": 2, "problem": "bad escape", "column": 3}, {"line": 3, "problem": "bad escape", "column": 3}, {"line": 4, "problem": "bad escape", "column": 3}, {"line": 5, "problem": "bad escape", "column": 3}, {"line": 6, "problem": "bad escape", "column": 3}, {"line": 7, "problem": "bad escape", "column": 3}, {"line": 8, "problem": "bad escape", "column": 3}, {"line": 9, "problem": "bad escape", "column": 3}, {"line": 10, "problem": "bad escape", "column": 3}]
+  },
+  "bad-number-digits": {
+    "requirement": "problems",
+    "input": "a=~{\u0661}\na=~{\uff11}\na=~N",
+    "expected": [{"line": 1, "problem": "bad escape", "column": 3}, {"line": 2, "problem": "bad escape", "column": 3}, {"line": 3, "problem": "bad escape", "column": 3}]
+  },
+  "number-cut-by-a-semicolon": {
+    "requirement": "problems",
+    "input": "a=1;b~{12;c=2}",
+    "expected": [{"line": 1, "problem": "no equals sign", "column": 5}]
+  },
+  "leftmost-wins": {
+    "requirement": "problems",
+    "input": "ab~x;c=1\n~x;c\na=~x;=\n=~x\na=1;a=~x\na=1;~x=1;a=2",
+    "expected": [{"line": 1, "problem": "no equals sign", "column": 1}, {"line": 2, "problem": "bad escape", "column": 1}, {"line": 3, "problem": "bad escape", "column": 3}, {"line": 4, "problem": "no name", "column": 1}, {"line": 5, "problem": "name used twice", "column": 5}, {"line": 6, "problem": "bad escape", "column": 5}]
+  },
+  "twice-after-escapes": {
+    "requirement": "problems",
+    "input": "a b=1;  a~ b=2\na=1; b=2; ~{61} =3",
+    "expected": [{"line": 1, "problem": "name used twice", "column": 9}, {"line": 2, "problem": "name used twice", "column": 11}]
+  },
+  "no-name-of-spaces": {
+    "requirement": "problems",
+    "input": "a=1;   =2\n~ =fine\n=;a",
+    "expected": [{"line": 1, "problem": "no name", "column": 8}, {"line": 2, "tag": {" ": "fine"}}, {"line": 3, "problem": "no name", "column": 1}]
+  },
+  "columns-count-code-points": {
+    "requirement": "columns",
+    "input": "\ud83c\udf31\ud83c\udf31=1;e\u0301=2;oops\n\ud83d\udc68\u200d\ud83c\udf3e=\u00e9;\ud83c\udf31=~q",
+    "expected": [{"line": 1, "problem": "no equals sign", "column": 11}, {"line": 2, "problem": "bad escape", "column": 9}]
+  },
+  "columns-count-escapes-as-written": {
+    "requirement": "columns",
+    "input": "~{1F331}=1~n~~;  oops\na=~;~ ;b=~{zz}",
+    "expected": [{"line": 1, "problem": "no equals sign", "column": 18}, {"line": 2, "problem": "bad escape", "column": 10}]
+  }
+}

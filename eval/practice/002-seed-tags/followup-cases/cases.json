@@ -1,0 +1,67 @@
+{
+  "two-lines": {
+    "requirement": "continued",
+    "input": "name=Runner ~\n   bean; from=~\nGraz\nname=Pea",
+    "expected": [{"line": 1, "tag": {"name": "Runner bean", "from": "Graz"}}, {"line": 4, "tag": {"name": "Pea"}}]
+  },
+  "broken-in-a-name": {
+    "requirement": "continued",
+    "input": "na~\nme=1;~\n b=2 ~\n  3",
+    "expected": [{"line": 1, "tag": {"name": "1", "b": "2 3"}}]
+  },
+  "tilde-pairs": {
+    "requirement": "continued",
+    "input": "a=1~~\nb=2~~~\n  c",
+    "expected": [{"line": 1, "tag": {"a": "1~"}}, {"line": 2, "tag": {"b": "2~c"}}]
+  },
+  "empty-line-in-a-tag": {
+    "requirement": "continued",
+    "input": "a=1;~\n~\n   \nb=2~\n",
+    "expected": [{"line": 1, "tag": {"a": "1"}}, {"line": 4, "tag": {"b": "2"}}]
+  },
+  "starts-with-a-break": {
+    "requirement": "continued",
+    "input": "  ~\na=1\n~\n",
+    "expected": [{"line": 1, "tag": {"a": "1"}}, {"line": 3, "tag": {}}]
+  },
+  "spaces-kept-by-escape": {
+    "requirement": "continued",
+    "input": "a=x~ ~\n  ~  y",
+    "expected": [{"line": 1, "tag": {"a": "x   y"}}]
+  },
+  "mark-after-a-break": {
+    "requirement": "continued",
+    "input": "a~\n=1~\n;b=2",
+    "expected": [{"line": 1, "tag": {"a": "1", "b": "2"}}]
+  },
+  "nothing-to-go-on-with": {
+    "requirement": "places",
+    "input": "a=1\nb=2;c~",
+    "expected": [{"line": 1, "tag": {"a": "1"}}, {"line": 2, "problem": "no equals sign", "column": 5}]
+  },
+  "problem-in-a-later-line": {
+    "requirement": "places",
+    "input": "a=1;~\n   b=2;~\n  a=3\nc",
+    "expected": [{"line": 3, "problem": "name used twice", "column": 3}, {"line": 4, "problem": "no equals sign", "column": 1}]
+  },
+  "problem-in-an-earlier-line": {
+    "requirement": "places",
+    "input": "\na=1;x~\n y;=\nb=1;~\n\ud83c\udf31;c",
+    "expected": [{"line": 2, "problem": "no equals sign", "column": 5}, {"line": 5, "problem": "no equals sign", "column": 1}]
+  },
+  "no-name-after-a-break": {
+    "requirement": "places",
+    "input": "a=1; ~\n   =2\nq=1",
+    "expected": [{"line": 2, "problem": "no name", "column": 4}, {"line": 3, "tag": {"q": "1"}}]
+  },
+  "number-broken-in-two": {
+    "requirement": "places",
+    "input": "a=~{1F~\n331}",
+    "expected": [{"line": 1, "problem": "bad escape", "column": 3}]
+  },
+  "spaces-before-the-next-field": {
+    "requirement": "places",
+    "input": "a=1;b=~\n  2; a =3",
+    "expected": [{"line": 2, "problem": "name used twice", "column": 6}]
+  }
+}
