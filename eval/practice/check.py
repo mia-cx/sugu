@@ -246,24 +246,28 @@ def main():
     if not folders or set(options.numbers) - {f.name[:3] for f in folders}:
         parser.error("no such task")
 
-    bad = 0
-    for folder in folders:
-        if options.solution:
-            task, cases = read_json(folder / "task.json"), load_cases(folder / "cases")
-            if options.followup:
-                cases = after_followup(task, cases, load_cases(folder / "followup-cases"))
-            failed = failures(options.solution, cases, task)
-            problems = [f"{name} ({cases[name]['requirement']}): {why}" for name, why in failed.items()]
-            print(f"{folder.name}: {len(cases) - len(failed)} of {len(cases)} cases pass")
-        else:
+    def examine(folder):
+        """Return the line that sums up one task, and its problems."""
+        if not options.solution:
             try:
                 problems = list(check(folder))
             except (AttributeError, KeyError, TypeError, ValueError, OSError, subprocess.CalledProcessError) as error:
                 problems = [f"invalid task: {error}"]
-            print(f"{folder.name}: {'ok' if not problems else 'PROBLEMS'}", flush=True)
-        for problem in problems:
-            print(f"  - {problem}")
-        bad += bool(problems)
+            return "PROBLEMS" if problems else "ok", problems
+        task, cases = read_json(folder / "task.json"), load_cases(folder / "cases")
+        if options.followup:
+            cases = after_followup(task, cases, load_cases(folder / "followup-cases"))
+        failed = failures(options.solution, cases, task)
+        problems = [f"{name} ({cases[name]['requirement']}): {why}" for name, why in failed.items()]
+        return f"{len(cases) - len(failed)} of {len(cases)} cases pass", problems
+
+    bad = 0
+    with ThreadPoolExecutor(3) as pool:
+        for folder, (summary, problems) in zip(folders, pool.map(examine, folders)):
+            print(f"{folder.name}: {summary}", flush=True)
+            for problem in problems:
+                print(f"  - {problem}")
+            bad += bool(problems)
     if not options.solution:
         print(f"{len(folders) - bad} of {len(folders)} tasks are fine")
     sys.exit(bool(bad))
