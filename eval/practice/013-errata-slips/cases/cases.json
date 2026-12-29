@@ -1,0 +1,77 @@
+{
+  "example-port": {
+    "requirement": "conflict",
+    "input": {"page":"sea mist, sea fog","slips":[["sea",""," mist","ocean"],["sea",""," mist","bay"]]},
+    "expected": {"page":"ocean mist, sea fog","results":[1,"taken"]}
+  },
+  "example-proof": {
+    "requirement": "print",
+    "input": {"page":"lead type","slips":[["type","","","letters"],["lead","","","hot"],["hot","","","new"]]},
+    "expected": {"page":"hot letters","results":[6,1,"absent"]}
+  },
+  "balanced": {
+    "requirement": "context",
+    "input": {"page":"abQ- bQd","slips":[["Q","ab","d","!"]]},
+    "expected": {"page":"abQ- b!d","results":[7]}
+  },
+  "truncated": {
+    "requirement": "context",
+    "input": {"page":"xcbD ybD","slips":[["D","acb","","?"]]},
+    "expected": {"page":"xcb? ybD","results":[4]}
+  },
+  "overlap": {
+    "requirement": "context",
+    "input": {"page":"aaaa","slips":[["aa","aa","","x"]]},
+    "expected": {"page":"aax","results":[3]}
+  },
+  "equal": {
+    "requirement": "errors",
+    "input": {"page":"aaa","slips":[["aa","","","X"]]},
+    "expected": {"page":"aaa","results":["tie"]}
+  },
+  "empty": {
+    "requirement": "errors",
+    "input": {"page":"","slips":[["","","","x"],["a","","",""]]},
+    "expected": {"page":"","results":["blank","absent"]}
+  },
+  "touching": {
+    "requirement": "print",
+    "input": {"page":"ABC","slips":[["C","","","z"],["A","","",""],["B","","","b"]]},
+    "expected": {"page":"bz","results":[3,1,2]}
+  },
+  "shrink": {
+    "requirement": "print",
+    "input": {"page":"wool loom","slips":[["wool","","",""],["loom","wool ","","machine"]]},
+    "expected": {"page":" machine","results":[1,6]}
+  },
+  "tied-after": {
+    "requirement": "conflict",
+    "input": {"page":"cat cat","slips":[["cat",""," ","kit"],["cat","","","lion"]]},
+    "expected": {"page":"kit cat","results":[1,"tie"]}
+  },
+  "partial": {
+    "requirement": "conflict",
+    "input": {"page":"abc abc","slips":[["ab","","c ","Z"],["bc","a"," ","Q"],["bc","a","","R"]]},
+    "expected": {"page":"Zc abc","results":[1,"taken","tie"]}
+  },
+  "whole": {
+    "requirement": "conflict",
+    "input": {"page":"the ink","slips":[["ink","","","ink"],["the ink","","","no"]]},
+    "expected": {"page":"the ink","results":[5,"taken"]}
+  },
+  "first-invalid": {
+    "requirement": "errors",
+    "input": {"page":"AbC","slips":[["","","","skip"],["abc","","","x"],["AbC","","","yes"]]},
+    "expected": {"page":"yes","results":["blank","absent",1]}
+  },
+  "order": {
+    "requirement": "context",
+    "input": {"page":"axxx X yyxx","slips":[["x","axx"," ","!"]]},
+    "expected": {"page":"axx! X yyxx","results":[4]}
+  },
+  "nothing": {
+    "requirement": "print",
+    "input": {"page":"page","slips":[]},
+    "expected": {"page":"page","results":[]}
+  }
+}
