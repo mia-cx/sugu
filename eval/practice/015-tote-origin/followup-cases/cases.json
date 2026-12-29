@@ -1,4 +1,14 @@
 {
+  "clear-last-serial": {
+    "requirement": "waive",
+    "input": {"batches":[["S",1,5]],"totes":[["T",5]],"recall":[[1,5]],"cleared":[[5,5]]},
+    "expected": [["S","T",4,1,4]]
+  },
+  "clear-beyond-recall": {
+    "requirement": "waive",
+    "input": {"batches":[["S",1,9]],"totes":[["T",9]],"recall":[[1,5]],"cleared":[[8,9]]},
+    "expected": [["S","T",5,1,5]]
+  },
   "cleared-out-of-order": {
     "requirement": "waive",
     "input": {"batches":[["S",1,10]],"totes":[["T",10]],"recall":[[1,10]],"cleared":[[8,9],[2,3]]},

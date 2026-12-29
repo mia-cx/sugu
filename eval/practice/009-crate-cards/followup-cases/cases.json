@@ -1,4 +1,9 @@
 {
+  "undo-seal-voids-open": {
+    "requirement": "receipts",
+    "input": {"crates":[["A",1,["a"]]],"commands":[["seal","A","x"],["open","A","x"],["undo",2],["undo",1],["reinstate",3]]},
+    "expected": ["ok","ok",[2],[1],"void"]
+  },
   "independent-receipts": {
     "requirement": "receipts",
     "input": {"crates":[["A",3,["a"]],["B",3,[]],["C",3,[]],["D",3,["d"]]],"commands":[["seal","A","x"],["seal","D","y"],["undo",1],["undo",2],["reinstate",3],["reinstate",4],["cards"]]},

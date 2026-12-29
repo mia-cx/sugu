@@ -1,4 +1,9 @@
 {
+  "unused-left-booth": {
+    "requirement": "swap",
+    "input": {"slots":1,"heads":1,"faults":[],"commands":[["begin","B",["x"]],["step","B"],["step","B"],["step","B"],["swap","A","B"],["audit"]]},
+    "expected": [[["begin"]],[["mount","x",1]],[["head",1,1]],[["cue",1],["live","B"]],[["swap"]],[["A",["x"],null]]]
+  },
   "empty-swap": {
     "requirement": "swap",
     "input": {"slots":1,"heads":1,"faults":[],"commands":[["begin","A",["x"]],["step","A"],["swap","A","B"],["audit"],["shutdown"]]},
