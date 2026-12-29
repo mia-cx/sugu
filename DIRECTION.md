@@ -47,6 +47,8 @@ Targets and runtime:
 - Compiled, interpreted, and JIT-compiled from one semantic model, checked by a
   shared conformance suite. Sandboxed platforms that forbid JIT, such as iOS,
   use the interpreter, or WebAssembly in the system web view for heavy work.
+- Works for shell-style scripts: `sugu script.sg` runs a file directly, and the
+  library covers what such scripts need.
 - Long-running applications stay bounded in memory: replacing a document or scene
   frees the old one.
 - Background work has an owner and a clear way to stop.
