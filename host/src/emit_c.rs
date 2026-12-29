@@ -25,7 +25,11 @@ pub fn emit(program: &Program, source_path: impl Fn(&str) -> String) -> Vec<Stri
 }
 
 fn unit(program: &Program, path: &str, module: &Module, source_path: &str) -> String {
-    let mut c = runtime(source_path);
+    let mut c = String::new();
+    if !path.is_empty() {
+        let _ = writeln!(c, "/* Module {path} */");
+    }
+    c.push_str(&runtime(source_path));
     let imported: BTreeSet<_> = module
         .functions
         .values()
