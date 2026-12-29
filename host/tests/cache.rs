@@ -130,6 +130,10 @@ fn only_the_changed_module_is_compiled_again() {
     // Going back finds the first version again.
     project.write("lib.sg", "export fn number() -> Int { return 1 }");
     assert_eq!(project.build(|_| ()), (0, "1\n".into()));
+    // A new source key but identical C. The driver started for the edit
+    // must finish before the cached object takes the place of its empty output.
+    project.write("lib.sg", "export fn number() -> Int { return 1 }\n");
+    assert_eq!(project.build(|_| ()).1, "1\n");
 }
 
 #[test]

@@ -236,14 +236,19 @@ fn units(program: &ir::Program, root: &Path) -> Vec<String> {
 }
 
 fn build(root: &Path, output: &Path, reuse: bool) -> ExitCode {
-    let build = native::Build::new(reuse);
-    let inputs = match package::build_inputs(root, &build) {
-        Ok(inputs) => inputs,
-        Err(error) => return report(error),
-    };
-    match build.link(&inputs, output) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => fail(&message),
+    let mut hints = reuse;
+    loop {
+        let inputs = match package::build_inputs(root, hints) {
+            Ok(inputs) => inputs,
+            Err(error) => return report(error),
+        };
+        match native::build(&inputs, output, reuse) {
+            Ok(true) => return ExitCode::SUCCESS,
+            // A missing object needs fresh C. The ordinary object cache
+            // can still serve every other module on this second pass.
+            Ok(false) => hints = false,
+            Err(message) => return fail(&message),
+        }
     }
 }
 

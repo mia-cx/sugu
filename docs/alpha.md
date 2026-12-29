@@ -52,7 +52,8 @@ changed. A new compiler, option or system header compiles everything again. The 
 holds up to 256 MB, drops what was unused for longest, and can be deleted at any time.
 On a package build, Sugu follows imports from `main.sg`. When a module's check
 is current and its object is intact, Sugu links the object without checking the
-module or generating its C again. A missing object triggers an ordinary compile.
+module or generating its C again. A missing object triggers an ordinary build
+that generates all the C and still reuses any intact objects.
 `build --no-cache` bypasses both caches.
 
 A `CC` that is a script gets no cache. If yours is another kind of wrapper that changes
