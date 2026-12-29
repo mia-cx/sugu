@@ -44,6 +44,7 @@ Targets and runtime:
 - Plugins receive only host-granted capabilities and run under memory and CPU
   limits.
 - Hot reload preserves running state.
+- Interoperates with Rust and C, and with C++ and C# as far as is practical.
 
 UI:
 
@@ -53,6 +54,18 @@ UI:
   one interface.
 - Accessibility, text shaping, bidirectional text, and IME input built into the
   primitives.
+
+## Proving application
+
+A full Ditherette image editor for Linux, macOS, Windows, mobile and web proves
+the design. The app is assembled from Sugu plugins, and others can publish
+plugins that add dither modes, image adjustments, or features such as layers.
+Its interface is written in Sugu. The existing Rust resize filters and dither
+algorithms stay in Rust for now; one of each is rewritten in Sugu to prove that
+plugins can do the work.
+
+The [planning map](https://github.com/mia-cx/sugu/issues/11) tracks the design
+decisions the app needs.
 
 ## Current state
 
