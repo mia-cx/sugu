@@ -30,7 +30,7 @@ A blind task that anybody who works on Sugu has seen is retired.
 ```text
 NNN-short-name/
   brief.md            what the agent is asked to do
-  task.json           kind, area, size, requirements with weights, limits
+  task.json           family, kind, area, size, requirements with weights, limits
   contract.md         changes and repairs: what the code does now, and what is wrong with it
   cases/              input and expected output, hidden from the agent
   followup.md         a later change to the finished work
@@ -62,8 +62,13 @@ NNN-short-name/
   the exact defect or missing part, and the cases that must pass and fail at the start.
   Each language gets a natural starter of its own, and all of them must fail exactly the
   same cases. Authors write the Python one.
-- **`followup.md`** asks for a realistic later change that can break the first version. The
-  old cases still run afterwards, except those listed as replaced by the new request.
+- **`followup.md`** asks for a realistic later change that can break the first version.
+  Write it before anyone solves the task, and keep it hidden until the first part is done.
+  The old cases still run afterwards, except those listed as replaced by the new request.
+  Some follow-ups should be easy only if the first version stayed simple, others only if it
+  was built to be extended. The brief never hints at which.
+- **Tasks that share an idea share a `family`** in `task.json`. A family stays within one
+  set and counts as one task in the results.
 
 ## The mix
 

@@ -16,7 +16,7 @@ every result is measured the same way.
 | Completeness | A list of requirements with weights, written before any run. Each counts once, however many tests it has. "Fully complete" is reported separately. |
 | Speed and memory of the result | Only between correct solutions, on the same data, with optimised builds. |
 | Compile time | From nothing, and after a small edit. |
-| Breakage later | A follow-up change to the finished work, and what it breaks. |
+| Later changes | A hidden follow-up to the finished work: its extra cost, what it breaks, and the share of attempts that finish both parts. The first part is also reported alone, so building too much too early shows. |
 | Help needed | How often a person had to step in. |
 | Reach | The share of tasks possible without the host filling a gap in the language. |
 
@@ -69,8 +69,12 @@ set may be harder. Languages that weren't tuned show which.
 - **Used eval tasks move to the practice set.** New ones replace them.
 - **Rewordings of one task count as one,** so a hundred versions of a question can't pass
   for a hundred tasks.
-- **No choosing a winner halfway.** The number of runs is fixed in advance, and a result
-  that could go either way is reported as undecided.
+- **No choosing a winner halfway.** The number of runs is fixed in advance, and so is the
+  smallest difference that matters. A result that could go either way is reported as
+  undecided.
+- **Two kinds of spread are kept apart:** how much attempts at one task vary, and how sure
+  the difference between two languages is. The second comes from comparing languages on the
+  same tasks.
 
 ## How agents work
 
@@ -96,13 +100,21 @@ runs is random, and each starts from a clean copy.
 | Stage 3 | Images, host calls, permissions and cancelling |
 | Stage 4, the web prototype | Interfaces with real input and undo, and the full comparison |
 
-## Open
+## Finding out why
 
-Who writes and keeps the eval set. It can't be Claude Opus or GPT-6.3 Astra, because both
-build Sugu. It also can't live in this repository, which agents read and which is public.
+Mia's [CRITICAL pillars](https://github.com/mia-cx/skills/blob/main/skills/critical-thinking/SKILL.md)
+each name one kind of help a model should manage without. Taking away one kind at a time
+can show what holds agents back in Sugu. On practice tasks only, after the pilot, the same
+task runs twice: once with the language rule it needs in the prompt, and once with only the
+ordinary reference. The difference points to better documentation, a better error message or
+a simpler rule. It doesn't prove which.
 
-- **Proposed:** an independent evaluator in a separate private project, which sees only
-  the published language reference and the harness. It writes the tasks and hidden checks,
-  runs them, and shares only totals until the tasks retire.
-- **If nobody independent can do that:** draw real briefs that were published after
-  Sugu's version was frozen, so nobody could have prepared for them.
+## Who writes the eval set
+
+Two agents that don't work on Sugu, one on Claude Opus and one on GPT-6.3 Astra, in a
+private repository. They read the rules for writing tasks and nothing about how Sugu is
+built, and report only counts.
+
+They run on the same models that build Sugu, so they may think of the same kinds of tasks.
+Real briefs published after Sugu's version is frozen would be stronger evidence, and can be
+added before the full run.
