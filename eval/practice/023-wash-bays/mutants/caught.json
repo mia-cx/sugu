@@ -1,0 +1,6 @@
+{
+  "bay-order.patch": ["held", "multiple", "failure", "collision", "returns"],
+  "end-exclusive.patch": ["example-transfer", "example-done", "multiple", "cutoff", "transfer-late", "two-at-once", "cancel-after-repair", "close-transfer", "same-tick", "collision", "returns", "bad-bays", "duplicate", "last-tick"],
+  "head-start.patch": ["example-transfer", "multiple", "active", "two-at-once", "cancel-after-repair", "close-transfer", "failure", "collision", "last-tick"],
+  "per-event.patch": ["example-transfer", "held", "multiple", "cutoff", "transfer-late", "before-start", "active", "two-at-once", "cancel-after-repair", "close-transfer", "failure", "same-tick", "collision", "returns", "duplicate", "last-tick"]
+}

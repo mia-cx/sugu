@@ -1,0 +1,8 @@
+--- a/main.py
++++ b/main.py
+@@ -33,4 +33,5 @@
+             _, events = requests.popleft()
+             for event in events:
+                 yard.handle(event)
++                yard.dispatch()
+         yard.dispatch()
