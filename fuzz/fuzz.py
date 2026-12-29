@@ -1,0 +1,116 @@
+"""Attacks the compiler with random programs. See README.md."""
+
+import argparse
+import os
+import random
+import resource
+import subprocess
+import sys
+import tempfile
+import time
+from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+import packages
+import rules
+import source
+
+REPO = Path(__file__).resolve().parent.parent
+KINDS = {"source": source, "rules": rules, "packages": packages}
+
+
+class Failure(Exception):
+    """Sugu did something wrong. The text says what, and shows the program."""
+
+
+class Sugu:
+    """Runs the compiler, and the programs it builds, with limits and in a folder
+    of their own."""
+
+    def __init__(self, program, folder):
+        self.program, self.folder = program, folder
+        keep = {name: os.environ[name] for name in ("PATH", "CC", "LD_LIBRARY_PATH") if name in os.environ}
+        self.env = keep | {"XDG_CACHE_HOME": str(folder / "caches"), "TMPDIR": str(folder)}
+
+    def __call__(self, *args, seconds=20):
+        """The finished process, or None when it took too long."""
+        return self.start([self.program, *args], seconds)
+
+    def start(self, command, seconds=20):
+        def limit():
+            resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30))
+            resource.setrlimit(resource.RLIMIT_FSIZE, (64 << 20, 64 << 20))
+            resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+        try:
+            return subprocess.run(command, cwd=self.folder, env=self.env, capture_output=True,
+                                  timeout=seconds, preexec_fn=limit)
+        except subprocess.TimeoutExpired:
+            return None
+
+    def native(self, path, *options):
+        """What a program prints when it is built, or why it wasn't."""
+        built = self("build", *options, path, "-o", "program", seconds=60)
+        if built is None or built.returncode != 0:
+            return b"not built: " + (built.stderr if built else b"took too long")
+        ran = self.start(["./program"])
+        return ran.stdout + ran.stderr if ran else b"took too long"
+
+
+def work(kind, seed, seconds, program):
+    """Runs one kind of test until the time is up. Returns what it counted, and what
+    went wrong first."""
+    counts = Counter()
+    with tempfile.TemporaryDirectory(prefix="sugu-fuzz-") as folder:
+        attack = KINDS[kind].attack(random.Random(seed), Sugu(program, Path(folder)), Failure)
+        end = time.monotonic() + seconds
+        try:
+            while time.monotonic() < end:
+                counts.update(next(attack))
+        except Failure as failure:
+            return kind, counts, f"{kind}, seed {seed}: {failure}"
+    return kind, counts, None
+
+
+def strict_compiler():
+    """A release build that also stops at a wrong assumption or an overflow."""
+    checks = [f"--config=profile.release.{name}=true" for name in ("debug-assertions", "overflow-checks")]
+    target = REPO / "target/fuzz"
+    subprocess.run(["cargo", "build", "--release", "--quiet", "-p", "sugu", "--target-dir", target, *checks],
+                   cwd=REPO, check=True)
+    return target / "release/sugu"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("kinds", nargs="*", metavar="KIND", help=f"any of {', '.join(KINDS)}; all without one")
+    parser.add_argument("--seconds", type=float, default=30)
+    parser.add_argument("--seed", type=int, help="where to start; a failure names its own")
+    parser.add_argument("--sugu", type=Path, help="test this program instead of building one")
+    options = parser.parse_args()
+    kinds = options.kinds or list(KINDS)
+    if unknown := set(kinds) - set(KINDS):
+        parser.error(f"there is no {', '.join(unknown)}")
+    seed = options.seed if options.seed is not None else random.randrange(10**6)
+    program = (options.sugu or strict_compiler()).resolve()
+
+    workers = max(len(kinds), min(8, os.cpu_count() or 1))
+    print(f"seed {seed}, {workers} at a time for {options.seconds:.0f} seconds", flush=True)
+    with ProcessPoolExecutor(workers) as pool:
+        # The first worker of a kind starts with the seed itself, so a failure
+        # comes back when its kind and seed are given.
+        jobs = [pool.submit(work, kinds[n % len(kinds)], seed + n // len(kinds), options.seconds, program)
+                for n in range(workers)]
+        results = [job.result() for job in jobs]
+    for kind in kinds:
+        total = sum((counts for name, counts, _ in results if name == kind), Counter())
+        print(f"{kind}: " + ", ".join(f"{count:,} {what}" for what, count in total.items()))
+    failures = [failure for *_, failure in results if failure]
+    for failure in failures:
+        print(f"\n{failure}")
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()
