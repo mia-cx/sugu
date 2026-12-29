@@ -24,6 +24,8 @@ pub mod interp;
 pub mod ir;
 #[doc(hidden)]
 pub mod native;
+#[doc(hidden)]
+pub mod package;
 
 pub use diag::{Diagnostic, Span};
 pub use embed::{
@@ -43,12 +45,21 @@ pub fn compile(
     if let Some(span) = module_syntax(&file) {
         let error = Diagnostic::new(
             span,
-            "this alpha reads imports and exports but cannot compile them yet; keep the program in one file",
+            "imports and exports need a package directory, not a single file",
         );
         return Err(CompileError::Source(vec![error]));
     }
-    let program =
-        lower::lower(&file.functions, hosts, require_main).map_err(CompileError::Source)?;
+    let path: std::rc::Rc<str> = "".into();
+    let module = lower::module(&path, &file, &Default::default(), hosts, require_main)
+        .map_err(CompileError::Source)?;
+    let program = ir::Program {
+        main: require_main.then(|| ir::Symbol {
+            module: path.clone(),
+            name: "main".into(),
+        }),
+        modules: [(path, module)].into(),
+        hosts: hosts.to_vec(),
+    };
     validate::validate(&program).map_err(CompileError::Internal)?;
     Ok(program)
 }

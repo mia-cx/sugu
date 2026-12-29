@@ -122,16 +122,15 @@ static inline void sugu_enter(int line, int col) {{
 }}
 
 static inline void sugu_print_int(int32_t value) {{
-    printf("%" PRId32 "\n", value);
+    printf("%" PRId32, value);
 }}
 
 static inline void sugu_print_bool(bool value) {{
-    fputs(value ? "true\n" : "false\n", stdout);
+    fputs(value ? "true" : "false", stdout);
 }}
 
 static inline void sugu_print_str(sugu_str value) {{
     fwrite(value.ptr, 1, value.len, stdout);
-    fputc('\n', stdout);
 }}
 "#,
         version = env!("CARGO_PKG_VERSION"),
@@ -235,14 +234,20 @@ impl Emitter<'_> {
                 self.line(depth, &format!("{call};"));
                 self.line(depth, "sugu_depth--;");
             }
-            Stmt::Print(operand) => {
-                let helper = match self.function.operand_ty(*operand) {
-                    Ty::Int => "sugu_print_int",
-                    Ty::Bool => "sugu_print_bool",
-                    Ty::String => "sugu_print_str",
-                };
-                let operand = self.operand(*operand);
-                self.line(depth, &format!("{helper}({operand});"));
+            Stmt::Print(values) => {
+                for (i, operand) in values.iter().enumerate() {
+                    if i > 0 {
+                        self.line(depth, "fputc(' ', stdout);");
+                    }
+                    let helper = match self.function.operand_ty(*operand) {
+                        Ty::Int => "sugu_print_int",
+                        Ty::Bool => "sugu_print_bool",
+                        Ty::String => "sugu_print_str",
+                    };
+                    let operand = self.operand(*operand);
+                    self.line(depth, &format!("{helper}({operand});"));
+                }
+                self.line(depth, "fputc('\\n', stdout);");
             }
             Stmt::If {
                 cond,
@@ -309,9 +314,10 @@ impl Emitter<'_> {
     }
 
     fn call(&self, callee: &Callee, args: &[Operand]) -> String {
-        let Callee::Fn(func) = callee else {
+        let Callee::Fn(index) = callee else {
             unreachable!("the CLI registers no host functions")
         };
+        let func = &self.function.callees[*index];
         let args: Vec<String> = args.iter().map(|arg| self.operand(*arg)).collect();
         format!(
             "sugu_fn_{}{}({})",

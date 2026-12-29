@@ -1,0 +1,4 @@
+status 101
+--- stderr
+panic: division by zero
+  at {program}:2:29

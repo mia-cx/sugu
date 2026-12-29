@@ -1,0 +1,14 @@
+/// The rank of a cell in Ditherette's 8 by 8 Bayer pattern, from 0 to 63.
+export fn rank(x: Int, y: Int) -> Int {
+    // Each coordinate bit contributes two rank bits, lowest coordinate bit first.
+    let value = 0
+    let bit = 1
+    while bit < 8 {
+        let rx = x / bit % 2
+        let ry = y / bit % 2
+        let differ = (rx + ry) % 2
+        value = value * 4 + differ * 2 + ry
+        bit = bit * 2
+    }
+    return value
+}

@@ -11,7 +11,6 @@ pub struct File {
 /// `import a::b` or `import a::b as c`. Later phases resolve `name` to `path`;
 /// nothing after checking knows the name a file chose.
 pub struct Import {
-    #[cfg_attr(not(test), expect(dead_code, reason = "read once modules compile"))]
     pub path: Vec<String>,
     pub span: Span,
     /// What this file calls the module: the alias, or else the last segment.
@@ -105,7 +104,6 @@ pub struct Callee {
     pub qualifier: Option<(String, Span)>,
     pub name: String,
     /// The name after any qualifier.
-    #[cfg_attr(not(test), expect(dead_code, reason = "read once modules compile"))]
     pub span: Span,
 }
 

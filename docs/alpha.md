@@ -20,9 +20,8 @@ sugu help                       print usage (also -h, --help)
 sugu --version                  print the version (also -V)
 ```
 
-`PATH` names one `.sg` source file; directories and multi-file packages are not
-supported. The extension is not enforced. Run from the repository with
-`cargo run -- <command> ...`.
+`PATH` can be a single source file with any extension. `check` and `run` also
+accept a [package directory](#packages). Try `cargo run -- run examples/bayer`.
 
 `build` passes the generated C to the C compiler on standard input, so no
 temporary C file is written. The compiler is the program named by the `CC`
@@ -72,8 +71,6 @@ function, visiting functions in source order.
 - Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. Identifiers are ASCII only;
   non-ASCII text may appear only in strings and comments.
 - Keywords: `import export fn let if else while return true false and or not`.
-  Imports, exports and `module#function(...)` calls are read and their syntax is
-  checked, but a program that uses them is refused until modules compile.
 - Reserved words, rejected wherever they appear with "this alpha does not
   support": `struct enum match for in break continue try async await region
   trait mut`.
@@ -119,8 +116,9 @@ calls to it may only be used as statements. Other type names, including `I64`,
 ### Grammar
 
 ```ebnf
-file      = { fn_decl FN_END } ;           (* FN_END: newline or end of file; blank lines allowed *)
-fn_decl   = "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
+file      = { import FN_END } { fn_decl FN_END } ;  (* FN_END: newline or end of file *)
+import    = "import" IDENT { "::" IDENT } [ "as" IDENT ] ;
+fn_decl   = [ "export" ] "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
 params    = param { "," param } [ "," ] ;
 param     = IDENT ":" type ;
 type      = "Int" | "Bool" | "String" ;
@@ -142,7 +140,7 @@ sum       = product { ( "+" | "-" ) product } ;
 product   = unary { ( "*" | "/" | "%" ) unary } ;
 unary     = "-" unary | primary ;
 primary   = INT | STRING | "true" | "false" | IDENT | call | "(" expr ")" ;
-call      = IDENT "(" [ args ] ")" ;
+call      = [ IDENT "#" ] IDENT "(" [ args ] ")" ;
 args      = arg { "," arg } [ "," ] ;
 arg       = [ IDENT ":" ] expr ;
 ```
@@ -158,12 +156,37 @@ to its left one level deeper, so a chain of more than about 200 operators in
 one expression is rejected. Parentheses do not reset the count. Split long
 expressions with `let`.
 
+### Packages
+
+A package is a directory with `main.sg` as its entry point. Every regular
+`.sg` file under it defines a module. The compiler ignores symbolic links
+inside the directory. Each directory name and the file name without `.sg`
+must be a Sugu identifier. Names are case-sensitive.
+
+```sugu
+import net::http as client
+
+fn main() {
+    client#listen(8080)
+}
+```
+
+- Imports precede all functions. Here `net::http` means `net/http.sg` under
+  the package root. Without `as client`, the call would be `http#listen(8080)`.
+- Each import binds one name in its file. No other import, function, parameter
+  or local in that file may declare the same name.
+- Only `export fn` makes a function callable from another module. A call
+  within the same file needs no qualifier. Modules may import each other.
+- `check` checks every source in the directory tree, including new modules
+  that nothing imports yet. `run` checks and runs the program reachable
+  from `main.sg` through imports.
+- Standalone files and embedded scripts have no imports or exports.
+
 ### Declarations and names
 
-- A file is a list of functions. Nothing else may appear at the top level.
-- A program needs `fn main()`, with no parameters and no return type.
-- Function names are unique. `print` is a prelude function and cannot be
-  redefined.
+- The entry file needs `fn main()` with no parameters and no return type.
+- Function names are unique within each module. The prelude function `print`
+  cannot be redefined.
 - Functions may call each other in any order, including recursively.
 - Functions and variables have separate namespaces; a call always names a function.
 - Parameters and `let` bindings are variables, and every variable is mutable.
@@ -213,11 +236,12 @@ arguments. Positional arguments fill parameters in order; each named argument
 fills the parameter with that name. Every parameter must be filled exactly once.
 Default values are not supported.
 
-`print(value)` is the only prelude function. It takes one `Int`, `Bool`, or
-`String` argument (named `value` when passed by name), returns no value, and
-writes the value followed by `\n` to stdout. Integers print in decimal with a
-leading `-` when negative, booleans print as `true` or `false`, and strings
-print their bytes unchanged.
+`print` is the only prelude function. It takes one or more positional arguments
+of type `Int`, `Bool`, or `String`. A single argument may be named `value`.
+It evaluates all arguments before writing any of them, separates the values
+with one space and ends the line with `\n`. It returns no value.
+Integers print in decimal with a leading `-` when negative, booleans print
+as `true` or `false`, and strings print their bytes unchanged.
 
 ### Evaluation order
 
@@ -241,8 +265,9 @@ panic: integer overflow
   at examples/overflow.sg:2:22
 ```
 
-The location's path is the `PATH` given to `run` or `build`. Output printed
-before the panic is written to stdout first.
+The location names the source file containing the failing operation. In a
+package this includes the path from the package root. Output printed before
+the panic is written to stdout first.
 
 | Panic message | Cause |
 | --- | --- |
@@ -294,6 +319,7 @@ API.
 
 Structs, enums, `match`, arrays, maps, `Option`, `Result`, `try`, explicit `panic`,
 `for`, `break`, `continue`, default arguments, string operations, `I64`, `U8`,
-floats, modules and `::` or `#` paths, borrows (`&`, `&mut`), regions, resources,
+floats, barrel modules, inline paths such as `net::http#listen()`, borrows
+(`&`, `&mut`), regions, resources,
 closures, generics, async, the JavaScript backend, and token, AST, or IR dumps.
 Each is rejected with a diagnostic where the lexer or parser can recognize it.

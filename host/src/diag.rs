@@ -1,6 +1,6 @@
 //! Source locations and compile-time diagnostics.
 
-/// A 1-based line and column in the single source file. Columns count Unicode
+/// A 1-based line and column within a source file. Columns count Unicode
 /// scalar values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Span {

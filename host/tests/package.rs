@@ -1,0 +1,183 @@
+//! Package loading, cross-module diagnostics and execution through the CLI.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn sugu(command: &str, path: &Path) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .arg(command)
+        .arg(path)
+        .output()
+        .unwrap()
+}
+
+struct Package(PathBuf);
+
+impl Package {
+    fn new(name: &str) -> Self {
+        let path =
+            Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-{}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn write(&self, name: &str, source: &str) {
+        let path = self.0.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, source).unwrap();
+    }
+}
+
+impl Drop for Package {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn an_import_can_call_back_into_the_entry_module() {
+    let dir = Package::new("cycle");
+    dir.write(
+        "main.sg",
+        r#"import nested::other as peer
+export fn show() -> String { return "main" }
+fn main() { print(peer#show(), show()) }
+"#,
+    );
+    dir.write(
+        "nested/other.sg",
+        r#"import main as entry
+export fn show() -> String {
+    print(entry#show())
+    return "other"
+}
+"#,
+    );
+    let check = sugu("check", &dir.0);
+    let run = sugu("run", &dir.0);
+    for result in [&check, &run] {
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+    }
+    assert!(check.stdout.is_empty());
+    assert_eq!(run.stdout, b"main\nother main\n");
+}
+
+#[test]
+fn the_bayer_example_prints_ditherettes_eight_rows() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/bayer");
+    let run = sugu("run", &path);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    // Ditherette's bayer_value(x, y, 8), frozen at bccea972.
+    assert_eq!(
+        run.stdout,
+        b"\
+0 32 8 40 2 34 10 42
+48 16 56 24 50 18 58 26
+12 44 4 36 14 46 6 38
+60 28 52 20 62 30 54 22
+3 35 11 43 1 33 9 41
+51 19 59 27 49 17 57 25
+15 47 7 39 13 45 5 37
+63 31 55 23 61 29 53 21
+"
+    );
+}
+
+#[test]
+fn import_errors_name_the_caller_and_the_missing_or_mistyped_item() {
+    let dir = Package::new("errors");
+    dir.write("main.sg", "import lib\nfn main() { lib#go() }");
+    dir.write("lib.sg", "import missing\nexport fn go() {}");
+    let absent = sugu("check", &dir.0);
+    assert_eq!(absent.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(absent.stderr).unwrap(),
+        format!(
+            "{}:1:8: error: no module named `missing`\n",
+            dir.0.join("lib.sg").display()
+        )
+    );
+    dir.write("lib.sg", "fn private() {}\nexport fn go(n: Int) {}");
+    dir.write("main.sg", "import lib\nfn a() { lib#private() }\nfn b() { lib#missing() }\nfn main() { lib#go(n: true) }");
+    let path = dir.0.join("main.sg");
+    let path = path.display();
+    for command in ["check", "run"] {
+        let result = sugu(command, &dir.0);
+        assert_eq!(result.status.code(), Some(1));
+        assert_eq!(
+            String::from_utf8(result.stderr).unwrap(),
+            format!(
+                "\
+{path}:2:14: error: module `lib` does not export `private`
+{path}:3:14: error: module `lib` does not export `missing`
+{path}:4:23: error: argument `n` of `go` expects Int, found Bool
+"
+            )
+        );
+    }
+}
+
+#[test]
+#[cfg(unix)]
+fn run_does_not_open_unrelated_directories() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = Package::new("unrelated");
+    dir.write("main.sg", "import lib\nfn main() { lib#show() }");
+    dir.write("lib.sg", "export fn show() { print(42) }");
+    let private = dir.0.join("private");
+    fs::create_dir(&private).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o000)).unwrap();
+    let run = sugu("run", &dir.0);
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"42\n");
+}
+
+#[test]
+fn check_includes_unused_files_and_run_reports_the_active_source() {
+    let dir = Package::new("unreached");
+    dir.write(
+        "main.sg",
+        "import nested::lib\nfn main() { print(lib#fail()) }",
+    );
+    dir.write("nested/lib.sg", "export fn fail() -> Int { return 1 / 0 }");
+    dir.write("unused.sg", "fn unfinished() { print(missing) }");
+    let check = sugu("check", &dir.0);
+    assert_eq!(check.status.code(), Some(1));
+    assert!(
+        String::from_utf8(check.stderr)
+            .unwrap()
+            .contains("unused.sg:1:25: error: unknown variable `missing`")
+    );
+    dir.write("invalid/..sg", "export fn hidden() {}");
+    let invalid = sugu("check", &dir.0);
+    assert_eq!(invalid.status.code(), Some(1));
+    assert!(
+        String::from_utf8(invalid.stderr)
+            .unwrap()
+            .contains("invalid module path")
+    );
+    let run = sugu("run", &dir.0);
+    assert_eq!(run.status.code(), Some(101));
+    assert_eq!(
+        String::from_utf8(run.stderr).unwrap(),
+        format!(
+            "panic: division by zero\n  at {}:1:36\n",
+            dir.0.join("nested/lib.sg").display()
+        )
+    );
+}

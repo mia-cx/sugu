@@ -510,19 +510,19 @@ fn print_writes_to_runtime_output_not_stdout() {
 }
 
 #[test]
-fn module_syntax_is_refused_with_a_reason_until_modules_compile() {
+fn embedded_scripts_are_standalone() {
     let refusal = |source: &str| match Runtime::new().compile(source) {
         Err(CompileError::Source(errors)) => errors[0].to_string(),
         other => panic!("expected a source error, got {:?}", other.map(|_| ())),
     };
-    let not_yet = "this alpha reads imports and exports but cannot compile them yet; keep the program in one file";
+    let reason = "imports and exports need a package directory, not a single file";
     assert_eq!(
         refusal("import net::http\nfn f() {\n    http#get()\n}\n"),
-        format!("1:8: error: {not_yet}")
+        format!("1:8: error: {reason}")
     );
     assert_eq!(
         refusal("fn f() {\n}\nexport fn g() {\n}\n"),
-        format!("3:1: error: {not_yet}")
+        format!("3:1: error: {reason}")
     );
     assert_eq!(
         refusal("fn f() {\n    http#get()\n}\n"),

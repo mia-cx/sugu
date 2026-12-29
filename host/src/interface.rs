@@ -76,11 +76,7 @@ impl Interface {
                 continue;
             }
             match lower::signature(function, &functions[..index], &[]) {
-                Ok(sig) => {
-                    let signature = Signature {
-                        params: sig.params,
-                        ret: sig.ret,
-                    };
+                Ok(signature) => {
                     exports.push(Export {
                         fingerprint: Fingerprint::of(path, &function.name, &signature),
                         name: function.name.clone(),

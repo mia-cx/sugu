@@ -1,0 +1,237 @@
+//! A directory is a package. Discover files, publish their interfaces, then
+//! check bodies in any order. No import needs another module's implementation.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use crate::interface::Interface;
+use crate::ir::{Program, Symbol};
+use crate::{CompileError, Diagnostic, Span, lexer, lower, parser, validate};
+
+/// A command-line input failure, a source diagnostic, or a compiler bug.
+#[derive(Debug)]
+pub enum Error {
+    Input(String),
+    Source(PathBuf, Vec<Diagnostic>),
+    Internal(String),
+}
+
+/// Converts a canonical module name back to the file the user supplied.
+pub fn source_path(root: &Path, module: &str) -> PathBuf {
+    if module.is_empty() {
+        return root.to_owned();
+    }
+    let mut path = root.to_owned();
+    path.extend(module.split("::"));
+    path.set_extension("sg");
+    path
+}
+
+/// Checks even files the entry point doesn't use yet.
+pub fn check(path: &Path) -> Result<(), Error> {
+    if path.is_dir() {
+        package(path, true)?;
+    } else {
+        compile_file(path)?;
+    }
+    Ok(())
+}
+
+/// Compiles a single file or the modules reachable from a package's main.sg.
+pub fn compile(path: &Path) -> Result<Program, Error> {
+    if path.is_dir() {
+        package(path, false)
+    } else {
+        compile_file(path)
+    }
+}
+
+/// Compiles a standalone file without resolving any imports.
+pub fn compile_file(path: &Path) -> Result<Program, Error> {
+    crate::compile(&read(path)?, &[], true).map_err(|error| match error {
+        CompileError::Source(errors) => Error::Source(path.into(), errors),
+        CompileError::Internal(message) => Error::Internal(message),
+    })
+}
+
+fn package(root: &Path, check_all: bool) -> Result<Program, Error> {
+    let mut pending = BTreeSet::new();
+    if check_all {
+        for path in sources(root)? {
+            pending.insert(Rc::<str>::from(module_name(root, &path)?));
+        }
+    } else {
+        pending.insert(Rc::from("main"));
+    }
+    let mut directories = BTreeMap::new();
+    let mut files = BTreeMap::new();
+    let mut interfaces = BTreeMap::new();
+    while let Some(name) = pending.pop_first() {
+        // A missing import is diagnosed at the import itself by the checker.
+        if !check_all && !has_module(root, &name, &mut directories)? {
+            continue;
+        }
+        let path = source_path(root, &name);
+        let source = read(&path)?;
+        let file = parser::parse(lexer::lex(&source))
+            .map_err(|error| Error::Source(path.clone(), vec![error]))?;
+        let interface =
+            Interface::publish(&name, &file).map_err(|errors| Error::Source(path, errors))?;
+        interfaces.insert(name.clone(), interface);
+        if !check_all {
+            for import in &file.imports {
+                let target = import.path.join("::");
+                if !interfaces.contains_key(target.as_str()) {
+                    pending.insert(target.into());
+                }
+            }
+        }
+        files.insert(name, file);
+    }
+    if !files.contains_key("main") {
+        return Err(Error::Input(format!(
+            "package `{}` has no `main.sg`",
+            root.display()
+        )));
+    }
+
+    let mut modules = BTreeMap::new();
+    for (name, file) in files {
+        let module = lower::module(&name, &file, &interfaces, &[], name.as_ref() == "main")
+            .map_err(|errors| Error::Source(source_path(root, &name), errors))?;
+        modules.insert(name, module);
+    }
+    let program = Program {
+        modules,
+        main: Some(Symbol {
+            module: "main".into(),
+            name: "main".into(),
+        }),
+        hosts: Vec::new(),
+    };
+    validate::validate(&program).map_err(Error::Internal)?;
+    Ok(program)
+}
+
+type Directory = BTreeMap<OsString, fs::FileType>;
+
+fn entries(dir: &Path) -> Result<Directory, Error> {
+    let problem = |error| unreadable(dir, error);
+    let mut entries = BTreeMap::new();
+    for entry in fs::read_dir(dir).map_err(problem)? {
+        let entry = entry.map_err(problem)?;
+        let kind = entry
+            .file_type()
+            .map_err(|error| unreadable(&entry.path(), error))?;
+        entries.insert(entry.file_name(), kind);
+    }
+    Ok(entries)
+}
+
+/// Look up each segment by exact spelling even on case-insensitive disks.
+/// Only list directories on an import path, and list each at most once.
+fn has_module(
+    root: &Path,
+    name: &str,
+    dirs: &mut BTreeMap<PathBuf, Directory>,
+) -> Result<bool, Error> {
+    let mut dir = root.to_owned();
+    let mut parts = name.split("::").peekable();
+    while let Some(part) = parts.next() {
+        if !dirs.contains_key(&dir) {
+            dirs.insert(dir.clone(), entries(&dir)?);
+        }
+        let children = &dirs[&dir];
+        if parts.peek().is_none() {
+            return Ok(children
+                .get(&OsString::from(format!("{part}.sg")))
+                .is_some_and(fs::FileType::is_file));
+        }
+        if !children
+            .get(std::ffi::OsStr::new(part))
+            .is_some_and(fs::FileType::is_dir)
+        {
+            return Ok(false);
+        }
+        dir.push(part);
+    }
+    unreachable!("a module path always has a final name")
+}
+
+/// All source files, including unimported ones that a build must protect.
+/// Return the original path for a standalone source.
+pub fn sources(root: &Path) -> Result<Vec<PathBuf>, Error> {
+    if !root.is_dir() {
+        return Ok(vec![root.to_owned()]);
+    }
+    let mut files = Vec::new();
+    let mut dirs = vec![root.to_owned()];
+    while let Some(dir) = dirs.pop() {
+        for (name, kind) in entries(&dir)? {
+            let path = dir.join(name);
+            // Only regular files belong to a package. Never follow directory links.
+            if kind.is_dir() {
+                dirs.push(path);
+            } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "sg") {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+/// Converts a source under `root` to its canonical, case-sensitive name.
+pub fn module_name(root: &Path, path: &Path) -> Result<String, Error> {
+    let invalid = || {
+        Error::Input(format!(
+            "invalid module path `{}`: each directory and file name before `.sg` must be a Sugu identifier",
+            path.display()
+        ))
+    };
+    let relative = path.strip_prefix(root).map_err(|_| invalid())?;
+    if relative.extension().is_none_or(|ext| ext != "sg") {
+        return Err(invalid());
+    }
+    let stem = relative.file_stem().ok_or_else(invalid)?;
+    let mut parts = Vec::new();
+    for part in relative.parent().unwrap().iter().chain([stem]) {
+        let Some(name) = part.to_str().filter(|name| lexer::is_identifier(name)) else {
+            return Err(invalid());
+        };
+        parts.push(name);
+    }
+    Ok(parts.join("::"))
+}
+
+fn unreadable(path: &Path, error: std::io::Error) -> Error {
+    Error::Input(format!("cannot read `{}`: {error}", path.display()))
+}
+
+fn read(path: &Path) -> Result<String, Error> {
+    let bytes = fs::read(path).map_err(|error| unreadable(path, error))?;
+    String::from_utf8(bytes).map_err(|error| {
+        let prefix = &error.as_bytes()[..error.utf8_error().valid_up_to()];
+        let prefix = std::str::from_utf8(prefix).expect("UTF-8 error identifies a valid prefix");
+        let span = prefix.chars().fold(Span { line: 1, col: 1 }, |span, c| {
+            if c == '\n' {
+                Span {
+                    line: span.line + 1,
+                    col: 1,
+                }
+            } else {
+                Span {
+                    col: span.col + 1,
+                    ..span
+                }
+            }
+        });
+        Error::Source(
+            path.into(),
+            vec![Diagnostic::new(span, "source is not valid UTF-8 text")],
+        )
+    })
+}

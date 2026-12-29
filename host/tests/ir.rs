@@ -3,7 +3,7 @@
 use std::fs;
 use std::process::Command;
 
-use sugu::ir::{Callee, Program, Stmt};
+use sugu::ir::Program;
 use sugu::{Span, compile, emit_c, interp, native};
 
 #[test]
@@ -12,8 +12,8 @@ fn inserting_a_function_does_not_change_calls_to_existing_functions() {
     let before = compile(source, &[], true).unwrap();
     let after = compile(&format!("fn extra() {{}}\n{source}"), &[], true).unwrap();
     assert_eq!(
-        before.modules[""].functions["main"].body,
-        after.modules[""].functions["main"].body
+        before.modules[""].functions["main"].callees,
+        after.modules[""].functions["main"].callees
     );
 }
 
@@ -26,8 +26,8 @@ fn moving_a_function_changes_reported_locations_but_preserves_its_body() {
         before.modules[""].functions["fail"].body,
         after.modules[""].functions["fail"].body
     );
-    for (program, line) in [(&before, 3), (&after, 5)] {
-        let Err(interp::Trap::Panic { message, span }) = interp::run(program, &mut Vec::new())
+    for (program, line) in [(before, 3), (after, 5)] {
+        let Err((_, interp::Trap::Panic { message, span })) = interp::run(program, &mut Vec::new())
         else {
             panic!("expected division by zero");
         };
@@ -43,14 +43,7 @@ fn linked(extra: &str) -> Program {
     let mut program = compile(source, &[], true).unwrap();
     let root = program.modules.get_mut("").unwrap();
     let main = root.functions.get_mut("main").unwrap();
-    for (stmt, path) in main.body.iter_mut().zip(["a::b", "a_b"]) {
-        let Stmt::Call {
-            callee: Callee::Fn(symbol),
-            ..
-        } = stmt
-        else {
-            panic!("expected a call");
-        };
+    for (symbol, path) in main.callees.iter_mut().zip(["a::b", "a_b"]) {
         symbol.module = path.into();
     }
     for (path, text, prefix) in [("a::b", "nested", extra), ("a_b", "flat", "")] {
@@ -72,7 +65,7 @@ fn module_edits_preserve_other_modules_and_literal_arguments_cross_calls() {
 
     let expected = b"left\nnested\nright\nflat\n";
     let mut out = Vec::new();
-    assert!(interp::run(&after, &mut out).is_ok());
+    assert!(interp::run(before, &mut out).is_ok());
     assert_eq!(out, expected);
 
     let dir = std::env::temp_dir().join(format!("sugu-modules-{}", std::process::id()));
