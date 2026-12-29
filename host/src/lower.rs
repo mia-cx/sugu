@@ -10,7 +10,7 @@ use std::rc::Rc;
 use crate::ast::{self, Arg, Expr, ExprKind, FnDecl, TypeName};
 use crate::diag::{Diagnostic, Span};
 use crate::ir::{
-    BinOp, Callee, Function, HostSig, Local, LocalId, Operand, Program, Rvalue, Stmt, Ty,
+    BinOp, Callee, Function, HostSig, Local, LocalId, Offset, Operand, Program, Rvalue, Stmt, Ty,
 };
 
 type LResult<T> = Result<T, Diagnostic>;
@@ -144,6 +144,7 @@ fn lower_function(
     strings: &mut Vec<Rc<str>>,
 ) -> LResult<Function> {
     let mut lower = FnLower {
+        origin: decl.span,
         sig,
         sigs,
         hosts,
@@ -164,6 +165,7 @@ fn lower_function(
     }
     Ok(Function {
         name: sig.name.clone(),
+        origin: decl.span,
         param_count: sig.params.len(),
         locals: lower.locals,
         ret: sig.ret,
@@ -189,6 +191,7 @@ fn always_returns(stmts: &[ast::Stmt]) -> bool {
 }
 
 struct FnLower<'a> {
+    origin: Span,
     sig: &'a Sig,
     sigs: &'a [Sig],
     hosts: &'a [Sig],
@@ -348,6 +351,7 @@ impl<'a> FnLower<'a> {
         }
         let callee = self.function(callee, span)?;
         let args = self.arguments(callee, args, span, out)?;
+        let span = Offset::between(self.origin, span);
         out.push(Stmt::Call { callee, args, span });
         Ok(())
     }
@@ -479,6 +483,7 @@ impl<'a> FnLower<'a> {
             }
             ExprKind::Neg(inner) => {
                 let operand = self.typed_operand(inner, Ty::Int, "unary `-`", out)?;
+                let span = Offset::between(self.origin, span);
                 (Rvalue::Neg { operand, span }, Ty::Int)
             }
             ExprKind::Not(inner) => {
@@ -504,6 +509,7 @@ impl<'a> FnLower<'a> {
                         format!("`{name}` returns no value, so its result cannot be used");
                     return Err(Diagnostic::new(span, message));
                 };
+                let span = Offset::between(self.origin, span);
                 (Rvalue::Call { callee, args, span }, ty)
             }
         })
@@ -595,6 +601,7 @@ impl<'a> FnLower<'a> {
             };
             return Err(Diagnostic::new(span, message));
         }
+        let span = Offset::between(self.origin, span);
         Ok((Rvalue::Binary { op, lhs, rhs, span }, ty))
     }
 

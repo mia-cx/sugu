@@ -13,6 +13,30 @@ pub type HostId = usize;
 pub type LocalId = usize;
 pub type StrId = usize;
 
+/// Zero-based displacement from the function name. After a newline the
+/// column starts over, regardless of the declaration's indentation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Offset {
+    lines: u32,
+    columns: u32,
+}
+
+impl Offset {
+    pub(crate) fn between(origin: Span, span: Span) -> Self {
+        let lines = span.line - origin.line;
+        let columns = span.col - if lines == 0 { origin.col } else { 1 };
+        Self { lines, columns }
+    }
+
+    /// Resolves an operation's position in the current source file.
+    pub fn at(self, origin: Span) -> Span {
+        Span {
+            line: origin.line + self.lines,
+            col: self.columns + if self.lines == 0 { origin.col } else { 1 },
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ty {
     Int,
@@ -52,6 +76,8 @@ pub struct HostSig {
 
 pub struct Function {
     pub name: String,
+    /// File position of the name, shared by all operations in this function.
+    pub origin: Span,
     /// Parameters are locals `0..param_count`.
     pub param_count: usize,
     pub locals: Vec<Local>,
@@ -68,13 +94,13 @@ pub struct Local {
 
 /// The function a call runs: one defined in the program, or one the host
 /// registered.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Callee {
     Fn(FuncId),
     Host(HostId),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operand {
     Local(LocalId),
     Int(i32),
@@ -82,26 +108,28 @@ pub enum Operand {
     Str(StrId),
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub enum Rvalue {
     Use(Operand),
     Binary {
         op: BinOp,
         lhs: Operand,
         rhs: Operand,
-        span: Span,
+        span: Offset,
     },
     Neg {
         operand: Operand,
-        span: Span,
+        span: Offset,
     },
     Not(Operand),
     Call {
         callee: Callee,
         args: Vec<Operand>,
-        span: Span,
+        span: Offset,
     },
 }
 
+#[derive(Debug, PartialEq, Eq)]
 pub enum Stmt {
     Assign {
         dst: LocalId,
@@ -111,7 +139,7 @@ pub enum Stmt {
     Call {
         callee: Callee,
         args: Vec<Operand>,
-        span: Span,
+        span: Offset,
     },
     Print(Operand),
     If {

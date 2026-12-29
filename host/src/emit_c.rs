@@ -200,6 +200,7 @@ impl Emitter<'_> {
                 value: Rvalue::Call { callee, args, span },
             } => {
                 let call = self.call(*callee, args);
+                let span = span.at(self.function.origin);
                 self.line(depth, &format!("sugu_enter({}, {});", span.line, span.col));
                 self.line(depth, &format!("l{dst} = {call};"));
                 self.line(depth, "sugu_depth--;");
@@ -210,6 +211,7 @@ impl Emitter<'_> {
             }
             Stmt::Call { callee, args, span } => {
                 let call = self.call(*callee, args);
+                let span = span.at(self.function.origin);
                 self.line(depth, &format!("sugu_enter({}, {});", span.line, span.col));
                 self.line(depth, &format!("{call};"));
                 self.line(depth, "sugu_depth--;");
@@ -254,6 +256,7 @@ impl Emitter<'_> {
         match rvalue {
             Rvalue::Use(operand) => operand_c(*operand),
             Rvalue::Binary { op, lhs, rhs, span } => {
+                let span = span.at(self.function.origin);
                 let (lhs, rhs) = (operand_c(*lhs), operand_c(*rhs));
                 let checked =
                     |helper: &str| format!("{helper}({lhs}, {rhs}, {}, {})", span.line, span.col);
@@ -273,6 +276,7 @@ impl Emitter<'_> {
                 }
             }
             Rvalue::Neg { operand, span } => {
+                let span = span.at(self.function.origin);
                 format!(
                     "sugu_neg({}, {}, {})",
                     operand_c(*operand),
