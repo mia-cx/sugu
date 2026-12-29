@@ -23,4 +23,5 @@ Everyone may read them. `python3 eval/practice/check.py` checks them all, and
 | [016-chord-wrap](016-chord-wrap/brief.md) | Claude Opus 5.6 | change | medium | 1 |  |
 | [019-bell-strips](019-bell-strips/brief.md) | GPT-6.3 Astra | new | small | 2 |  |
 | [020-scarf-window](020-scarf-window/brief.md) | Claude Opus 5.6 | new | medium | 8 | slow-method-fails |
+| [021-dark-hours](021-dark-hours/brief.md) | GPT-6.3 Astra | change | medium | 4 | shared-callers |
 | [024-honesty-box](024-honesty-box/brief.md) | Claude Opus 5.6 | repair | small | 3 |  |

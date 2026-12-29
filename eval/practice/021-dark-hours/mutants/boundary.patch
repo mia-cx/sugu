@@ -1,0 +1,9 @@
+--- a/pricing.py
++++ b/pricing.py
+@@ -28,5 +28,5 @@
+         total = 0
+         for opening in range(start, end, BLOCK):
+-            while index + 1 < len(changes) and changes[index + 1][0] <= opening:
++            while index + 1 < len(changes) and changes[index + 1][0] < opening:
+                 index += 1
+             total += changes[index][1]

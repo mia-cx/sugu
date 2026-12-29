@@ -1,0 +1,67 @@
+{
+  "example-run": {
+    "requirement": "bands",
+    "input": {"start":"23:50","rate":30,"minimum":50,"changes":[["00:00",80]],"commands":[["quote","00:05"],["book","00:06"],["extend","00:20"],["return","00:05"]]},
+    "expected": [50,110,0,60]
+  },
+  "example-late": {
+    "requirement": "errors",
+    "input": {"start":"23:50","rate":30,"minimum":50,"changes":[],"commands":[["extend","00:01"],["book","00:00"],["return","00:01"],["return","23:50"],["book","00:02"],["quote","00:01"]]},
+    "expected": ["unbooked",50,"late",50,"closed",50]
+  },
+  "last-change": {
+    "requirement": "bands",
+    "input": {"start":"23:50","rate":30,"minimum":50,"changes":[["00:05",90],["23:50",10],["00:05",20],["00:20",60]],"commands":[["quote","00:06"],["quote","00:21"]]},
+    "expected": [50,90]
+  },
+  "before": {
+    "requirement": "bands",
+    "input": {"start":"23:50","rate":30,"minimum":50,"changes":[["23:53",20],["18:40",60],["23:00",90],["18:00",5]],"commands":[["quote","23:51"],["quote","00:06"]]},
+    "expected": [90,110]
+  },
+  "cross": {
+    "requirement": "extend",
+    "input": {"start":"23:50","rate":30,"minimum":50,"changes":[["00:00",80]],"commands":[["book","23:54"],["extend","00:05"],["extend","00:06"],["extend","00:21"],["extend","00:22"],["extend","00:36"]]},
+    "expected": [50,0,60,80,0,80]
+  },
+  "zero": {
+    "requirement": "minimum",
+    "input": {"start":"23:50","rate":30,"minimum":50,"changes":[["00:00",80]],"commands":[["quote","23:50"],["book","23:50"],["extend","23:51"],["extend","00:06"],["return","23:50"]]},
+    "expected": [0,0,50,60,110]
+  },
+  "free": {
+    "requirement": "minimum",
+    "input": {"start":"18:00","rate":10,"minimum":70,"changes":[["18:00",0]],"commands":[["quote","18:00"],["quote","18:01"],["book","18:40"],["extend","06:00"],["return","19:59"]]},
+    "expected": [0,70,70,0,0]
+  },
+  "exact": {
+    "requirement": "return",
+    "input": {"start":"23:50","rate":30,"minimum":50,"changes":[["00:00",80]],"commands":[["book","00:10"],["extend","01:00"],["return","00:06"],["quote","01:00"]]},
+    "expected": [110,240,240,350]
+  },
+  "boundaries": {
+    "requirement": "errors",
+    "input": {"start":"23:50","rate":30,"minimum":50,"changes":[["00:00",80]],"commands":[["book","17:00"],["extend","23:30"],["return","12:10"],["quote","06:01"],["book","06:00"],["extend","06:00"],["return","06:00"],["extend","17:00"],["quote","06:00"],["return","06:00"]]},
+    "expected": ["time","time","time","time",1950,"short",0,"time",1950,"closed"]
+  },
+  "retry": {
+    "requirement": "errors",
+    "input": {"start":"23:50","rate":30,"minimum":50,"changes":[["00:00",80]],"commands":[["book","23:51"],["book","00:06"],["extend","23:51"],["return","00:00"],["extend","00:06"],["return","00:00"]]},
+    "expected": [50,"booked","short","late",60,60]
+  },
+  "flat": {
+    "requirement": "extend",
+    "input": {"start":"21:00","rate":26,"minimum":40,"changes":[],"commands":[["book","21:15"],["extend","21:16"],["extend","21:30"],["extend","21:45"],["return","21:00"]]},
+    "expected": [40,12,0,26,78]
+  },
+  "dawn": {
+    "requirement": "minimum",
+    "input": {"start":"06:00","rate":30,"minimum":50,"changes":[],"commands":[["book","06:00"],["quote","05:59"],["extend","06:00"],["return","06:00"]]},
+    "expected": [0,"time","short",0]
+  },
+  "idle": {
+    "requirement": "bands",
+    "input": {"start":"23:50","rate":30,"minimum":50,"changes":[],"commands":[]},
+    "expected": []
+  }
+}
