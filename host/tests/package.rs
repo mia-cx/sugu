@@ -127,6 +127,27 @@ fn import_errors_name_the_caller_and_the_missing_or_mistyped_item() {
 }
 
 #[test]
+#[cfg(unix)]
+fn run_does_not_open_unrelated_directories() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = Package::new("unrelated");
+    dir.write("main.sg", "import lib\nfn main() { lib#show() }");
+    dir.write("lib.sg", "export fn show() { print(42) }");
+    let private = dir.0.join("private");
+    fs::create_dir(&private).unwrap();
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o000)).unwrap();
+    let run = sugu("run", &dir.0);
+    fs::set_permissions(&private, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert_eq!(run.stdout, b"42\n");
+}
+
+#[test]
 fn check_includes_unused_files_and_run_reports_the_active_source() {
     let dir = Package::new("unreached");
     dir.write(

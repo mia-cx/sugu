@@ -2,6 +2,7 @@
 //! check bodies in any order. No import needs another module's implementation.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -57,30 +58,22 @@ pub fn compile_file(path: &Path) -> Result<Program, Error> {
 }
 
 fn package(root: &Path, check_all: bool) -> Result<Program, Error> {
-    let mut names = BTreeSet::new();
-    for path in sources(root)? {
-        match module_name(root, &path) {
-            Ok(name) => {
-                names.insert(Rc::<str>::from(name));
-            }
-            Err(error) if check_all => return Err(error),
-            Err(_) => continue, // An import cannot spell an invalid name.
+    let mut pending = BTreeSet::new();
+    if check_all {
+        for path in sources(root)? {
+            pending.insert(Rc::<str>::from(module_name(root, &path)?));
         }
-    }
-    if !names.contains("main") {
-        return Err(Error::Input(format!(
-            "package `{}` has no `main.sg`",
-            root.display()
-        )));
-    }
-    let mut pending = if check_all {
-        names.clone()
     } else {
-        BTreeSet::from([Rc::from("main")])
-    };
+        pending.insert(Rc::from("main"));
+    }
+    let mut directories = BTreeMap::new();
     let mut files = BTreeMap::new();
     let mut interfaces = BTreeMap::new();
     while let Some(name) = pending.pop_first() {
+        // A missing import is diagnosed at the import itself by the checker.
+        if !check_all && !has_module(root, &name, &mut directories)? {
+            continue;
+        }
         let path = source_path(root, &name);
         let source = read(&path)?;
         let file = parser::parse(lexer::lex(&source))
@@ -88,15 +81,21 @@ fn package(root: &Path, check_all: bool) -> Result<Program, Error> {
         let interface =
             Interface::publish(&name, &file).map_err(|errors| Error::Source(path, errors))?;
         interfaces.insert(name.clone(), interface);
-        for import in &file.imports {
-            // An absent module is diagnosed by the checker at the import.
-            if let Some(target) = names.get(import.path.join("::").as_str())
-                && !interfaces.contains_key(target)
-            {
-                pending.insert(target.clone());
+        if !check_all {
+            for import in &file.imports {
+                let target = import.path.join("::");
+                if !interfaces.contains_key(target.as_str()) {
+                    pending.insert(target.into());
+                }
             }
         }
         files.insert(name, file);
+    }
+    if !files.contains_key("main") {
+        return Err(Error::Input(format!(
+            "package `{}` has no `main.sg`",
+            root.display()
+        )));
     }
 
     let mut modules = BTreeMap::new();
@@ -117,6 +116,51 @@ fn package(root: &Path, check_all: bool) -> Result<Program, Error> {
     Ok(program)
 }
 
+type Directory = BTreeMap<OsString, fs::FileType>;
+
+fn entries(dir: &Path) -> Result<Directory, Error> {
+    let problem = |error| unreadable(dir, error);
+    let mut entries = BTreeMap::new();
+    for entry in fs::read_dir(dir).map_err(problem)? {
+        let entry = entry.map_err(problem)?;
+        let kind = entry
+            .file_type()
+            .map_err(|error| unreadable(&entry.path(), error))?;
+        entries.insert(entry.file_name(), kind);
+    }
+    Ok(entries)
+}
+
+/// Look up each segment by exact spelling even on case-insensitive disks.
+/// Only list directories on an import path, and list each at most once.
+fn has_module(
+    root: &Path,
+    name: &str,
+    dirs: &mut BTreeMap<PathBuf, Directory>,
+) -> Result<bool, Error> {
+    let mut dir = root.to_owned();
+    let mut parts = name.split("::").peekable();
+    while let Some(part) = parts.next() {
+        if !dirs.contains_key(&dir) {
+            dirs.insert(dir.clone(), entries(&dir)?);
+        }
+        let children = &dirs[&dir];
+        if parts.peek().is_none() {
+            return Ok(children
+                .get(&OsString::from(format!("{part}.sg")))
+                .is_some_and(fs::FileType::is_file));
+        }
+        if !children
+            .get(std::ffi::OsStr::new(part))
+            .is_some_and(fs::FileType::is_dir)
+        {
+            return Ok(false);
+        }
+        dir.push(part);
+    }
+    unreachable!("a module path always has a final name")
+}
+
 /// All source files, including unimported ones that a build must protect.
 /// Return the original path for a standalone source.
 pub fn sources(root: &Path) -> Result<Vec<PathBuf>, Error> {
@@ -126,13 +170,8 @@ pub fn sources(root: &Path) -> Result<Vec<PathBuf>, Error> {
     let mut files = Vec::new();
     let mut dirs = vec![root.to_owned()];
     while let Some(dir) = dirs.pop() {
-        let problem = |error| unreadable(&dir, error);
-        for entry in fs::read_dir(&dir).map_err(problem)? {
-            let entry = entry.map_err(problem)?;
-            let path = entry.path();
-            let kind = entry
-                .file_type()
-                .map_err(|error| unreadable(&path, error))?;
+        for (name, kind) in entries(&dir)? {
+            let path = dir.join(name);
             // Only regular files belong to a package. Never follow directory links.
             if kind.is_dir() {
                 dirs.push(path);
