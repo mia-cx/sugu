@@ -71,7 +71,7 @@ fn execute(args: &[OsString]) -> ExitCode {
             Err(code) => code,
         },
         Cli::Run(path) => match compile(&path) {
-            Ok(program) => run(&program, &path),
+            Ok(program) => run(program, &path),
             Err(code) => code,
         },
         Cli::EmitC(path) => match compile(&path) {
@@ -209,13 +209,13 @@ fn compile(path: &Path) -> Result<ir::Program, ExitCode> {
     })
 }
 
-fn run(program: &ir::Program, path: &Path) -> ExitCode {
+fn run(program: ir::Program, path: &Path) -> ExitCode {
     let mut out = BufWriter::new(io::stdout().lock());
     let result = interp::run(program, &mut out);
     // Flush before reporting a panic so stdout output precedes it.
     let flushed = out.flush();
     match (result, flushed) {
-        (Err(Trap::Panic { message, span }), _) => {
+        (Err((_, Trap::Panic { message, span })), _) => {
             eprintln!(
                 "panic: {message}\n  at {}:{}:{}",
                 path.to_string_lossy(),
@@ -224,10 +224,10 @@ fn run(program: &ir::Program, path: &Path) -> ExitCode {
             );
             ExitCode::from(PANIC_STATUS)
         }
-        (Err(Trap::Output(error)), _) | (Ok(()), Err(error)) => {
+        (Err((_, Trap::Output(error))), _) | (Ok(()), Err(error)) => {
             fail(&format!("cannot write output: {error}"))
         }
-        (Err(Trap::OutOfFuel | Trap::Host { .. }), _) => {
+        (Err((_, Trap::OutOfFuel | Trap::Host { .. })), _) => {
             unreachable!("the CLI runs with unlimited fuel and no host functions")
         }
         (Ok(()), Ok(())) => ExitCode::SUCCESS,

@@ -4,12 +4,13 @@
 //! call and block nesting never consumes the host thread's stack. Each call
 //! into the interpreter starts with fresh stacks, fuel, and call depth.
 
+use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::rc::Rc;
 
 use crate::diag::Span;
 use crate::ir::{
-    BinOp, Callee, Function, HostId, LocalId, MAX_CALL_DEPTH, Module, Operand, PANIC_CALL_DEPTH,
+    BinOp, Callee, Function, HostId, HostSig, LocalId, MAX_CALL_DEPTH, Operand, PANIC_CALL_DEPTH,
     PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, Program, Rvalue, Stmt, Ty,
 };
 
@@ -52,38 +53,84 @@ pub struct Env<'e> {
     pub fuel: Option<u64>,
 }
 
-/// Runs `main` with unlimited fuel and no host functions, writing `print`
-/// output to `out`.
-pub fn run(program: &Program, out: &mut dyn Write) -> Result<(), Trap> {
+/// Resolves symbolic calls once, including cycles. Only the interpreter
+/// uses this numbering. Each embedded script keeps it between calls.
+pub(crate) struct Executable {
+    names: BTreeMap<Rc<str>, BTreeMap<Rc<str>, usize>>,
+    functions: Vec<LinkedFunction>,
+    pub hosts: Vec<HostSig>,
+}
+
+pub(crate) struct LinkedFunction {
+    pub code: Function,
+    path: Rc<str>,
+    strings: Rc<[Rc<str>]>,
+    targets: Vec<usize>,
+}
+
+impl Executable {
+    pub fn link(program: Program) -> Self {
+        let mut names = BTreeMap::new();
+        let mut functions = Vec::new();
+        for (path, module) in program.modules {
+            let mut ids = BTreeMap::new();
+            let strings: Rc<[Rc<str>]> = module.strings.into();
+            for (name, code) in module.functions {
+                ids.insert(name, functions.len());
+                functions.push(LinkedFunction {
+                    code,
+                    path: path.clone(),
+                    strings: strings.clone(),
+                    targets: Vec::new(),
+                });
+            }
+            names.insert(path, ids);
+        }
+        for function in &mut functions {
+            function.targets = std::mem::take(&mut function.code.callees)
+                .into_iter()
+                .map(|symbol| names[&symbol.module][&symbol.name])
+                .collect();
+        }
+        Self {
+            names,
+            functions,
+            hosts: program.hosts,
+        }
+    }
+
+    pub fn function(&self, module: &str, name: &str) -> Option<&LinkedFunction> {
+        self.names[module].get(name).map(|id| &self.functions[*id])
+    }
+}
+
+/// Runs `main` with unlimited fuel and no hosts. A failure identifies the
+/// active module so the caller can report the correct source file.
+pub fn run(mut program: Program, out: &mut dyn Write) -> Result<(), (Rc<str>, Trap)> {
     let main = program
         .main
-        .as_ref()
+        .take()
         .expect("the CLI compiles programs with `main`");
-    let module = &program.modules[&main.module];
+    let program = Executable::link(program);
+    let entry = program
+        .function(&main.module, &main.name)
+        .expect("validated main");
     let mut no_hosts = |_, _| unreachable!("the CLI registers no host functions");
     let env = Env {
         out,
         host: &mut no_hosts,
         fuel: None,
     };
-    call(
-        program,
-        module,
-        &module.functions[&main.name],
-        Vec::new(),
-        env,
-    )
-    .map(|_| ())
+    call(&program, entry, Vec::new(), env).map(|_| ())
 }
 
 /// Calls `func` in its defining module with arguments matching its parameters.
 pub(crate) fn call(
-    program: &Program,
-    module: &Module,
-    func: &Function,
+    program: &Executable,
+    func: &LinkedFunction,
     args: Vec<Value>,
     env: Env,
-) -> Result<Option<Value>, Trap> {
+) -> Result<Option<Value>, (Rc<str>, Trap)> {
     let mut interp = Interp {
         program,
         env,
@@ -91,16 +138,18 @@ pub(crate) fn call(
         calls: Vec::new(),
         control: Vec::new(),
     };
-    let base = interp.enter(module, func, None);
+    let base = interp.enter(func, None);
     for (slot, arg) in interp.locals[base..].iter_mut().zip(args) {
         *slot = arg;
     }
-    interp.execute()
+    interp.execute().map_err(|error| {
+        let active = interp.calls.last().expect("a trap has an active call");
+        (active.function.path.clone(), error)
+    })
 }
 
 struct Call<'a> {
-    strings: &'a [Rc<str>],
-    origin: Span,
+    function: &'a LinkedFunction,
     locals_base: usize,
     control_base: usize,
     /// Absolute slot in the caller, or `None` when the result is discarded.
@@ -114,7 +163,7 @@ struct Block<'a> {
 }
 
 struct Interp<'a, 'e> {
-    program: &'a Program,
+    program: &'a Executable,
     env: Env<'e>,
     /// Contiguous local slots for active calls, reclaimed on return.
     locals: Vec<Value>,
@@ -127,23 +176,22 @@ struct Interp<'a, 'e> {
 impl<'a> Interp<'a, '_> {
     /// Pushes a call with zeroed locals and returns where they
     /// start.
-    fn enter(&mut self, module: &'a Module, function: &'a Function, dst: Option<usize>) -> usize {
+    fn enter(&mut self, function: &'a LinkedFunction, dst: Option<usize>) -> usize {
         let locals_base = self.locals.len();
         self.locals
-            .extend(function.locals.iter().map(|local| match local.ty {
+            .extend(function.code.locals.iter().map(|local| match local.ty {
                 Ty::Int => Value::Int(0),
                 Ty::Bool => Value::Bool(false),
                 Ty::String => Value::Str(Rc::from("")),
             }));
         self.calls.push(Call {
-            strings: &module.strings,
-            origin: function.origin,
+            function,
             locals_base,
             control_base: self.control.len(),
             dst,
         });
         self.control.push(Block {
-            stmts: &function.body,
+            stmts: &function.code.body,
             next: 0,
             repeat: false,
         });
@@ -192,18 +240,19 @@ impl<'a> Interp<'a, '_> {
             spend(&mut self.env.fuel)?;
             let locals = Slots {
                 locals: &self.locals[base..],
-                strings: call.strings,
+                strings: &call.function.strings,
             };
+            let origin = call.function.code.origin;
             match stmt {
                 Stmt::Assign {
                     dst,
                     value: Rvalue::Call { callee, args, span },
-                } => self.invoke(callee, args, span.at(call.origin), Some(*dst))?,
+                } => self.invoke(callee, args, span.at(origin), Some(*dst))?,
                 Stmt::Assign { dst, value } => {
-                    self.locals[base + *dst] = rvalue(locals, value, call.origin)?;
+                    self.locals[base + *dst] = rvalue(locals, value, origin)?;
                 }
                 Stmt::Call { callee, args, span } => {
-                    self.invoke(callee, args, span.at(call.origin), None)?
+                    self.invoke(callee, args, span.at(origin), None)?
                 }
                 Stmt::Print(values) => {
                     for (i, operand) in values.iter().enumerate() {
@@ -274,12 +323,12 @@ impl<'a> Interp<'a, '_> {
         }
         let caller = self.calls.last().expect("an active caller");
         let caller_base = caller.locals_base;
-        let strings = caller.strings;
+        let strings = &caller.function.strings;
         let dst = dst.map(|dst| caller_base + dst);
         match callee {
-            Callee::Fn(func) => {
-                let module = &self.program.modules[&func.module];
-                let callee_base = self.enter(module, &module.functions[&func.name], dst);
+            Callee::Fn(index) => {
+                let target = caller.function.targets[*index];
+                let callee_base = self.enter(&self.program.functions[target], dst);
                 // Arguments are already lowered operands. Read caller slots
                 // even when growing the shared vector relocated it.
                 for (index, arg) in args.iter().enumerate() {

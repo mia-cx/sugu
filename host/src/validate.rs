@@ -140,7 +140,12 @@ impl Checker<'_> {
 
     fn call(&self, callee: &Callee, args: &[Operand]) -> Result<Option<Ty>, String> {
         let (name, params, ret): (&str, Vec<Ty>, _) = match callee {
-            Callee::Fn(symbol) => {
+            Callee::Fn(index) => {
+                let symbol = self
+                    .function
+                    .callees
+                    .get(*index)
+                    .ok_or("unknown call target")?;
                 let function = resolve(self.program, symbol)?;
                 let params = function.locals.iter().take(function.param_count);
                 let params = params.map(|local| local.ty).collect();

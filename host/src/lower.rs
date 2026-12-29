@@ -158,6 +158,7 @@ fn lower_function(
         sigs,
         hosts,
         strings,
+        callees: Vec::new(),
         locals: Vec::new(),
         scopes: vec![Vec::new()],
     };
@@ -176,6 +177,7 @@ fn lower_function(
         origin: decl.span,
         param_count: sig.params.len(),
         locals: lower.locals,
+        callees: lower.callees,
         ret: sig.ret,
         body,
     })
@@ -205,6 +207,7 @@ struct FnLower<'a> {
     sigs: &'a [Sig],
     hosts: &'a [Sig],
     strings: &'a mut Vec<Rc<str>>,
+    callees: Vec<Symbol>,
     locals: Vec<Local>,
     /// Visible variables, innermost block last.
     scopes: Vec<Vec<(String, LocalId)>>,
@@ -398,13 +401,15 @@ impl<'a> FnLower<'a> {
 
     /// Program functions and host functions share one namespace; `signature`
     /// rejects a program function that reuses a host function's name.
-    fn function(&self, name: &str, span: Span) -> LResult<(Callee, &'a Sig)> {
+    fn function(&mut self, name: &str, span: Span) -> LResult<(Callee, &'a Sig)> {
         if let Some(sig) = self.sigs.iter().find(|sig| sig.name.as_ref() == name) {
             let symbol = Symbol {
                 module: self.path.clone(),
                 name: sig.name.clone(),
             };
-            return Ok((Callee::Fn(symbol), sig));
+            let index = self.callees.len();
+            self.callees.push(symbol);
+            return Ok((Callee::Fn(index), sig));
         }
         self.hosts
             .iter()

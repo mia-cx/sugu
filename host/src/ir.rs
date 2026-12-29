@@ -97,6 +97,8 @@ pub struct Function {
     pub locals: Vec<Local>,
     /// `None` for functions that return no value.
     pub ret: Option<Ty>,
+    /// One target per Sugu call site, in this function's own numbering.
+    pub callees: Vec<Symbol>,
     pub body: Vec<Stmt>,
 }
 
@@ -111,7 +113,8 @@ pub struct Local {
 /// registered.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Callee {
-    Fn(Symbol),
+    /// Index into the calling function's `callees`.
+    Fn(usize),
     Host(HostId),
 }
 

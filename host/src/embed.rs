@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::diag::{Diagnostic, Span};
 use crate::interp::{self, Env, Trap};
-use crate::ir::{HostSig, Program, Ty};
+use crate::ir::{HostSig, Ty};
 use crate::lexer::{self, Tok};
 
 /// Fuel for each call unless the host sets a budget: one unit per IR
@@ -100,7 +100,7 @@ struct Host {
 /// script compiles, so it runs only on the runtime that compiled it.
 pub struct Script {
     runtime: u64,
-    program: Program,
+    program: interp::Executable,
 }
 
 impl Default for Runtime {
@@ -169,7 +169,7 @@ impl Runtime {
         let program = crate::compile(source, &hosts, false)?;
         Ok(Script {
             runtime: self.id,
-            program,
+            program: interp::Executable::link(program),
         })
     }
 
@@ -186,11 +186,10 @@ impl Runtime {
             return Err(CallError::ForeignScript);
         }
         let program = &script.program;
-        let module = &program.modules[""];
-        let Some(func) = module.functions.get(name) else {
+        let Some(func) = program.function("", name) else {
             return Err(CallError::UnknownFunction(name.into()));
         };
-        let params = &func.locals[..func.param_count];
+        let params = &func.code.locals[..func.code.param_count];
         if args.len() != params.len() {
             return Err(CallError::Arguments(format!(
                 "`{name}` takes {} argument(s), but {} were given",
@@ -217,7 +216,7 @@ impl Runtime {
             host: &mut host,
             fuel: Some(self.fuel),
         };
-        match interp::call(program, module, func, args, env) {
+        match interp::call(program, func, args, env).map_err(|(_, trap)| trap) {
             Ok(value) => Ok(value.map(Value::from_interp)),
             Err(Trap::Panic { message, span }) => Err(CallError::Panic { message, span }),
             Err(Trap::OutOfFuel) => Err(CallError::OutOfFuel),

@@ -314,9 +314,10 @@ impl Emitter<'_> {
     }
 
     fn call(&self, callee: &Callee, args: &[Operand]) -> String {
-        let Callee::Fn(func) = callee else {
+        let Callee::Fn(index) = callee else {
             unreachable!("the CLI registers no host functions")
         };
+        let func = &self.function.callees[*index];
         let args: Vec<String> = args.iter().map(|arg| self.operand(*arg)).collect();
         format!(
             "sugu_fn_{}{}({})",
