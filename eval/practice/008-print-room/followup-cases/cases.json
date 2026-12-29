@@ -1,0 +1,62 @@
+{
+  "stands-still-until-paper-comes": {
+    "requirement": "paper",
+    "input": {"printers": [{"name": "p", "kinds": ["plain"], "pace": 1, "paper": 10}], "most_pages": 100, "most_waiting": 50, "at_once": 9, "patience": 1000000, "events": [[0, "submit", 1, "a", 8, "plain"], [1, "submit", 2, "b", 5, "plain"], [1, "submit", 3, "c", 2, "plain"], [20, "paper", "p", 1], [30, "paper", "p", 2]], "ask": [1, 2, 3]},
+    "expected": {"jobs": [{"state": "done", "printer": "p", "start": 0, "end": 8, "tries": 1}, {"state": "done", "printer": "p", "start": 30, "end": 35, "tries": 1}, {"state": "waiting", "printer": null, "start": null, "end": null, "tries": 0}], "printers": [{"name": "p", "jobs": 2, "pages": 13, "busy": 13, "paper": 0, "stood_still": 3}], "longest_queue": 2}
+  },
+  "another-printer-takes-it": {
+    "requirement": "paper",
+    "input": {"printers": [{"name": "p", "kinds": ["plain"], "pace": 1, "paper": 3}, {"name": "q", "kinds": ["plain"], "pace": 1}], "most_pages": 100, "most_waiting": 50, "at_once": 9, "patience": 1000000, "events": [[0, "submit", 1, "a", 4, "plain"], [0, "submit", 2, "b", 2, "plain"], [1, "submit", 3, "c", 2, "plain"]], "ask": [1, 2, 3]},
+    "expected": {"jobs": [{"state": "done", "printer": "q", "start": 0, "end": 4, "tries": 1}, {"state": "done", "printer": "q", "start": 4, "end": 6, "tries": 1}, {"state": "done", "printer": "q", "start": 6, "end": 8, "tries": 1}], "printers": [{"name": "p", "jobs": 0, "pages": 0, "busy": 0, "paper": 3, "stood_still": 1}, {"name": "q", "jobs": 3, "pages": 8, "busy": 8}], "longest_queue": 2}
+  },
+  "choosing-anew-after-paper": {
+    "requirement": "paper",
+    "input": {"printers": [{"name": "p", "kinds": ["plain"], "pace": 1, "paper": 3}], "most_pages": 100, "most_waiting": 50, "at_once": 9, "patience": 1000000, "events": [[0, "submit", 1, "a", 4, "plain"], [1, "submit", 2, "b", 2, "plain"], [1, "rush", 2], [2, "paper", "p", 0], [3, "submit", 3, "c", 1, "plain"]], "ask": [1, 2, 3]},
+    "expected": {"jobs": [{"state": "waiting", "printer": null, "start": null, "end": null, "tries": 0}, {"state": "done", "printer": "p", "start": 2, "end": 4, "tries": 1}, {"state": "waiting", "printer": null, "start": null, "end": null, "tries": 0}], "printers": [{"name": "p", "jobs": 1, "pages": 2, "busy": 2, "paper": 1, "stood_still": 2}], "longest_queue": 2}
+  },
+  "exactly-enough": {
+    "requirement": "paper",
+    "input": {"printers": [{"name": "p", "kinds": ["plain"], "pace": 1, "paper": 3}], "most_pages": 100, "most_waiting": 50, "at_once": 9, "patience": 1000000, "events": [[0, "submit", 1, "a", 3, "plain"], [1, "submit", 2, "b", 1, "plain"]], "ask": [1, 2]},
+    "expected": {"jobs": [{"state": "done", "printer": "p", "start": 0, "end": 3, "tries": 1}, {"state": "waiting", "printer": null, "start": null, "end": null, "tries": 0}], "printers": [{"name": "p", "jobs": 1, "pages": 3, "busy": 3, "paper": 0, "stood_still": 1}], "longest_queue": 1}
+  },
+  "paper-while-printing": {
+    "requirement": "paper",
+    "input": {"printers": [{"name": "p", "kinds": ["plain"], "pace": 1, "paper": 3}], "most_pages": 100, "most_waiting": 50, "at_once": 9, "patience": 1000000, "events": [[0, "submit", 1, "a", 3, "plain"], [1, "submit", 2, "b", 5, "plain"], [2, "paper", "p", 5]], "ask": [1, 2]},
+    "expected": {"jobs": [{"state": "done", "printer": "p", "start": 0, "end": 3, "tries": 1}, {"state": "done", "printer": "p", "start": 3, "end": 8, "tries": 1}], "printers": [{"name": "p", "jobs": 2, "pages": 8, "busy": 8, "paper": 0, "stood_still": 0}], "longest_queue": 1}
+  },
+  "jam-while-standing-still": {
+    "requirement": "paper",
+    "input": {"printers": [{"name": "p", "kinds": ["plain"], "pace": 1, "paper": 3}], "most_pages": 100, "most_waiting": 50, "at_once": 9, "patience": 1000000, "events": [[0, "submit", 1, "a", 5, "plain"], [1, "jam", "p"], [2, "clear", "p"], [3, "jam", "p"], [4, "paper", "p", 9], [5, "clear", "p"]], "ask": [1]},
+    "expected": {"jobs": [{"state": "done", "printer": "p", "start": 5, "end": 10, "tries": 1}], "printers": [{"name": "p", "jobs": 1, "pages": 5, "busy": 5, "paper": 7, "stood_still": 1}], "longest_queue": 1}
+  },
+  "cancelling-does-not-wake-it": {
+    "requirement": "paper",
+    "input": {"printers": [{"name": "p", "kinds": ["plain"], "pace": 1, "paper": 3}], "most_pages": 100, "most_waiting": 50, "at_once": 9, "patience": 1000000, "events": [[0, "submit", 1, "a", 5, "plain"], [1, "cancel", 1], [2, "submit", 2, "b", 1, "plain"], [5, "paper", "p", 1]], "ask": [1, 2]},
+    "expected": {"jobs": [{"state": "cancelled", "printer": null, "start": null, "end": 1, "tries": 0}, {"state": "done", "printer": "p", "start": 5, "end": 6, "tries": 1}], "printers": [{"name": "p", "jobs": 1, "pages": 1, "busy": 1, "paper": 3, "stood_still": 1}], "longest_queue": 1}
+  },
+  "without-paper-fields": {
+    "requirement": "paper",
+    "input": {"printers": [{"name": "p", "kinds": ["plain"], "pace": 1}], "most_pages": 100, "most_waiting": 50, "at_once": 9, "patience": 1000000, "events": [[0, "submit", 1, "a", 99, "plain"], [1, "submit", 2, "b", 99, "plain"]], "ask": [1, 2]},
+    "expected": {"jobs": [{"state": "done", "printer": "p", "start": 0, "end": 99, "tries": 1}, {"state": "done", "printer": "p", "start": 99, "end": 198, "tries": 1}], "printers": [{"name": "p", "jobs": 2, "pages": 198, "busy": 198}], "longest_queue": 1}
+  },
+  "sheets-of-a-stopped-job": {
+    "requirement": "sheets",
+    "input": {"printers": [{"name": "p", "kinds": ["plain"], "pace": 4, "paper": 20}, {"name": "q", "kinds": ["plain"], "pace": 4, "paper": 20}], "most_pages": 100, "most_waiting": 50, "at_once": 9, "patience": 1000000, "events": [[0, "submit", 1, "a", 9, "plain"], [0, "submit", 2, "b", 9, "plain"], [8, "cancel", 1], [9, "jam", "q"]], "ask": [1, 2]},
+    "expected": {"jobs": [{"state": "cancelled", "printer": "p", "start": 0, "end": 8, "tries": 1}, {"state": "done", "printer": "p", "start": 9, "end": 45, "tries": 2}], "printers": [{"name": "p", "jobs": 1, "pages": 9, "busy": 44, "paper": 9, "stood_still": 0}, {"name": "q", "jobs": 0, "pages": 0, "busy": 9, "paper": 17, "stood_still": 0}], "longest_queue": 0}
+  },
+  "stopped-at-once": {
+    "requirement": "sheets",
+    "input": {"printers": [{"name": "p", "kinds": ["plain"], "pace": 4, "paper": 9}], "most_pages": 100, "most_waiting": 50, "at_once": 9, "patience": 1000000, "events": [[0, "submit", 1, "a", 9, "plain"], [1, "jam", "p"], [2, "clear", "p"], [3, "paper", "p", 1], [3, "cancel", 1]], "ask": [1]},
+    "expected": {"jobs": [{"state": "cancelled", "printer": null, "start": null, "end": 3, "tries": 1}], "printers": [{"name": "p", "jobs": 0, "pages": 0, "busy": 1, "paper": 9, "stood_still": 1}], "longest_queue": 1}
+  },
+  "jammed-until-the-paper-is-gone": {
+    "requirement": "sheets",
+    "input": {"printers": [{"name": "p", "kinds": ["plain"], "pace": 1, "paper": 6}], "most_pages": 100, "most_waiting": 50, "at_once": 9, "patience": 1000000, "events": [[0, "submit", 1, "a", 5, "plain"], [2, "jam", "p"], [3, "clear", "p"]], "ask": [1]},
+    "expected": {"jobs": [{"state": "waiting", "printer": null, "start": null, "end": null, "tries": 1}], "printers": [{"name": "p", "jobs": 0, "pages": 0, "busy": 2, "paper": 4, "stood_still": 1}], "longest_queue": 1}
+  },
+  "mixed-room": {
+    "requirement": "sheets",
+    "input": {"printers": [{"name": "p", "kinds": ["plain", "color"], "pace": 2, "paper": 7}, {"name": "q", "kinds": ["plain"], "pace": 3}, {"name": "r", "kinds": ["large", "plain"], "pace": 1, "paper": 0}], "most_pages": 100, "most_waiting": 50, "at_once": 1, "patience": 1000000, "events": [[0, "submit", 1, "a", 4, "plain"], [0, "submit", 2, "a", 5, "plain"], [0, "submit", 3, "b", 3, "large"], [1, "submit", 4, "b", 4, "color"], [5, "jam", "q"], [6, "paper", "r", 9], [7, "submit", 5, "c", 2, "plain"], [8, "clear", "q"], [9, "paper", "p", 4]], "ask": [1, 2, 3, 4, 5]},
+    "expected": {"jobs": [{"state": "done", "printer": "p", "start": 0, "end": 8, "tries": 1}, {"state": "done", "printer": "q", "start": 8, "end": 23, "tries": 1}, {"state": "done", "printer": "r", "start": 6, "end": 9, "tries": 1}, {"state": "done", "printer": "p", "start": 12, "end": 20, "tries": 1}, {"state": "done", "printer": "p", "start": 8, "end": 12, "tries": 1}], "printers": [{"name": "p", "jobs": 3, "pages": 10, "busy": 20, "paper": 1, "stood_still": 0}, {"name": "q", "jobs": 1, "pages": 5, "busy": 15}, {"name": "r", "jobs": 1, "pages": 3, "busy": 3, "paper": 6, "stood_still": 1}], "longest_queue": 3}
+  }
+}

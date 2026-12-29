@@ -13,6 +13,7 @@ Everyone may read them. `python3 eval/practice/check.py` checks them all, and
 | [005-listening-booth](005-listening-booth/brief.md) | GPT-6.3 Astra | new | large | 9 | cancel-cleanup |
 | [006-hive-ledger](006-hive-ledger/brief.md) | Claude Opus 5.6 | repair | medium | 5 | cancel-cleanup |
 | [007-bolt-credit](007-bolt-credit/brief.md) | GPT-6.3 Astra | new | small | 4 |  |
+| [008-print-room](008-print-room/brief.md) | Claude Opus 5.6 | new | large | 7 | slow-method-fails |
 | [009-crate-cards](009-crate-cards/brief.md) | GPT-6.3 Astra | repair | large | 5 |  |
 | [010-meter-swap](010-meter-swap/brief.md) | Claude Opus 5.6 | change | small | 4 |  |
 | [011-rain-stamps](011-rain-stamps/brief.md) | GPT-6.3 Astra | change | small | 6 |  |
