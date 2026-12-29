@@ -1,0 +1,25 @@
+{
+  "family": "scarf-window",
+  "kind": "new",
+  "size": "medium",
+  "area": 8,
+  "needs": ["slow-method-fails"],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "assemble": {"weight": 3, "outcome": "Rows come out in the right order through nested blocks and repeats."},
+    "flip": {"weight": 2, "outcome": "Sideways and end-over-end flips apply to the whole block, however deep."},
+    "drift": {"weight": 2, "outcome": "Each further copy moves right, wraps around and starts again at every step."},
+    "count": {"weight": 3, "outcome": "Counting a colour in a rectangle is exact at every edge."},
+    "mistakes": {"weight": 2, "outcome": "The first mistake is reported with its place, and nothing else."},
+    "scale": {"weight": 3, "outcome": "The longest patterns are answered within 3 seconds."}
+  },
+  "limits": {"long-single-step": 3000, "long-nested": 3000, "deep-doubling": 3000, "long-mended": 3000},
+  "followup": {
+    "requirements": {
+      "mends": {"weight": 3, "outcome": "Both kinds of question see the mended stitches, the latest mend on top."},
+      "mend-mistakes": {"weight": 1, "outcome": "A mend outside the fabric is reported in its turn."}
+    },
+    "replaces": []
+  }
+}

@@ -1,0 +1,142 @@
+{
+  "example-arrow": {
+    "requirement": "assemble",
+    "input": {"width": 5, "blocks": [{"name": "arrow", "rows": ["ABBBB", "AABBB"]}, {"name": "scarf", "steps": [{"block": "arrow", "times": 3, "flip": "none", "drift": 2}, {"block": "arrow", "times": 1, "flip": "sides", "drift": 0}]}], "fabric": "scarf", "ask": [{"show": [1, 8]}, {"count": "A", "rows": [2, 5], "columns": [1, 3]}]},
+    "expected": {"answers": [["ABBBB", "AABBB", "BBABB", "BBAAB", "BBBBA", "ABBBA", "BBBBA", "BBBAA"], 4]}
+  },
+  "example-missing-rib": {
+    "requirement": "mistakes",
+    "input": {"width": 3, "blocks": [{"name": "edge", "steps": [{"block": "rib", "times": 2, "flip": "none", "drift": 0}]}, {"name": "rib", "rows": ["ABA"]}], "fabric": "edge", "ask": [{"show": [1, 1]}]},
+    "expected": {"mistake": "unknown block", "where": "rib"}
+  },
+  "plain-chart": {
+    "requirement": "assemble",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}], "fabric": "tile", "ask": [{"show": [1, 2]}, {"show": [2, 1]}, {"count": "A", "rows": [1, 2], "columns": [1, 3]}, {"count": "Z", "rows": [1, 2], "columns": [1, 3]}]},
+    "expected": {"answers": [["ABC", "DAA"], ["DAA"], 3, 0]}
+  },
+  "steps-in-order": {
+    "requirement": "assemble",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}, {"name": "edge", "rows": ["EEE"]}, {"name": "all", "steps": [{"block": "edge", "times": 2, "flip": "none", "drift": 0}, {"block": "tile", "times": 2, "flip": "none", "drift": 0}, {"block": "edge", "times": 1, "flip": "none", "drift": 0}]}], "fabric": "all", "ask": [{"show": [1, 7]}, {"count": "E", "rows": [2, 7], "columns": [2, 2]}]},
+    "expected": {"answers": [["EEE", "EEE", "ABC", "DAA", "ABC", "DAA", "EEE"], 2]}
+  },
+  "unused-block-and-inner-fabric": {
+    "requirement": "assemble",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}, {"name": "mid", "steps": [{"block": "tile", "times": 2, "flip": "none", "drift": 0}]}, {"name": "spare", "steps": [{"block": "mid", "times": 9, "flip": "none", "drift": 0}]}], "fabric": "mid", "ask": [{"show": [1, 4]}]},
+    "expected": {"answers": [["ABC", "DAA", "ABC", "DAA"]]}
+  },
+  "ends-turns-rows-not-letters": {
+    "requirement": "flip",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}, {"name": "all", "steps": [{"block": "tile", "times": 2, "flip": "ends", "drift": 0}]}], "fabric": "all", "ask": [{"show": [1, 4]}, {"count": "A", "rows": [1, 1], "columns": [1, 3]}]},
+    "expected": {"answers": [["DAA", "ABC", "DAA", "ABC"], 2]}
+  },
+  "ends-of-an-assembly": {
+    "requirement": "flip",
+    "input": {"width": 5, "blocks": [{"name": "t", "rows": ["ABCDE", "FGHIJ", "KLMNO"]}, {"name": "u", "steps": [{"block": "t", "times": 2, "flip": "sides", "drift": 1}, {"block": "t", "times": 1, "flip": "ends", "drift": 0}]}, {"name": "v", "steps": [{"block": "u", "times": 2, "flip": "ends", "drift": 2}, {"block": "t", "times": 1, "flip": "none", "drift": 0}]}], "fabric": "v", "ask": [{"show": [1, 21]}, {"count": "A", "rows": [4, 17], "columns": [1, 3]}]},
+    "expected": {"answers": [["ABCDE", "FGHIJ", "KLMNO", "KONML", "FJIHG", "AEDCB", "ONMLK", "JIHGF", "EDCBA", "DEABC", "IJFGH", "NOKLM", "MLKON", "HGFJI", "CBAED", "LKONM", "GFJIH", "BAEDC", "ABCDE", "FGHIJ", "KLMNO"], 3]}
+  },
+  "flips-inside-flips": {
+    "requirement": "flip",
+    "input": {"width": 5, "blocks": [{"name": "t", "rows": ["ABCDE", "FGHIJ", "KLMNO"]}, {"name": "u", "steps": [{"block": "t", "times": 2, "flip": "sides", "drift": 1}, {"block": "t", "times": 1, "flip": "ends", "drift": 0}]}, {"name": "v", "steps": [{"block": "u", "times": 2, "flip": "ends", "drift": 2}, {"block": "t", "times": 1, "flip": "none", "drift": 0}]}, {"name": "w", "steps": [{"block": "v", "times": 1, "flip": "sides", "drift": 0}, {"block": "v", "times": 2, "flip": "none", "drift": 3}]}], "fabric": "w", "ask": [{"show": [1, 40]}, {"show": [41, 23]}, {"count": "G", "rows": [10, 55], "columns": [2, 5]}, {"count": "M", "rows": [1, 63], "columns": [3, 3]}]},
+    "expected": {"answers": [["EDCBA", "JIHGF", "ONMLK", "LMNOK", "GHIJF", "BCDEA", "KLMNO", "FGHIJ", "ABCDE", "CBAED", "HGFJI", "MLKON", "NOKLM", "IJFGH", "DEABC", "MNOKL", "HIJFG", "CDEAB", "EDCBA", "JIHGF", "ONMLK", "ABCDE", "FGHIJ", "KLMNO", "KONML", "FJIHG", "AEDCB", "ONMLK", "JIHGF", "EDCBA", "DEABC", "IJFGH", "NOKLM", "MLKON", "HGFJI", "CBAED", "LKONM", "GFJIH", "BAEDC", "ABCDE"], ["FGHIJ", "KLMNO", "CDEAB", "HIJFG", "MNOKL", "NMLKO", "IHGFJ", "DCBAE", "MLKON", "HGFJI", "CBAED", "ABCDE", "FGHIJ", "KLMNO", "KONML", "FJIHG", "AEDCB", "ONMLK", "JIHGF", "EDCBA", "CDEAB", "HIJFG", "MNOKL"], 14, 8]}
+  },
+  "sides-after-inner-drift": {
+    "requirement": "flip",
+    "input": {"width": 5, "blocks": [{"name": "t", "rows": ["AABCD"]}, {"name": "u", "steps": [{"block": "t", "times": 3, "flip": "none", "drift": 1}]}, {"name": "v", "steps": [{"block": "u", "times": 2, "flip": "sides", "drift": 2}]}], "fabric": "v", "ask": [{"show": [1, 6]}, {"count": "A", "rows": [2, 5], "columns": [1, 2]}]},
+    "expected": {"answers": [["DCBAA", "CBAAD", "BAADC", "AADCB", "ADCBA", "DCBAA"], 4]}
+  },
+  "drift-starts-again": {
+    "requirement": "drift",
+    "input": {"width": 4, "blocks": [{"name": "t", "rows": ["ABBB"]}, {"name": "all", "steps": [{"block": "t", "times": 3, "flip": "none", "drift": 1}, {"block": "t", "times": 2, "flip": "none", "drift": 1}]}], "fabric": "all", "ask": [{"show": [1, 5]}, {"count": "A", "rows": [1, 5], "columns": [1, 1]}]},
+    "expected": {"answers": [["ABBB", "BABB", "BBAB", "ABBB", "BABB"], 2]}
+  },
+  "drift-beyond-the-width": {
+    "requirement": "drift",
+    "input": {"width": 4, "blocks": [{"name": "t", "rows": ["ABCD"]}, {"name": "all", "steps": [{"block": "t", "times": 4, "flip": "none", "drift": 1000}, {"block": "t", "times": 3, "flip": "none", "drift": 7}]}], "fabric": "all", "ask": [{"show": [1, 7]}, {"count": "A", "rows": [4, 7], "columns": [2, 4]}]},
+    "expected": {"answers": [["ABCD", "ABCD", "ABCD", "ABCD", "ABCD", "BCDA", "CDAB"], 2]}
+  },
+  "drift-moves-whole-copies": {
+    "requirement": "drift",
+    "input": {"width": 4, "blocks": [{"name": "t", "rows": ["ABBB", "ABBB"]}, {"name": "all", "steps": [{"block": "t", "times": 3, "flip": "none", "drift": 1}]}], "fabric": "all", "ask": [{"show": [1, 6]}]},
+    "expected": {"answers": [["ABBB", "ABBB", "BABB", "BABB", "BBAB", "BBAB"]]}
+  },
+  "one-stitch-wide": {
+    "requirement": "drift",
+    "input": {"width": 1, "blocks": [{"name": "t", "rows": ["A", "B"]}, {"name": "all", "steps": [{"block": "t", "times": 5, "flip": "sides", "drift": 3}]}], "fabric": "all", "ask": [{"show": [1, 10]}, {"count": "B", "rows": [2, 9], "columns": [1, 1]}]},
+    "expected": {"answers": [["A", "B", "A", "B", "A", "B", "A", "B", "A", "B"], 4]}
+  },
+  "count-single-stitches": {
+    "requirement": "count",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}, {"name": "all", "steps": [{"block": "tile", "times": 3, "flip": "none", "drift": 1}]}], "fabric": "all", "ask": [{"count": "A", "rows": [1, 1], "columns": [1, 1]}, {"count": "A", "rows": [1, 1], "columns": [2, 2]}, {"count": "A", "rows": [1, 1], "columns": [3, 3]}, {"count": "A", "rows": [2, 2], "columns": [1, 1]}, {"count": "A", "rows": [2, 2], "columns": [2, 2]}, {"count": "A", "rows": [2, 2], "columns": [3, 3]}, {"count": "A", "rows": [3, 3], "columns": [1, 1]}, {"count": "A", "rows": [3, 3], "columns": [2, 2]}, {"count": "A", "rows": [3, 3], "columns": [3, 3]}, {"count": "A", "rows": [4, 4], "columns": [1, 1]}, {"count": "A", "rows": [4, 4], "columns": [2, 2]}, {"count": "A", "rows": [4, 4], "columns": [3, 3]}, {"count": "A", "rows": [5, 5], "columns": [1, 1]}, {"count": "A", "rows": [5, 5], "columns": [2, 2]}, {"count": "A", "rows": [5, 5], "columns": [3, 3]}, {"count": "A", "rows": [6, 6], "columns": [1, 1]}, {"count": "A", "rows": [6, 6], "columns": [2, 2]}, {"count": "A", "rows": [6, 6], "columns": [3, 3]}]},
+    "expected": {"answers": [1, 0, 0, 0, 1, 1, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1, 1, 0]}
+  },
+  "count-starts-mid-copy": {
+    "requirement": "count",
+    "input": {"width": 5, "blocks": [{"name": "t", "rows": ["ABCDE", "FGHIJ", "KLMNO"]}, {"name": "all", "steps": [{"block": "t", "times": 40, "flip": "sides", "drift": 3}]}], "fabric": "all", "ask": [{"count": "A", "rows": [2, 119], "columns": [1, 5]}, {"count": "H", "rows": [5, 77], "columns": [2, 4]}, {"count": "O", "rows": [3, 3], "columns": [1, 1]}, {"count": "O", "rows": [1, 120], "columns": [5, 5]}]},
+    "expected": {"answers": [39, 15, 1, 8]}
+  },
+  "no-questions": {
+    "requirement": "count",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}], "fabric": "tile", "ask": []},
+    "expected": {"answers": []}
+  },
+  "name-twice": {
+    "requirement": "mistakes",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}, {"name": "tile", "rows": ["AB"]}], "fabric": "tile", "ask": [{"show": [9, 1]}]},
+    "expected": {"mistake": "name used twice", "where": "tile"}
+  },
+  "width-before-later-problems": {
+    "requirement": "mistakes",
+    "input": {"width": 3, "blocks": [{"name": "wide", "rows": ["ABC", "ABCD"]}, {"name": "x", "steps": [{"block": "nope", "times": 1, "flip": "none", "drift": 0}]}], "fabric": "gone", "ask": [{"show": [1, 1]}]},
+    "expected": {"mistake": "wrong width", "where": "wide"}
+  },
+  "step-names-itself": {
+    "requirement": "mistakes",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}, {"name": "loop", "steps": [{"block": "tile", "times": 1, "flip": "none", "drift": 0}, {"block": "loop", "times": 2, "flip": "none", "drift": 0}]}], "fabric": "loop", "ask": [{"show": [1, 1]}]},
+    "expected": {"mistake": "unknown block", "where": "loop"}
+  },
+  "fabric-not-there": {
+    "requirement": "mistakes",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}], "fabric": "Tile", "ask": [{"show": [5, 5]}]},
+    "expected": {"mistake": "unknown block", "where": "Tile"}
+  },
+  "unused-block-is-wrong": {
+    "requirement": "mistakes",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}, {"name": "spare", "rows": ["A"]}], "fabric": "tile", "ask": [{"show": [1, 1]}]},
+    "expected": {"mistake": "wrong width", "where": "spare"}
+  },
+  "show-runs-off-the-end": {
+    "requirement": "mistakes",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}], "fabric": "tile", "ask": [{"show": [1, 2]}, {"show": [2, 2]}, {"count": "A", "rows": [1, 2], "columns": [1, 4]}]},
+    "expected": {"mistake": "outside the fabric", "where": 2}
+  },
+  "column-too-far": {
+    "requirement": "mistakes",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}], "fabric": "tile", "ask": [{"count": "A", "rows": [1, 2], "columns": [1, 3]}, {"count": "A", "rows": [1, 2], "columns": [3, 4]}]},
+    "expected": {"mistake": "outside the fabric", "where": 2}
+  },
+  "row-zero": {
+    "requirement": "mistakes",
+    "input": {"width": 3, "blocks": [{"name": "tile", "rows": ["ABC", "DAA"]}], "fabric": "tile", "ask": [{"count": "A", "rows": [1, 2], "columns": [1, 3]}, {"show": [2, 1]}, {"count": "A", "rows": [0, 2], "columns": [1, 3]}]},
+    "expected": {"mistake": "outside the fabric", "where": 3}
+  },
+  "empty-width-row": {
+    "requirement": "mistakes",
+    "input": {"width": 3, "blocks": [{"name": "t", "rows": ["ABC", ""]}], "fabric": "t", "ask": []},
+    "expected": {"mistake": "wrong width", "where": "t"}
+  },
+  "long-single-step": {
+    "requirement": "scale",
+    "generate": true,
+    "expected": {"answers": [22664049, 41915430, 50717005, 129666165, 0, 25789663, 20050288, 57288953, 32015520, 0, 165323205, 17173896, 9194402, 33201893, 0, 26211087, 182888361, 18950730, 126560499, 0, 7745163, 23833247, 466107, 10054162, 0, 57695252, 40705680, 31980439, 4183245, 0, 46529914, 37899223, 13492499, 105902064, 0, 51427274, 10669704, 12519709, 167583859, 0, 112641376, 35540079, 72038418, 54888368, 0, 54311204, 9496003, 130072565, 577579, 0, 38015822, 10529493, 180966763, 23441242, 0, 69861147, 151155970, 31180621, 84788892, 0, 22442543, 238520226, 21309549, 18456595, 0, 49721028, 71265890, 95657144, 56530582, 0, 123014954, 27650864, 19689011, 59315037, 0, 20965311, 23401489, 12152600, 42866827, 0, 65515969, 56973746, 327348864, 12401689, 0, 24182888, 75751344, 32571210, 64042969, 0, 29658680, 103715430, 20664478, 194199715, 0, 34404260, 10960039, 54710537, 5164970, 0, 185168737, 18000622, 73501854, 185725404, 0, 23367473, 32741114, 58142112, 124088038, 0, 23881827, 22319472, 1922256, 26273403, 0, 27938847, 25964564, 19963743, 85476464, 0, 65152044, 24155163, 58459581, 36665667, 0, 12296669, 75604050, 172902, 9127731, 0, 54862332, 11541370, 91660666, 20552677, 0, 1764476, 37667303, 101589015, 21095483, 0, 6872731, 12294348, 63130641, 32120458, 0, 1816157, 230820841, 34487173, 10318091, 0, 15909790, 52109427, 20403067, 5893148, 0, 19694566, 21065037, 78437784, 153435348, 0, 5719391, 102949553, 95388258, 13312607, 0, 206032924, 185730860, 4737837, 85778263, 0, 1986170, 5882112, 101167853, 6598783, 0, 10147218, 207170551, 36936706, 33186000, 0, 15237312, 84858833, 142227177, 36764903, 0, 105678642, 33369405, 9281295, 39622015, 0, 6572825, 85957969, 1982270, 41342042, 0, 49372816, 200310314, 24304283, 6853694, 0, 486187, 137947837, 65483686, 1258654, 0, 213322062, 33754528, 7322527, 39178995, 0, 43451240, 412900, 22662180, 35751273, 0, 44404486, 21999674, 54308499, 1963622, 0, 140985101, 137106512, 91770821, 73588171, 0, 153365048, 87149345, 478063, 204331443, 0, 3190115, 101778420, 812125, 19169829, 0, 5164196, 6746195, 257387009, 4998029, 0, 187138093, 22568772, 36065417, 845449, 0, 31835701, 23581484, 69705585, 80840557, 0, 21511990, 230832818, 21950838, 7287770, 0, 166456788, 55029836, 54043760, 95545114, 0, 2132566, 65980272, 65660868, 40183805, 0, 24937011, 20010695, 92166388, 97977048, 0, 149626900, 32579889, 57540985, 41304868, 0, 5276056, 29947946, 59224209, 39003054, 0, 218714486, 57412734, 42105143, 57024890, 0, 15087164, 58116257, 59673214, 43268465, 0, 151606585, 189731122, 4640300, 26377818, 0, 45550113, 30105307, ["DBABABACDDDACCCCDCBCACCAACADABBBCBBDABDDABCBBDBDCCABBCDDACA", "BCDDACADBABABACDDDACCCCDCBCACCAACADABBBCBBDABDDABCBBDBDCCAB", "DBDCCABBCDDACADBABABACDDDACCCCDCBCACCAACADABBBCBBDABDDABCBB"], ["ABABACDDDACCCCDCBCACCAACADABBBCBBDABDDABCBBDBDCCABBCDDACADB", "DDACADBABABACDDDACCCCDCBCACCAACADABBBCBBDABDDABCBBDBDCCABBC", "DCCABBCDDACADBABABACDDDACCCCDCBCACCAACADABBBCBBDABDDABCBBDB"], ["BBDBDCCABBCDDACADBABABACDDDACCCCDCBCACCAACADABBBCBBDABDDABC", "ABDDABCBBDBDCCABBCDDACADBABABACDDDACCCCDCBCACCAACADABBBCBBD", "BBBCBBDABDDABCBBDBDCCABBCDDACADBABABACDDDACCCCDCBCACCAACADA"]]}
+  },
+  "long-nested": {
+    "requirement": "scale",
+    "generate": true,
+    "expected": {"answers": [4536811, 4171821, 12858806, 24989118, 0, 95930546, 5790421, 195567607, 76705040, 0, 21801565, 42168663, 88918343, 34656140, 0, 23610416, 14561424, 12390712, 78172213, 0, 99654203, 115470029, 172742714, 1536517, 0, 73289093, 9971584, 5830470, 136142248, 0, 44067788, 61060010, 90298557, 980775, 0, 12001518, 30726713, 11249632, 148854141, 0, 81086358, 1802450, 95766835, 2445049, 0, 5370838, 23176066, 1467162, 40501028, 0, 6006820, 116467042, 32372921, 161508116, 0, 172244957, 2611628, 25192962, 21051161, 0, 76194470, 3068389, 32161095, 110098910, 0, 22059220, 2006352, 54654808, 1157727, 0, 22844717, 1731333, 14509251, 20007553, 0, 8184266, 12323742, 9280264, 2814143, 0, 82538759, 12042738, 38048201, 113487459, 0, 3147112, 131296931, 42837218, 8357940, 0, 29747224, 5809388, 7560176, 48389227, 0, 22882828, 62510497, 68685847, 82161924, 0, 3157109, 25720901, 165519760, 135557300, 0, 69620019, 100020508, 45917668, 58103919, 0, 31214106, 10776497, 135589619, 9344925, 0, 100665106, 5157936, 72931054, 5313951, 0, 6692681, 10806719, 1809722, 33352187, 0, 29417020, 74457843, 799520, 6317435, 0, 40587421, 66254186, 94094758, 104580475, 0, 38369005, 60395, 32538549, 32745939, 0, 130577983, 39517163, 1259978, 35293903, 0, 57347903, 1197725, 44229653, 30548145, 0, 22935, 32390903, 2025115, 18259387, 0, 72847064, 24398426, 28393078, 6883338, 0, 31655057, 15577683, 12151609, 225558917, 0, 202342, 3882020, 6577119, 51162464, 0, 48805762, 90807277, 14090515, 104591753, 0, 1922502, 68011342, 7288752, 31423700, 0, 28157580, 66357952, 23646770, 8114354, 0, 104604084, 44040663, 21180304, 197464384, 0, 2153284, 19092976, 31160053, 26451154, 0, 14083913, 41051909, 106610956, 19060753, 0, 23123176, 88961834, 8309776, 55258695, 0, 23539385, 105015299, 33793771, 39962040, 0, 36486055, 72171069, 17450955, 43254745, 0, 1715292, 22650113, 94838091, 22078409, 0, 217628453, 9508649, 62057503, 19492893, 0, 8185553, 70249831, 33703030, 17471793, 0, 61190324, 89711667, 20845368, 89041829, 0, 13457197, 76416694, 29811265, 10868737, 0, 17556729, 90254362, 104518639, 38136163, 0, 49167602, 26392478, 2300253, 13199434, 0, 245166569, 35574375, 12233285, 68812773, 0, 22744427, 13217694, 106887450, 47383535, 0, 198880932, 19374275, 24823472, 90152591, 0, 5581020, 19745530, 145832005, 30485406, 0, 18808353, 100064258, 253045262, 15976437, 0, 15347045, 11297407, 9017751, 137299164, 0, 33192457, 41395636, 86128064, 167249809, 0, 143646392, 4418309, 1673890, 104963700, 0, 9458673, 108276816, 546372, 18626655, 0, 137235589, 7836177, ["DDACCDACADDDAAACDBCBACCACABBADDBADCAABDCADAACACADCCDCCCCCDAB", "ADCDDCBADCADBBCDAACAABABACBBDBCADAABDDDDACDBBACAAADCCDCDBBAA", "BABBCDACCCAACAACCCBACABCAACAACAAADBBCBACCDAABBBDCDACCDADCDAB"], ["ACDCACBACCBCCDABABDADDBADDCCACACDBCDCBAAADABCDBCDBBADBACBDAB", "DABCCCBCAACAABBAADDCACCADBCDAACDDADCBACDBBAACABAABAAABABBCDB", "ACAADAADADBCABDABAABDDBBDCDDACDAADADAACCABCBCDCBDCACDCCDCDBB"], ["ACDCADDDBBBDDAACDABCDDCBACDDADCABBBBBAABCBBACDBDBACDAACACABC", "DCDBBDDBAABADBACBDADAADAACABBDCDCCDCACDBCDCBCBACCAADADAADCAD", "CBDACCACDDAABBAACAACBCCCBADBDCBBABAAABAABACAABBDCABCDADDCAAD"]]}
+  },
+  "deep-doubling": {
+    "requirement": "scale",
+    "generate": true,
+    "expected": {"answers": [11176160, 628419, 23445590, 17335905, 0, 21603698, 55460294, 27422931, 12868706, 0, 12983478, 9471039, 159711948, 23452591, 0, 96345070, 21272846, 63956089, 24104118, 0, 17649862, 71944117, 2970953, 97346709, 0, 4161095, 1855963, 15787321, 12005515, 0, 65261587, 15676751, 61272627, 51497264, 0, 2435519, 36042119, 41209979, 158484566, 0, 84908229, 2267815, 84000656, 142968960, 0, 44778924, 8073716, 77762321, 10175397, 0, 183071081, 67369185, 7843213, 12043455, 0, 821544, 31304505, 46183219, 1026176, 0, 19432245, 7007049, 4470238, 58653537, 0, 49931048, 668198, 12452203, 16101328, 0, 4042728, 38065912, 904829, 114880040, 0, 35923351, 19031974, 7085218, 4741096, 0, 4023375, 92464777, 22370507, 26554923, 0, 62354899, 2120499, 23894125, 178115503, 0, 45178403, 33666257, 4468661, 23664770, 0, 79505035, 41035218, 14997659, 614906, 0, 3410143, 74059740, 24847313, 48278679, 0, 64941414, 4106574, 9414193, 81079002, 0, 70979488, 12950158, 39870602, 3662104, 0, 12904894, 47582987, 5444154, 31684811, 0, 23923207, 61787353, 103312243, 39512241, 0, 4020988, 62670870, 6710672, 4000083, 0, 34862679, 594363, 28056054, 33268278, 0, 15601113, 44654730, 58845091, 789059, 0, 62460318, 58553419, 88150941, 5872152, 0, 34935559, 1361532, 1680156, 167466910, 0, 643194, 18225141, 6227440, 9423416, 0, 26187020, 57087478, 11395202, 37012528, 0, 40283168, 13508442, 30703083, 13074054, 0, 2298775, 17360684, 985589, 18443335, 0, 34716979, 157020, 142741689, 21668987, 0, 16231410, 36262128, 48942869, 4634581, 0, 47298619, 6218387, 47378853, 13838324, 0, 23167075, 12173255, 163113396, 20564744, 0, 42987453, 39552256, 6165003, 20988637, 0, 14754022, 13370680, 800547, 6837797, 0, 16626518, 46069776, 2633817, 9420167, 0, 18423791, 21779278, 403870, 6211139, 0, 8762755, 40840071, 2990612, 127714413, 0, 43059914, 6270892, 4355930, 48789086, 0, 22974561, 270261, 86963742, 168933037, 0, 142145364, 619696, 34728347, 1577365, 0, 21156929, 50794230, 44184840, 105212279, 0, 1118078, 5677842, 78831198, 40549313, 0, 5930878, 59041245, 7005204, 7199748, 0, 24103636, 1888160, 107047949, 11364428, 0, 8696288, 38418951, 50900342, 71438507, 0, 42499747, 2230575, 21135834, 28371931, 0, 14441122, 10192, 19206330, 19630229, 0, 19165628, 48932518, 17993966, 76118920, 0, 2930564, 3631804, 8819652, 418995, 0, 1238428, 13241398, 26101178, 17374417, 0, 13584642, 48817713, 5965388, 18087132, 0, 21462115, 35160637, 396344, 114781905, 0, 17891644, 14925971, 21647911, 7011160, 0, 62662270, 1010402, ["DBCDCDBCCAABBADBBCCDAAADDCDDACABADCCAACCDBBABDD", "AAADADAAABAADACDBDDCADBCDDCAAABCCBBACDDDDACDCAC", "CDCCCBCBDBACBBDADBBDBCACCBDCABBBABAABAAACDBBBDB"], ["DBCDCDBCCAABBADBBCCDAAADDCDDACABADCCAACCDBBABDD", "BDBBBDCAAABAABABBBACDBCCACBDBBDADBBCABDBCBCCCDC", "CACDCADDDDCABBCCBAAACDDCBDACDDBDCADAABAAADADAAA"], ["DBCDCDBCCAABBADBBCCDAAADDCDDACABADCCAACCDBBABDD", "AAADADAAABAADACDBDDCADBCDDCAAABCCBBACDDDDACDCAC", "CDCCCBCBDBACBBDADBBDBCACCBDCABBBABAABAAACDBBBDB"]]}
+  }
+}
