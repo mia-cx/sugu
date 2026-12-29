@@ -1,0 +1,9 @@
+--- a/booth.py
++++ b/booth.py
+@@ -26,4 +26,4 @@
+     def complete(self):
+-        return self.cued == len(self.reels)
++        return self.cued == len(set(self.reels))
+-
++
+     def close(self, rack):

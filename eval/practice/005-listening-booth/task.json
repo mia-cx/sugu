@@ -1,0 +1,51 @@
+{
+  "family": "listening-booth",
+  "kind": "new",
+  "size": "large",
+  "area": 9,
+  "needs": [
+    "cancel-cleanup"
+  ],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "stage": {
+      "weight": 2,
+      "outcome": "Preparing a programme takes one operation per step and repeats reuse a head."
+    },
+    "share": {
+      "weight": 3,
+      "outcome": "Programmes share mounts and reserve separate heads until their last use."
+    },
+    "failure": {
+      "weight": 3,
+      "outcome": "Capacity and equipment failures undo only the failed preparation."
+    },
+    "cancel": {
+      "weight": 3,
+      "outcome": "Cancellation returns every resource already acquired in reverse order."
+    },
+    "replace": {
+      "weight": 3,
+      "outcome": "A live feed stays on air during preparation and is retired only after the new feed goes live."
+    },
+    "audit": {
+      "weight": 1,
+      "outcome": "An audit shows each occupied booth and its progress."
+    },
+    "shutdown": {
+      "weight": 2,
+      "outcome": "Shutdown clears the desk in two ordered passes and permits a fresh start."
+    }
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "swap": {
+        "weight": 3,
+        "outcome": "Switching live feeds preserves preparations and moves responsibility for releasing the equipment."
+      }
+    },
+    "replaces": []
+  }
+}

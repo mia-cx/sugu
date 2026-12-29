@@ -1,0 +1,9 @@
+--- a/booth.py
++++ b/booth.py
+@@ -29,5 +29,5 @@
+     def close(self, rack):
+         """Undo acquisitions in reverse order, including a half-built pair."""
+-        for reel, head in reversed(self.heads.items()):
++        for reel, head in reversed([(r, h) for r, h in self.heads.items() if h]):
+             if head is not None:
+                 rack.detach(head)
