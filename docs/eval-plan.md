@@ -48,13 +48,24 @@ Two comparisons are kept apart:
 - Where quality is a matter of taste, two reviewers judge without knowing the language or
   the model, and disagreements are recorded.
 
+## Two sets of tasks
+
+Mia decided this on 2026-12-29.
+
+| | Practice set | Eval set |
+| --- | --- | --- |
+| Used | All the time while building Sugu | Only when the eval runs |
+| Seen by | Everyone, including the agents that build Sugu | Nobody who builds Sugu |
+| Its scores | Show whether a change helped | Are the only ones that count as evidence |
+
+Both sets cover the same kinds of tasks at the same difficulty, so a large gap between
+their scores means that Sugu was tuned to the practice set.
+
 ## Keeping it honest
 
-- **The real tasks stay sealed.** Someone who doesn't work on the compiler keeps them.
-  Practice tasks for improving Sugu are a separate set.
 - **Everything is frozen first:** the compiler, tools, scoring and budgets, and then the
-  tasks are drawn.
-- **Used tasks retire** and are published. New ones replace them.
+  eval tasks are opened.
+- **Used eval tasks move to the practice set.** New ones replace them.
 - **Rewordings of one task count as one,** so a hundred versions of a question can't pass
   for a hundred tasks.
 - **No choosing a winner halfway.** The number of runs is fixed in advance, and a result
@@ -86,5 +97,5 @@ runs is random, and each starts from a clean copy.
 
 ## Open
 
-Who keeps the sealed tasks. It can't be Claude Opus or GPT-6.3 Astra, because both build
-Sugu.
+Who writes and keeps the eval set. It can't be Claude Opus or GPT-6.3 Astra, because both
+build Sugu. It also can't live in this repository, which agents read and which is public.
