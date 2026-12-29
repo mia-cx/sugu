@@ -44,11 +44,11 @@ pub fn module(
 ) -> Result<Module, Vec<Diagnostic>> {
     let decls = &file.functions;
     let mut errors = Vec::new();
-    let mut types = Types::new(path.clone(), file, false, hosts)?;
+    let mut imports = BTreeMap::new();
     for import in &file.imports {
         let target = import.path.join("::");
         if let Some(pair) = interfaces.get_key_value(target.as_str()) {
-            types.imports.insert(import.name.as_str(), pair);
+            imports.insert(import.name.as_str(), pair);
         } else {
             errors.push(Diagnostic::new(
                 Code::UnknownModule,
@@ -56,9 +56,22 @@ pub fn module(
                 format!("no module named `{target}`"),
             ));
             // Calls into it add nothing to this error. The rest is checked.
-            types.imports.insert(import.name.as_str(), (path, &None));
+            imports.insert(import.name.as_str(), (path, &None));
         }
     }
+    // Publication already diagnosed broken exports. Their imports are
+    // independent, but checking their signatures again would repeat errors.
+    if matches!(interfaces.get(path), Some(None)) {
+        return Err(errors);
+    }
+    let mut types = match Types::new(path.clone(), file, false, hosts) {
+        Ok(types) => types,
+        Err(found) => {
+            errors.extend(found);
+            return Err(errors);
+        }
+    };
+    types.imports = imports;
     let mut valid = true;
     let mut sigs = BTreeMap::new();
     for (index, decl) in decls.iter().enumerate() {

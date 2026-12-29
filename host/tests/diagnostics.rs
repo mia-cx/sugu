@@ -172,6 +172,17 @@ fn every_code_names_the_mistake_it_describes() {
 }
 
 #[test]
+fn a_bad_struct_does_not_hide_a_missing_import() {
+    for visibility in ["", "export "] {
+        let source = format!("import missing\n{visibility}struct Pixel {{}}\nfn main() {{}}");
+        let (_, json) = check_json("imports", &[("main.sg", source.as_bytes())]);
+        assert!(json.contains("\"unknown-module\""), "{json}");
+        assert!(json.contains("\"empty-struct\""), "{json}");
+        assert_eq!(json.lines().count(), 2, "{json}");
+    }
+}
+
+#[test]
 fn confused_import_separators_show_the_correct_call_with_the_local_alias() {
     let (_, json) = check_json(
         "separators",
