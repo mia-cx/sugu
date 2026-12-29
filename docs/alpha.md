@@ -443,7 +443,8 @@ each measures its own memory:
 - A native program may use three quarters of the stack it starts with, usually 8 MB. Half
   of that goes first to calls of small functions, whose variables take up to 128 bytes, and
   2.5 MB is enough for 10,000 of those. With a smaller stack, fewer calls may be active.
-  Functions with larger variables share the rest.
+  Functions with larger variables share the rest, and can call others only if the stack is
+  at least 256 KB.
 - The interpreter keeps calls on the heap, and all active calls may take 64 MB together.
 
 A struct takes at most 4,096 bytes, and the variables, intermediate values and passed

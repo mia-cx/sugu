@@ -137,10 +137,11 @@ pub(crate) fn unit(
     c
 }
 
-/// Divides the stack of a program before it starts. Small calls get room for as
-/// many of them as may be active, but at most half. Fewer may be active when that
-/// isn't enough. Large calls get the rest, without what the last one still needs:
-/// its own variables, those of one more call, and the panic.
+/// Divides the stack of a program before it starts. First it sets aside what the
+/// last large call still needs: its own variables, those of one more call, and the
+/// panic. Of the rest, small calls get room for as many of them as may be active,
+/// but at most half, and fewer may be active when that isn't enough. Large calls
+/// get what is left.
 fn start() -> String {
     const LAST: usize = 2 * MAX_FRAME + (32 << 10);
     format!(
@@ -157,10 +158,10 @@ static uint32_t sugu_start(void) {{
     }}
     /* Arguments and environment may have taken a quarter. */
     size = size / 4 * 3;
-    uintptr_t calls = size / 2 / {SMALL_CALL};
+    uintptr_t last = size > {LAST}u ? {LAST}u : 0;
+    uintptr_t calls = (size - last) / 2 / {SMALL_CALL};
     if (calls > {MAX_CALL_DEPTH}u) calls = {MAX_CALL_DEPTH}u;
-    uintptr_t large = size - calls * {SMALL_CALL};
-    sugu_stack_end = large > {LAST}u ? here - (large - {LAST}u) : UINTPTR_MAX;
+    sugu_stack_end = last ? here - (size - last - calls * {SMALL_CALL}) : UINTPTR_MAX;
     return {MAX_CALL_DEPTH}u - (uint32_t)calls + 1;
 }}
 "#

@@ -439,6 +439,7 @@ fn lower_function(
         locals: Vec::new(),
         scopes: vec![Vec::new()],
         reservations: Vec::new(),
+        discards: Vec::new(),
     };
     for (name, ty) in &sig.params {
         lower.declare(name, ty.clone());
@@ -522,6 +523,8 @@ struct FnLower<'a> {
     scopes: Vec<Vec<(String, LocalId)>>,
     /// Borrows in arguments already evaluated, including enclosing calls.
     reservations: Vec<(Place, bool)>,
+    /// Locals that take results nobody looks at, one for each type.
+    discards: Vec<LocalId>,
 }
 
 impl<'a> FnLower<'a> {
@@ -699,7 +702,7 @@ impl<'a> FnLower<'a> {
         let ignored = sig.ret.clone().filter(|ty| matches!(ty, Ty::Struct(_)));
         out.push(match ignored {
             Some(ty) => Stmt::Assign {
-                dst: self.temp(ty),
+                dst: self.discard(ty),
                 value: Rvalue::Call {
                     callee: target,
                     args,
@@ -713,6 +716,17 @@ impl<'a> FnLower<'a> {
             },
         });
         Ok(())
+    }
+
+    /// Nothing reads these, so calls with the same type of result share one.
+    fn discard(&mut self, ty: Ty) -> LocalId {
+        let known = self.discards.iter().find(|id| self.locals[**id].ty == ty);
+        if let Some(id) = known {
+            return *id;
+        }
+        let id = self.temp(ty);
+        self.discards.push(id);
+        id
     }
 
     /// `expect(actual, expected)`. Both are evaluated once, and a struct is then

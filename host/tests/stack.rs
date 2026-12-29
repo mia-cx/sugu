@@ -84,6 +84,8 @@ fn a_small_stack_allows_fewer_calls() {
     let small = Program::new("small", 1, 9_000);
     prints(&small.native("8192"), "9000\n");
     panics(&small.native("1024"), "call depth limit exceeded");
+    // A few large calls still fit.
+    prints(&Program::new("small-few", 100, 3).native("256"), "3\n");
     let large = Program::new("small-large", 200, 9_000);
     panics(&large.native("256"), "out of stack space");
 }
@@ -123,4 +125,17 @@ fn a_borrowed_struct_costs_no_more_than_a_reference() {
     fs::write(program.0.join("a.sg"), source).unwrap();
     prints(&program.native("8192"), "9000\n");
     prints(&program.sugu(&["run", "a.sg"]), "9000\n");
+}
+
+#[test]
+fn ignored_results_share_their_space() {
+    let program = Program::new("ignored", 1_000, 1);
+    let source = fs::read_to_string(program.0.join("a.sg")).unwrap();
+    let main = source.find("fn main()").unwrap();
+    let calls = "same(&b)\n".repeat(40);
+    let source = source.replace("print(down(&b, 1))", &format!("{calls}print(b.f0)"));
+    let same = "fn same(b: &Big) -> Big { return b }\n";
+    let source = format!("{}{same}{}", &source[..main], &source[main..]);
+    fs::write(program.0.join("a.sg"), source).unwrap();
+    prints(&program.native("8192"), "1\n");
 }
