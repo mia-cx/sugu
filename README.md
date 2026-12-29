@@ -21,6 +21,7 @@ rename lands.
 
 Reserved for Sugu:
 
+- Domain: sugu.sh
 - Repository: [github.com/mia-cx/sugu](https://github.com/mia-cx/sugu)
 - Command: `sugu`
 - Source file extension: `.sg`
