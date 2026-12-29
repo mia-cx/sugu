@@ -1,0 +1,7 @@
+{
+  "joins-only-what-was-put-in.patch": ["glue-pulls-in-what-follows", "deleting-lets-things-join", "deleting-a-selection-lets-things-join", "accent-at-the-start"],
+  "cursor-by-count.patch": ["example-tablet-accent", "accent-in-the-middle", "glue-pulls-in-what-follows"],
+  "name-by-code-points.patch": ["accents-in-a-name"],
+  "broken-mention-skips-a-brace.patch": ["broken-then-proper"],
+  "column-forgotten-each-time.patch": ["column-kept-over-short-rows"]
+}

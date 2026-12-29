@@ -1,0 +1,11 @@
+--- a/field.py
++++ b/field.py
+@@ -23,7 +23,7 @@ class Field:
+     def replace(self, start, end, cells):
+         """Put cells in place of others, with the caret behind them."""
+         before, after = self.cells[:start] + cells, self.cells[end:]
+-        self.cells = rejoin(before + after)
++        self.cells = rejoin(before) + after
+         # Behind them can be in the middle of a character now. Then go behind that one.
+         size, place = sum(map(size_of, before)), 0
+         while size > 0:

@@ -1,0 +1,11 @@
+--- a/field.py
++++ b/field.py
+@@ -29,7 +29,7 @@ class Field:
+         while size > 0:
+             size -= size_of(self.cells[place])
+             place += 1
+-        self.caret = self.anchor = place
++        self.caret = self.anchor = min(len(before), len(self.cells))
+ 
+     def type(self, text):
+         self.replace(*self.selection(), split(text))
