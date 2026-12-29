@@ -20,5 +20,6 @@ Everyone may read them. `python3 eval/practice/check.py` checks them all, and
 | [014-night-market](014-night-market/brief.md) | Claude Opus 5.6 | new | medium | 6 |  |
 | [015-tote-origin](015-tote-origin/brief.md) | GPT-6.3 Astra | new | medium | 3 | slow-method-fails |
 | [016-chord-wrap](016-chord-wrap/brief.md) | Claude Opus 5.6 | change | medium | 1 |  |
+| [019-bell-strips](019-bell-strips/brief.md) | GPT-6.3 Astra | new | small | 2 |  |
 | [020-scarf-window](020-scarf-window/brief.md) | Claude Opus 5.6 | new | medium | 8 | slow-method-fails |
 | [024-honesty-box](024-honesty-box/brief.md) | Claude Opus 5.6 | repair | small | 3 |  |
