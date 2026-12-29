@@ -286,7 +286,7 @@ fn named_files(commands: &str) -> Vec<String> {
 }
 
 /// Text that changes when the file is replaced or edited.
-fn file_facts(path: &Path) -> Option<String> {
+pub(crate) fn file_facts(path: &Path) -> Option<String> {
     let metadata = fs::metadata(path).ok()?;
     let mut facts = format!(
         "{path:?} {} {:?}",

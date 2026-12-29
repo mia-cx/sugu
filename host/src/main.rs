@@ -26,7 +26,7 @@ Usage:
 PATH is a .sg file, or a folder with main.sg.
 `interface --no-docs` leaves out the documentation.
 `build` runs the C compiler named by $CC, or `cc`, without a shell. It reuses
-modules it compiled before, unless you pass `--no-cache`.
+modules it compiled before. Pass `--no-cache` to `check` or `build` for a fresh run.
 
 Exit status: 0 success, 1 program or build error, 2 usage error,
 70 internal compiler error, 101 runtime panic.";
@@ -44,6 +44,7 @@ enum Cli {
     Check {
         source: PathBuf,
         json: bool,
+        reuse: bool,
     },
     Run(PathBuf),
     Interface {
@@ -82,7 +83,11 @@ fn execute(args: &[OsString]) -> ExitCode {
     match cli {
         Cli::Help => write_stdout(format!("{USAGE}\n").as_bytes()),
         Cli::Version => write_stdout(format!("sugu {}\n", env!("CARGO_PKG_VERSION")).as_bytes()),
-        Cli::Check { source, json } => match (package::check(&source), json) {
+        Cli::Check {
+            source,
+            json,
+            reuse,
+        } => match (package::check(&source, reuse), json) {
             (Ok(()), false) => ExitCode::SUCCESS,
             (Ok(()), true) => write_stdout(b"[]\n"),
             (Err(error), false) => report(error),
@@ -124,8 +129,14 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
             command.to_string_lossy()
         )),
         Some("check") => {
-            let (json, source) = flag_and_path("check", "--json", &rest)?;
-            Ok(Cli::Check { source, json })
+            let (off, args): (Vec<_>, Vec<_>) =
+                rest.into_iter().partition(|arg| *arg == "--no-cache");
+            let (json, source) = flag_and_path("check", "--json", &args)?;
+            Ok(Cli::Check {
+                source,
+                json,
+                reuse: off.is_empty(),
+            })
         }
         Some("run") => Ok(Cli::Run(single_path("run", &rest)?)),
         Some("interface") => {
@@ -210,12 +221,12 @@ fn is_option(arg: &OsString) -> bool {
 /// Each module under a comment with its file, so the text of several modules
 /// stays valid Sugu that an agent can tell apart.
 fn interface_text(interfaces: Vec<(PathBuf, Interface)>, docs: bool) -> String {
-    let texts = interfaces.into_iter().map(|(path, mut interface)| {
-        if !docs {
-            interface.exports.iter_mut().for_each(|e| e.docs = None);
-            interface.structs.iter_mut().for_each(|s| s.docs = None);
+    let texts = interfaces.into_iter().map(|(path, interface)| {
+        if docs {
+            format!("// {}\n{interface}", path.display())
+        } else {
+            format!("// {}\n{interface:#}", path.display())
         }
-        format!("// {}\n{interface}", path.display())
     });
     texts.collect::<Vec<_>>().join("\n")
 }

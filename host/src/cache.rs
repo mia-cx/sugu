@@ -26,7 +26,7 @@ impl Cache {
         Self::at(root()?.join(kind), limit)
     }
 
-    fn at(dir: PathBuf, limit: u64) -> Option<Self> {
+    pub(crate) fn at(dir: PathBuf, limit: u64) -> Option<Self> {
         let mut builder = fs::DirBuilder::new();
         builder.recursive(true);
         #[cfg(unix)]

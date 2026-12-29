@@ -21,6 +21,7 @@ a half on Linux amd64, and needs Python, Cargo, GCC and curl.
   give the load.
 - Each speed program prints an answer that was worked out separately. A wrong
   answer stops the benchmark.
-- Sugu's release builds use Clang when it is there, and a cache of their own. A build of
-  everything starts with that cache empty.
+- Sugu checks and builds use a private cache. A full check or build starts
+  with that cache empty. Before timing an edit, the benchmark also measures
+  a check or build with no changes. Release builds use Clang when available.
 - It doesn't run in CI, where timings vary too much.

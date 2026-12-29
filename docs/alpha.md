@@ -11,6 +11,7 @@ Anything it does not list is rejected with a diagnostic.
 
 ```text
 sugu check [--json] PATH        check a program; print nothing on success
+                                (--no-cache checks every module again)
 sugu run PATH                   check, then interpret the program
 sugu interface PATH             print what a file or package exports
 sugu emit c PATH                check, then print the generated C to stdout
@@ -22,6 +23,13 @@ sugu --version                  print the version (also -V)
 
 `PATH` can be a single source file with any extension, or a
 [package directory](#packages). Try `cargo run -- run examples/bayer`.
+
+For a package, `check` reads each file and reuses a successful check when
+the source text is unchanged, its imports still exist and the declarations
+it used still match. An edit to a private function only rechecks its file.
+Results live in `check` beside the object cache described below, up to 64 MiB.
+You can delete them at any time. `--no-cache` skips both reading and writing
+the cache and works with `--json`.
 
 `interface` prints exported structs followed by exported function signatures,
 with each module under a `// PATH` comment. `--no-docs` leaves out the

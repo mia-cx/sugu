@@ -5,10 +5,11 @@
 //! `docs/research/module-interface.md` gives the reasons.
 
 use std::collections::BTreeMap;
-use std::fmt::{self, Write};
+use std::fmt;
 use std::rc::Rc;
 
 use crate::ast::File;
+use crate::cache::{Digest, sha256};
 use crate::diag::{Diagnostic, Span};
 use crate::ir::{Struct, Ty};
 use crate::{lexer, lower, parser};
@@ -32,11 +33,9 @@ pub struct Export {
     pub fingerprint: Fingerprint,
 }
 
-/// A 128-bit hash of an export's full name, signature and referenced layouts,
-/// without its documentation. It finds accidental differences and proves nothing about
-/// text written to deceive.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Fingerprint(pub u128);
+/// SHA-256 of an export's full name, signature and referenced layouts,
+/// without its documentation.
+pub type Fingerprint = Digest;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StructExport {
@@ -85,7 +84,7 @@ impl Interface {
                 continue;
             }
             let def = types.local[&decl.name].clone();
-            let fingerprint = Fingerprint::of(&format!("{path}::{def}"));
+            let fingerprint = sha256(&[format!("{path}::{def}").as_bytes()]);
             layouts.insert(&decl.name, fingerprint);
             structs.push(StructExport {
                 fingerprint,
@@ -101,15 +100,15 @@ impl Interface {
             match lower::signature(function, &functions[..index], &[], &types) {
                 Ok(signature) => {
                     // A caller can read `make().r` without ever naming the struct.
-                    let mut key = format!("{path}#{}{signature}", function.name);
+                    let mut key = format!("{path}#{}{signature}", function.name).into_bytes();
                     let params = signature.params.iter().map(|(_, ty)| ty);
                     for ty in params.chain(&signature.ret) {
                         if let Ty::Struct(def) = ty {
-                            write!(key, ":{:032x}", layouts[&def.name].0).unwrap();
+                            key.extend_from_slice(&layouts[&def.name]);
                         }
                     }
                     exports.push(Export {
-                        fingerprint: Fingerprint::of(&key),
+                        fingerprint: sha256(&[&key]),
                         name: function.name.clone(),
                         signature,
                         docs: function.docs.clone(),
@@ -127,18 +126,6 @@ impl Interface {
             structs,
             exports,
         })
-    }
-}
-
-impl Fingerprint {
-    /// FNV-1a. Rust's own hasher may change between releases, which would
-    /// silently invalidate stored fingerprints.
-    fn of(text: &str) -> Self {
-        const OFFSET: u128 = 0x6c62272e07bb014262b821756295c58d;
-        const PRIME: u128 = 0x0000000001000000000000000000013b;
-        Fingerprint(text.bytes().fold(OFFSET, |hash, byte| {
-            (hash ^ u128::from(byte)).wrapping_mul(PRIME)
-        }))
     }
 }
 
@@ -169,12 +156,16 @@ impl fmt::Display for Struct {
 }
 
 fn docs(f: &mut fmt::Formatter, docs: &Option<String>) -> fmt::Result {
+    if f.alternate() {
+        return Ok(());
+    }
     for line in docs.iter().flat_map(|docs| docs.split('\n')) {
         writeln!(f, "{}", format!("/// {line}").trim_end())?;
     }
     Ok(())
 }
 
+/// Alternate formatting omits documentation for `--no-docs` and the checker.
 impl fmt::Display for Interface {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let mut gap = "";

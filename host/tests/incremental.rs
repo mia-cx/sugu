@@ -1,0 +1,126 @@
+//! A cached check must give exactly the same answer as a fresh process with
+//! no cache, even when the previous check failed.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const COMPILER: &str = env!("CARGO_BIN_EXE_sugu");
+const MAIN: &str = "import lib as l\nimport unused\nfn main() { print(l#make(value: 2).r + 1) }";
+const LIB: &str = "import main\nexport struct Pixel { r: Int }\nexport fn make(value: Int) -> Pixel { return Pixel(r: value) }";
+
+struct Project(PathBuf);
+
+impl Project {
+    fn new(name: &str) -> Self {
+        let project = Self(
+            Path::new(env!("CARGO_TARGET_TMPDIR"))
+                .join(format!("incremental-{name}-{}", std::process::id())),
+        );
+        fs::create_dir_all(project.0.join("src")).unwrap();
+        project.write("main.sg", MAIN);
+        project.write("lib.sg", LIB);
+        project.write("unused.sg", "");
+        project
+    }
+
+    fn write(&self, file: &str, text: &str) {
+        fs::write(self.0.join("src").join(file), text).unwrap();
+    }
+
+    fn check(&self, compiler: impl AsRef<Path>, cached: bool) -> Output {
+        let mut command = Command::new(compiler.as_ref());
+        command
+            .arg("check")
+            .env("XDG_CACHE_HOME", self.0.join("cache"));
+        if !cached {
+            command.arg("--no-cache");
+        }
+        command
+            .arg(self.0.join("src"))
+            .arg("--json")
+            .output()
+            .unwrap()
+    }
+
+    fn entries(&self) -> Vec<PathBuf> {
+        let Ok(entries) = fs::read_dir(self.0.join("cache/sugu/check")) else {
+            return vec![];
+        };
+        entries.map(|e| e.unwrap().path()).collect()
+    }
+
+    fn compare(&self, edit: &str) {
+        let fresh = self.check(COMPILER, false);
+        let cached = self.check(COMPILER, true);
+        assert!(matches!(fresh.status.code(), Some(0 | 1)), "{fresh:?}");
+        assert_eq!(cached, fresh, "{edit}");
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn cached_and_fresh_checks_agree_through_a_seeded_sequence_of_edits() {
+    let project = Project::new("edits");
+    assert!(project.check(COMPILER, true).status.success());
+    // Include a cycle, an unnamed result type, a directly named struct and
+    // an unused import. Shuffle the edits so each one meets different history.
+    let mut edits = [
+        ("lib.sg", LIB.replace("r: value", "r: value + 1")),
+        ("lib.sg", LIB.replace("value", "n")),
+        ("lib.sg", LIB.replace("r:", "b:")),
+        ("lib.sg", LIB.replace("import main\n", "")),
+        ("lib.sg", LIB.replace("r: value", "r: true")),
+        ("lib.sg", "export fn make(".into()),
+        ("lib.sg", LIB.into()),
+        ("main.sg", MAIN.replace("import lib as l\n", "")),
+        (
+            "main.sg",
+            MAIN.replace("l#make(value: 2)", "l::Pixel(r: 2)"),
+        ),
+        ("main.sg", MAIN.into()),
+    ];
+    let mut seed = 471_u32;
+    for _ in 0..3 {
+        for i in (0..edits.len()).rev() {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            edits.swap(i, seed as usize % (i + 1));
+            let (name, text) = &edits[i];
+            project.write(name, text);
+            project.compare(text);
+        }
+    }
+    project.write("lib.sg", LIB);
+    project.write("main.sg", MAIN);
+    project.compare("restored");
+    for name in ["unused.sg", "lib.sg", "main.sg"] {
+        fs::remove_file(project.0.join("src").join(name)).unwrap();
+        project.compare(name);
+    }
+}
+
+#[test]
+fn damaged_entries_are_repaired_and_another_compiler_uses_its_own_entries() {
+    let project = Project::new("damage");
+    assert!(project.check(COMPILER, false).status.success());
+    assert!(project.entries().is_empty());
+    assert!(project.check(COMPILER, true).status.success());
+    let entries = project.entries();
+    assert_eq!(entries.len(), 3);
+    for path in &entries {
+        fs::write(path, b"damaged").unwrap();
+    }
+    assert!(project.check(COMPILER, false).status.success());
+    assert!(entries.iter().all(|p| fs::read(p).unwrap() == b"damaged"));
+    project.compare("damaged");
+    assert!(entries.iter().all(|p| fs::read(p).unwrap() != b"damaged"));
+    let other = project.0.join("another-sugu");
+    fs::copy(COMPILER, &other).unwrap();
+    assert!(project.check(&other, true).status.success());
+    assert_eq!(project.entries().len(), 6);
+}

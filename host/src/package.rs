@@ -7,6 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use crate::cache::Digest;
+use crate::incremental::{self, Checks};
 use crate::interface::Interface;
 use crate::ir::{Program, Symbol};
 use crate::{Code, CompileError, Diagnostic, Span, ast, lexer, lower, parser, validate};
@@ -55,9 +57,10 @@ pub fn source_path(root: &Path, module: &str) -> PathBuf {
 }
 
 /// Checks even files the entry point doesn't use yet.
-pub fn check(path: &Path) -> Result<(), Error> {
+pub fn check(path: &Path, reuse: bool) -> Result<(), Error> {
     if path.is_dir() {
-        package(path, true)?;
+        let checks = reuse.then(Checks::open).flatten();
+        package(path, true, checks.as_ref())?;
     } else {
         compile_file(path)?;
     }
@@ -67,7 +70,7 @@ pub fn check(path: &Path) -> Result<(), Error> {
 /// Compiles a single file or the modules reachable from a package's main.sg.
 pub fn compile(path: &Path) -> Result<Program, Error> {
     if path.is_dir() {
-        package(path, false)
+        package(path, false, None)
     } else {
         compile_file(path)
     }
@@ -84,7 +87,7 @@ pub fn interfaces(path: &Path) -> Result<Vec<(PathBuf, Interface)>, Error> {
         let interface = crate::publish("", &read(path)?).map_err(|error| in_file(path, error))?;
         return Ok(vec![(path.to_owned(), interface)]);
     }
-    let loaded = load(path, true)?;
+    let loaded = load(path, true, None)?;
     if !loaded.problems.is_empty() {
         return Err(Error::Program(loaded.problems));
     }
@@ -108,60 +111,133 @@ fn in_file(path: &Path, error: CompileError) -> Error {
 struct Loaded {
     files: BTreeMap<Rc<str>, ast::File>,
     interfaces: lower::Interfaces,
+    keys: BTreeMap<Rc<str>, Digest>,
     problems: Vec<Problem>,
 }
 
-fn load(root: &Path, all: bool) -> Result<Loaded, Error> {
+struct Hit {
+    name: Rc<str>,
+    source: String,
+    record: incremental::Record,
+}
+
+struct Input {
+    name: String,
+    path: PathBuf,
+    source: String,
+    checked: Option<(Digest, Option<incremental::Record>)>,
+}
+
+/// Reading and hashing the whole package costs most of a warm check. Use a
+/// few workers for independent lookups, leaving small batches on this thread.
+fn lookup(checks: &Checks, inputs: &mut [Input]) {
+    let fill = |chunk: &mut [Input]| {
+        for input in chunk {
+            let key = checks.key(&input.path, &input.name, &input.source);
+            input.checked = Some((key, checks.load(&key)));
+        }
+    };
+    if inputs.len() < 8 {
+        return fill(inputs);
+    }
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4);
+    let per_worker = inputs.len().div_ceil(workers);
+    std::thread::scope(|scope| {
+        let mut chunks = inputs.chunks_mut(per_worker);
+        let first = chunks.next().unwrap();
+        for chunk in chunks {
+            scope.spawn(|| fill(chunk));
+        }
+        fill(first);
+    });
+}
+
+fn load(root: &Path, all: bool, checks: Option<&Checks>) -> Result<Loaded, Error> {
     let mut pending = BTreeSet::new();
+    let mut cached = Vec::new();
     let mut loaded = Loaded::default();
     if all {
         for path in sources(root, &mut loaded.problems)? {
             match module_name(root, &path) {
                 Ok(name) => {
-                    pending.insert(Rc::<str>::from(name));
+                    pending.insert(name);
                 }
                 Err(problem) => loaded.problems.push(problem),
             }
         }
     } else {
-        pending.insert(Rc::from("main"));
+        pending.insert("main".to_owned());
     }
     let mut directories = BTreeMap::new();
-    while let Some(name) = pending.pop_first() {
-        // A missing import is diagnosed at the import itself by the checker.
-        if !all && !has_module(root, &name, &mut directories)? {
-            continue;
-        }
-        let path = source_path(root, &name);
-        let parsed = read(&path).and_then(|source| {
-            parser::parse(lexer::lex(&source))
-                .map_err(|error| Problem::Source(path.clone(), vec![*error]))
-        });
-        let file = match parsed {
-            Ok(file) => file,
-            Err(problem) => {
-                loaded.interfaces.insert(name, None);
-                loaded.problems.push(problem);
+    while !pending.is_empty() {
+        let mut inputs = Vec::new();
+        for name in std::mem::take(&mut pending) {
+            // A missing import is diagnosed at the import itself by the checker.
+            if !all && !has_module(root, &name, &mut directories)? {
                 continue;
             }
-        };
-        let interface = match Interface::publish(&name, &file) {
-            Ok(interface) => Some(interface),
-            Err(errors) => {
-                loaded.problems.push(Problem::Source(path, errors));
-                None
-            }
-        };
-        loaded.interfaces.insert(name.clone(), interface);
-        if !all {
-            for import in &file.imports {
-                let target = import.path.join("::");
-                if !loaded.interfaces.contains_key(target.as_str()) {
-                    pending.insert(target.into());
+            let path = source_path(root, &name);
+            match read(&path) {
+                Ok(source) => inputs.push(Input {
+                    name,
+                    path,
+                    source,
+                    checked: None,
+                }),
+                Err(problem) => {
+                    loaded.interfaces.insert(name.into(), None);
+                    loaded.problems.push(problem);
                 }
             }
         }
-        loaded.files.insert(name, file);
+        if let Some(checks) = checks {
+            lookup(checks, &mut inputs);
+        }
+        for input in inputs {
+            let name: Rc<str> = input.name.into();
+            if let Some((key, record)) = input.checked {
+                loaded.keys.insert(name.clone(), key);
+                if let Some(record) = record {
+                    // Reserve its name until we know who needs the interface.
+                    loaded.interfaces.insert(name.clone(), None);
+                    cached.push(Hit {
+                        name,
+                        source: input.source,
+                        record,
+                    });
+                    continue;
+                }
+            }
+            let file = match parser::parse(lexer::lex(&input.source)) {
+                Ok(file) => file,
+                Err(error) => {
+                    loaded.interfaces.insert(name, None);
+                    loaded
+                        .problems
+                        .push(Problem::Source(input.path, vec![*error]));
+                    continue;
+                }
+            };
+            let interface = match Interface::publish(&name, &file) {
+                Ok(interface) => Some(interface),
+                Err(errors) => {
+                    loaded.problems.push(Problem::Source(input.path, errors));
+                    None
+                }
+            };
+            loaded.interfaces.insert(name.clone(), interface);
+            if !all {
+                pending.extend(file.imports.iter().map(|import| import.path.join("::")));
+            }
+            loaded.files.insert(name, file);
+        }
+        pending.retain(|name| !loaded.interfaces.contains_key(name.as_str()));
+    }
+    if !cached.is_empty() && reuse(&mut loaded, cached).is_none() {
+        // An unreadable cached interface is a miss, never a source error.
+        return load(root, all, None);
     }
     // A folder that can't be listed may well hold what is imported from it.
     let imports = loaded.files.values().flat_map(|file| &file.imports);
@@ -182,12 +258,47 @@ fn load(root: &Path, all: bool) -> Result<Loaded, Error> {
     Ok(loaded)
 }
 
-fn package(root: &Path, check_all: bool) -> Result<Program, Error> {
+/// Compare dependencies once the whole graph is known. Read an interface
+/// only for a file we have to check or a direct import of one.
+fn reuse(loaded: &mut Loaded, cached: Vec<Hit>) -> Option<()> {
+    let mut available: BTreeSet<_> = loaded
+        .interfaces
+        .values()
+        .flatten()
+        .flat_map(incremental::published)
+        .collect();
+    for hit in &cached {
+        available.extend(&hit.record.exports);
+    }
+    for hit in &cached {
+        if !hit.record.current(&loaded.interfaces, &available) {
+            // Use the very bytes that matched the key, even during an edit.
+            let file = parser::parse(lexer::lex(&hit.source)).ok()?;
+            loaded.files.insert(hit.name.clone(), file);
+        }
+    }
+    let needed: BTreeSet<_> = loaded
+        .files
+        .values()
+        .flat_map(|file| &file.imports)
+        .map(|import| import.path.join("::"))
+        .collect();
+    for hit in cached {
+        if loaded.files.contains_key(&hit.name) || needed.contains(hit.name.as_ref()) {
+            let interface = Interface::parse(&hit.name, &hit.record.interface).ok()?;
+            loaded.interfaces.insert(hit.name, Some(interface));
+        }
+    }
+    Some(())
+}
+
+fn package(root: &Path, check_all: bool, checks: Option<&Checks>) -> Result<Program, Error> {
     let Loaded {
         files,
         interfaces,
+        keys,
         mut problems,
-    } = load(root, check_all)?;
+    } = load(root, check_all, checks)?;
     if !interfaces.contains_key("main") {
         problems.push(Problem::File {
             code: Code::MissingMainFile,
@@ -197,29 +308,40 @@ fn package(root: &Path, check_all: bool) -> Result<Program, Error> {
     }
 
     let mut modules = BTreeMap::new();
+    let mut entries = Vec::new();
     for (name, file) in files {
         match lower::module(&name, &file, &interfaces, &[], name.as_ref() == "main") {
             Ok(module) => {
+                // Drop each syntax tree as its IR takes its place.
+                if let Some(key) = keys.get(&name) {
+                    entries.push((name.clone(), key, file.imports));
+                }
                 modules.insert(name, module);
             }
             Err(errors) if errors.is_empty() => {}
             Err(errors) => problems.push(Problem::Source(source_path(root, &name), errors)),
         }
     }
-    if !problems.is_empty() {
-        // By path, so the order doesn't depend on what kind of error comes first.
-        problems.sort_by(|a, b| a.path().cmp(b.path()));
-        return Err(Error::Program(problems));
-    }
     let program = Program {
-        modules,
-        main: Some(Symbol {
+        main: modules.contains_key("main").then(|| Symbol {
             module: "main".into(),
             name: "main".into(),
         }),
+        modules,
         hosts: Vec::new(),
     };
-    validate::validate(&program).map_err(Error::Internal)?;
+    validate::partial(&program, &interfaces).map_err(Error::Internal)?;
+    if let Some(checks) = checks {
+        for (name, key, imports) in entries {
+            checks.store(key, &name, &imports, &program.modules[&name], &interfaces);
+        }
+        checks.trim();
+    }
+    if !problems.is_empty() {
+        // Keep successful checks even when another module needs fixing.
+        problems.sort_by(|a, b| a.path().cmp(b.path()));
+        return Err(Error::Program(problems));
+    }
     Ok(program)
 }
 
@@ -348,4 +470,71 @@ fn read(path: &Path) -> Result<String, Problem> {
         let error = Diagnostic::new(Code::InvalidUtf8, span, "source is not valid UTF-8 text");
         Problem::Source(path.into(), vec![error])
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_changed_export_rechecks_only_its_callers() {
+        let root = std::env::temp_dir().join(format!("sugu-callers-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let cache = crate::cache::Cache::at(root.join(".cache"), 1 << 20).unwrap();
+        let checks = Checks::new(cache).unwrap();
+        let checked = || {
+            let program = package(&root, true, Some(&checks)).unwrap();
+            program
+                .modules
+                .keys()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        };
+        fs::write(root.join("main.sg"), "import lib\nfn main() { lib#f(1) }").unwrap();
+        fs::write(root.join("other.sg"), "import lib\nfn use_g() { lib#g() }").unwrap();
+        let library = root.join("lib.sg");
+        let original = "export fn f(x: Int) {}\nexport fn g() {}";
+        fs::write(&library, original).unwrap();
+        assert_eq!(checked(), ["lib", "main", "other"]);
+        assert!(checked().is_empty());
+        fs::write(&library, format!("{original}\nfn private() {{}}")).unwrap();
+        assert_eq!(checked(), ["lib"]);
+        fs::write(&library, original.replace("x: Int", "y: Int")).unwrap();
+        assert_eq!(checked(), ["lib", "main"]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_broken_main_still_caches_its_correct_neighbors() {
+        let root = std::env::temp_dir().join(format!("sugu-broken-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let cache = crate::cache::Cache::at(root.join(".cache"), 1 << 20).unwrap();
+        let checks = Checks::new(cache).unwrap();
+        fs::write(
+            root.join("main.sg"),
+            "export fn f() {}\nfn main() { missing() }",
+        )
+        .unwrap();
+        for name in ["a", "b", "c", "d"] {
+            fs::write(
+                root.join(format!("{name}.sg")),
+                "import main\nfn test() { main#f() }",
+            )
+            .unwrap();
+        }
+        assert!(matches!(
+            package(&root, true, Some(&checks)),
+            Err(Error::Program(_))
+        ));
+        let loaded = load(&root, true, Some(&checks)).unwrap();
+        assert_eq!(
+            loaded
+                .files
+                .keys()
+                .map(AsRef::as_ref)
+                .collect::<Vec<&str>>(),
+            ["main"]
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
 }
