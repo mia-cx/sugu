@@ -47,22 +47,33 @@ hands it over. Ordinary data is copied. Pixel buffers and files cannot be copied
 by accident. Replacing a value frees the old one straight away. The compiler warns
 about large copies.
 
-The catch: functions return whole values or an index, never a view into something
-else. Whether functions can capture surrounding variables is decided after the UI
-research.
+Two catches. Functions return whole values or an index, never a view into
+something else. They also can't capture surrounding variables. A button names a
+function and hands it data instead: `click: removeTag, with: tag`. The UI research
+tried this on Ditherette's controls. It works, and is only clumsy inside reusable
+components. Capturing copies of plain data can be added later.
 
 **Go with this model?** A yes starts the memory test.
 [Research](https://github.com/mia-cx/sugu/blob/research/ownership-signatures/docs/research/ownership-signatures.md)
 · [Ticket](https://github.com/mia-cx/sugu/issues/14)
 
-## 5. Which platforms come first?
+## 5. Which platforms come first, and who draws the interface?
 
-Linux and macOS, then web, then Windows, then mobile. Sugu already builds native
-programs, but has no web output yet. The alternative is web first, which reaches
-today's Ditherette users but leaves nothing usable until that output exists.
+1. **Web.** Sugu's 20 interface elements become real browser elements, so typing,
+   accessibility and text already work.
+2. **Desktop, then mobile, as a preview.** The same interface runs inside the
+   system's web view, with the Rust engine running natively on desktop.
+3. **Native.** Sugu draws the same elements itself and replaces the web view, one
+   platform at a time, once it passes the same tests.
 
-**Use this order?**
-[Ticket](https://github.com/mia-cx/sugu/issues/12)
+The catch: until step 3, the desktop and mobile apps are partly web apps. Every
+element is also built twice in the end, and text looks slightly different per
+platform. The alternative is drawing natively from the start, which means building
+text editing and accessibility for five systems before anything ships.
+
+**Go web first, with web views as a stepping stone to native?**
+[Research](https://github.com/mia-cx/sugu/blob/research/ui-model/docs/research/ui-model.md)
+· [Ticket](https://github.com/mia-cx/sugu/issues/19)
 
 ## 6. How do plugins run on Apple devices?
 
