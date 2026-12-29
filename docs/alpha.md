@@ -170,7 +170,7 @@ Consequences:
 | `Int` | signed 32-bit integers, -2147483648 to 2147483647 |
 | `Bool` | `true`, `false` |
 | `String` | immutable UTF-8 text from string literals |
-| [Named struct](#structs) | one or more fields of the scalar types above |
+| [Named struct](#structs) | one or more fields of any of these types, including structs |
 
 There are no implicit conversions. A function without `-> Type` returns no value;
 calls to it may only be used as statements. Other type names, including `I64`,
@@ -196,11 +196,18 @@ fn invert(p: &mut Pixel) {
 }
 ```
 
-- Declare one field per line. Each field has a unique name and type `Int`,
-  `Bool` or `String`. Struct names cannot reuse a scalar or function name.
+- Declare one field per line. Each field has a unique name. A field can hold
+  a scalar or another struct, including one declared later or imported from
+  another module. Only public types can appear in an exported struct.
+  Struct names cannot reuse a scalar or function name.
+- A struct cannot contain itself, even through other structs. A path through
+  a value can cross up to 32 structs, including the outermost one. The whole
+  value, including any padding between fields or at the end, must fit in 4,096 bytes.
 - Construct a value with `Pixel(r: 12, g: 34, b: 56, a: 128)`. Give every field
   once by name. Expressions run once each, in the order written.
 - Read a field with `p.r`. Assign a field of a variable with `p.r = 0`.
+  Both work at any depth. For example, if a line holds two points,
+  `line.to.x = line.from.x` makes the line vertical.
   Binding, assigning, passing by value or returning a struct makes an independent copy.
   To print a struct, pass its fields to `print`.
 - `export struct` publishes the type and all its fields. After `import color`,
@@ -218,7 +225,7 @@ fn invert(p: &mut Pixel) {
 file      = { import FN_END } { ( fn_decl | struct_decl | test ) FN_END } ;  (* FN_END: newline or end of file *)
 import    = "import" IDENT { "::" IDENT } [ "as" IDENT ] ;
 struct_decl = [ "export" ] "struct" IDENT "{" field { field } "}" ;
-field     = IDENT ":" ( "Int" | "Bool" | "String" ) END ;
+field     = IDENT ":" type END ;
 test      = "test" STRING block ;
 fn_decl   = [ "export" ] "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
 params    = param { "," param } [ "," ] ;
@@ -229,7 +236,7 @@ type      = [ IDENT "::" ] IDENT ;
 block     = "{" { stmt END } "}" ;          (* END: a statement-ending newline, or before "}" *)
 stmt      = let | assign | if | while | return | expr ;
 let       = "let" IDENT [ ":" type ] "=" expr ;
-assign    = IDENT [ "." IDENT ] "=" expr ;
+assign    = IDENT { "." IDENT } "=" expr ;
 if        = "if" expr block [ "else" ( block | if ) ] ;
 while     = "while" expr block ;
 return    = "return" [ expr ] ;
@@ -277,7 +284,7 @@ failure with its place and both values, and exits with 1 if there is one. A file
 only tested needs no `main`.
 
 - `expect(actual, expected)` compares two values of one type, a struct field by field. The
-  test ends at the first difference.
+  test ends at the first difference and names the full field path, such as `to.x`.
 - The expected value must be written out: a number, text, `true`, `false`, or a struct made
   of those. To check something that has no single answer, compare it yourself, as in
   `expect(sum == total, true)`.
@@ -418,7 +425,9 @@ last sees the change. A borrowed argument reserves its variable. Later
 arguments may read that variable, including through another call, but may
 not change any of it while they evaluate. The borrows take effect together
 when the call starts. Only two readers may overlap. Separate fields are
-disjoint, and the whole struct overlaps every field.
+disjoint, and the whole struct overlaps every field. For example, a call can borrow
+`&mut line.from.x` and `&mut line.to.x` together. Borrowing `&line.to` alongside
+`&mut line.to.x` would overlap.
 
 `print` is the only prelude function. It takes one or more positional arguments
 of type `Int`, `Bool`, or `String`. A single argument may be named `value`.
@@ -511,7 +520,7 @@ API.
 
 ## Not in this alpha
 
-Nested structs, enums, `match`, arrays, maps, `Option`, `Result`, `try`, explicit `panic`,
+Enums, `match`, arrays, maps, `Option`, `Result`, `try`, explicit `panic`,
 `for`, `break`, `continue`, default arguments, string operations, `I64`, `U8`,
 floats, barrel modules, inline paths such as `net::http#listen()`, regions, resources,
 closures, generics, async, the JavaScript backend, and token, AST, or IR dumps.

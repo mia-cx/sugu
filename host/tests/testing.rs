@@ -95,6 +95,21 @@ fn every_test_runs_and_each_failure_says_where_and_why() {
 }
 
 #[test]
+fn a_nested_difference_names_the_whole_path() {
+    let source = r#"struct Point { x: Int }
+struct Line { from: Point
+    to: Point }
+test "line" {
+    let line = Line(from: Point(x: 1), to: Point(x: 2))
+    expect(line, Line(from: Point(x: 1), to: Point(x: 9)))
+}"#;
+    let dir = Folder::new("line", &[("line.sg", source)]);
+    let (status, text) = dir.stdout(&["test", "line.sg"]);
+    assert_eq!(status, Some(1));
+    assert!(text.contains("field `to.x`: expected 9, got 2"), "{text}");
+}
+
+#[test]
 fn json_gives_tools_the_same_and_errors_too() {
     let source = "fn one() -> Int { return 1 }\ntest \"a\" { expect(one(), 1) }\ntest \"b\" { print(5)\nexpect(one(), 2) }";
     let dir = Folder::new("json", &[("good.sg", source), ("bad.sg", "test \"x\" { }")]);

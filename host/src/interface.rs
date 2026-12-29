@@ -64,6 +64,12 @@ pub(crate) fn public_imports(file: &File) -> impl Iterator<Item = &Import> {
         .iter()
         .filter(|f| f.export.is_some())
         .flat_map(|f| f.params.iter().map(|p| &p.ty).chain(&f.ret))
+        .chain(
+            file.structs
+                .iter()
+                .filter(|s| s.export.is_some())
+                .flat_map(|s| s.fields.iter().map(|f| &f.ty)),
+        )
         .filter_map(|ty| ty.qualifier.as_ref().map(|(alias, _)| alias))
         .collect();
     file.imports
@@ -97,14 +103,18 @@ impl Interface {
         self.exports.iter().find(|export| export.name == name)
     }
 
-    fn declarations(path: &str, file: &File, types: &lower::Types) -> Self {
+    pub(crate) fn declarations(
+        path: &str,
+        file: &File,
+        local: &crate::structs::Definitions,
+    ) -> Self {
         let mut structs = Vec::new();
         for decl in &file.structs {
             if decl.export.is_none() {
                 continue;
             }
-            let def = types.local[&decl.name].clone();
-            let fingerprint = def.fingerprint();
+            let def = local[&decl.name].clone();
+            let fingerprint = def.fingerprint;
             structs.push(StructExport {
                 fingerprint,
                 docs: decl.docs.clone(),
@@ -119,28 +129,38 @@ impl Interface {
         }
     }
 
-    /// Public data types are available even in a cycle of function signatures.
-    pub(crate) fn declarations_only(path: &str, file: &File) -> Result<Self, Vec<Diagnostic>> {
-        let types = lower::Types::new(path.into(), file, true, &[])?;
-        Ok(Self::declarations(path, file, &types))
-    }
-
     pub(crate) fn publish(
         path: &str,
         file: &File,
         declarations: &lower::Interfaces,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let mut types = lower::Types::new(path.into(), file, true, &[])?;
-        let mut result = Self::declarations(path, file, &types);
         for import in public_imports(file) {
             let target = import.path.join("::");
-            let Some((module, interface)) = declarations.get_key_value(target.as_str()) else {
+            if !declarations.contains_key(target.as_str()) {
                 return Err(vec![Diagnostic::new(
                     Code::UnknownModule,
                     import.span,
                     format!("no module named `{target}`"),
                 )]);
-            };
+            }
+        }
+        let types = lower::Types::new(path.into(), file, true, &[], declarations)?;
+        Self::signatures(path, file, declarations, types.local)
+    }
+
+    pub(crate) fn signatures(
+        path: &str,
+        file: &File,
+        declarations: &lower::Interfaces,
+        local: crate::structs::Definitions,
+    ) -> Result<Self, Vec<Diagnostic>> {
+        let mut result = Self::declarations(path, file, &local);
+        let mut types = lower::Types::from_local(file, true, local);
+        for import in public_imports(file) {
+            let target = import.path.join("::");
+            let (module, interface) = declarations
+                .get_key_value(target.as_str())
+                .expect("public imports collected");
             types.bind(&import.name, module, interface);
             result
                 .imports
@@ -161,7 +181,7 @@ impl Interface {
                     let params = signature.params.iter().map(|(_, ty)| ty);
                     for ty in params.chain(&signature.ret) {
                         if let Ty::Struct(def) = ty {
-                            key.extend_from_slice(&def.fingerprint());
+                            key.extend_from_slice(&def.fingerprint);
                         }
                     }
                     result.exports.push(Export {
@@ -182,12 +202,6 @@ impl Interface {
             return Err(errors);
         }
         Ok(result)
-    }
-}
-
-impl Struct {
-    pub(crate) fn fingerprint(&self) -> Fingerprint {
-        sha256(&[format!("{}::{self}", self.module).as_bytes()])
     }
 }
 
@@ -218,13 +232,13 @@ impl Signature {
     }
 }
 
-impl fmt::Display for Struct {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+impl Struct {
+    fn write(&self, f: &mut fmt::Formatter, name_of: impl Fn(&Ty) -> String) -> fmt::Result {
         writeln!(f, "struct {} {{", self.name)?;
         for (name, ty) in &self.fields {
-            writeln!(f, "    {name}: {ty}")?;
+            writeln!(f, "    {name}: {}", name_of(ty))?;
         }
-        write!(f, "}}")
+        writeln!(f, "}}")
     }
 }
 
@@ -241,6 +255,12 @@ fn docs(f: &mut fmt::Formatter, docs: &Option<String>) -> fmt::Result {
 /// Alternate formatting omits documentation for `--no-docs` and the checker.
 impl fmt::Display for Interface {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let name_of = |ty: &Ty| match ty {
+            Ty::Struct(def) if def.module.as_ref() != self.path => {
+                format!("{}::{}", self.imports[def.module.as_ref()], def.name)
+            }
+            _ => ty.name().into(),
+        };
         let mut gap = "";
         for (path, alias) in &self.imports {
             write!(f, "import {path}")?;
@@ -253,19 +273,14 @@ impl fmt::Display for Interface {
         for export in &self.structs {
             f.write_str(gap)?;
             docs(f, &export.docs)?;
-            writeln!(f, "{}", export.def)?;
+            export.def.write(f, name_of)?;
             gap = "\n";
         }
         for export in &self.exports {
             f.write_str(gap)?;
             docs(f, &export.docs)?;
             write!(f, "fn {}", export.name)?;
-            export.signature.write(f, |ty| match ty {
-                Ty::Struct(def) if def.module.as_ref() != self.path => {
-                    format!("{}::{}", self.imports[def.module.as_ref()], def.name)
-                }
-                _ => ty.name().into(),
-            })?;
+            export.signature.write(f, name_of)?;
             writeln!(f)?;
             gap = "\n";
         }

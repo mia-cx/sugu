@@ -423,42 +423,41 @@ fn publish(root: &Path, loaded: &mut Loaded, cached: &[Hit]) -> Option<()> {
         .flat_map(public_imports)
         .map(|import| import.path.join("::"))
         .collect();
-    let mut declarations = lower::Interfaces::new();
-    for name in needed {
-        let Some((path, _)) = loaded.interfaces.get_key_value(name.as_str()) else {
-            // Report the missing import at its declaration, once.
-            declarations.insert(name.into(), None);
-            continue;
-        };
-        let parsed;
-        let file = if let Some(file) = loaded.files.get(path).or_else(|| external.get(path)) {
-            Some(file)
-        } else if let Some(hit) = cached.iter().find(|h| h.name == *path) {
-            parsed = parser::parse_interface(lexer::lex(&hit.record.interface)).ok()?;
-            Some(&parsed)
-        } else {
-            None
-        };
-        // A broken declaration is diagnosed in its own file below.
-        declarations.insert(
-            path.clone(),
-            file.and_then(|file| Interface::declarations_only(path, file).ok()),
-        );
+    for hit in cached {
+        if needed.contains(hit.name.as_ref()) && !external.contains_key(&hit.name) {
+            let file = parser::parse_interface(lexer::lex(&hit.record.interface)).ok()?;
+            external.insert(hit.name.clone(), file);
+        }
     }
-    for (name, file) in &loaded.files {
-        match Interface::publish(name, file, &declarations) {
+    // Function signatures may cycle. Only the graph of fields has to be acyclic.
+    let files = loaded.files.iter().chain(&external);
+    let mut definitions = crate::structs::resolve(files.clone(), &loaded.interfaces, true, &[]);
+    let mut declarations: lower::Interfaces =
+        needed.into_iter().map(|name| (name.into(), None)).collect();
+    for (name, file) in files.clone() {
+        let local = definitions[name].as_ref().ok();
+        if declarations.contains_key(name) {
+            declarations.insert(
+                name.clone(),
+                local.map(|defs| Interface::declarations(name, file, defs)),
+            );
+        }
+    }
+    for (name, file) in files {
+        let local = definitions.remove(name).unwrap();
+        let interface =
+            local.and_then(|local| Interface::signatures(name, file, &declarations, local));
+        match interface {
             Ok(interface) => {
                 loaded.interfaces.insert(name.clone(), Some(interface));
             }
+            // A stale interface is a cache miss. Check its source for real errors.
+            Err(_) if external.contains_key(name) => return None,
             Err(errors) if errors.is_empty() => {}
             Err(errors) => loaded
                 .problems
                 .push(Problem::Source(source_path(root, name), errors)),
         }
-    }
-    for (name, file) in external {
-        let interface = Interface::publish(&name, &file, &declarations).ok()?;
-        loaded.interfaces.insert(name, Some(interface));
     }
     Some(())
 }

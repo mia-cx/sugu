@@ -1,0 +1,243 @@
+//! Resolve struct fields before function signatures. Module imports may cycle,
+//! but a by-value field must always have a finite layout.
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use crate::ast::{File, StructDecl, TypeName};
+use crate::ir::{HostSig, Struct, Ty};
+use crate::lower::{Interfaces, PRELUDE, scalar};
+use crate::{Code, Diagnostic};
+
+const MAX_DEPTH: usize = 32;
+pub type Definitions = BTreeMap<String, Rc<Struct>>;
+type Name = (Rc<str>, String);
+type ResultMap = BTreeMap<Rc<str>, Result<Definitions, Vec<Diagnostic>>>;
+
+/// Resolve a group of public declarations together, or a single file against
+/// the public types its dependencies have already resolved.
+pub fn resolve<'a>(
+    files: impl IntoIterator<Item = (&'a Rc<str>, &'a File)>,
+    imports: &Interfaces,
+    public: bool,
+    hosts: &[HostSig],
+) -> ResultMap {
+    let mut group = Group {
+        imports,
+        declarations: BTreeMap::new(),
+        active: BTreeSet::new(),
+        resolved: BTreeMap::new(),
+        results: BTreeMap::new(),
+    };
+    for (path, file) in files {
+        group.results.insert(path.clone(), Ok(Definitions::new()));
+        for decl in &file.structs {
+            if public && decl.export.is_none() {
+                continue;
+            }
+            let name = &decl.name;
+            let key = (path.clone(), name.clone());
+            if scalar(name).is_some()
+                || PRELUDE.contains(&name.as_str())
+                || group.declarations.contains_key(&key)
+                || (public
+                    && file
+                        .structs
+                        .iter()
+                        .any(|d| d.export.is_none() && d.name == *name))
+                || file.functions.iter().any(|f| f.name == *name)
+                || hosts.iter().any(|h| h.name == *name)
+            {
+                group.fail(
+                    path,
+                    Some(Diagnostic::new(
+                        Code::DuplicateName,
+                        decl.span,
+                        format!("the name `{name}` is already taken"),
+                    )),
+                );
+                continue;
+            }
+            group.declarations.insert(key, (file, decl));
+        }
+    }
+    for key in group.declarations.keys().cloned().collect::<Vec<_>>() {
+        if let Some(def) = group.get(&key)
+            && let Some(Ok(local)) = group.results.get_mut(&key.0)
+        {
+            local.insert(key.1, def);
+        }
+    }
+    group.results
+}
+
+struct Group<'a> {
+    imports: &'a Interfaces,
+    declarations: BTreeMap<Name, (&'a File, &'a StructDecl)>,
+    active: BTreeSet<Name>,
+    resolved: BTreeMap<Name, Option<Rc<Struct>>>,
+    results: ResultMap,
+}
+
+impl Group<'_> {
+    fn fail(&mut self, path: &Rc<str>, error: Option<Diagnostic>) {
+        let result = self.results.get_mut(path).expect("known module");
+        if result.is_ok() {
+            *result = Err(Vec::new());
+        }
+        if let Err(errors) = result {
+            errors.extend(error);
+        }
+    }
+
+    fn get(&mut self, key: &Name) -> Option<Rc<Struct>> {
+        if let Some(done) = self.resolved.get(key) {
+            return done.clone();
+        }
+        self.active.insert(key.clone());
+        let (file, decl) = self.declarations[key];
+        let result = match self.build(&key.0, file, decl) {
+            Ok(def) => Some(Rc::new(def)),
+            Err(error) => {
+                self.fail(&key.0, error);
+                None
+            }
+        };
+        self.active.remove(key);
+        self.resolved.insert(key.clone(), result.clone());
+        result
+    }
+
+    fn build(
+        &mut self,
+        path: &Rc<str>,
+        file: &File,
+        decl: &StructDecl,
+    ) -> Result<Struct, Option<Diagnostic>> {
+        if decl.fields.is_empty() {
+            return Err(Some(Diagnostic::new(
+                Code::EmptyStruct,
+                decl.span,
+                "a struct needs at least one field",
+            )));
+        }
+        let mut fields = Vec::new();
+
+        let mut names = BTreeSet::new();
+        for field in &decl.fields {
+            if !names.insert(&field.name) {
+                return Err(Some(Diagnostic::new(
+                    Code::DuplicateName,
+                    field.span,
+                    format!("field `{}` is declared twice", field.name),
+                )));
+            }
+            let ty = self.field(path, file, &field.ty)?;
+            fields.push((field.name.clone(), ty));
+        }
+        let def = Struct::new(path.clone(), decl.name.clone(), fields);
+        if def.depth > MAX_DEPTH {
+            return Err(Some(too_deep(decl.span)));
+        }
+        let size = def.layout().size();
+        if size > crate::ir::MAX_STRUCT {
+            let message = format!(
+                "`{}` takes {size} bytes, and a struct at most {}",
+                def.name,
+                crate::ir::MAX_STRUCT
+            );
+            return Err(Some(Diagnostic::new(Code::TooLarge, decl.span, message)));
+        }
+        Ok(def)
+    }
+
+    fn field(
+        &mut self,
+        path: &Rc<str>,
+        file: &File,
+        ty: &TypeName,
+    ) -> Result<Ty, Option<Diagnostic>> {
+        let name = &ty.name;
+        let module = if let Some((alias, at)) = &ty.qualifier {
+            let Some(import) = file.imports.iter().find(|i| i.name == *alias) else {
+                return Err(Some(Diagnostic::new(
+                    Code::UnimportedModule,
+                    *at,
+                    format!("no import names a module `{alias}`"),
+                )));
+            };
+            Rc::from(import.path.join("::"))
+        } else {
+            if let Some(ty) = scalar(name) {
+                return Ok(ty);
+            }
+            path.clone()
+        };
+        let key = (module.clone(), name.clone());
+        if ty.qualifier.is_some()
+            && self
+                .declarations
+                .get(&key)
+                .is_some_and(|(_, decl)| decl.export.is_none())
+        {
+            return Err(Some(Diagnostic::new(
+                Code::NotExported,
+                ty.span,
+                format!("module `{module}` does not export a struct named `{name}`"),
+            )));
+        }
+        if self.active.contains(&key) {
+            return Err(Some(Diagnostic::new(
+                Code::RecursiveStruct,
+                ty.span,
+                format!("a field would make `{name}` contain itself"),
+            )));
+        }
+        if self.declarations.contains_key(&key) {
+            if self.active.len() == MAX_DEPTH {
+                return Err(Some(too_deep(ty.span)));
+            }
+            return self.get(&key).map(Ty::Struct).ok_or(None);
+        }
+        if ty.qualifier.is_none() {
+            if file
+                .structs
+                .iter()
+                .any(|d| d.name == *name && d.export.is_none())
+            {
+                return Err(Some(Diagnostic::new(
+                    Code::PrivateType,
+                    ty.span,
+                    format!("export the struct `{name}` before using it in a public field"),
+                )));
+            }
+            return Err(Some(Diagnostic::new(
+                Code::UnknownType,
+                ty.span,
+                format!("unknown type `{name}`"),
+            )));
+        }
+        if !self.results.contains_key(&module) {
+            let interface = self
+                .imports
+                .get(&module)
+                .and_then(Option::as_ref)
+                .ok_or(None)?;
+            if let Some(item) = interface.structs.iter().find(|s| s.def.name == *name) {
+                return Ok(Ty::Struct(item.def.clone()));
+            }
+        }
+        Err(Some(Diagnostic::new(
+            Code::NotExported,
+            ty.span,
+            format!("module `{module}` does not export a struct named `{name}`"),
+        )))
+    }
+}
+
+fn too_deep(span: crate::Span) -> Diagnostic {
+    Diagnostic::new(
+        Code::StructDepth,
+        span,
+        format!("structs can nest at most {MAX_DEPTH} levels deep"),
+    )
+}

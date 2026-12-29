@@ -91,16 +91,7 @@ pub(crate) fn unit(
     }
     let mut declared = BTreeSet::new();
     for ty in locals.chain(returns) {
-        if let Ty::Struct(def) = ty
-            && declared.insert((&def.module, &def.name))
-        {
-            let name = c_type(ty);
-            let _ = writeln!(c, "typedef struct {name} {{");
-            for (index, (field, ty)) in def.fields.iter().enumerate() {
-                let _ = writeln!(c, "    {} f{index}; /* {field} */", c_type(ty));
-            }
-            let _ = writeln!(c, "}} {name};");
-        }
+        declare(&mut c, ty, &mut declared);
     }
     c.push_str(&prototypes);
     let prefix = module_prefix(path);
@@ -135,6 +126,23 @@ pub(crate) fn unit(
         );
     }
     c
+}
+
+/// C needs a complete definition of every field before its containing type.
+fn declare<'a>(c: &mut String, ty: &'a Ty, declared: &mut BTreeSet<(&'a str, &'a str)>) {
+    let Ty::Struct(def) = ty else { return };
+    if !declared.insert((&def.module, &def.name)) {
+        return;
+    }
+    for (_, field) in &def.fields {
+        declare(c, field, declared);
+    }
+    let name = c_type(ty);
+    let _ = writeln!(c, "typedef struct {name} {{");
+    for (index, (field, ty)) in def.fields.iter().enumerate() {
+        let _ = writeln!(c, "    {} f{index}; /* {field} */", c_type(ty));
+    }
+    let _ = writeln!(c, "}} {name};");
 }
 
 /// Divides the stack of a program before it starts. First it sets aside what the
@@ -371,10 +379,10 @@ impl Emitter<'_> {
                 let value = self.rvalue(value);
                 self.line(depth, &format!("{} = {value};", self.local(*dst)));
             }
-            Stmt::SetField { base, index, value } => {
+            Stmt::SetField { place, value } => {
                 self.line(
                     depth,
-                    &format!("{}.f{index} = {};", self.local(*base), self.operand(*value)),
+                    &format!("{} = {};", self.place(place), self.operand(*value)),
                 );
             }
             Stmt::Call { callee, args, span } => {
@@ -427,7 +435,7 @@ impl Emitter<'_> {
     fn rvalue(&self, rvalue: &Rvalue) -> String {
         match rvalue {
             Rvalue::Use(operand) => self.operand(*operand),
-            Rvalue::Field { base, index } => format!("{}.f{index}", self.local(*base)),
+            Rvalue::Field(place) => self.place(place),
             Rvalue::Struct { def, fields } => {
                 let values = fields
                     .iter()
@@ -483,10 +491,7 @@ impl Emitter<'_> {
                 Argument::Value(value) => arguments.push_str(&self.operand(*value)),
                 Argument::Borrow { place, .. } => {
                     arguments.push('&');
-                    arguments.push_str(&self.local(place.root));
-                    if let Some(index) = place.field {
-                        let _ = write!(arguments, ".f{index}");
-                    }
+                    arguments.push_str(&self.place(place));
                 }
             }
             arguments.push_str(", ");
@@ -504,6 +509,14 @@ impl Emitter<'_> {
             span.line,
             span.col
         )
+    }
+
+    fn place(&self, place: &crate::ir::Place) -> String {
+        let mut text = self.local(place.root);
+        for index in &place.path {
+            let _ = write!(text, ".f{index}");
+        }
+        text
     }
 
     fn local(&self, id: usize) -> String {
