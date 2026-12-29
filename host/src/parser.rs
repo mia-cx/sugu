@@ -389,7 +389,7 @@ impl Parser {
 
     fn call(&mut self) -> PResult<Expr> {
         let span = self.span();
-        let callee = self.callee()?;
+        let callee = Box::new(self.callee()?);
         self.expect(Tok::LParen, "`(`")?;
         let mut args: Vec<Arg> = Vec::new();
         while *self.peek() != Tok::RParen {

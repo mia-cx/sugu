@@ -90,7 +90,12 @@ pub enum ExprKind {
     Neg(Box<Expr>),
     Not(Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
-    Call { callee: Callee, args: Vec<Arg> },
+    /// The callee is boxed because the parser holds an `Expr` in every
+    /// recursive frame, and a larger one overflows a 2 MiB host stack.
+    Call {
+        callee: Box<Callee>,
+        args: Vec<Arg>,
+    },
 }
 
 /// `name`, or `qualifier#name` for a function in an imported module.

@@ -435,6 +435,14 @@ fn excessive_compiler_nesting_returns_diagnostics_without_aborting_the_host() {
                 let source = format!("fn ok() -> Int {{ return {expression} }}");
                 let script = runtime.compile(&source).unwrap();
                 assert_eq!(runtime.call(&script, "ok", &[]).unwrap(), int(81));
+                // The deepest nesting the limit allows fits this stack too.
+                // Calls use the most stack per level.
+                let expression = format!("{}7{}", "id(".repeat(197), ")".repeat(197));
+                let source = format!(
+                    "fn id(n: Int) -> Int {{ return n }}\nfn deep() -> Int {{ return {expression} }}"
+                );
+                let script = runtime.compile(&source).unwrap();
+                assert_eq!(runtime.call(&script, "deep", &[]).unwrap(), int(7));
             })
             .unwrap()
             .join()
