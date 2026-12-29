@@ -132,7 +132,7 @@ investment. Stable F# is the fallback if Rust needs excessive scaffolding.
 Check JavaScript against the same portable behavior. Explicitly model invalid
 storage in the interpreter so host reachability cannot conceal native lifetime
 bugs. Require measured copying and peak-memory growth limits before the port.
-Freeing replaced values promptly must be shown to keep long-lived state bounded.
+Repeat the replaced-state measurements with compiler output and on Apple silicon.
 
 ## Design decisions
 
@@ -142,6 +142,11 @@ Mia settled these on 2026-12-29. Each links to the research behind it.
   (may change). `move` hands over a value that can't be copied, such as a pixel
   buffer or file. Functions return owned values, never borrows. The compiler
   warns about large copies. ([research](docs/research/ownership-signatures.md))
+- **Freeing memory.** Each separately replaceable value has its own storage from
+  the system allocator, freed during the edit that replaces it. In a C prototype
+  this kept memory flat over 20,000 edits, at Rust's speed. Shared scratch space
+  for short-lived batches is a later optimisation, added only where it is
+  measured to help. ([research](docs/research/replaced-state.md))
 - **No variable capture.** A control names a function and passes it data with
   `with`. Capturing copies of plain data may be added if this proves tiresome.
   ([research](docs/research/ui-model.md#verdict-on-variable-capture))
