@@ -70,8 +70,8 @@ pub fn interfaces(path: &Path) -> Result<Vec<(PathBuf, Interface)>, Error> {
     }
     let published = loaded.interfaces.into_iter();
     Ok(published
+        .filter_map(|(name, interface)| Some((source_path(path, &name), interface?)))
         .filter(|(_, interface)| !interface.exports.is_empty())
-        .map(|(name, interface)| (source_path(path, &name), interface))
         .collect())
 }
 
@@ -91,12 +91,12 @@ fn in_modules(root: &Path, errors: BTreeMap<Rc<str>, Vec<Diagnostic>>) -> Error 
     )
 }
 
-/// Parsed modules and their interfaces. A module is broken, and in neither
-/// map, when it has an error that keeps its interface from being published.
+/// Parsed modules and their interfaces. A module is broken when an error keeps
+/// its interface from being published. It then has no file here.
 #[derive(Default)]
 struct Loaded {
     files: BTreeMap<Rc<str>, ast::File>,
-    interfaces: BTreeMap<Rc<str>, Interface>,
+    interfaces: lower::Interfaces,
     broken: BTreeMap<Rc<str>, Vec<Diagnostic>>,
 }
 
@@ -123,17 +123,16 @@ fn load(root: &Path, all: bool) -> Result<Loaded, Error> {
         let (interface, file) = match published {
             Ok(published) => published,
             Err(errors) => {
+                loaded.interfaces.insert(name.clone(), None);
                 loaded.broken.insert(name, errors);
                 continue;
             }
         };
-        loaded.interfaces.insert(name.clone(), interface);
+        loaded.interfaces.insert(name.clone(), Some(interface));
         if !all {
             for import in &file.imports {
                 let target = import.path.join("::");
-                if !loaded.interfaces.contains_key(target.as_str())
-                    && !loaded.broken.contains_key(target.as_str())
-                {
+                if !loaded.interfaces.contains_key(target.as_str()) {
                     pending.insert(target.into());
                 }
             }
@@ -157,15 +156,9 @@ fn package(root: &Path, check_all: bool) -> Result<Program, Error> {
         });
     }
 
-    let mut errors = broken.clone();
+    let mut errors = broken;
     let mut modules = BTreeMap::new();
     for (name, file) in files {
-        // Without the interface it imports, a module would only repeat the
-        // broken one's errors in another form.
-        let mut imports = file.imports.iter();
-        if imports.any(|import| broken.contains_key(import.path.join("::").as_str())) {
-            continue;
-        }
         match lower::module(&name, &file, &interfaces, &[], name.as_ref() == "main") {
             Ok(module) => {
                 modules.insert(name, module);

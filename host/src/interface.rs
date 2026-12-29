@@ -85,7 +85,7 @@ impl Interface {
                         span: function.span,
                     });
                 }
-                Err(error) => errors.push(*error),
+                Err(error) => errors.extend(error.map(|error| *error)),
             }
         }
         if !errors.is_empty() {

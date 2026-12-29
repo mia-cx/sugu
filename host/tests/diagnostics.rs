@@ -180,12 +180,22 @@ fn a(x: Bool, y: Bool) -> Bool {
         "{source}"
     );
 
-    // Here nobody but the author knows what the semicolon stood for.
+    // Only the author knows what these were meant to be.
     for unclear in [
         "fn main() { print(1); print(2) }",
         "fn main() { print(1;\n2) }",
+        "fn main() {\n    let a = 1 /;// note\n}",
+        "fn main() { };/// Documents nothing.",
+        "fn main() {\n    let a = true\n    && false\n}",
+        "fn main() { print(&& true) }",
+        "fn main() { print(true &&& true) }",
     ] {
-        assert_eq!(errors(unclear)[0].fix, None);
+        let error = &errors(unclear)[0];
+        assert!(
+            matches!(error.code, Code::Semicolon | Code::WordOperator),
+            "in:\n{unclear}"
+        );
+        assert_eq!(error.fix, None, "in:\n{unclear}");
     }
 }
 

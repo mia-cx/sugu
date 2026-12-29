@@ -129,9 +129,12 @@ fn import_errors_name_the_caller_and_the_missing_or_mistyped_item() {
 #[test]
 fn check_reports_every_broken_file_and_nothing_that_only_follows_from_one() {
     let dir = Package::new("broken");
-    // `user` is fine itself. Its calls can't be checked until `syntax` parses.
+    // Calls into `syntax` can't be checked until it parses. The rest can.
     dir.write("main.sg", "import user\nfn main() { user#go(missing) }");
-    dir.write("user.sg", "import syntax\nexport fn go() { syntax#go() }");
+    dir.write(
+        "user.sg",
+        "import syntax\nexport fn go() { syntax#go() }\nfn b() { print(missing) }",
+    );
     dir.write("syntax.sg", "export fn go( {}");
     dir.write("types.sg", "export fn go(x: Foo) {}");
     fs::write(dir.0.join("utf8.sg"), b"fn a() {}\n\xff").unwrap();
@@ -153,6 +156,7 @@ fn check_reports_every_broken_file_and_nothing_that_only_follows_from_one() {
             "main.sg:2:21",
             "syntax.sg:1:15",
             "types.sg:1:17",
+            "user.sg:3:16",
             "utf8.sg:2:1"
         ]
     );

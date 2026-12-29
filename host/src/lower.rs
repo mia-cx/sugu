@@ -17,22 +17,28 @@ use crate::ir::{
 };
 
 /// Boxed, because every nested expression keeps room for one on the stack.
-type LResult<T> = Result<T, Box<Diagnostic>>;
+/// `None` means a call into a module that has errors of its own, which can't be
+/// checked and isn't a mistake here.
+type LResult<T> = Result<T, Option<Box<Diagnostic>>>;
+
+/// What each module publishes, or `None` when its errors keep it from publishing.
+pub type Interfaces = BTreeMap<Rc<str>, Option<Interface>>;
 
 /// All names in scope for the functions of one file. An imported module
 /// contributes only its interface, even if its source is available.
 struct Scope<'a> {
     path: &'a Rc<str>,
-    imports: BTreeMap<&'a str, (&'a Rc<str>, &'a Interface)>,
+    imports: BTreeMap<&'a str, (&'a Rc<str>, &'a Option<Interface>)>,
     functions: BTreeMap<Rc<str>, Signature>,
     hosts: Vec<(&'a str, Signature)>,
 }
 
-/// Checks one module independently of all other bodies.
+/// Checks one module independently of all other bodies. The list of errors is
+/// empty when all that keeps it from compiling is a broken import.
 pub fn module(
     path: &Rc<str>,
     file: &ast::File,
-    interfaces: &BTreeMap<Rc<str>, Interface>,
+    interfaces: &Interfaces,
     hosts: &[HostSig],
     require_main: bool,
 ) -> Result<Module, Vec<Diagnostic>> {
@@ -57,7 +63,7 @@ pub fn module(
             Ok(sig) => {
                 sigs.insert(Rc::from(decl.name.as_str()), sig);
             }
-            Err(error) => errors.push(*error),
+            Err(error) => errors.extend(error.map(|error| *error)),
         }
     }
     if !errors.is_empty() {
@@ -103,16 +109,20 @@ pub fn module(
     };
     let mut strings = Vec::new();
     let mut functions = BTreeMap::new();
+    let mut complete = true;
     for decl in decls {
         let (name, sig) = scope.functions.get_key_value(decl.name.as_str()).unwrap();
         match lower_function(&scope, decl, sig, &mut strings) {
             Ok(function) => {
                 functions.insert(name.clone(), function);
             }
-            Err(error) => errors.push(*error),
+            Err(error) => {
+                complete = false;
+                errors.extend(error.map(|error| *error));
+            }
         }
     }
-    if !errors.is_empty() {
+    if !complete {
         return Err(errors);
     }
     Ok(Module { functions, strings })
@@ -434,7 +444,8 @@ impl<'a> FnLower<'a> {
                     format!("no import names a module `{alias}`"),
                 ));
             };
-            let Some(export) = interface.export(name) else {
+            let export = interface.as_ref().ok_or(None)?.export(name);
+            let Some(export) = export else {
                 let message = format!("module `{path}` does not export `{name}`");
                 return Err(error(Code::NotExported, callee.span, message));
             };
@@ -731,11 +742,11 @@ impl<'a> FnLower<'a> {
     }
 }
 
-fn error(code: Code, span: Span, message: impl Into<String>) -> Box<Diagnostic> {
-    Box::new(Diagnostic::new(code, span, message))
+fn error(code: Code, span: Span, message: impl Into<String>) -> Option<Box<Diagnostic>> {
+    Some(Box::new(Diagnostic::new(code, span, message)))
 }
 
-fn unknown_variable(name: &str, span: Span) -> Box<Diagnostic> {
+fn unknown_variable(name: &str, span: Span) -> Option<Box<Diagnostic>> {
     error(
         Code::UnknownVariable,
         span,
