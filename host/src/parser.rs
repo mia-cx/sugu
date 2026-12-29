@@ -381,15 +381,20 @@ impl Parser {
                 "`else` must be on the same line as the `}` that closes the `if` block",
             )),
             _ => {
+                let start = self.pos;
                 let target = self.expr()?;
                 if !self.eat(&Tok::Assign) {
                     return Ok(Stmt::Expr(target));
                 }
-                if !matches!(target.projection().0.kind, ExprKind::Var(_)) {
+                // Parentheses disappear from the expression tree.
+                let first = &self.tokens[start];
+                if !matches!(first.tok, Tok::Ident(_))
+                    || !matches!(target.projection().0.kind, ExprKind::Var(_))
+                {
                     return Err(error_at(
                         Code::UnexpectedToken,
-                        target.span,
-                        "assign to a variable or one of its fields",
+                        first.span,
+                        "assign to a variable or one of its fields, as in `line.to.x = 2`",
                     ));
                 }
                 Ok(Stmt::Assign {
