@@ -5,6 +5,53 @@ use std::rc::Rc;
 
 use sugu::{CallError, CompileError, HostKind, HostType, RegisterError, Runtime, Script, Stop};
 
+#[test]
+fn a_call_can_combine_two_integer_rows_into_a_shorter_one() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            "fn pair(a: Array<Int>, b: Array<Int>, offset: Int) -> Array<Int> {
+            a[0] = a[0] + b[0] + offset
+            Array#remove(&mut a, 1)
+            return move a
+        }",
+        )
+        .unwrap();
+    let result: Vec<i32> = runtime
+        .call_as(&script, "pair", (vec![8, 2], vec![-4, 6], 1))
+        .unwrap();
+    assert_eq!(result, [5]);
+}
+
+#[test]
+fn integer_rows_obey_the_call_budget_and_release_it_after_failure() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile("fn echo(xs: Array<Int>) -> Array<Int> { return move xs }")
+        .unwrap();
+    let row = || (vec![0; 128],);
+    runtime.set_heap_limit(1);
+    assert!(matches!(
+        runtime.call_as::<Vec<i32>>(&script, "echo", row()),
+        Err(CallError::Panic {
+            message: "out of memory",
+            ..
+        })
+    ));
+    runtime.set_heap_limit(1 << 20);
+    runtime.set_fuel(200);
+    assert!(matches!(
+        runtime.call_as::<Vec<i32>>(&script, "echo", row()),
+        Err(CallError::OutOfFuel)
+    ));
+    assert_eq!(
+        runtime
+            .call_as::<Vec<i32>>(&script, "echo", (vec![],))
+            .unwrap(),
+        []
+    );
+}
+
 const IMAGE: &str = "\
 /// A picture that the app keeps.
 move struct Image

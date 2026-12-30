@@ -11,7 +11,9 @@ fn main() {
         let path = entry.unwrap().path();
         if path.extension().is_some_and(|ext| ext == "sg") {
             let source = fs::read_to_string(&path).unwrap();
-            fs::write(out.join(path.file_name().unwrap()), shipped(&source)).unwrap();
+            // A nested Cargo build (examples/photo) can sit inside a tree checked by sugu fmt.
+            let generated = out.join(path.file_name().unwrap()).with_extension("sg.inc");
+            fs::write(generated, shipped(&source)).unwrap();
         }
     }
 

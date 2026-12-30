@@ -1,0 +1,42 @@
+// The rank of a cell in the repeating 8 by 8 Bayer pattern.
+fn rank(x: Int, y: Int) -> Int {
+    let value = 0
+    for bit in 0..3 {
+        let a = x % 2
+        let b = y % 2
+        value = value * 4 + 2 * ((a + b) % 2) + b
+        x = x / 2
+        y = y / 2
+    }
+    return value
+}
+
+// Round to the nearest byte and clip to the sRGB range.
+fn channel(value: Int, shift: Int) -> Int {
+    let n = (value * 512000 + shift + 256000) / 512000
+    if n < 0 {
+        return 0
+    }
+    if n > 255 {
+        return 255
+    }
+    return n
+}
+
+/// Adjust a row of RGBA bytes at zero-based y. Strength runs from 0 to 1000.
+fn apply(row: Array<Int>, y: Int, strength: Int) -> Array<Int> {
+    // The centred rank is (2 * rank - 63) / 128. Apply a quarter of that
+    // across the 255 levels, with strength in thousandths (128 * 4 * 1000).
+    let shifts: Array<Int> = []
+    for x in 0..8 {
+        Array#push(&mut shifts, (2 * rank(x, y) - 63) * 255 * strength)
+    }
+    for x in 0..Array#len(&row) / 4 {
+        let shift = shifts[x % 8]
+        let i = x * 4
+        row[i] = channel(row[i], shift)
+        row[i + 1] = channel(row[i + 1], shift)
+        row[i + 2] = channel(row[i + 2], shift)
+    }
+    return move row
+}

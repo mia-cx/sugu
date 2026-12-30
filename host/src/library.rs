@@ -12,7 +12,7 @@ use crate::{ast, lexer, parser};
 macro_rules! modules {
     ($($name:literal),*) => {
         const MODULES: &[(&str, &str)] = &[$(
-            (concat!("std::", $name), include_str!(concat!(env!("OUT_DIR"), "/", $name, ".sg"))),
+            (concat!("std::", $name), include_str!(concat!(env!("OUT_DIR"), "/", $name, ".sg.inc"))),
         )*];
         pub const WITH_TESTS: &[(&str, &str)] = &[$(
             (concat!("std::", $name), include_str!(concat!("../std/", $name, ".sg"))),

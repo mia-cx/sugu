@@ -146,6 +146,19 @@ impl Drop for Array {
 }
 
 impl Array {
+    fn new(item: &Ty, remaining: &Rc<Cell<usize>>) -> Self {
+        Self {
+            items: Vec::new(),
+            remaining: remaining.clone(),
+            item_bytes: memory(item),
+        }
+    }
+
+    /// The caller has checked that the returned array contains only integers.
+    pub(crate) fn integers(&self) -> Vec<i32> {
+        self.items.iter().map(int).collect()
+    }
+
     /// Both growth and an explicit copy start with a full buffer.
     fn reserve(&mut self, next: usize, span: Span) -> Result<(), Trap> {
         let cap = self.items.capacity();
@@ -436,15 +449,11 @@ pub fn run(mut program: Program, world: World) -> Result<u8, (Rc<str>, Trap)> {
         heap_limit: DEFAULT_HEAP_LIMIT,
     };
     let origin = entry.code.origin;
-    let status = trace_with(&program, entry, env, false, |remaining| {
+    let status = trace_with(&program, entry, env, false, |remaining, _| {
         if entry.code.param_modes.is_empty() {
             return Ok(Vec::new());
         }
-        let mut array = Array {
-            items: Vec::new(),
-            remaining: remaining.clone(),
-            item_bytes: memory(&Ty::String),
-        };
+        let mut array = Array::new(&Ty::String, remaining);
         for argument in world.arguments {
             array.push(Value::Str(Text::Shared(argument.clone())), origin)?;
         }
@@ -461,11 +470,17 @@ pub fn run(mut program: Program, world: World) -> Result<u8, (Rc<str>, Trap)> {
 /// What a call returns, or why it stopped and in which module.
 pub(crate) type Returned = Result<Option<Value>, (Rc<str>, Trap)>;
 
+/// Arguments from the embedding API, before charging for the interpreter's storage.
+pub enum Incoming {
+    Value(Value),
+    Integers(Vec<i32>),
+}
+
 /// Calls `func` in its defining module with arguments matching its parameters.
 pub(crate) fn call(
     program: &Executable,
     func: &LinkedFunction,
-    args: Vec<Value>,
+    args: Vec<Incoming>,
     env: Env,
 ) -> Returned {
     trace(program, func, args, env, false).returned
@@ -483,17 +498,32 @@ pub(crate) struct Traced {
 pub(crate) fn trace(
     program: &Executable,
     func: &LinkedFunction,
-    args: Vec<Value>,
+    args: Vec<Incoming>,
     env: Env,
     watch: bool,
 ) -> Traced {
-    trace_with(program, func, env, watch, |remaining| {
+    trace_with(program, func, env, watch, |remaining, fuel| {
         let mut held = Vec::new();
-        for arg in &args {
-            held::collect(arg, &mut held);
+        let mut values = Vec::with_capacity(args.len());
+        for arg in args {
+            values.push(match arg {
+                Incoming::Value(value) => {
+                    held::collect(&value, &mut held);
+                    value
+                }
+                Incoming::Integers(items) => {
+                    spend(fuel, items.len() as u64)?;
+                    let mut array = Array::new(&Ty::Int, remaining);
+                    if !items.is_empty() {
+                        array.reserve(items.len(), func.code.origin)?;
+                        array.items.extend(items.into_iter().map(Value::Int));
+                    }
+                    Value::Array(Box::new(array))
+                }
+            });
         }
         match held::settle(remaining, &held) {
-            true => Ok(args),
+            true => Ok(values),
             false => Err(panic(PANIC_MEMORY, func.code.origin)),
         }
     })
@@ -505,7 +535,7 @@ fn trace_with(
     func: &LinkedFunction,
     env: Env,
     watch: bool,
-    args: impl FnOnce(&Rc<Cell<usize>>) -> Result<Vec<Value>, Trap>,
+    args: impl FnOnce(&Rc<Cell<usize>>, &mut Option<u64>) -> Result<Vec<Value>, Trap>,
 ) -> Traced {
     let mut interp = Interp {
         program,
@@ -528,7 +558,7 @@ fn trace_with(
             ran: interp.ran,
         };
     }
-    let args = match args(&interp.remaining) {
+    let args = match args(&interp.remaining, &mut interp.env.fuel) {
         Ok(args) => args,
         Err(error) => {
             return Traced {
@@ -549,8 +579,9 @@ fn trace_with(
     interp.locals.clear();
     // A panic leaves the blocks around it open.
     interp.provided.clear();
-    // Text and the host's own values can outlive the stack when returned to the host.
+    // The returned value can outlive the stack.
     let returned_bytes = match &returned {
+        Ok(Some(Value::Array(array))) => array.items.capacity() * array.item_bytes,
         Ok(Some(value)) => text::charged(value) + held::charged(value),
         _ => 0,
     };
@@ -938,11 +969,9 @@ impl<'a> Interp<'a, '_> {
                                 value: line.map(|line| Box::new(Value::Str(line))),
                             }
                         }
-                        Rvalue::EmptyArray(item, _) => Value::Array(Box::new(Array {
-                            items: Vec::new(),
-                            remaining: self.remaining.clone(),
-                            item_bytes: memory(item),
-                        })),
+                        Rvalue::EmptyArray(item, _) => {
+                            Value::Array(Box::new(Array::new(item, &self.remaining)))
+                        }
                         Rvalue::EmptyMap(types, _) => Value::Map(Box::new(Map::new(
                             memory(&types.key) + memory(&types.value),
                             self.remaining.clone(),
@@ -1133,6 +1162,9 @@ impl<'a> Interp<'a, '_> {
                         && let Some(value) = &value
                     {
                         text::charge(&mut self.env.fuel, longest_text(value))?;
+                        if let Value::Array(array) = value {
+                            spend(&mut self.env.fuel, array.items.len() as u64)?;
+                        }
                     }
                     let value = self.leave(value);
                     if self.calls.is_empty() {
