@@ -265,11 +265,13 @@ impl fmt::Display for Interface {
         fn spell(ty: &Ty, interface: &Interface) -> String {
             match ty {
                 Ty::Array(inner) => format!("Array<{}>", spell(inner, interface)),
-                Ty::Result(pair) => format!(
-                    "Result<{}, {}>",
-                    spell(&pair[0], interface),
-                    spell(&pair[1], interface)
-                ),
+                Ty::Variant(types) => {
+                    let value = spell(&types.value, interface);
+                    match &types.error {
+                        Some(error) => format!("Result<{value}, {}>", spell(error, interface)),
+                        None => format!("Option<{value}>"),
+                    }
+                }
                 Ty::Struct(def) if def.module.as_ref() != interface.path => {
                     format!("{}::{}", interface.imports[def.module.as_ref()], def.name)
                 }

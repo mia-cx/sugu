@@ -11,7 +11,7 @@ use crate::diag::{Code, Diagnostic, Span};
 use crate::interface::{Interface, Signature};
 use crate::ir::{
     Argument, BinOp, Callee, Function, HostSig, Local, LocalId, MAX_FRAME, Mode, Module, Offset,
-    Operand, Place, Rvalue, Step, Stmt, Struct, Symbol, TextOp, Ty,
+    Operand, Place, Rvalue, Step, Stmt, Struct, Symbol, TextOp, Ty, Variants,
 };
 
 /// Boxed, because every nested expression keeps room for one on the stack.
@@ -32,7 +32,7 @@ struct Scope<'a> {
 }
 
 /// Functions every program has. No other function or type may take their names.
-pub const PRELUDE: [&str; 5] = ["print", "expect", "replace", "Ok", "Err"];
+pub const PRELUDE: [&str; 6] = ["print", "expect", "replace", "Ok", "Err", "Some"];
 
 /// Keep array lengths distinct from integer fields named `length`.
 pub const EXPECT_LENGTH: usize = 3;
@@ -369,7 +369,7 @@ impl<'a> Types<'a> {
         callee.is_type
             || (callee.qualifier.is_none()
                 && (self.local.contains_key(&callee.name)
-                    || matches!(callee.name.as_str(), "Ok" | "Err")))
+                    || matches!(callee.name.as_str(), "Ok" | "Err" | "Some")))
     }
 }
 
@@ -663,11 +663,23 @@ impl<'a> FnLower<'a> {
                 self.branches(cond, then_body, else_body, None, out)?;
             }
             ast::Stmt::Match { value, arms } => {
-                let (value, types) = self.result_operand(value, "match", out)?;
+                let (operand, types) = self.variant_operand(value, "match", out)?;
+                if arms[1].binding.is_some() != types.error.is_some() {
+                    let message = if types.error.is_some() {
+                        "match a Result with `Ok(name)` and `Err(name)`"
+                    } else {
+                        "match an Option with `Some(name)` and `None`"
+                    };
+                    return Err(error(Code::TypeMismatch, value.span, message));
+                }
                 let tag = self.temp(Ty::Bool);
-                let payloads = [0, 1].map(|i| self.push_local(&arms[i].name, types[i].clone()));
+                let payloads = [0, 1].map(|i| {
+                    arms[i].binding.as_ref().map(|(name, _)| {
+                        self.push_local(name, types.payload(i == 0).unwrap().clone())
+                    })
+                });
                 out.push(Stmt::Unpack {
-                    value,
+                    value: operand,
                     tag,
                     payloads,
                 });
@@ -752,15 +764,16 @@ impl<'a> FnLower<'a> {
         cond: Operand,
         yes: &[ast::Stmt],
         no: &[ast::Stmt],
-        bindings: Option<(&[ast::Arm; 2], [LocalId; 2])>,
+        bindings: Option<(&[ast::Arm; 2], [Option<LocalId>; 2])>,
         out: &mut Vec<Stmt>,
     ) -> LResult<()> {
         let branch = |this: &mut Self, i: usize, body: &[ast::Stmt]| {
             this.scopes.push(Vec::new());
-            if let Some((arms, ids)) = bindings {
-                let arm = &arms[i];
-                this.unused(&arm.name, arm.span)?;
-                this.bind(&arm.name, ids[i]);
+            if let Some((arms, ids)) = bindings
+                && let Some((name, span)) = &arms[i].binding
+            {
+                this.unused(name, *span)?;
+                this.bind(name, ids[i].unwrap());
             }
             this.scoped(body)
         };
@@ -782,65 +795,99 @@ impl<'a> FnLower<'a> {
         Ok(())
     }
 
-    fn result_operand(
+    fn variant_type(name: &str, span: Span, expected: Option<&Ty>) -> LResult<Rc<Variants>> {
+        let optional = matches!(name, "Some" | "None");
+        if let Some(Ty::Variant(types)) = expected
+            && types.error.is_none() == optional
+        {
+            return Ok(types.clone());
+        }
+        if let Some(ty) = expected {
+            let kind = if optional { "an Option" } else { "a Result" };
+            return Err(error(
+                Code::TypeMismatch,
+                span,
+                format!("expected {ty}, but `{name}` constructs {kind}"),
+            ));
+        }
+        let example = match name {
+            "None" => "let x: Option<Int> = None",
+            "Some" => "let x: Option<Int> = Some(3)",
+            "Err" => "let r: Result<Int, String> = Err(\"missing\")",
+            _ => "let r: Result<Int, String> = Ok(3)",
+        };
+        Err(error(
+            Code::TypeMismatch,
+            span,
+            format!("give `{name}` a type, as in `{example}`"),
+        ))
+    }
+
+    fn variant_operand(
         &mut self,
         expr: &Expr,
         keyword: &str,
         out: &mut Vec<Stmt>,
-    ) -> LResult<(Operand, Rc<[Ty; 2]>)> {
+    ) -> LResult<(Operand, Rc<Variants>)> {
         let (operand, ty) = self.operand(expr, out)?;
-        let Ty::Result(types) = ty else {
+        let Ty::Variant(types) = ty else {
             return Err(error(
                 Code::TypeMismatch,
                 expr.span,
-                format!("`{keyword}` expects a Result, found {ty}"),
+                format!("`{keyword}` expects a Result or Option, found {ty}"),
             ));
         };
         Ok((operand, types))
     }
 
     fn propagate(&mut self, expr: &Expr, span: Span, out: &mut Vec<Stmt>) -> LResult<(Rvalue, Ty)> {
-        let Some(Ty::Result(ret)) = &self.sig.ret else {
+        let Some(Ty::Variant(ret)) = &self.sig.ret else {
             return Err(error(
                 Code::TypeMismatch,
                 span,
-                "`try` needs a function returning Result. Handle both outcomes with `match` here",
+                "`try` needs a function returning Result or Option. Handle both outcomes with `match` here",
             ));
         };
-        let (value, types) = self.result_operand(expr, "try", out)?;
-        if types[1] != ret[1] {
-            return Err(error(
-                Code::TypeMismatch,
-                span,
-                format!(
-                    "`try` would return an error of type {}, but `{}` expects {}",
-                    types[1], self.name, ret[1]
+        let (value, types) = self.variant_operand(expr, "try", out)?;
+        if types.error != ret.error {
+            let message = match (&types.error, &ret.error) {
+                (Some(got), Some(want)) => format!(
+                    "`try` would return an error of type {got}, but `{}` expects {want}", self.name
                 ),
-            ));
+                (None, Some(_)) => "`try` cannot return None from a Result function. Use `match` with `None => return Err(...)`".into(),
+                (Some(_), None) => "`try` cannot return Err from an Option function. Use `match` with `Err(reason) => return None`".into(),
+                _ => unreachable!(),
+            };
+            return Err(error(Code::TypeMismatch, span, message));
         }
         let tag = self.temp(Ty::Bool);
-        let ok = self.temp(types[0].clone());
-        let err = self.push_local("error", types[1].clone());
+        let ok = self.temp(types.value.clone());
+        let err = types
+            .error
+            .as_ref()
+            .map(|ty| (self.push_local("error", ty.clone()), ty));
         out.push(Stmt::Unpack {
             value,
             tag,
-            payloads: [ok, err],
+            payloads: [Some(ok), err.map(|(id, _)| id)],
         });
 
-        // On failure only, repack the error with the caller's success type.
+        // On failure only, return Err or None with the caller's success type.
         // Earlier argument temporaries still belong to the successful path.
-        let ty = Ty::Result(ret.clone());
+        let ty = Ty::Variant(ret.clone());
         let dst = self.push_local("failure", ty.clone());
         let mut failure = vec![Stmt::Assign {
             dst,
-            value: Rvalue::Result {
+            value: Rvalue::Variant {
                 types: ret.clone(),
                 ok: false,
-                value: owned(err, &types[1]),
+                value: err.map(|(id, ty)| owned(id, ty)),
             },
         }];
-        if types[1].needs_drop() {
-            failure.push(Stmt::Drop(err));
+        if let Some((id, ty)) = err
+            && ty.needs_drop()
+        {
+            failure.push(Stmt::Drop(id));
         }
         for &id in self.temps.iter().rev() {
             failure.push(Stmt::Drop(id));
@@ -852,11 +899,11 @@ impl<'a> FnLower<'a> {
             then_body: vec![],
             else_body: failure,
         });
-        Ok((Rvalue::Use(owned(ok, &types[0])), types[0].clone()))
+        Ok((Rvalue::Use(owned(ok, &types.value)), types.value.clone()))
     }
 
     fn discardable(ty: &Ty, span: Span) -> LResult<()> {
-        if matches!(ty, Ty::Result(_)) {
+        if matches!(ty, Ty::Variant(types) if types.error.is_some()) {
             return Err(error(
                 Code::UnhandledResult,
                 span,
@@ -1053,12 +1100,12 @@ impl<'a> FnLower<'a> {
             Self::discardable(ty, span)?;
         }
         let span = Offset::between(self.origin, span);
-        // A native call needs room for a struct it returns, also when nobody
-        // looks at it. As a variable it counts towards the size of the function.
+        // A discarded owner still needs a drop, and a large return value
+        // still counts toward the native frame size.
         let ignored = sig
             .ret
             .clone()
-            .filter(|ty| matches!(ty, Ty::Struct(_) | Ty::Array(_) | Ty::String));
+            .filter(|ty| !matches!(ty, Ty::Int | Ty::Bool));
         out.push(match ignored {
             Some(ty) => Stmt::Assign {
                 dst: self.discard(ty),
@@ -1204,10 +1251,10 @@ impl<'a> FnLower<'a> {
             Ty::Int => 0,
             Ty::Bool => 1,
             Ty::String => 2,
-            Ty::Array(_) | Ty::Result(_) => {
+            Ty::Array(_) | Ty::Variant(_) => {
                 let values = [0, 1].map(|i| {
                     let (Operand::Local(root) | Operand::Take(root)) = values[i] else {
-                        unreachable!("arrays and results are locals")
+                        unreachable!("aggregate values are locals")
                     };
                     Place {
                         root,
@@ -1270,7 +1317,7 @@ impl<'a> FnLower<'a> {
     /// Whether a value stands in the source as it is, with nothing to calculate.
     fn written_out(&self, expr: &Expr) -> bool {
         match &expr.kind {
-            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => true,
+            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::None | ExprKind::Str(_) => true,
             ExprKind::Array(items) => items.iter().all(|v| self.written_out(v)),
             ExprKind::Call { callee, args } => {
                 self.scope.types.constructor(callee)
@@ -1329,7 +1376,7 @@ impl<'a> FnLower<'a> {
                 return Err(unsupported());
             }
             let (operand, ty) = self.value_before(&arg.value, position < last_write, None, out)?;
-            if matches!(ty, Ty::Struct(_) | Ty::Array(_) | Ty::Result(_)) {
+            if matches!(ty, Ty::Struct(_) | Ty::Array(_) | Ty::Variant(_)) {
                 return Err(unsupported());
             }
             values.push(operand);
@@ -1838,6 +1885,17 @@ impl<'a> FnLower<'a> {
             ExprKind::Array(values) => return self.array(values, expected, span, out),
             ExprKind::Int(n) => (Rvalue::Use(Operand::Int(*n)), Ty::Int),
             ExprKind::Bool(b) => (Rvalue::Use(Operand::Bool(*b)), Ty::Bool),
+            ExprKind::None => {
+                let types = Self::variant_type("None", span, expected)?;
+                (
+                    Rvalue::Variant {
+                        types: types.clone(),
+                        ok: false,
+                        value: None,
+                    },
+                    Ty::Variant(types),
+                )
+            }
             ExprKind::Str(text) => {
                 self.strings.push(text.as_str().into());
                 (
@@ -1926,16 +1984,8 @@ impl<'a> FnLower<'a> {
                 if callee.qualifier.is_none() && name == "replace" {
                     return self.replace(callee, args, span, out);
                 }
-                if callee.qualifier.is_none() && matches!(name.as_str(), "Ok" | "Err") {
-                    let Some(Ty::Result(types)) = expected else {
-                        return Err(error(
-                            Code::TypeMismatch,
-                            span,
-                            format!(
-                                "give `{name}` a result type, as in `let r: Result<Int, String> = Ok(3)`"
-                            ),
-                        ));
-                    };
+                if callee.qualifier.is_none() && matches!(name.as_str(), "Ok" | "Err" | "Some") {
+                    let types = Self::variant_type(name, span, expected)?;
                     let [arg] = args.as_slice() else {
                         return Err(error(
                             if args.is_empty() {
@@ -1955,16 +2005,20 @@ impl<'a> FnLower<'a> {
                         ));
                     }
                     Self::check_mode(arg, Mode::Value, "value")?;
-                    let ok = name == "Ok";
-                    let value =
-                        self.typed_operand(&arg.value, types[usize::from(!ok)].clone(), name, out)?;
+                    let ok = name != "Err";
+                    let value = self.typed_operand(
+                        &arg.value,
+                        types.payload(ok).unwrap().clone(),
+                        name,
+                        out,
+                    )?;
                     return Ok((
-                        Rvalue::Result {
+                        Rvalue::Variant {
                             types: types.clone(),
                             ok,
-                            value,
+                            value: Some(value),
                         },
-                        Ty::Result(types.clone()),
+                        Ty::Variant(types),
                     ));
                 }
                 if self.scope.types.constructor(callee) {

@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::ast::{Callee, File, StructDecl, TypeName};
-use crate::ir::{HostSig, Struct, Ty};
+use crate::ir::{HostSig, Struct, Ty, Variants};
 use crate::lower::{Interfaces, PRELUDE, scalar};
 use crate::{Code, Diagnostic};
 
@@ -20,7 +20,8 @@ pub fn container(ty: Ty, span: crate::Span) -> Result<Ty, Diagnostic> {
             Code::TooLarge,
             span,
             format!(
-                "a result takes {size} bytes here, and at most {} are allowed",
+                "{} takes {size} bytes here, and at most {} are allowed",
+                ty.name(),
                 crate::ir::MAX_STRUCT
             ),
         ));
@@ -41,10 +42,14 @@ pub fn resolve_type(
     let resolved = match ty {
         TypeName::Named(name) => return named(name, depth),
         TypeName::Array(item) => Ty::Array(Rc::new(resolve_type(item, depth + 1, named)?)),
-        TypeName::Result(pair, _) => Ty::Result(Rc::new([
-            resolve_type(&pair[0], depth + 1, named)?,
-            resolve_type(&pair[1], depth + 1, named)?,
-        ])),
+        TypeName::Result(pair, _) => Ty::Variant(Rc::new(Variants {
+            value: resolve_type(&pair[0], depth + 1, named)?,
+            error: Some(resolve_type(&pair[1], depth + 1, named)?),
+        })),
+        TypeName::Option(inner, _) => Ty::Variant(Rc::new(Variants {
+            value: resolve_type(inner, depth + 1, named)?,
+            error: None,
+        })),
     };
     container(resolved, ty.span()).map_err(|d| Some(Box::new(d)))
 }
@@ -76,7 +81,7 @@ pub fn resolve<'a>(
             }
             let name = &decl.name;
             let key = (path.clone(), name.clone());
-            if matches!(name.as_str(), "Array" | "Result")
+            if matches!(name.as_str(), "Array" | "Result" | "Option")
                 || scalar(name).is_some()
                 || PRELUDE.contains(&name.as_str())
                 || group.declarations.contains_key(&key)
@@ -295,6 +300,6 @@ fn too_deep(span: crate::Span) -> Diagnostic {
     Diagnostic::new(
         Code::StructDepth,
         span,
-        format!("structs, results and arrays can nest at most {MAX_DEPTH} levels deep"),
+        format!("structs, results, options and arrays can nest at most {MAX_DEPTH} levels deep"),
     )
 }

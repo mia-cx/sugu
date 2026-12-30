@@ -57,6 +57,7 @@ pub enum TypeName {
     Named(Callee),
     Array(Box<TypeName>),
     Result(Box<[TypeName; 2]>, Span),
+    Option(Box<TypeName>, Span),
 }
 
 impl TypeName {
@@ -64,22 +65,22 @@ impl TypeName {
         match self {
             Self::Named(name) => name.span,
             Self::Array(item) => item.span(),
-            Self::Result(_, span) => *span,
+            Self::Result(_, span) | Self::Option(_, span) => *span,
         }
     }
 
     pub fn visit<'a>(&'a self, f: &mut impl FnMut(&'a Callee)) {
         match self {
             Self::Named(name) => f(name),
-            Self::Array(item) => item.visit(f),
+            Self::Array(item) | Self::Option(item, _) => item.visit(f),
             Self::Result(pair, _) => pair.iter().for_each(|ty| ty.visit(f)),
         }
     }
 }
 
 pub struct Arm {
-    pub name: String,
-    pub span: Span,
+    /// Only the None arm has no binding.
+    pub binding: Option<(String, Span)>,
     pub body: Vec<Stmt>,
 }
 
@@ -160,6 +161,7 @@ pub enum Over {
 pub enum ExprKind {
     Int(i32),
     Bool(bool),
+    None,
     Str(String),
     Var(String, usize),
     Move(String),

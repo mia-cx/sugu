@@ -58,7 +58,7 @@ impl Transfers {
                 Stmt::Unpack {
                     value, payloads, ..
                 } => {
-                    for &id in payloads {
+                    for &id in payloads.iter().flatten() {
                         state[id] = Use::Dead;
                     }
                     read(state, value);
@@ -69,9 +69,10 @@ impl Transfers {
                     // in `a = next(a)`.
                     state[*dst] = Use::Dead;
                     match value {
-                        Rvalue::Use(op) | Rvalue::Result { value: op, .. } => {
-                            self.values(f, stmt, state, [op])
-                        }
+                        Rvalue::Use(op)
+                        | Rvalue::Variant {
+                            value: Some(op), ..
+                        } => self.values(f, stmt, state, [op]),
                         Rvalue::Struct { fields, .. } => self.values(f, stmt, state, fields),
                         Rvalue::Call { args, .. } => self.call(f, stmt, state, args),
                         Rvalue::Field(place) => state[place.root] = Use::Live,
@@ -87,7 +88,8 @@ impl Transfers {
                             TextOp::FromInt(_) => {}
                         },
                         // Numbers, indices and array owners cannot be text copies.
-                        Rvalue::EmptyArray(..)
+                        Rvalue::Variant { value: None, .. }
+                        | Rvalue::EmptyArray(..)
                         | Rvalue::Len(_)
                         | Rvalue::CopyArray { .. }
                         | Rvalue::Remove { .. }

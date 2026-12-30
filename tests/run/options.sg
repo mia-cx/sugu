@@ -1,0 +1,40 @@
+fn words(present: Bool) -> Option<Array<String>> {
+    if present {
+        return Some(["a" + "b"])
+    }
+    return None
+}
+
+fn next(calls: &mut Int) -> Int {
+    calls = calls + 1
+    return 0
+}
+
+fn select(prefix: String, items: Array<String>, at: Int) -> String {
+    return prefix + items[at]
+}
+
+fn first(present: Bool, calls: &mut Int) -> Option<String> {
+    let saved = words(present)
+    return Some(select("fi" + "rst ", try move saved, next(&mut calls)))
+}
+
+fn skip() -> Option<Bool> {
+    let missing: Option<Bool> = None
+    return Some(true or try missing)
+}
+
+fn main() {
+    let calls = 0
+    for i in 0..3 {
+        words(true)
+        match first(i == 1, &mut calls) {
+            None => print("empty", calls)
+            Some(text) => print(text, calls)
+        }
+    }
+    match skip() {
+        Some(yes) => print(yes)
+        None => print("unexpected")
+    }
+}
