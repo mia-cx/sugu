@@ -1,12 +1,17 @@
 /* Only computed text has a reference count, immediately before its bytes.
    The native runtime is single-threaded. A job on another thread must
    receive its own copy of the bytes. */
+#if defined(SUGU_COUNTED) && !SUGU_COUNTED
+#define retain_sugu_str(s) (s)
+#define drop_sugu_str(p) ((void)(p))
+#define store_sugu_str(slot, next) (*(slot) = (next))
+#else
 static inline uint64_t *sugu_count(sugu_str s) {
     return (uint64_t *)(void *)s.ptr - 1;
 }
 
-static inline sugu_str retain_sugu_str(sugu_str s) {
-    if (s.owned) ++*sugu_count(s);
+static inline const sugu_str *retain_sugu_str(const sugu_str *s) {
+    if (s->owned) ++*sugu_count(*s);
     return s;
 }
 
@@ -80,3 +85,4 @@ static inline sugu_str sugu_from_int(int32_t value, int line, int col) {
     __builtin_memcpy((char *)out.ptr, p, out.len);
     return out;
 }
+#endif

@@ -1,0 +1,4 @@
+status 101
+--- stderr
+panic: out of memory
+  at {program}:10:5

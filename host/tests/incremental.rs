@@ -164,9 +164,27 @@ fn no_alloc_sees_private_cleanup_in_a_cached_module_and_accepts_borrowed_reads()
     assert_eq!(reject.status.code(), Some(1));
     let message = String::from_utf8(reject.stderr).unwrap();
     assert!(message.contains("lib.sg:2:5: error:"), "{message}");
+    for expr in [
+        "\"\" + \"\"",
+        "String#slice(\"\", 0, 0)",
+        "String#fromInt(0)",
+        "String#join(&parts, \"\")",
+    ] {
+        project.write(
+            "lib.sg",
+            &format!("fn f(parts: &Array<String>) {{\n    {expr}\n}}"),
+        );
+        let reject = run(&["check", "--no-alloc"]);
+        assert_eq!(reject.status.code(), Some(1), "{expr}: {reject:?}");
+        assert!(
+            String::from_utf8_lossy(&reject.stderr).contains("lib.sg:2:"),
+            "{expr}: {reject:?}"
+        );
+    }
+    project.write("main.sg", "import lib\nfn main() { let s = lib#echo(\"é\")\nprint(String#len(s), String#byteAt(s, 1), s == \"é\") }");
     project.write(
         "lib.sg",
-        "fn first(xs: &Array<Int>) -> Int { return xs[0] + Array#len(&xs) }\ntest \"works\" { let xs = [1]\nexpect(first(&xs), 2) }",
+        "export fn echo(s: String) -> String { return s }\nfn first(xs: &Array<Int>) -> Int { return xs[0] + Array#len(&xs) }\ntest \"works\" { let xs = [1]\nexpect(first(&xs), 2) }",
     );
     for mode in ["check", "build"] {
         let result = run(&[mode, "--no-alloc"]);

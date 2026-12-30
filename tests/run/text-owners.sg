@@ -19,6 +19,10 @@ fn renamed(label: Label) -> Label {
     return label
 }
 
+fn read(s: &String) -> String {
+    return s
+}
+
 fn edit(row: &mut Row) -> String {
     let old = replace(&mut row.labels[0].name, row.title)
     row.title = old
@@ -29,7 +33,10 @@ fn main() {
     let row = Row(title: "row" + " 1", labels: [Label(name: "label " + String#fromInt(2))])
     let copy = Array#copy(&row.labels)
     let changed = renamed(copy[0])
-    let old = edit(&mut row)
+    changed = changed
+    let saved = edit(&mut row)
+    let old = read(&saved)
+    saved = ""
     let name = first(move copy)
     let removed = Array#remove(&mut row.labels, 0)
     print(old, row.title, name, changed.name, removed.name)

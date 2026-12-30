@@ -21,6 +21,7 @@ pub struct Record {
     pub interface: String,
     pub exports: Vec<Digest>,
     pub c_digest: Option<Digest>,
+    pub computes_text: bool,
     used: Vec<Digest>,
 }
 
@@ -34,7 +35,7 @@ impl Checks {
         Some(Self {
             cache,
             compiler: sha256(&[
-                b"check-v4\0",
+                b"check-v5\0",
                 env!("CARGO_PKG_VERSION").as_bytes(),
                 b"\0",
                 facts.as_bytes(),
@@ -66,11 +67,11 @@ impl Checks {
             .split_ascii_whitespace()
             .map(str::to_owned)
             .collect();
-        let (c_digest, data) = match &bytes[end + 1..] {
-            [0, data @ ..] => (None, data),
-            [1, data @ ..] => {
+        let (c_digest, computes_text, data) = match &bytes[end + 1..] {
+            [0, data @ ..] => (None, false, data),
+            [mode @ (1 | 2), data @ ..] => {
                 let (digest, rest) = data.split_first_chunk::<32>()?;
-                (Some(*digest), rest)
+                (Some(*digest), *mode == 2, rest)
             }
             _ => return None,
         };
@@ -80,6 +81,7 @@ impl Checks {
         rest.is_empty().then(|| Record {
             imports,
             c_digest,
+            computes_text,
             interface: interface.to_owned(),
             exports: exports.to_vec(),
             used: used.to_vec(),
@@ -104,9 +106,11 @@ impl Checks {
         let interface = interfaces[name].as_ref().unwrap();
         bytes.extend_from_slice(format!("{interface:#}").as_bytes());
         bytes.push(0);
-        bytes.push(u8::from(c_digest.is_some()));
         if let Some(digest) = c_digest {
+            bytes.push(if module.computes_text() { 2 } else { 1 });
             bytes.extend_from_slice(&digest);
+        } else {
+            bytes.push(0);
         }
         // Check for changed declarations without parsing every interface.
         let count = interface.exports.len() + interface.structs.len();
