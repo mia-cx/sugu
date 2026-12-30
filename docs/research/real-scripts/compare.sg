@@ -11,7 +11,7 @@ struct Event {
 
 fn read(name: String) -> Result<Map<String, String>, String> {
     let results: Map<String, String> = Map()
-    let log = try files#read(name) else Err("cannot read \(name)")
+    let log = try files#read(name) else e => Err("cannot read \(name): \(e)")
     for line in &text#lines(log) {
         // A broken build writes plain lines in between.
         if not text#startsWith(line, "{") {

@@ -34,14 +34,16 @@ fn main(args: Array<String>) -> Result<Nothing, String> {
     if text#trim(args[0]) == "" or text#contains(args[0], "\r") or text#contains(args[0], "\n") {
         return Err("give one line of header text")
     }
-    for found in &(try files#walk(".", skip: &[]) else e => Err("cannot list \(e.folder)")) {
+    for found in &(
+        try files#walk(".", skip: &[]) else e => Err("cannot list \(e.folder): \(e.reason)")
+    ) {
         if found.kind != files::Kind#File or not text#endsWith(found.name, ".sg") {
             continue
         }
-        let source = try files#read(found.name) else Err("cannot read \(found.name)")
+        let source = try files#read(found.name) else e => Err("cannot read \(found.name): \(e)")
         let next = try insert(source, "// \(args[0])") else continue
         if n == 2 {
-            try files#overwrite(found.name, next) else Err("cannot write \(found.name)")
+            try files#overwrite(found.name, next) else e => Err("cannot write \(found.name): \(e)")
         }
         print(found.name)
     }

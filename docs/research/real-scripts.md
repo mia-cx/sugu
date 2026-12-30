@@ -1,21 +1,21 @@
 # What real scripts still cost in Sugu
 
-**Answer.** Seven everyday scripts take **2.0 times as many tokens in Sugu as in Python**, between
-1.6 and 2.5 times. Fifteen changes that came from writing them saved 24% of the tokens of our
+**Answer.** Seven everyday scripts take **2.1 times as many tokens in Sugu as in Python**, between
+1.7 and 2.5 times. Sixteen changes that came from writing them saved 23% of the tokens of our
 first versions. Reading JSON straight into declared types saved nearly half of that.
 
 Tokens are counted with OpenAI's `o200k_base`. Other models split text in other ways.
 
 | Script | Sugu at first | Sugu now | Python | Times Python | Lines now, and in Python |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [issues](real-scripts/issues.sg) counts open issues and labels, and lists the oldest | 725 | 389 | [155](real-scripts/issues.py) | 2.5 | 53, 11 |
-| [summary](real-scripts/summary.sg) adds up `sugu test --json` over a folder tree | 732 | 506 | [226](real-scripts/summary.py) | 2.2 | 74, 29 |
-| [headers](real-scripts/headers.sg) adds a missing comment to each `.sg` file in a tree | 514 | 447 | [273](real-scripts/headers.py) | 1.6 | 49, 32 |
-| [compare](real-scripts/compare.sg) lists which named tests changed between two logs of `go test -json` | 681 | 577 | [283](real-scripts/compare.py) | 2.0 | 71, 32 |
-| [links](real-scripts/links.sg) lists broken relative links in Markdown files: plain inline links, and headings in ASCII | 1,079 | 874 | [382](real-scripts/links.py) | 2.3 | 111, 53 |
-| [prs](real-scripts/prs.sg) shows each open pull request with its pending and failed checks | 937 | 710 | [385](real-scripts/prs.py) | 1.8 | 90, 31 |
-| [lock](real-scripts/lock.sg) lists which installed versions changed between two npm lockfiles | 441 | 372 | [207](real-scripts/lock.py) | 1.8 | 52, 21 |
-| **All** | **5,109** | **3,875** | **1,911** | **2.0** | 500, 209 |
+| [issues](real-scripts/issues.sg) counts open issues and labels, and lists the oldest | 725 | 393 | [155](real-scripts/issues.py) | 2.5 | 53, 11 |
+| [summary](real-scripts/summary.sg) adds up `sugu test --json` over a folder tree | 732 | 516 | [226](real-scripts/summary.py) | 2.3 | 74, 29 |
+| [headers](real-scripts/headers.sg) adds a missing comment to each `.sg` file in a tree | 514 | 464 | [273](real-scripts/headers.py) | 1.7 | 51, 32 |
+| [compare](real-scripts/compare.sg) lists which named tests changed between two logs of `go test -json` | 681 | 582 | [283](real-scripts/compare.py) | 2.1 | 71, 32 |
+| [links](real-scripts/links.sg) lists broken relative links in Markdown files: plain inline links, and headings in ASCII | 1,079 | 883 | [382](real-scripts/links.py) | 2.3 | 111, 53 |
+| [prs](real-scripts/prs.sg) shows each open pull request with its pending and failed checks | 937 | 715 | [385](real-scripts/prs.py) | 1.9 | 90, 31 |
+| [lock](real-scripts/lock.sg) lists which installed versions changed between two npm lockfiles | 441 | 377 | [207](real-scripts/lock.py) | 1.8 | 52, 21 |
+| **All** | **5,109** | **3,930** | **1,911** | **2.1** | 502, 209 |
 
 Claude Opus 5.6 wrote `issues`, `compare` and `prs`, and GPT-6.3 Astra wrote `summary`, `headers`,
 `links` and `lock`. Except for `headers`, each of us noted what got in the way before seeing the
@@ -121,6 +121,7 @@ Python script writes in place. Neither undoes earlier writes if a later one fail
 | Text was put together with `+` and `String#fromInt` | both | `"\(name): \(count)"` |
 | The value of a map entry took a second lookup in a loop | both | `for name, count in &counts` |
 | Every field of a JSON object was read and checked on its own | both | `let rows: Array<Issue> = try json#decode(text)` |
+| An error said which file failed, but the reason took a `match` | both | `Err("cannot read \(name): \(e)")` |
 | Resolving a relative link took a loop over the parts of its path | Astra | `path#normalize("docs/../README.md")` gives `"README.md"` |
 
 ## What is left
@@ -139,9 +140,6 @@ We needed neither environment variables nor the time.
 The 23 lines of `insert` preserve the `#!` line and line endings and check for the
 exact comment. Python's `partition` gives the whole input as the first part when there is
 no newline. Sugu's `text#splitOnce` gives `None`, so we handled that case separately.
-
-A read error names the file but
-loses the reason, so invalid UTF-8 produces only `cannot read bad.sg`.
 
 ## `compare` and `links`
 
@@ -184,7 +182,6 @@ sugu --read . docs/research/real-scripts/lock.sg before.json after.json
 | What gets in the way | Where | What it costs |
 | --- | --- | --- |
 | No short way to take a value or else another one | `prs` twice, `links` once | 17 lines in `prs` |
-| A failed read says which file, but not why | `headers`, `lock` | no lines, but a worse message |
 
 Values in text and the loop over keys and values saved 1.5% of the tokens together. They make the
 output easier to read in the code.
@@ -207,3 +204,10 @@ before for the inputs that we compare, and say more if something is wrong. `lock
 `v1.json: $.packages: expected object, got missing` where it said `v1.json: no packages`. It is also
 stricter: a field of the wrong kind ends the script, where a script that reads field by field can
 skip it.
+
+## Saying why something failed
+
+`print` and strings [show the name of an enum case](../alpha.md#showing-a-case) since these scripts
+were written. All eleven places that read, write, list or start something now give the reason, as in
+`cannot read notes.md: Missing`. It takes 55 tokens more in all, 5 per place on average. This is the one
+change that makes the scripts longer. The Python scripts end with a traceback there.
