@@ -88,7 +88,8 @@ impl TypeName {
 }
 
 pub struct Arm {
-    /// Only the None arm has no binding.
+    pub name: String,
+    pub span: Span,
     pub binding: Option<(String, Span)>,
     pub body: Vec<Stmt>,
 }
@@ -105,9 +106,8 @@ pub enum Stmt {
         value: Expr,
     },
     Match {
-        value: Expr,
-        /// Success first, regardless of source order.
-        arms: Box<[Arm; 2]>,
+        input: Arg,
+        arms: Vec<Arm>,
     },
     If {
         cond: Expr,

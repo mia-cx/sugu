@@ -47,7 +47,7 @@ pub enum Value {
     Str(Text),
     Struct(Box<[Value]>),
     Variant {
-        ok: bool,
+        tag: usize,
         value: Option<Box<Value>>,
     },
     Array(Box<Array>),
@@ -179,7 +179,15 @@ const STACK: usize = 64 << 20;
 /// The memory a value takes here, which is much more than its native layout.
 fn memory(ty: &Ty) -> usize {
     let inside = match ty {
-        Ty::Named(def) => def.members.fields().iter().map(|(_, ty)| memory(ty)).sum(),
+        // The same named type can occur in many alternatives at each level.
+        Ty::Named(def) => *def.interpreter_bytes.get_or_init(|| {
+            let sizes = def.members.contents().map(memory);
+            if def.members.cases().is_empty() {
+                sizes.sum()
+            } else {
+                sizes.max().unwrap_or(0)
+            }
+        }),
         Ty::Array(_) => size_of::<Array>(),
         Ty::Map(_) => size_of::<Map>(),
         Ty::Variant(types) => memory(&types.value).max(types.error.as_ref().map_or(0, memory)),
@@ -495,20 +503,50 @@ impl<'a> Interp<'a, '_> {
                 Stmt::CheckBorrow(place) => {
                     locals.project(place, origin)?;
                 }
+                Stmt::Match {
+                    source,
+                    borrowed,
+                    arms,
+                } => {
+                    let Value::Variant { tag, .. } = locals.project(source, origin)? else {
+                        unreachable!()
+                    };
+                    let selected = arms
+                        .iter()
+                        .position(|arm| arm.tag.is_none_or(|i| i == *tag))
+                        .expect("exhaustive match");
+                    spend(&mut self.env.fuel, selected as u64)?;
+                    let arm = &arms[selected];
+                    if !borrowed {
+                        let slot = &mut self.locals[base + source.root];
+                        let Value::Variant { value, .. } = std::mem::replace(slot, Value::Moved)
+                        else {
+                            unreachable!()
+                        };
+                        if let Some(id) = arm.binding {
+                            self.locals[base + id] = *value.expect("validated payload");
+                        }
+                    }
+                    self.control.push(Block {
+                        stmts: &arm.body,
+                        next: 0,
+                        repeat: false,
+                    });
+                }
                 Stmt::Unpack {
                     value,
                     tag,
                     payloads,
                 } => {
                     copying(locals, [value], &mut self.env.fuel)?;
-                    let Value::Variant { ok, value } =
+                    let Value::Variant { tag: index, value } =
                         consume(&mut self.locals, base, &call.function.strings, *value)
                     else {
                         unreachable!("only a tagged value can be unpacked")
                     };
-                    self.locals[base + tag] = Value::Bool(ok);
+                    self.locals[base + tag] = Value::Bool(index == 0);
                     if let Some(value) = value {
-                        let dst = payloads[usize::from(!ok)].expect("validated payload");
+                        let dst = payloads[index].expect("validated payload");
                         self.locals[base + dst] = *value;
                     }
                 }
@@ -624,10 +662,10 @@ impl<'a> Interp<'a, '_> {
                             spend(&mut self.env.fuel, price(value))?;
                             value.clone()
                         }
-                        Rvalue::Variant { ok, value, .. } => {
+                        Rvalue::Variant { tag, value, .. } => {
                             copying(locals, value, &mut self.env.fuel)?;
                             Value::Variant {
-                                ok: *ok,
+                                tag: *tag,
                                 value: value.map(|op| {
                                     Box::new(consume(
                                         &mut self.locals,
@@ -984,6 +1022,13 @@ impl Value {
         let mut value = self;
         for &step in path {
             value = match (value, step) {
+                (
+                    Value::Variant {
+                        tag,
+                        value: Some(value),
+                    },
+                    Step::Payload(i),
+                ) if *tag == i => value,
                 (Value::Struct(fields), Step::Field(i)) => &fields[i],
                 (Value::Array(a), Step::Index(Operand::Int(i), _)) => &a.items[i as usize],
                 (Value::Map(m), Step::Index(Operand::Int(i), _)) => m.value(i as u32),
@@ -1133,12 +1178,15 @@ fn compare(
             }
         }
         (
-            Value::Variant { ok: left, value: a },
             Value::Variant {
-                ok: right,
+                tag: left,
+                value: a,
+            },
+            Value::Variant {
+                tag: right,
                 value: b,
             },
-            Ty::Variant(types),
+            ty,
         ) => {
             if left == right
                 && let (Some(a), Some(b)) = (a, b)
@@ -1146,8 +1194,8 @@ fn compare(
                 compare(
                     a,
                     b,
-                    types.payload(*left).expect("validated payload"),
-                    &field(types.tag(*left)),
+                    ty.case(*left).1.expect("validated payload"),
+                    &field(ty.case(*left).0),
                     env,
                     span,
                 )?;
@@ -1156,8 +1204,8 @@ fn compare(
                 env.send(
                     2,
                     vec![
-                        Value::Str(types.tag(*left).into()),
-                        Value::Str(types.tag(*right).into()),
+                        Value::Str(ty.case(*left).0.into()),
+                        Value::Str(ty.case(*right).0.into()),
                         Value::Str(path.into()),
                     ],
                     span,

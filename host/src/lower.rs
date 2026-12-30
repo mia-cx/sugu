@@ -572,12 +572,17 @@ struct Named {
     lent: Vec<usize>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Loan {
+    Argument,
+    Loop,
+    Match,
+}
+
 struct Reservation {
     place: Place,
     writes: bool,
-    /// A loop reserves its array for the whole body, an argument its variable until
-    /// the call starts.
-    by_loop: bool,
+    kind: Loan,
 }
 
 /// A loop around the current statement.
@@ -660,6 +665,9 @@ impl<'a> FnLower<'a> {
         self.reached = reached;
         for (_, named) in self.scopes.pop().unwrap().into_iter().rev() {
             let id = named.place.root;
+            if !named.lent.is_empty() {
+                continue;
+            }
             self.moved.remove(&id);
             if named.ty.needs_drop() {
                 out.push(Stmt::Drop(id));
@@ -756,38 +764,9 @@ impl<'a> FnLower<'a> {
                 else_body,
             } => {
                 let cond = self.condition(cond, "if", out)?;
-                self.branches(cond, then_body, else_body, None, out)?;
+                self.branches(cond, then_body, else_body, out)?;
             }
-            ast::Stmt::Match { value, arms } => {
-                let (operand, types) = self.variant_operand(value, "match", out)?;
-                if arms[1].binding.is_some() != types.error.is_some() {
-                    let message = if types.error.is_some() {
-                        "match a Result with `Ok(name)` and `Err(name)`"
-                    } else {
-                        "match an Option with `Some(name)` and `None`"
-                    };
-                    return Err(error(Code::TypeMismatch, value.span, message));
-                }
-                let tag = self.temp(Ty::Bool);
-                let payloads = [0, 1].map(|i| {
-                    arms[i].binding.as_ref().map(|(name, _)| {
-                        self.push_local(name, types.payload(i == 0).unwrap().clone())
-                    })
-                });
-                out.push(Stmt::Unpack {
-                    value: operand,
-                    tag,
-                    payloads,
-                });
-                self.finish_temps(out, None);
-                self.branches(
-                    Operand::Local(tag),
-                    &arms[0].body,
-                    &arms[1].body,
-                    Some((arms, payloads)),
-                    out,
-                )?;
-            }
+            ast::Stmt::Match { input, arms } => self.match_cases(input, arms, out)?,
             ast::Stmt::While { cond, body } => {
                 // The condition is lowered inside the loop so it reruns before
                 // every iteration.
@@ -847,13 +826,13 @@ impl<'a> FnLower<'a> {
                         }
                         if let Some(Stmt::Assign {
                             dst,
-                            value: Rvalue::Variant { ok, .. },
+                            value: Rvalue::Variant { tag, .. },
                         }) = out.last()
                             && *dst >= first_temp
                             && operand == owned(*dst, &ty)
                             && ty.split_return()
                         {
-                            self.locals[*dst].return_failed = Some(!ok);
+                            self.locals[*dst].return_failed = Some(*tag == 1);
                         }
                         Some(operand)
                     }
@@ -895,23 +874,12 @@ impl<'a> FnLower<'a> {
         cond: Operand,
         yes: &[ast::Stmt],
         no: &[ast::Stmt],
-        bindings: Option<(&[ast::Arm; 2], [Option<LocalId>; 2])>,
         out: &mut Vec<Stmt>,
     ) -> LResult<()> {
-        let branch = |this: &mut Self, i: usize, body: &[ast::Stmt]| {
-            this.scopes.push(Vec::new());
-            if let Some((arms, ids)) = bindings
-                && let Some((name, span)) = &arms[i].binding
-            {
-                this.unused(name, *span)?;
-                this.bind(name, ids[i].unwrap());
-            }
-            this.scoped(body)
-        };
         let entry = self.moved.clone();
-        let then_body = branch(self, 0, yes)?;
+        let then_body = self.block(yes)?;
         let after_yes = std::mem::replace(&mut self.moved, entry);
-        let else_body = branch(self, 1, no)?;
+        let else_body = self.block(no)?;
         if always_returns(no) {
             self.moved.clear();
         }
@@ -922,6 +890,76 @@ impl<'a> FnLower<'a> {
             cond,
             then_body,
             else_body,
+        });
+        Ok(())
+    }
+
+    fn match_cases(&mut self, input: &Arg, arms: &[ast::Arm], out: &mut Vec<Stmt>) -> LResult<()> {
+        let span = input.value.span;
+        let borrowed = input.mode == Mode::Read;
+        let (source, ty, lent) = if borrowed {
+            let (place, ty, mut lent) = self.borrow_place(input, self.reservations.len(), out)?;
+            self.finish_temps(out, None);
+            lent.push(self.reservations.len());
+            self.reservations.push(Reservation {
+                place: place.clone(),
+                writes: false,
+                kind: Loan::Match,
+            });
+            (place, ty, lent)
+        } else {
+            // Keep the input in a fresh slot. Its arm may reassign the original.
+            let (op, ty) = self.value_before(&input.value, true, None, out)?;
+            let (Operand::Local(id) | Operand::Take(id)) = op else {
+                return Err(error(
+                    Code::TypeMismatch,
+                    span,
+                    format!("cannot match {ty}"),
+                ));
+            };
+            self.finish_temps(out, Some(op));
+            (whole(id), ty, Vec::new())
+        };
+        let tags = match_tags(&ty, arms, span)?;
+        let entry = self.moved.clone();
+        let mut after = BTreeMap::new();
+        let mut lowered = Vec::new();
+        for (arm, tag) in arms.iter().zip(tags) {
+            self.moved.clone_from(&entry);
+            self.scopes.push(Vec::new());
+            let mut binding = None;
+            if let Some((name, at)) = &arm.binding {
+                self.unused(name, *at)?;
+                let index = tag.unwrap();
+                let payload = ty.case(index).1.unwrap().clone();
+                if borrowed {
+                    let mut place = source.clone();
+                    place.path.push(Step::Payload(index));
+                    let named = Named {
+                        place,
+                        ty: payload,
+                        writes: false,
+                        lent: lent.clone(),
+                    };
+                    self.scopes.last_mut().unwrap().push((name.clone(), named));
+                } else {
+                    binding = Some(self.declare(name, payload));
+                }
+            }
+            let body = self.scoped(&arm.body)?;
+            if !always_returns(&arm.body) {
+                after.append(&mut self.moved);
+            }
+            lowered.push(crate::ir::MatchArm { tag, binding, body });
+        }
+        if borrowed {
+            self.reservations.pop();
+        }
+        self.moved = after;
+        out.push(Stmt::Match {
+            source,
+            borrowed,
+            arms: lowered,
         });
         Ok(())
     }
@@ -1011,8 +1049,8 @@ impl<'a> FnLower<'a> {
         let mut failure = vec![Stmt::Assign {
             dst,
             value: Rvalue::Variant {
-                types: ret.clone(),
-                ok: false,
+                ty: ty.clone(),
+                tag: 1,
                 value: err.map(|(id, ty)| owned(id, ty)),
             },
         }];
@@ -1102,7 +1140,7 @@ impl<'a> FnLower<'a> {
                     self.reservations.push(Reservation {
                         place: place.clone(),
                         writes: false,
-                        by_loop: true,
+                        kind: Loan::Loop,
                     });
                     let key = self.push_local(name, types.key.clone());
                     self.scopes.push(vec![(
@@ -1183,7 +1221,7 @@ impl<'a> FnLower<'a> {
             self.reservations.push(Reservation {
                 place: place.clone(),
                 writes,
-                by_loop: true,
+                kind: Loan::Loop,
             });
             place.path.push(Step::Index(Operand::Local(own), at));
             let named = Named {
@@ -1487,7 +1525,7 @@ impl<'a> FnLower<'a> {
             Ty::Int => 0,
             Ty::Bool => 1,
             Ty::String => 2,
-            Ty::Array(_) | Ty::Variant(_) => {
+            ty if matches!(ty, Ty::Array(_)) || ty.case_count() > 0 => {
                 let values = [0, 1].map(|i| {
                     let (Operand::Local(root) | Operand::Take(root)) = values[i] else {
                         unreachable!("aggregate values are locals")
@@ -1505,6 +1543,7 @@ impl<'a> FnLower<'a> {
                 });
                 return;
             }
+            Ty::Variant(_) | Ty::Array(_) => unreachable!(),
             Ty::Named(def) => {
                 for (index, (name, ty)) in def.members.fields().iter().enumerate() {
                     let name = if field.is_empty() {
@@ -1675,6 +1714,13 @@ impl<'a> FnLower<'a> {
             format!("`{name}` is a read-only map key")
         } else if named.lent.is_empty() {
             format!("`{name}` is a read-only parameter")
+        } else if named
+            .place
+            .path
+            .iter()
+            .any(|s| matches!(s, Step::Payload(_)))
+        {
+            format!("`{name}` is a read-only match binding")
         } else {
             format!("`{name}` is read-only, because its loop runs over an array with `&`")
         };
@@ -1684,12 +1730,17 @@ impl<'a> FnLower<'a> {
     /// Refuses to change what a loop around this point runs over, unless one of
     /// `lent` hands it out.
     fn unlent(&self, name: &str, place: &Place, lent: &[usize], span: Span) -> LResult<()> {
-        let conflict = self
-            .reservations
-            .iter()
-            .enumerate()
-            .any(|(at, by)| by.by_loop && !lent.contains(&at) && place.overlaps(&by.place));
-        if conflict {
+        let conflict = self.reservations.iter().enumerate().find(|(at, by)| {
+            by.kind != Loan::Argument && !lent.contains(at) && place.overlaps(&by.place)
+        });
+        if let Some((_, by)) = conflict {
+            if by.kind == Loan::Match {
+                return Err(error(
+                    Code::BorrowConflict,
+                    span,
+                    format!("`{name}` cannot change while `match` borrows it"),
+                ));
+            }
             let message = format!("`{name}` can't change while a loop runs over it");
             return Err(error(Code::BorrowConflict, span, message));
         }
@@ -1699,6 +1750,18 @@ impl<'a> FnLower<'a> {
     fn movable(&self, name: &str, named: &Named, span: Span) -> LResult<()> {
         let id = named.place.root;
         if !named.lent.is_empty() {
+            if named
+                .place
+                .path
+                .iter()
+                .any(|s| matches!(s, Step::Payload(_)))
+            {
+                return Err(error(
+                    Code::InvalidMove,
+                    span,
+                    format!("cannot move the borrowed payload `{name}`"),
+                ));
+            }
             let message = format!("cannot move `{name}` out of the array its loop runs over");
             return Err(error(Code::InvalidMove, span, message));
         }
@@ -1768,7 +1831,7 @@ impl<'a> FnLower<'a> {
         self.reservations.push(Reservation {
             place: place.clone(),
             writes: mutable,
-            by_loop: false,
+            kind: Loan::Argument,
         });
         Ok((Argument::Borrow { place, mutable }, ty))
     }
@@ -1805,7 +1868,7 @@ impl<'a> FnLower<'a> {
             self.unlent(name, &place, &named.lent, span)?;
             if self.reservations[..start]
                 .iter()
-                .any(|by| !by.by_loop && by.place.root == place.root)
+                .any(|by| by.kind == Loan::Argument && by.place.root == place.root)
             {
                 let message = format!("`{name}` is reserved by an earlier argument");
                 return Err(error(Code::BorrowConflict, span, message));
@@ -2225,12 +2288,44 @@ impl<'a> FnLower<'a> {
     ) -> LResult<(Rvalue, Ty)> {
         let span = expr.span;
         Ok(match &expr.kind {
-            ExprKind::Case { .. } => {
-                return Err(error(
-                    Code::UnsupportedFeature,
-                    span,
-                    "enum construction is not implemented yet",
-                ));
+            ExprKind::Case { ty, case, value } => {
+                let ty = self.scope.types.named(ty)?;
+                let (name, at) = case.as_ref();
+                let Some(tag) = (0..ty.case_count()).find(|&index| ty.case(index).0 == name) else {
+                    return Err(error(
+                        Code::TypeMismatch,
+                        *at,
+                        format!("{ty} has no case `{name}`"),
+                    ));
+                };
+                let value = match (ty.case(tag).1, value) {
+                    (None, None) => None,
+                    (Some(payload), Some(expr)) => {
+                        Some(self.typed_operand(expr, payload.clone(), name, out)?)
+                    }
+                    (Some(_), None) => {
+                        return Err(error(
+                            Code::MissingArgument,
+                            *at,
+                            format!("`{name}` needs a value"),
+                        ));
+                    }
+                    (None, Some(_)) => {
+                        return Err(error(
+                            Code::TooManyArguments,
+                            *at,
+                            format!("`{name}` takes no value"),
+                        ));
+                    }
+                };
+                (
+                    Rvalue::Variant {
+                        ty: ty.clone(),
+                        tag,
+                        value,
+                    },
+                    ty,
+                )
             }
             ExprKind::Try(inner) => return self.propagate(inner, span, out),
             ExprKind::Array(values) => return self.array(values, expected, span, out),
@@ -2240,8 +2335,8 @@ impl<'a> FnLower<'a> {
                 let types = Self::variant_type("None", span, expected)?;
                 (
                     Rvalue::Variant {
-                        types: types.clone(),
-                        ok: false,
+                        ty: Ty::Variant(types.clone()),
+                        tag: 1,
                         value: None,
                     },
                     Ty::Variant(types),
@@ -2396,8 +2491,8 @@ impl<'a> FnLower<'a> {
                     )?;
                     return Ok((
                         Rvalue::Variant {
-                            types: types.clone(),
-                            ok,
+                            ty: Ty::Variant(types.clone()),
+                            tag: usize::from(!ok),
                             value: Some(value),
                         },
                         Ty::Variant(types),
@@ -2522,7 +2617,7 @@ impl<'a> FnLower<'a> {
             return Ok((Rvalue::Text(op, Offset::between(self.origin, span)), ty));
         }
         let valid = if equality {
-            lhs_ty == rhs_ty && matches!(lhs_ty, Ty::Int | Ty::Bool)
+            lhs_ty == rhs_ty && (matches!(lhs_ty, Ty::Int | Ty::Bool) || lhs_ty.plain_enum())
         } else {
             lhs_ty == Ty::Int && rhs_ty == Ty::Int
         };
@@ -2533,6 +2628,10 @@ impl<'a> FnLower<'a> {
                     (Ty::String, Ty::Int) | (Ty::Int, Ty::String)
                 ) {
                 "use `String#fromInt` to turn the Int into a String before adding".into()
+            } else if equality && lhs_ty.case_count() > 0 {
+                format!(
+                    "compare cases of {lhs_ty} with `match`. Only a copyable enum without payloads supports `{symbol}`"
+                )
             } else if equality {
                 format!(
                     "`{symbol}` compares two Int, two Bool or two String values, found {} and {}",
@@ -2704,6 +2803,81 @@ impl<'a> FnLower<'a> {
         });
         self.locals.len() - 1
     }
+}
+
+/// Associate each arm with a declaration index before checking its body.
+fn match_tags(ty: &Ty, arms: &[ast::Arm], span: Span) -> LResult<Vec<Option<usize>>> {
+    if ty.case_count() == 0 {
+        return Err(error(
+            Code::TypeMismatch,
+            span,
+            format!("cannot match {ty}"),
+        ));
+    }
+    let mut remaining = (0..ty.case_count())
+        .map(|i| (ty.case(i).0, i))
+        .collect::<BTreeMap<_, _>>();
+    let mut tags = Vec::new();
+    for (i, arm) in arms.iter().enumerate() {
+        let name = arm.name.as_str();
+        if name == "else" {
+            if matches!(ty, Ty::Variant(_))
+                || arm.binding.is_some()
+                || i == 0
+                || i + 1 != arms.len()
+                || remaining.is_empty()
+            {
+                return Err(error(
+                    Code::UnexpectedToken,
+                    arm.span,
+                    "use `else` last, after a named enum case and with at least one case left",
+                ));
+            }
+            tags.push(None);
+            return Ok(tags);
+        }
+        let Some(tag) = remaining.remove(name) else {
+            if (0..ty.case_count()).any(|i| ty.case(i).0 == name) {
+                return Err(error(
+                    Code::UnexpectedToken,
+                    arm.span,
+                    format!("duplicate `{name}` arm"),
+                ));
+            }
+            let mixed = matches!(ty, Ty::Variant(_))
+                && arms.iter().any(|a| matches!(a.name.as_str(), "Ok" | "Err"))
+                && arms
+                    .iter()
+                    .any(|a| matches!(a.name.as_str(), "Some" | "None"));
+            return Err(error(
+                if mixed {
+                    Code::UnexpectedToken
+                } else {
+                    Code::TypeMismatch
+                },
+                arm.span,
+                format!("{ty} has no case `{name}`"),
+            ));
+        };
+        if ty.case(tag).1.is_some() != arm.binding.is_some() {
+            let how = if arm.binding.is_some() {
+                format!("`{name}` has no payload")
+            } else {
+                format!("name the payload, as in `{name}(value)`")
+            };
+            return Err(error(Code::UnexpectedToken, arm.span, how));
+        }
+        tags.push(Some(tag));
+    }
+    if !remaining.is_empty() {
+        let missing = remaining.keys().copied().collect::<Vec<_>>().join(", ");
+        return Err(error(
+            Code::UnexpectedToken,
+            span,
+            format!("missing cases of {ty}: {missing}"),
+        ));
+    }
+    Ok(tags)
 }
 
 fn owned(id: LocalId, ty: &Ty) -> Operand {

@@ -83,6 +83,55 @@ impl Checker<'_> {
 
     fn stmt(&self, stmt: &Stmt, loop_depth: u32) -> Result<(), String> {
         match stmt {
+            Stmt::Match {
+                source,
+                borrowed,
+                arms,
+            } => {
+                let ty = self.place(source)?;
+                let count = ty.case_count();
+                if count == 0
+                    || (!borrowed
+                        && (!source.path.is_empty()
+                            || source.root < self.function.param_modes.len()))
+                {
+                    return Err("invalid match source".into());
+                }
+                let mut seen = std::collections::BTreeSet::new();
+                for (i, arm) in arms.iter().enumerate() {
+                    let payload = if let Some(tag) = arm.tag {
+                        if tag >= count || !seen.insert(tag) {
+                            return Err("invalid or duplicate case".into());
+                        }
+                        ty.case(tag).1
+                    } else {
+                        if i == 0
+                            || i + 1 != arms.len()
+                            || seen.len() == count
+                            || matches!(ty, Ty::Variant(_))
+                        {
+                            return Err("invalid fallback arm".into());
+                        }
+                        None
+                    };
+                    match (arm.binding, payload) {
+                        (Some(dst), Some(payload))
+                            if !borrowed
+                                && dst != source.root
+                                && dst >= self.function.param_modes.len() =>
+                        {
+                            expect(payload.clone(), self.local(dst)?, "match binding")?
+                        }
+                        (None, _) if *borrowed || payload.is_none() => {}
+                        _ => return Err("invalid match binding".into()),
+                    }
+                    self.block(&arm.body, loop_depth)?;
+                }
+                if seen.len() != count && !arms.last().is_some_and(|arm| arm.tag.is_none()) {
+                    return Err("incomplete match".into());
+                }
+                Ok(())
+            }
             Stmt::Unpack {
                 value,
                 tag,
@@ -121,7 +170,7 @@ impl Checker<'_> {
                 expect(types.value.clone(), self.operand(*value)?, "map value")
             }
             Stmt::CompareOwned { values, ty, .. } => {
-                if !matches!(ty, Ty::Array(_) | Ty::Variant(_))
+                if (!matches!(ty, Ty::Array(_)) && ty.case_count() == 0)
                     || self.program.hosts.len() <= crate::lower::EXPECT_LENGTH
                 {
                     return Err("invalid aggregate expectation".into());
@@ -218,6 +267,9 @@ impl Checker<'_> {
                 (Step::Index(index, _), Ty::Array(item)) => {
                     expect(Ty::Int, self.operand(index)?, "array index")?;
                     (*item).clone()
+                }
+                (Step::Payload(tag), ty) if tag < ty.case_count() => {
+                    ty.case(tag).1.cloned().ok_or("case has no payload")?
                 }
                 (Step::Field(index), Ty::Named(def)) => def
                     .members
@@ -337,15 +389,18 @@ impl Checker<'_> {
                 }
                 Ok(ty)
             }
-            Rvalue::Variant { types, ok, value } => {
-                match (types.payload(*ok), value) {
+            Rvalue::Variant { ty, tag, value } => {
+                if *tag >= ty.case_count() {
+                    return Err("unknown variant tag".into());
+                }
+                match (ty.case(*tag).1, value) {
                     (Some(ty), Some(op)) => {
                         expect(ty.clone(), self.operand(*op)?, "variant payload")?
                     }
                     (None, None) => {}
                     _ => return Err("wrong number of variant payloads".into()),
                 }
-                Ok(Ty::Variant(types.clone()))
+                Ok(ty.clone())
             }
             Rvalue::Struct { def, fields } => {
                 if !def.members.cases().is_empty() || fields.len() != def.members.fields().len() {
@@ -371,7 +426,7 @@ impl Checker<'_> {
                         Ok(Ty::Bool)
                     }
                     BinOp::Eq | BinOp::Ne => {
-                        if !matches!(lhs, Ty::Int | Ty::Bool) {
+                        if !matches!(lhs, Ty::Int | Ty::Bool) && !lhs.plain_enum() {
                             return Err(format!("equality on {lhs}"));
                         }
                         expect(lhs, rhs, "equality operand")?;
@@ -531,6 +586,7 @@ fn expect(expected: Ty, found: Ty, what: &str) -> Result<(), String> {
 fn returns(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|stmt| match stmt {
         Stmt::Return(_) => true,
+        Stmt::Match { arms, .. } => arms.iter().all(|arm| returns(&arm.body)),
         Stmt::If {
             then_body,
             else_body,

@@ -494,42 +494,30 @@ impl Parser {
 
     fn match_stmt(&mut self) -> PResult<Stmt> {
         self.bump();
-        let value = self.expr()?;
+        let mode = if self.eat(&Tok::Amp) {
+            Mode::Read
+        } else {
+            Mode::Value
+        };
+        let input = Arg {
+            mode,
+            name: None,
+            value: self.expr()?,
+        };
         self.expect(Tok::LBrace, "`{`")?;
         self.enter()?;
-        let mut arms = [None, None];
-        let mut optional = None;
+        let mut arms = Vec::new();
         self.skip_newlines();
         while !self.eat(&Tok::RBrace) {
-            let at = self.span();
-            let variant = match self.peek() {
-                Tok::None => "None",
-                Tok::Ident(name) if name == "Some" => "Some",
-                Tok::Ident(name) if name == "Ok" => "Ok",
-                Tok::Ident(name) if name == "Err" => "Err",
-                _ => return Err(self.unexpected("`Ok(name)`, `Err(name)`, `Some(name)` or `None`")),
+            let span = self.span();
+            let name = match self.peek() {
+                Tok::None => "None".to_owned(),
+                Tok::Else => "else".to_owned(),
+                Tok::Ident(name) => name.clone(),
+                _ => return Err(self.unexpected("a case name")),
             };
             self.bump();
-            let option = matches!(variant, "Some" | "None");
-            if *optional.get_or_insert(option) != option {
-                return Err(error_at(
-                    Code::UnexpectedToken,
-                    at,
-                    "cannot mix Result and Option arms",
-                ));
-            }
-            let slot = &mut arms[usize::from(matches!(variant, "Err" | "None"))];
-            if slot.is_some() {
-                return Err(error_at(
-                    Code::UnexpectedToken,
-                    at,
-                    format!("duplicate `{variant}` arm"),
-                ));
-            }
-            let binding = if variant == "None" {
-                None
-            } else {
-                self.expect(Tok::LParen, "`(`")?;
+            let binding = if self.eat(&Tok::LParen) {
                 let (name, span) = self.ident("a payload name")?;
                 if name == "_" {
                     return Err(error_at(
@@ -540,6 +528,8 @@ impl Parser {
                 }
                 self.expect(Tok::RParen, "`)`")?;
                 Some((name, span))
+            } else {
+                None
             };
             self.expect(Tok::FatArrow, "`=>`")?;
             let body = if self.peek() == &Tok::LBrace {
@@ -547,28 +537,19 @@ impl Parser {
             } else {
                 vec![self.stmt()?]
             };
-            *slot = Some(Arm { binding, body });
+            arms.push(Arm {
+                name,
+                span,
+                binding,
+                body,
+            });
             if !matches!(self.peek(), Tok::Newline | Tok::RBrace) {
                 return Err(self.unexpected("a newline or `}` after a match arm"));
             }
             self.skip_newlines();
         }
         self.depth -= 1;
-        let [Some(ok), Some(err)] = arms else {
-            return Err(error_at(
-                Code::UnexpectedToken,
-                value.span,
-                match optional {
-                    Some(true) => "a `match` needs both a `Some` and a `None` arm",
-                    Some(false) => "a `match` needs both an `Ok` and an `Err` arm",
-                    None => "a `match` needs two arms",
-                },
-            ));
-        };
-        Ok(Stmt::Match {
-            value,
-            arms: Box::new([ok, err]),
-        })
+        Ok(Stmt::Match { input, arms })
     }
 
     fn if_stmt(&mut self) -> PResult<Stmt> {

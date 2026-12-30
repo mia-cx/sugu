@@ -199,6 +199,7 @@ fn prints(stmts: &[Stmt]) -> bool {
             else_body,
             ..
         } => prints(then_body) || prints(else_body),
+        Stmt::Match { arms, .. } => arms.iter().any(|arm| prints(&arm.body)),
         Stmt::Loop(body) => prints(body),
         _ => false,
     })
@@ -233,32 +234,43 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
         declare(c, &option, declared, heap, counted);
         map::helpers(c, &name, types, heap, counted);
     } else {
-        let fields: Vec<_> = match ty {
-            Ty::Named(def) => def
-                .members
+        let tagged = ty.case_count() != 0;
+        let fields: Vec<_> = if tagged {
+            (0..ty.case_count())
+                .filter_map(|i| {
+                    let (name, payload) = ty.case(i);
+                    payload.map(|t| (i, name, t))
+                })
+                .collect()
+        } else if let Ty::Named(def) = ty {
+            def.members
                 .fields()
                 .iter()
-                .map(|(name, ty)| (name.as_str(), ty))
-                .collect(),
-            Ty::Variant(types) => types
-                .payloads()
                 .enumerate()
-                .map(|(i, ty)| (types.tag(i == 0), ty))
-                .collect(),
-            _ => unreachable!(),
+                .map(|(i, (name, ty))| (i, name.as_str(), ty))
+                .collect()
+        } else {
+            unreachable!()
         };
-        let tagged = matches!(ty, Ty::Variant(_));
-        for (_, field) in &fields {
+        for (_, _, field) in &fields {
             declare(c, field, declared, heap, counted);
         }
         let _ = writeln!(c, "typedef struct {name} {{");
         if tagged {
-            c.push_str("    bool failed;\n    union {\n");
+            let tag = if matches!(ty, Ty::Variant(_)) {
+                "bool"
+            } else {
+                "uint32_t"
+            };
+            let _ = writeln!(c, "    {tag} tag;");
+            if !fields.is_empty() {
+                c.push_str("    union {\n");
+            }
         }
-        for (index, (field, ty)) in fields.iter().enumerate() {
+        for (index, field, ty) in &fields {
             let _ = writeln!(c, "    {} f{index}; /* {field} */", c_type(ty));
         }
-        if tagged {
+        if tagged && !fields.is_empty() {
             c.push_str("    };\n");
         }
         let _ = writeln!(c, "}} {name};");
@@ -281,10 +293,10 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
                 c,
                 "static inline const {name} *retain_{name}(const {name} *value) {{"
             );
-            for (i, (_, field)) in fields.iter().enumerate() {
+            for (i, _, field) in &fields {
                 if field.has_text() {
                     if tagged {
-                        let _ = write!(c, "    if (value->failed == {i}) ");
+                        let _ = write!(c, "    if (value->tag == {i}) ");
                     }
                     let _ = writeln!(c, "    retain_{}(&value->f{i});", c_type(field));
                 }
@@ -293,10 +305,10 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
         }
         if heap && managed(ty, counted) {
             let _ = writeln!(c, "static inline void drop_{name}({name} *p) {{");
-            for (i, (_, field)) in fields.iter().enumerate().rev() {
+            for (i, _, field) in fields.iter().rev() {
                 if managed(field, counted) {
                     if tagged {
-                        let _ = write!(c, "    if (p->failed == {i}) ");
+                        let _ = write!(c, "    if (p->tag == {i}) ");
                     }
                     let _ = writeln!(c, "    drop_{}(&p->f{i});", c_type(field));
                 }
@@ -704,6 +716,39 @@ impl Emitter<'_> {
 
     fn stmt(&mut self, stmt: &Stmt, depth: usize, cleared: &[LocalId]) {
         match stmt {
+            Stmt::Match {
+                source,
+                borrowed,
+                arms,
+            } => {
+                let (slot, ty) = self.project(source);
+                // A switch would intercept a break intended for an enclosing loop.
+                for (i, arm) in arms.iter().enumerate() {
+                    let prefix = if i == 0 { "" } else { "} else " };
+                    if i + 1 == arms.len() {
+                        self.line(depth, &format!("{prefix}{{"));
+                    } else {
+                        self.line(
+                            depth,
+                            &format!("{prefix}if ({slot}.tag == {}) {{", arm.tag.unwrap()),
+                        );
+                    }
+                    if let Some(id) = arm.binding {
+                        let tag = arm.tag.unwrap();
+                        self.line(depth + 1, &format!("l{id} = {slot}.f{tag};"));
+                        self.written[id] = true;
+                    }
+                    if !borrowed && managed(&ty, self.counted) {
+                        let name = c_type(&ty);
+                        if arm.tag.is_none() {
+                            self.line(depth + 1, &format!("drop_{name}(&{slot});"));
+                        }
+                        self.line(depth + 1, &format!("{slot} = ({name}){{0}};"));
+                    }
+                    self.block(&arm.body, depth + 1);
+                }
+                self.line(depth, "}");
+            }
             Stmt::Unpack {
                 value,
                 tag,
@@ -713,7 +758,7 @@ impl Emitter<'_> {
                     unreachable!()
                 };
                 let source = self.local(src);
-                self.line(depth, &format!("l{tag} = !{source}.failed;"));
+                self.line(depth, &format!("l{tag} = !{source}.tag;"));
                 for (i, dst) in payloads.iter().flatten().enumerate() {
                     let field = format!("{source}.f{i}");
                     let payload = if matches!(value, Operand::Take(_)) {
@@ -807,13 +852,13 @@ impl Emitter<'_> {
                     let slot = self.local(*dst);
                     if !reassign {
                         let call = self.call(callee, args, *span, Some(&slot));
-                        self.line(depth, &format!("{slot}.failed = {call};"));
+                        self.line(depth, &format!("{slot}.tag = {call};"));
                         return;
                     }
                     let name = c_type(&local.ty);
                     let call = self.call(callee, args, *span, Some("next"));
                     self.line(depth, &format!("{{ {name} next = {{0}};"));
-                    self.line(depth + 1, &format!("next.failed = {call};"));
+                    self.line(depth + 1, &format!("next.tag = {call};"));
                     if managed(&local.ty, self.counted) && !self.moved.contains(dst) {
                         self.line(depth + 1, &format!("drop_{name}(&{slot});"));
                     }
@@ -911,11 +956,11 @@ impl Emitter<'_> {
             if borrowed && self.counted && ty.has_text() {
                 self.line(depth, &format!("(void)retain_{}(&{slot});", c_type(ty)));
             }
-            self.line(depth, &format!("if (!{slot}.failed) out->f0 = {slot}.f0;"));
+            self.line(depth, &format!("if (!{slot}.tag) out->f0 = {slot}.f0;"));
             if types.error.is_some() {
                 self.line(depth, &format!("else out->f1 = {slot}.f1;"));
             }
-            self.line(depth, &format!("return {slot}.failed;"));
+            self.line(depth, &format!("return {slot}.tag;"));
             return;
         }
         let value = if borrowed {
@@ -977,12 +1022,11 @@ impl Emitter<'_> {
                 let (s, ty) = self.project(place);
                 self.retain(s, &ty)
             }
-            Rvalue::Variant { types, ok, value } => {
-                let ty = c_type(&Ty::Variant(types.clone()));
-                let i = usize::from(!ok);
+            Rvalue::Variant { ty, tag, value } => {
+                let ty = c_type(ty);
                 match value {
-                    Some(op) => format!("({ty}){{ .failed = {i}, .f{i} = {} }}", self.owned(*op)),
-                    None => format!("({ty}){{ .failed = 1 }}"),
+                    Some(op) => format!("({ty}){{ .tag = {tag}, .f{tag} = {} }}", self.owned(*op)),
+                    None => format!("({ty}){{ .tag = {tag} }}"),
                 }
             }
             Rvalue::Struct { def, fields } => {
@@ -995,10 +1039,15 @@ impl Emitter<'_> {
             }
             Rvalue::Binary { op, lhs, rhs, span } => {
                 let span = span.at(self.function.origin);
+                let suffix = if self.function.operand_ty(*lhs).plain_enum() {
+                    ".tag"
+                } else {
+                    ""
+                };
                 let (lhs, rhs) = (self.operand(*lhs), self.operand(*rhs));
                 let checked =
                     |helper: &str| format!("{helper}({lhs}, {rhs}, {}, {})", span.line, span.col);
-                let compare = |symbol: &str| format!("({lhs} {symbol} {rhs})");
+                let compare = |symbol: &str| format!("({lhs}{suffix} {symbol} {rhs}{suffix})");
                 match op {
                     BinOp::Add => checked("sugu_add"),
                     BinOp::Sub => checked("sugu_sub"),
@@ -1077,6 +1126,10 @@ impl Emitter<'_> {
                 (Step::Field(index), Ty::Named(def)) => {
                     let _ = write!(text, ".f{index}");
                     ty = &def.members.fields()[index].1;
+                }
+                (Step::Payload(tag), _) => {
+                    let _ = write!(text, ".f{tag}");
+                    ty = ty.case(tag).1.expect("validated payload");
                 }
                 (Step::Index(slot, _), Ty::Map(types)) => {
                     text = format!(

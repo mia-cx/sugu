@@ -28,6 +28,20 @@ impl Transfers {
     fn block(&mut self, f: &Function, body: &[Stmt], state: &mut [Use]) {
         for stmt in body.iter().rev() {
             match stmt {
+                Stmt::Match { source, arms, .. } => {
+                    let after = state.to_vec();
+                    state.fill(Use::Dead);
+                    for arm in arms {
+                        let mut path = after.clone();
+                        self.block(f, &arm.body, &mut path);
+                        for (here, there) in state.iter_mut().zip(path) {
+                            if there == Use::Live {
+                                *here = Use::Live;
+                            }
+                        }
+                    }
+                    state[source.root] = Use::Live;
+                }
                 Stmt::If {
                     then_body,
                     else_body,

@@ -57,6 +57,7 @@ pub struct Definition {
     owns_collection: bool,
     has_text: bool,
     pub fingerprint: crate::interface::Fingerprint,
+    pub(crate) interpreter_bytes: std::cell::OnceCell<usize>,
 }
 
 // Shared payload types can occur on exponentially many paths through an enum.
@@ -114,6 +115,7 @@ impl Definition {
             owns_collection,
             has_text,
             fingerprint: crate::cache::sha256(&[&key]),
+            interpreter_bytes: Default::default(),
         }
     }
 
@@ -203,6 +205,31 @@ impl Ty {
             Ty::Named(def) => def.move_only,
             _ => false,
         }
+    }
+
+    /// Order is the runtime tag, including for built-in results and options.
+    pub fn case_count(&self) -> usize {
+        match self {
+            Ty::Variant(_) => 2,
+            Ty::Named(def) => def.members.cases().len(),
+            _ => 0,
+        }
+    }
+
+    pub fn case(&self, index: usize) -> (&str, Option<&Ty>) {
+        match self {
+            Ty::Variant(types) => (types.tag(index == 0), types.payload(index == 0)),
+            Ty::Named(def) => {
+                let (name, payload) = &def.members.cases()[index];
+                (name, payload.as_ref())
+            }
+            _ => unreachable!("a case belongs to a tagged type"),
+        }
+    }
+
+    pub fn plain_enum(&self) -> bool {
+        matches!(self, Ty::Named(def) if !def.move_only && !def.members.cases().is_empty()
+            && def.members.cases().iter().all(|(_, payload)| payload.is_none()))
     }
 
     pub fn needs_drop(&self) -> bool {
@@ -342,6 +369,7 @@ impl Module {
                     else_body,
                     ..
                 } => creates(then_body) || creates(else_body),
+                Stmt::Match { arms, .. } => arms.iter().any(|arm| creates(&arm.body)),
                 Stmt::Loop(body) => creates(body),
                 _ => false,
             })
@@ -442,6 +470,8 @@ impl Mode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     Field(usize),
+    /// An alias in the matching arm of a borrowed value.
+    Payload(usize),
     /// An array index or the slot already found by `MapOp::Index`.
     Index(Operand, Offset),
 }
@@ -532,8 +562,8 @@ pub enum MapOp {
 pub enum Rvalue {
     Use(Operand),
     Variant {
-        types: Rc<Variants>,
-        ok: bool,
+        ty: Ty,
+        tag: usize,
         value: Option<Operand>,
     },
     Text(TextOp, Offset),
@@ -581,7 +611,21 @@ pub enum Rvalue {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+pub struct MatchArm {
+    /// None is the last, fallback arm.
+    pub tag: Option<usize>,
+    /// An owned payload is transferred here. A borrow uses Step::Payload.
+    pub binding: Option<LocalId>,
+    pub body: Vec<Stmt>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub enum Stmt {
+    Match {
+        source: Place,
+        borrowed: bool,
+        arms: Vec<MatchArm>,
+    },
     /// Evaluate the tag and bind only the active alternative to its fresh slot.
     Unpack {
         value: Operand,
@@ -705,6 +749,7 @@ impl Function {
             } => self
                 .allocation_in(then_body)
                 .or_else(|| self.allocation_in(else_body)),
+            Stmt::Match { arms, .. } => arms.iter().find_map(|arm| self.allocation_in(&arm.body)),
             Stmt::Loop(body) => self.allocation_in(body),
             _ => None,
         })
@@ -828,6 +873,11 @@ fn most_passed(stmts: &[Stmt], size: &impl Fn(&Stmt) -> usize) -> usize {
             else_body,
             ..
         } => most_passed(then_body, size).max(most_passed(else_body, size)),
+        Stmt::Match { arms, .. } => arms
+            .iter()
+            .map(|arm| most_passed(&arm.body, size))
+            .max()
+            .unwrap_or(0),
         Stmt::Loop(body) => most_passed(body, size),
         _ => size(stmt),
     });
