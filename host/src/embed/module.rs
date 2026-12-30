@@ -124,10 +124,11 @@ impl Shape {
         }
     }
 
-    fn host_types(&self, found: &mut Vec<(TypeId, &'static str)>) {
+    /// The Rust types in it, with their Rust and Sugu names.
+    fn host_types(&self, found: &mut Vec<(TypeId, &'static str, &'static str)>) {
         match self {
             Shape::Plain(_) => {}
-            Shape::Host { id, rust, .. } => found.push((*id, rust)),
+            Shape::Host { id, rust, name, .. } => found.push((*id, rust, name)),
             Shape::Option(value) => value.host_types(found),
             Shape::Result(both) => both.iter().for_each(|shape| shape.host_types(found)),
         }
@@ -582,8 +583,16 @@ impl Module<'_> {
             }
         }
         let mut known = self.runtime.types.clone();
-        for (id, _) in types {
+        let mut names = std::collections::BTreeMap::new();
+        for (id, rust, name) in types {
             known.entry(id).or_insert_with(|| path.clone());
+            let (first, other) = *names.entry(name).or_insert((id, rust));
+            if first != id {
+                let problem = format!("`{other}` and `{rust}` both call themselves `{name}`");
+                if !problems.contains(&problem) {
+                    problems.push(problem);
+                }
+            }
         }
         let module = |id| known.get(&id).cloned();
 

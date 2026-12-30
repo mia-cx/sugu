@@ -473,6 +473,28 @@ fn a_binding_that_does_not_match_fails_at_the_start_and_changes_nothing() {
         assert!(runtime.compile("import host::image\nfn f() {}").is_err());
     }
 
+    // Two Rust types can't both be the same type of the script.
+    struct Other;
+    impl HostType for Other {
+        const KIND: HostKind<Self> = HostKind::owned("Image", |_| 0);
+    }
+    let found = runtime
+        .module(
+            "host::two",
+            "move struct Image\nfn a(image: &Image)\nfn b(image: &Image)",
+        )
+        .bind("a", |_: &Photo| ())
+        .bind("b", |_: &Other| ())
+        .register();
+    let Err(RegisterError::Module { problems, .. }) = found else {
+        panic!("{found:?}")
+    };
+    assert!(
+        problems[0].contains("Photo` and `") && problems[0].contains("Other`"),
+        "{problems:?}"
+    );
+    assert_eq!(problems.len(), 1);
+
     for name in ["image", "host::", "host::a::b", "std::image", "host::9"] {
         let found = runtime.module(name, "").register();
         assert_eq!(found, Err(RegisterError::InvalidName(name.into())));
