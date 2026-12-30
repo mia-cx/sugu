@@ -1,0 +1,15 @@
+status 0
+--- stdout
+odd 1
+odd 3
+odd 5
+0 0
+2 0
+2 1
+2 2
+left with 5-x
+28 1
+10
+1000
+even 8
+0 0 8

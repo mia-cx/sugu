@@ -415,6 +415,16 @@ impl Parser {
                     body: self.block()?,
                 })
             }
+            Tok::Break | Tok::Continue => {
+                let span = self.span();
+                let leaves = *self.peek() == Tok::Break;
+                self.bump();
+                Ok(if leaves {
+                    Stmt::Break(span)
+                } else {
+                    Stmt::Continue(span)
+                })
+            }
             Tok::Return => {
                 let span = self.span();
                 self.bump();
@@ -996,6 +1006,8 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::Else => "else",
         Tok::While => "while",
         Tok::Return => "return",
+        Tok::Break => "break",
+        Tok::Continue => "continue",
         Tok::True => "true",
         Tok::False => "false",
         Tok::None => "None",

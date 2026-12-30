@@ -1,0 +1,92 @@
+// Both leave their blocks like an early return, and always mean the innermost loop.
+move struct Tile {
+    n: Int
+}
+
+fn take(tile: Tile) -> Int {
+    return tile.n
+}
+
+fn firstEven(xs: &Array<Int>) -> Option<Int> {
+    let found: Option<Int> = None
+    for x in &xs {
+        if x % 2 != 0 {
+            continue
+        }
+        found = Some(x)
+        break
+    }
+    return found
+}
+
+fn main() {
+    // The counter still goes on.
+    for i in 0..6 {
+        if i % 2 == 0 {
+            continue
+        }
+        print("odd", i)
+    }
+
+    for i in 0..3 {
+        for j in 0..10 {
+            if j > i {
+                break
+            }
+            if i == 1 {
+                continue
+            }
+            print(i, j)
+        }
+    }
+
+    let n = 0
+    while true {
+        n = n + 1
+        let words = [String#fromInt(n), "x"]
+        if n < 3 {
+            continue
+        }
+        let more = Array#copy(&words)
+        if n == 5 {
+            print("left with", String#join(&more, "-"))
+            break
+        }
+    }
+
+    // Moved only on the way out.
+    let tile = Tile(n: 7)
+    let sum = 0
+    for i in 0..5 {
+        if i == 3 {
+            sum = sum + take(move tile)
+            break
+        }
+        sum = sum + tile.n
+    }
+    tile = Tile(n: 1)
+    print(sum, tile.n)
+
+    // A new value before the next round.
+    for i in 0..3 {
+        let old = take(move tile)
+        tile = Tile(n: old * 10)
+        if i == 1 {
+            continue
+        }
+        print(tile.n)
+    }
+
+    let xs = [3, 5, 8, 9]
+    match firstEven(&xs) {
+        Some(x) => print("even", x)
+        None => print("none")
+    }
+    for x in &mut xs {
+        if x > 5 {
+            break
+        }
+        x = 0
+    }
+    print(xs[0], xs[1], xs[2])
+}

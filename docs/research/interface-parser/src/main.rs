@@ -1,4 +1,4 @@
-//! Compare both parsers with the compiler, then optionally time each one.
+//! Check one version of the Sugu parser against Rust and the compiler, then optionally time it.
 mod parse;
 
 use std::fmt::Write;
@@ -8,7 +8,6 @@ use std::process::Command;
 use std::time::Instant;
 use sugu::{Runtime, Value, interface::Interface};
 
-const PARSER: &str = include_str!("../parse.sg");
 const DATA: &str = "/// A café menu ☕
 struct Menu {
     item: Item
@@ -82,10 +81,10 @@ fn production(source: &str, structs: &[&str]) -> String {
     }
 }
 
-fn native(sugu: &Path, work: &Path, body: &str) -> Command {
+fn native(sugu: &Path, work: &Path, parser: &str, body: &str) -> Command {
     let source = work.join("driver.sg");
     let app = work.join("app");
-    std::fs::write(&source, format!("{PARSER}\nfn main() {{\n{body}\n}}\n")).unwrap();
+    std::fs::write(&source, format!("{parser}\nfn main() {{\n{body}\n}}\n")).unwrap();
     run(Command::new(sugu)
         .arg("build")
         .arg(&source)
@@ -105,7 +104,12 @@ fn main() {
         .join(format!("run-{}", std::process::id()));
     std::fs::create_dir_all(&work).unwrap();
     let mut runtime = Runtime::new();
-    let script = runtime.compile(PARSER).unwrap();
+    let parser = if std::env::args().any(|arg| arg == "--before") {
+        include_str!("../before.sg")
+    } else {
+        include_str!("../parse.sg")
+    };
+    let script = runtime.compile(parser).unwrap();
     let mut interpreted = |source: &str| {
         let result = runtime.call(&script, "parse", &[source.into()]).unwrap();
         let Some(Value::String(text)) = result else {
@@ -122,19 +126,14 @@ fn main() {
         writeln!(body, "print(parse({source:?}))").unwrap();
         writeln!(output, "{expected}").unwrap();
     };
+    // Hold the original grammar and workload fixed as the standard library grows.
     let modules = [
-        (
-            "math",
-            run(Command::new(&sugu).args(["interface", "std::math"])),
-        ),
-        (
-            "text",
-            run(Command::new(&sugu).args(["interface", "std::text"])),
-        ),
-        ("data", DATA.into()),
+        ("math", include_str!("../math.txt")),
+        ("text", include_str!("../text.txt")),
+        ("data", DATA),
     ];
-    for (name, source) in &modules {
-        let structs: &[&str] = if *name == "data" {
+    for (name, source) in modules {
+        let structs: &[&str] = if name == "data" {
             &["2:8", "7:8", "9:13"]
         } else {
             &[]
@@ -153,7 +152,7 @@ fn main() {
         );
         check(source, expected);
     }
-    assert_eq!(run(&mut native(&sugu, &work, &body)), output);
+    assert_eq!(run(&mut native(&sugu, &work, parser, &body)), output);
     println!(
         "All {} interfaces agree in Rust, the interpreter and native Sugu.",
         modules.len() + 1 + ERRORS.len()
@@ -165,25 +164,21 @@ fn main() {
             .unwrap();
         for (name, source) in modules {
             let compiler = batch(1000, || {
-                Interface::parse("example", black_box(&source)).unwrap()
+                Interface::parse("example", black_box(source)).unwrap()
             });
-            let rust = batch(5000, || parse::parse(black_box(&source)));
+            let rust = batch(5000, || parse::parse(black_box(source)));
             let host = batch(1000, || {
-                runtime
-                    .call(&echo, "echo", &[source.as_str().into()])
-                    .unwrap()
+                runtime.call(&echo, "echo", &[source.into()]).unwrap()
             });
             let vm = batch(20, || {
-                runtime
-                    .call(&script, "parse", &[source.as_str().into()])
-                    .unwrap()
+                runtime.call(&script, "parse", &[source.into()]).unwrap()
             });
             let count = 5000;
             let body = format!(
                 "let total = 0\nfor i in 0..{count} {{ total = total + String#len(parse({source:?})) }}\nprint(total)"
             );
-            let mut app = native(&sugu, &work, &body);
-            let want = format!("{}\n", count * parse::parse(&source).len());
+            let mut app = native(&sugu, &work, parser, &body);
+            let want = format!("{}\n", count * parse::parse(source).len());
             let native = median(count, || assert_eq!(run(&mut app), want));
             println!(
                 "{name} ({} bytes), µs/module: compiler {compiler:.2}, Rust subset {rust:.2}, native {native:.2}, interpreter {vm:.2}, echo {host:.2}",
