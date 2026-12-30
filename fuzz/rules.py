@@ -55,8 +55,9 @@ STRUCTS = {
 # Most have the same error type, so `try` can pass a failure from one to another.
 ENUMS = {
     "Token": [("Word", "String"), ("Number", "Int"), ("End", None)],
-    # The only one with `==`, because no case has a value.
+    # Only Level can be copied and has no payloads.
     "Level": [("Info", None), ("Warning", None), ("Error", None)],
+    "State": [("Ready", None), ("Done", None)],
     "Shape": [("Dot", "Point"), ("Stroke", "Line"), ("Named", "Label")],
     "Big": [("Full", "Wide"), ("End", None)],
     "Batch": [("Items", "Array<Int>"), ("One", "Tile"), ("Done", None)],
@@ -70,7 +71,7 @@ SUMS = [*RESULTS, *OPTIONS, *ENUMS]
 ARRAYS = ["Array<Token>", "Array<Result<Nothing, String>>", "Array<Batch>", "Array<Option<Int>>", "Array<Result<Label, String>>", "Array<Wide>", "Array<String>", "Array<Label>", "Array<Page>", "Array<Int>", "Array<Point>", "Array<Tile>", "Array<Bag>", "Array<Array<Int>>"]
 MAPS = ["Map<Int, Token>", "Map<String, Batch>", "Map<String, Int>", "Map<Int, String>", "Map<String, Label>", "Map<Int, Tile>", "Map<String, Array<Int>>",
         "Map<String, Map<Int, String>>", "Map<Int, Wide>"]
-MOVE_ONLY = {"Tile", "Board", "Bag", "Page", "Book", "Crate", "Batch", "Nest", "Option<Map<Int, String>>", *MAPS, "Result<Tile, String>", "Result<Array<Int>, String>", "Result<Int, Tile>",
+MOVE_ONLY = {"Tile", "Board", "Bag", "Page", "Book", "Crate", "State", "Batch", "Nest", "Option<Map<Int, String>>", *MAPS, "Result<Tile, String>", "Result<Array<Int>, String>", "Result<Int, Tile>",
              "Result<Nothing, Tile>", "Option<Tile>", "Option<Array<Int>>", *ARRAYS}
 TYPES = ["Int", "Int", "String", "String", "String", *STRUCTS, "Tile", *ARRAYS, *MAPS, *SUMS]
 # Characters of one to four bytes.
@@ -105,6 +106,14 @@ def sides(ty):
     if ty in ENUMS:
         return [name for name, _ in ENUMS[ty]]
     return ("Some", "None") if ty in OPTIONS else ("Ok", "Err")
+
+
+def plain_case(ty):
+    return ty in ENUMS and ty not in MOVE_ONLY and not any(payloads(ty))
+
+
+def printable(ty):
+    return ty in ("Int", "String", "Float", "Bool") or plain_case(ty)
 
 
 def failure(ty):
@@ -307,7 +316,7 @@ class Writer:
                 elif choice < 0.3:
                     part = "less", self.expression(scope, "Int", depth - 1), 5
                 else:
-                    ty = "Label" if choice > 0.98 else random.choice(["Int", "String"])
+                    ty = "Label" if choice > 0.98 else random.choice(["Int", "String", "Level"])
                     part = self.expression(scope, ty, depth - 1)
                 parts.append(part)
             return "holes", parts
@@ -657,7 +666,13 @@ class Writer:
                         return "call", ("try", call)
                     return "let", self.new_name(scope, ty), call, ty
                 return "call", call
-        return "print", [self.expression(scope, random.choice(["Int", "Int", "String"]), 2) for _ in range(random.randint(1, 3))]
+        output = "printError" if random.random() < 0.2 else "print"
+        if random.random() < 0.02:
+            # Neither case holds a value. Token has payloads elsewhere and State has a single owner.
+            case = random.choice([("wrap", "End", "Token", None), ("wrap", "Ready", "State", None)])
+            return output, [case if random.random() < 0.5 else ("holes", ["", case])]
+        kinds = ["Int", "Int", "String", "Level"]
+        return output, [self.expression(scope, random.choice(kinds), 2) for _ in range(random.randint(1, 3))]
 
     def function(self):
         random = self.random
@@ -882,7 +897,9 @@ def shown(name, ty, level=0):
             pairs = len(place) % 2
             lines += [f"print(Map#len(&{place}))", f"for e{level}{f', x{level}' * pairs} in &{place} {{", f"print(e{level})",
                       *shown(f"x{level}" if pairs else f"{place}[e{level}]", element(found), level + 1), "}"]
-        if found in SUMS:
+        if plain_case(found):
+            lines.append(f"print({place})")
+        elif found in SUMS:
             lines.append(f"match {'&' * (found in MOVE_ONLY)}{place} {{")
             for which, payload in zip(sides(found), payloads(found)):
                 inner = shown(f"e{level}", payload, level + 1) if payload else []
@@ -951,8 +968,8 @@ def otherwise(body):
 
 def line(statement):
     match statement:
-        case "print", values:
-            return f"print({', '.join(map(written, values))})"
+        case ("print" | "printError") as output, values:
+            return f"{output}({', '.join(map(written, values))})"
         case "let", name, value, ty:
             # An empty array or one side of a result has no type of its own.
             named = f": {ty}" if any(part in written(value) for part in ("[]", "Map()", "Ok(", "Err(", "Some(", "None")) else ""
@@ -1094,7 +1111,7 @@ class Rules:
             case "holes", parts:
                 for part in parts:
                     if not isinstance(part, str):
-                        self.need(self.value(part, reserved) in ("Int", "String", "Float", "Bool"))
+                        self.need(printable(self.value(part, reserved)))
                 return "String"
             case "wrap", _, ty, value:
                 if value:
@@ -1118,7 +1135,7 @@ class Rules:
             case "same", left, right, _:
                 ty = self.value(left, reserved)
                 self.need(ty == self.value(right, reserved))
-                self.need(ty == "String" or ty in ENUMS and not any(payloads(ty)))
+                self.need(ty == "String" or plain_case(ty))
             case "place", place:
                 self.need(place[0] not in self.moved)
                 ty = self.type_of(place)
@@ -1251,9 +1268,9 @@ class Rules:
 
     def statement(self, statement):
         match statement:
-            case "print", values:
+            case "print" | "printError", values:
                 for value in values:
-                    self.value(value)
+                    self.need(printable(self.value(value)))
             case "call", ("try", call):
                 self.need(self.attempt(call, ()) not in RESULTS)
             case "call", ("leap", call, word):
@@ -1396,13 +1413,20 @@ class TooLong(Exception):
     """A string grew beyond what the model compares."""
 
 
+def displayed(value):
+    if isinstance(value, dict):
+        (name,) = value
+        return name
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
 class Machine:
     """Runs a program. A variable is a container and a key, so a borrow is the same pair
     in another scope. A struct is a dictionary that is copied when read as a value, and
     handed over when moved. A map is one too, which keeps the order its keys came in."""
 
     def __init__(self, functions):
-        self.functions, self.printed = functions, []
+        self.functions, self.printed, self.errors = functions, [], []
 
     def find(self, scope, place):
         name, *steps = place
@@ -1450,7 +1474,7 @@ class Machine:
                 text = []
                 for part in parts:
                     value = part if isinstance(part, str) else self.value(part, scope)
-                    text.append(str(value).lower() if isinstance(value, bool) else str(value))
+                    text.append(displayed(value))
                 return self.short("".join(text))
             case "wrap", which, _, value:
                 return {which: value and self.value(value, scope)}
@@ -1600,8 +1624,9 @@ class Machine:
         for statement in statements:
             returned = None
             match statement:
-                case "print", values:
-                    self.printed.append(" ".join(str(self.value(value, scope)) for value in values))
+                case ("print" | "printError") as output, values:
+                    stream = self.printed if output == "print" else self.errors
+                    stream.append(" ".join(displayed(self.value(value, scope)) for value in values))
                 case "let", name, value, _:
                     scope[name] = [self.value(value, scope)], 0
                 case "store", place, index, path, value:
@@ -1706,20 +1731,22 @@ def attack(random, sugu, failure):
         except TooLong:
             continue
         expected = "".join(f"{printed}\n" for printed in machine.printed).encode()
+        stderr = "".join(f"{printed}\n" for printed in machine.errors).encode()
 
         def differs(status, output, errors):
             """Where a panic happened isn't part of the model."""
-            return status != (101 if end else 0) or output != expected or not errors.startswith(end)
+            same_errors = errors.startswith(stderr + end) if end else errors == stderr
+            return status != (101 if end else 0) or output != expected or not same_errors
 
         if ran is None or differs(ran.returncode, ran.stdout, ran.stderr):
-            raise failure(f"the model prints:\n{(expected + end).decode()}\nSugu: {ran}\n{text}")
+            raise failure(f"the model prints:\n{(expected + stderr + end).decode()}\nSugu: {ran}\n{text}")
         counts = {"accepted": 1, "panicked": int(bool(end))}
         if random.random() < 0.15:
             counts["built"] = 1
             built = sugu("build", "--no-cache", "a.sg", "-o", "program", seconds=60)
             native = built and built.returncode == 0 and sugu.finished()
             if not native or differs(native.returncode, native.stdout, native.stderr):
-                raise failure(f"the model prints:\n{(expected + end).decode()}\nbuilt: {built}\nnative: {native}\n{text}")
+                raise failure(f"the model prints:\n{(expected + stderr + end).decode()}\nbuilt: {built}\nnative: {native}\n{text}")
             if oversized := sugu.oversized("a.sg"):
                 raise failure(f"more stack than callers assume: {oversized}\n{text}")
         yield counts

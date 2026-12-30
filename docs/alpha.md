@@ -242,8 +242,9 @@ test "says what changed" {
 }
 ```
 
-- The value is a `String`, `Int`, `Float` or `Bool`, and looks as `print` shows it. Nothing is
-  added around it. For anything else, choose a field or write a function that gives a string.
+- The value is a `String`, `Int`, `Float`, `Bool` or [an enum that shows its name](#showing-a-case),
+  and looks as `print` shows it. Nothing is added around it. For anything else, choose a field or
+  write a function that gives a string.
 - Values are evaluated once, from left to right. Each becomes text before the next one is
   evaluated, so a later one that changes a variable doesn't change what an earlier one shows.
 - A `try` in there works as in the argument of a call, also with `else`.
@@ -543,6 +544,28 @@ fn main() {
   **every** case has no payload. Equal values have the same case.
   Enums cannot be map keys. Only results and options support `try`.
   In a test, `expect` compares the case first, then any payload.
+
+#### Showing a case
+
+If an enum is copyable and **no** case of it carries a value, `print`, `printError` and
+[values inside a string](#values-inside-a-string) show the name of the case as it is declared.
+
+```sugu
+import std::files
+
+fn load(name: String) -> Result<String, String> {
+    return Ok(try files#read(name) else e => Err("cannot read \(name): \(e)"))
+}
+```
+
+For a file that isn't there, this gives `cannot read notes.md: Missing`.
+
+- The module and the type aren't shown, also for an enum of another module.
+- An enum with a value in any of its cases is refused, whichever case a variable holds, and so is
+  a `move enum`. Use `match` and show what you need. The same goes for a result or an option.
+- To show a name needs no memory. A string with values inside needs it as always.
+- Renaming a case changes what is shown. For text that others rely on, such as a file format,
+  choose each word with `match`.
 
 #### Matching cases
 
@@ -2103,7 +2126,8 @@ fields of those elements. `read(&xs[0], &xs[1])` works with two readers.
 of a struct are disjoint.
 
 `print` takes one or more positional arguments
-of type `Int`, `Bool`, or `String`. A single argument may be named `value`.
+of type `Int`, `Float`, `Bool` or `String`, or of
+[an enum that shows its name](#showing-a-case). A single argument may be named `value`.
 It evaluates all arguments before writing any of them, separates the values
 with one space and ends the line with `\n`. It returns no value.
 Integers print in decimal with a leading `-` when negative, booleans print
