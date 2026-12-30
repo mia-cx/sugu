@@ -78,7 +78,7 @@ fn require_no_alloc(root: &Path, program: &Program) -> Result<(), Error> {
                 Some(Diagnostic::new(
                     Code::NeedsAllocator,
                     span,
-                    "owning, growing or freeing an array requires an allocator",
+                    "creating text or owning, growing or freeing an array requires an allocator",
                 ))
             })
             .collect();
@@ -172,10 +172,18 @@ pub fn build_inputs(
         if no_alloc {
             require_no_alloc(path, &program)?;
         }
+        let counted = program.computes_text();
         let units = program.modules.iter().map(|(name, module)| {
             let path = source_path(path, name);
             let interfaces = Default::default();
-            let c = emit_c::unit(&program, &interfaces, name, module, &path.to_string_lossy());
+            let c = emit_c::unit(
+                &program,
+                &interfaces,
+                name,
+                module,
+                &path.to_string_lossy(),
+                counted,
+            );
             (path, Unit::Source(c))
         });
         return Ok(units.collect());
@@ -659,7 +667,16 @@ fn package(root: &Path, purpose: Purpose, checks: Option<&Checks>) -> Result<Com
     if purpose == Purpose::Build && problems.is_empty() {
         for (name, module) in &program.modules {
             let path = source_path(root, name);
-            let c = emit_c::unit(&program, &interfaces, name, module, &path.to_string_lossy());
+            // A cached neighbour can start returning computed text without
+            // changing its public signature. Keep the same ownership rules.
+            let c = emit_c::unit(
+                &program,
+                &interfaces,
+                name,
+                module,
+                &path.to_string_lossy(),
+                true,
+            );
             units.insert(name.clone(), Unit::Source(c));
         }
     }

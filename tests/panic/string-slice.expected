@@ -1,0 +1,4 @@
+status 101
+--- stderr
+panic: slice splits a character
+  at {program}:2:11

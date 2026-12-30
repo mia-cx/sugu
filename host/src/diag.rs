@@ -192,7 +192,7 @@ codes! {
     MovedValue "moved-value" "This variable has already given up its value. Assign a new one before using it again."
     RecursiveStruct "recursive-struct" "A struct cannot contain itself, even through other structs."
     StructDepth "struct-depth" "Structs and arrays can nest at most 32 levels deep."
-    NeedsAllocator "needs-allocator" "With `--no-alloc`, code cannot own, grow or free an array. A borrowed read is allowed."
+    NeedsAllocator "needs-allocator" "With `--no-alloc`, code cannot create text or own, grow or free an array. Reading text and borrowed arrays is allowed."
     UnknownField "unknown-field" "This type has no field with that name."
     MissingField "missing-field" "Give a value for every field when creating a struct."
     DuplicateField "duplicate-field" "Give each field a value only once."
