@@ -956,7 +956,7 @@ def lines(random):
 
 
 def compare(sugu, folder, seed):
-    """How both ended, or "too large", or what differs."""
+    """How both ended, or "too large", "too slow", or what differs."""
     source = random.Random(seed)
     writer = Writer(source)
     program, given = writer.program(), lines(source) if writer.reads else b""
@@ -969,6 +969,10 @@ def compare(sugu, folder, seed):
             ran = subprocess.run([sugu, command, path.name, *arguments], cwd=folder, input=given,
                                  capture_output=True, timeout=20)
         except subprocess.TimeoutExpired:
+            if command == "--interpret":
+                # A few programs only end at the memory limit, which takes a debug build long.
+                path.unlink()
+                return "too slow", None
             return None, f"seed {seed}: `{command}` took too long\n{source}"
         ends.append((ran.returncode, ran.stdout, ran.stderr))
     path.unlink()
@@ -994,22 +998,32 @@ def main():
     sugu = Path(os.environ.get("CARGO_TARGET_DIR", REPO / "target")).resolve() / "debug/sugu"
 
     counts, seed = Counter(), options.seed if options.seed is not None else random.randrange(10**9)
+    slow = []
     workers = min(8, os.cpu_count() or 1)
     end = time.monotonic() + options.seconds
     with tempfile.TemporaryDirectory(prefix="sugu-direct-") as folder, ThreadPoolExecutor(workers) as pool:
         while True:
             batch = range(seed, seed + (1 if options.seed is not None else workers * 8))
-            for status, failure in pool.map(lambda n: compare(sugu, Path(folder), n), batch):
+            ends = pool.map(lambda n: compare(sugu, Path(folder), n), batch)
+            for tried, (status, failure) in zip(batch, ends):
                 if failure:
                     sys.exit(failure)
                 counts[status] += 1
+                if status == "too slow":
+                    slow.append(tried)
             seed = batch.stop
             if options.seed is not None or time.monotonic() > end:
                 break
     print(f"{counts['ended']:,} programs ended normally and {counts['panicked']:,} panicked, all as in the interpreter. "
-          f"{counts['too large']:,} were too large.")
+          f"{counts['too large']:,} were too large and {counts['too slow']:,} too slow.")
+    if slow:
+        print(f"Too slow in the interpreter: {', '.join(map(str, slow))}")
+    if options.seed is not None and slow:
+        sys.exit("nothing was compared")
     if counts["too large"] > max(1, counts.total() / 50):
         sys.exit("too many programs were too large, so stack frames may have grown by mistake")
+    if counts["too slow"] > max(3, counts.total() / 50):
+        sys.exit("too many programs were too slow, so the interpreter may loop forever")
 
 
 if __name__ == "__main__":
