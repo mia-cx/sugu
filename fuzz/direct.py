@@ -5,7 +5,7 @@
 
 Every program stays inside what the generator accepts today: functions that call each
 other and give a number, a boolean, text or nothing, structs of these, borrows, all
-operators, `String#fromInt`, `String#len`, `if`, loops, `return` and `print`. Status, output
+operators, everything in `String` except `join`, `if`, loops, `return` and `print`. Status, output
 and the place of a panic must be the same. The generator itself reports text that is still alive at the end.
 
 Every program ends. Loops have few rounds, and a row counts the calls it went through.
@@ -80,6 +80,10 @@ class Writer:
         if chance < 0.4 and (call := self.result(scope, ty)):
             return call
         inner = lambda kind: self.expression(scope, kind, depth - 1)
+        # Text in a variable, so its length can say where it ends.
+        texts = [name for name, has in scope.items() if has == "String"]
+        if texts and ty != "Bool" and random.random() < 0.15:
+            return self.part(random.choice(texts), ty)
         if ty == "String":
             # Mostly something short, so text in a loop grows without doubling each time.
             more = inner("String") if random.random() < 0.15 else self.constant("String")
@@ -101,6 +105,17 @@ class Writer:
         if chance < 0.8:
             return f"(not {inner('Bool')})"
         return f"({inner('Bool')} {random.choice(['and', 'or'])} {inner('Bool')})"
+
+    def part(self, text, ty):
+        """A byte or a slice. Some lie outside or cut a character in two, which is a panic."""
+        random, size = self.random, f"String#len({text})"
+        if ty == "Int":
+            # With a letter in front, even an empty text has a first and a last byte.
+            places = ["0", size] if random.random() < 0.9 else ["-1", "3", f"{size} + 1"]
+            return f'String#byteAt("x" + {text}, {random.choice(places)})'
+        if random.random() < 0.9:
+            return f"String#slice({text}, {random.choice(['0', size])}, {size})"
+        return f"String#slice({text}, {random.choice(['0', '1', '-1'])}, {random.choice(['1', '2', f'{size} + 1', '0'])})"
 
     def result(self, scope, ty):
         """A call that gives this type, or nothing."""
