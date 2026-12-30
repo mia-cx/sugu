@@ -524,6 +524,10 @@ pub struct Function {
     pub exported: bool,
     /// File position of the name, shared by all operations in this function.
     pub origin: Span,
+    /// Whether this is made for one call of `json#decode`. The readers that it calls serve
+    /// every call in the module, so they have no place in the source and stand at line 0. A
+    /// panic in one of them is reported at the call that is running, which this one knows.
+    pub stands_for_readers: bool,
     /// Parameters occupy the first locals, in declaration order.
     pub param_modes: Vec<Mode>,
     pub locals: Vec<Local>,
