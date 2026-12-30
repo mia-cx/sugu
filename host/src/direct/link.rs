@@ -1,0 +1,141 @@
+//! A module has its own numbering until it joins the program. Only calls
+//! between Sugu functions need to wait for the last module.
+use super::{Code, Layout, Layouts, MAX_CODE, Result, Runtime, Site, UNSUPPORTED};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use sugu::Span;
+use sugu::ir::{Argument, Module, Program, Symbol};
+
+pub(super) enum Reference {
+    Literal(usize),
+    Layout(usize),
+    Trap(Span, &'static str),
+    Host(usize),
+}
+
+impl Code {
+    pub(super) fn reference(&mut self, reference: Reference) {
+        let host = matches!(reference, Reference::Host(_));
+        self.references.push((self.bytes.len(), reference));
+        if host {
+            self.call_host(0);
+        } else {
+            self.constant(0);
+        }
+    }
+
+    pub(super) fn host(&mut self, address: usize) {
+        self.reference(Reference::Host(address));
+    }
+
+    // Both encoders use a fixed width for each kind of instruction.
+    fn replace(&mut self, at: usize, patch: &mut Code) {
+        self.bytes[at..at + patch.bytes.len()].copy_from_slice(&patch.bytes);
+        patch.bytes.clear();
+    }
+}
+
+pub(super) struct Call<'p> {
+    pub at: usize,
+    pub target: &'p Symbol,
+    pub check: Option<(usize, &'p [Argument])>,
+}
+
+#[derive(Default)]
+pub(super) struct Object<'p> {
+    pub code: Code,
+    pub check_stack: bool,
+    pub calls: Vec<Call<'p>>,
+    definitions: Vec<(&'p Rc<str>, usize)>,
+    layouts: Vec<Layout>,
+}
+
+impl<'p> Object<'p> {
+    fn generate(
+        file: &'p Module,
+        names: Vec<&'p Rc<str>>,
+        check_stack: bool,
+        remaining: usize,
+    ) -> Result<Self> {
+        let mut object = Self {
+            check_stack,
+            ..Self::default()
+        };
+        let mut layouts = Layouts::new();
+        for name in names {
+            let start = object.function(&file.functions[name], &mut layouts)?;
+            if object.code.bytes.len() > remaining {
+                return Err("direct generator code limit exceeded");
+            }
+            object.definitions.push((name, start));
+        }
+        object.layouts = layouts.entries;
+        Ok(object)
+    }
+}
+
+pub(super) struct Image {
+    pub bytes: Vec<u8>,
+    pub start: usize,
+    pub traps: Vec<Site>,
+}
+
+pub(super) fn build<'p>(
+    program: &'p Program,
+    entry: &'p Symbol,
+    runtime: &mut Runtime<'p>,
+) -> Result<Image> {
+    let mut code = Code::default();
+    let mut patch = Code::default();
+    let mut targets = BTreeMap::new();
+    let mut calls = Vec::new();
+    let mut traps = Vec::new();
+    runtime.layouts = Layouts::new().entries;
+    // The runtime uses the same fixed indices for primitive kinds everywhere.
+    let fixed = runtime.layouts.len();
+    for (module, names) in runtime.stack.plan(program, entry) {
+        let file = &program.modules[module];
+        let base = code.bytes.len();
+        let object = Object::generate(file, names, runtime.stack.needs_check(), MAX_CODE - base)?;
+        let first = runtime.literals(&file.strings);
+        let extra = runtime.layouts.len() - fixed;
+        runtime
+            .layouts
+            .extend(object.layouts.into_iter().skip(fixed));
+        code.bytes.extend(object.code.bytes);
+        for (name, start) in object.definitions {
+            targets.insert((module, name), base + start);
+        }
+        for (at, reference) in object.code.references {
+            match reference {
+                Reference::Host(address) => patch.call_host(address),
+                Reference::Literal(id) => {
+                    patch.constant((first + id).try_into().map_err(|_| UNSUPPORTED)?)
+                }
+                Reference::Layout(id) => {
+                    patch.constant(if id < fixed { id } else { extra + id } as u32)
+                }
+                Reference::Trap(span, message) => {
+                    traps.push((module.clone(), span, message));
+                    patch.constant(traps.len() as u32);
+                }
+            }
+            code.replace(base + at, &mut patch);
+        }
+        for call in object.calls {
+            if let Some((at, args)) = call.check {
+                patch.constant(runtime.stack.site(call.target, args));
+                code.replace(base + at, &mut patch);
+            }
+            calls.push((base + call.at, call.target));
+        }
+    }
+    for (at, symbol) in calls {
+        code.patch_to(at, targets[&(&symbol.module, &symbol.name)]);
+    }
+    Ok(Image {
+        bytes: code.bytes,
+        start: targets[&(&entry.module, &entry.name)],
+        traps,
+    })
+}
