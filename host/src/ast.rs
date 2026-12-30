@@ -203,14 +203,6 @@ pub struct Holes<T> {
     pub last: String,
 }
 
-/// A string with values in it, as in `"\(n) files"`: the text before each value, the value,
-/// and the text after the last one.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Holes<T> {
-    pub values: Vec<(String, T)>,
-    pub last: String,
-}
-
 pub enum ExprKind {
     Int(i32),
     /// The bits of a decimal number.
