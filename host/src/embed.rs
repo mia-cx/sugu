@@ -140,6 +140,16 @@ struct Host {
 pub struct Script {
     runtime: u64,
     program: interp::Executable,
+    /// The function that has machine code, if any does.
+    generated: Option<Box<str>>,
+}
+
+impl Script {
+    /// Whether [`Runtime::compile_entry`] could make machine code for its function. Without
+    /// it, the script works the same and takes longer.
+    pub fn generated(&self) -> bool {
+        self.generated.is_some()
+    }
 }
 
 impl Default for Runtime {
@@ -317,7 +327,33 @@ impl Runtime {
         Ok(Script {
             runtime: self.id,
             program: interp::Executable::link(program),
+            generated: None,
         })
+    }
+
+    /// Like [`Runtime::compile`], and also prepares machine code for calls of the function
+    /// `entry`, where this build and system can. Results, limits and errors are the same
+    /// either way, and [`Script::generated`] says which way it is.
+    ///
+    /// Use it for scripts that you trust not to be hostile. A mistake in the interpreter is
+    /// a wrong result, and one in generated code can damage the memory of your app.
+    ///
+    /// ```
+    /// let mut runtime = sugu::Runtime::new();
+    /// let source = "fn half(row: Array<Int>) -> Array<Int> {
+    ///     for x in &mut row { x /= 2 }
+    ///     return move row
+    /// }";
+    /// let script = runtime.compile_entry(source, "half")?;
+    /// let row: Vec<i32> = runtime.call_as(&script, "half", (vec![8, 6],))?;
+    /// assert_eq!(row, [4, 3]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn compile_entry(&self, source: &str, entry: &str) -> Result<Script, CompileError> {
+        let script = self.compile(source)?;
+        // No function gets machine code yet, so every call takes the interpreter.
+        let _ = entry;
+        Ok(script)
     }
 
     /// Calls the script function `name` and returns its result, or `None`

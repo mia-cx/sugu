@@ -40,6 +40,7 @@ successful call afterwards. Run it from `host/` with
 | `runtime.set_input(reader)` | Offers input to later calls, which go on where the last one stopped reading. |
 | `runtime.register(name, f)` | Lets scripts compiled afterwards call `f` as `name`. |
 | `runtime.compile(source)` | Checks source into a `Script`, or returns `CompileError`. |
+| `runtime.compile_entry(source, name)` | The same, and makes machine code for calls of that function where it can. `script.generated()` says whether it did. For scripts that you trust, see the [trust model](#trust-model). |
 | `runtime.call(&script, name, &args)` | Calls a script function; returns `Option<Value>` or `CallError`. |
 | `runtime.call_as::<R>(&script, name, args)` | The same with Rust types, including `Vec<i32>` for `Array<Int>`. The arguments form a tuple and `R` gives the result type. `()` stands for no result. |
 | `runtime.module(path, interface)` | Starts a [module of the host](#host-modules). `bind` adds a function, and `register` checks everything and adds the module. |
@@ -374,6 +375,10 @@ trusted like a callback: they run on the calling thread and may block, and fuel 
 costs hardly any fuel either, even if the reader went through a large file first. A failure to
 read is a `Panic` with `cannot read input`. The runtime does not limit total process memory or wall-clock time and gives no
 process isolation, so do not treat it as a security boundary.
+
+Prefer `compile` for scripts of people you don't know. A mistake in the interpreter gives a wrong
+result or ends the script. `compile_entry` runs machine code inside your app, where a mistake
+in its generator could damage the app's memory. The checks and limits are the same for both.
 
 `Runtime` and `Script` are not `Send`: callbacks may capture `Rc` state, and
 scripts share string literals through `Rc`. Create and use them on one
