@@ -7,9 +7,9 @@ use std::cell::Cell;
 use std::cmp::Ordering;
 use std::rc::Rc;
 
-use super::{Trap, Value, panic, spend, text};
+use super::{Slots, Trap, Value, consume, copying, int, panic, price, read, slot_mut, spend, text};
 use crate::diag::Span;
-use crate::ir::PANIC_MEMORY;
+use crate::ir::{LocalId, MapOp, PANIC_KEY, PANIC_MEMORY, Place};
 
 const NONE: u32 = u32::MAX;
 /// An AVL tree of 2^31 entries is at most this high.
@@ -79,6 +79,82 @@ fn compare(a: &Value, b: &Value, fuel: &mut Option<u64>) -> Result<Ordering, Tra
         }
         _ => unreachable!("validated keys"),
     }
+}
+
+/// Runs an operation on the map in this place, whose indices are resolved. Entries are
+/// known to the program by their place in the buffer, or -1 for none.
+pub(super) fn evaluate(
+    op: MapOp,
+    place: Place,
+    locals: &mut [Value],
+    base: usize,
+    strings: &[Rc<str>],
+    span: Span,
+    fuel: &mut Option<u64>,
+) -> Result<Value, Trap> {
+    let given = |operand| {
+        let slots = Slots {
+            locals: &*locals,
+            base,
+            strings,
+        };
+        read(slots, operand)
+    };
+    let slot = |at: Option<u32>| Value::Int(at.map_or(-1, |at| at as i32));
+    let option = |value: Option<Value>| Value::Variant {
+        ok: value.is_some(),
+        value: value.map(Box::new),
+    };
+    if let MapOp::Remove(key) = op {
+        let key = given(key);
+        return Ok(option(
+            map_mut(locals, base + place.root, &place).remove(&key, fuel)?,
+        ));
+    }
+    let slots = Slots {
+        locals,
+        base,
+        strings,
+    };
+    let Value::Map(map) = slots.get(place.root).project(&place.path) else {
+        unreachable!("validated map")
+    };
+    let copy = |at: u32, fuel: &mut Option<u64>| {
+        spend(fuel, price(map.value(at)))?;
+        Ok(map.value(at).clone())
+    };
+    Ok(match op {
+        MapOp::Has(key) => Value::Bool(map.find(&given(key), fuel)?.is_some()),
+        MapOp::Get(key) => {
+            let at = map.find(&given(key), fuel)?;
+            option(at.map(|at| copy(at, fuel)).transpose()?)
+        }
+        MapOp::GetOr(key, fallback) => {
+            let found = map.find(&given(key), fuel)?;
+            let found = found.map(|at| copy(at, fuel)).transpose()?;
+            if found.is_none() {
+                copying(slots, [&fallback], fuel)?;
+            }
+            // An owned fallback ends here, also when nothing needs it.
+            let fallback = consume(locals, base, strings, fallback);
+            found.unwrap_or(fallback)
+        }
+        MapOp::Index(key) => {
+            let at = map.find(&given(key), fuel)?;
+            slot(Some(at.ok_or_else(|| panic(PANIC_KEY, span))?))
+        }
+        MapOp::First => slot(map.next(None)),
+        MapOp::Next(at) => slot(map.next(Some(int(&given(at)) as u32))),
+        MapOp::Key(at) => map.key(int(&given(at)) as u32).clone(),
+        MapOp::Remove(_) => unreachable!("handled above"),
+    })
+}
+
+fn map_mut<'l>(locals: &'l mut [Value], root: LocalId, place: &Place) -> &'l mut Map {
+    let Value::Map(map) = slot_mut(locals, root).project_mut(&place.path) else {
+        unreachable!("validated map")
+    };
+    map
 }
 
 impl Map {
@@ -301,6 +377,7 @@ impl Map {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ir::Operand;
 
     const SPAN: Span = Span { line: 1, col: 1 };
 
@@ -468,5 +545,69 @@ mod tests {
         );
         assert!(map.remove(&Value::Int(0), &mut Some(2)).is_err());
         assert_eq!(listed(&map), before);
+    }
+
+    /// Runs one operation on the map in local 0, whose keys are texts.
+    fn run(op: MapOp, locals: &mut [Value], fuel: &mut Option<u64>) -> Result<Value, Trap> {
+        let place = Place {
+            root: 0,
+            path: Vec::new(),
+        };
+        evaluate(op, place, locals, 0, &["a".into(), "b".into()], SPAN, fuel)
+    }
+
+    fn one_entry() -> (Vec<Value>, Rc<Cell<usize>>) {
+        let (mut map, remaining) = empty(1 << 20);
+        let value = Value::Struct(vec![Value::Int(7); 17].into());
+        ok(map.insert(Value::Str("a".into()), value, &mut None, SPAN));
+        (vec![Value::Map(Box::new(map)), Value::Int(3)], remaining)
+    }
+
+    #[test]
+    fn operations_read_and_remove_entries() {
+        let (mut locals, remaining) = one_entry();
+        let [a, b] = [Operand::Str(0), Operand::Str(1)];
+        let held = Value::Struct(vec![Value::Int(7); 17].into());
+        let some = |value: &Value| Value::Variant {
+            ok: true,
+            value: Some(Box::new(value.clone())),
+        };
+        let none = || Value::Variant {
+            ok: false,
+            value: None,
+        };
+        let mut check = |op, expected: Value| {
+            let result = ok(run(op, &mut locals, &mut None));
+            assert!(result == expected, "{op:?}");
+        };
+        check(MapOp::Has(a), Value::Bool(true));
+        check(MapOp::Has(b), Value::Bool(false));
+        check(MapOp::Get(a), some(&held));
+        check(MapOp::Get(b), none());
+        check(MapOp::First, Value::Int(0));
+        check(MapOp::Index(a), Value::Int(0));
+        check(MapOp::Key(Operand::Int(0)), Value::Str("a".into()));
+        check(MapOp::Next(Operand::Int(0)), Value::Int(-1));
+        check(MapOp::GetOr(b, Operand::Local(1)), Value::Int(3));
+        check(MapOp::GetOr(a, Operand::Take(1)), held.clone());
+        check(MapOp::Remove(b), none());
+        check(MapOp::Remove(a), some(&held));
+        check(MapOp::First, Value::Int(-1));
+        assert!(locals[1] == Value::Moved, "the fallback was handed over");
+        let missing = run(MapOp::Index(a), &mut locals, &mut None);
+        assert!(matches!(missing, Err(Trap::Panic { message, .. }) if message == PANIC_KEY));
+        drop(locals);
+        assert_eq!(remaining.get(), 1 << 20);
+    }
+
+    #[test]
+    fn copying_a_value_out_costs_its_size() {
+        let (mut locals, _) = one_entry();
+        let mut used = |op| cost(|fuel| run(op, &mut locals, fuel)).0;
+        // One comparison and 64 bytes of text, and for 17 fields two more.
+        assert_eq!(used(MapOp::Index(Operand::Str(0))), 2);
+        assert_eq!(used(MapOp::Get(Operand::Str(0))), 4);
+        assert_eq!(used(MapOp::GetOr(Operand::Str(0), Operand::Local(1))), 4);
+        assert_eq!(used(MapOp::Remove(Operand::Str(0))), 2);
     }
 }
