@@ -107,6 +107,33 @@ fn a_caller_rechecks_array_elements_from_an_imported_factory() {
 }
 
 #[test]
+fn overwriting_a_borrowed_array_releases_the_old_contents_in_the_imported_module() {
+    let project = Project::new("borrowed-store");
+    project.write("main.sg", "import lib\nfn main() { let rows = [[7]]\nlet dst = [3]\nlib#take(&mut dst, &mut rows)\nprint(dst[0]) }");
+    project.write("lib.sg", "export fn take(dst: &mut Array<Int>, rows: &mut Array<Array<Int>>) {\n    dst = Array#remove(&mut rows, 0)\n}");
+    let root = project.0.join("src");
+    let executable = project.0.join("out");
+    let build = Command::new(COMPILER)
+        .arg("build")
+        .arg(&root)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let output = Command::new(executable).output().unwrap();
+    assert_eq!(output.stdout, b"7\n");
+    project.write("main.sg", "import lib\nfn main() {}");
+    let check = Command::new(COMPILER)
+        .args(["check", "--no-alloc"])
+        .arg(root)
+        .output()
+        .unwrap();
+    let message = String::from_utf8_lossy(&check.stderr);
+    assert!(message.contains("lib.sg:2:11: error:"), "{check:?}");
+}
+
+#[test]
 fn no_alloc_sees_private_cleanup_in_a_cached_module_and_accepts_borrowed_reads() {
     let project = Project::new("allocator");
     project.write("main.sg", "import lib\nfn main() {}");
@@ -131,7 +158,7 @@ fn no_alloc_sees_private_cleanup_in_a_cached_module_and_accepts_borrowed_reads()
     }
     project.write(
         "lib.sg",
-        "fn first(xs: &Array<Int>) -> Int { return xs[0] + Array#len(&xs) }",
+        "fn first(xs: &Array<Int>) -> Int { return xs[0] + Array#len(&xs) }\ntest \"works\" { let xs = [1]\nexpect(first(&xs), 2) }",
     );
     for mode in ["check", "build"] {
         let result = run(&[mode, "--no-alloc"]);

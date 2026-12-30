@@ -391,32 +391,35 @@ pub enum BinOp {
 impl Function {
     /// First reason this function needs an allocator, including implicit cleanup.
     pub fn allocation(&self) -> Option<Span> {
-        fn first(stmts: &[Stmt], origin: Span) -> Option<Span> {
-            stmts.iter().find_map(|stmt| match stmt {
-                Stmt::Push { span, .. }
-                | Stmt::Assign {
-                    value: Rvalue::EmptyArray(_, span),
-                    ..
-                } => Some(span.at(origin)),
-                Stmt::Drop(_) => Some(origin),
-                Stmt::If {
-                    then_body,
-                    else_body,
-                    ..
-                } => first(then_body, origin).or_else(|| first(else_body, origin)),
-                Stmt::Loop(body) => first(body, origin),
-                _ => None,
-            })
-        }
-        first(&self.body, self.origin).or_else(|| {
-            self.locals
-                .iter()
-                .enumerate()
-                .any(|(i, l)| {
-                    l.ty.needs_drop()
-                        && !matches!(self.param_modes.get(i), Some(Mode::Mut | Mode::Read))
-                })
-                .then_some(self.origin)
+        self.allocation_in(&self.body)
+    }
+
+    fn allocation_in(&self, stmts: &[Stmt]) -> Option<Span> {
+        stmts.iter().find_map(|stmt| match stmt {
+            Stmt::Push { span, .. } => Some(span.at(self.origin)),
+            Stmt::Drop(_) => Some(self.origin),
+            // Storing through a borrow releases the caller's old value even
+            // when the callee never owns a local array.
+            Stmt::Assign { dst, value } if self.locals[*dst].ty.needs_drop() => Some(match value {
+                Rvalue::EmptyArray(_, span)
+                | Rvalue::Call { span, .. }
+                | Rvalue::Remove { span, .. } => span.at(self.origin),
+                _ => self.origin,
+            }),
+            // The validator checks that the stored value has the selected type.
+            Stmt::SetField { value, .. } if self.operand_ty(*value).needs_drop() => {
+                Some(self.origin)
+            }
+            Stmt::Replace { dst, .. } if self.locals[*dst].ty.needs_drop() => Some(self.origin),
+            Stmt::If {
+                then_body,
+                else_body,
+                ..
+            } => self
+                .allocation_in(then_body)
+                .or_else(|| self.allocation_in(else_body)),
+            Stmt::Loop(body) => self.allocation_in(body),
+            _ => None,
         })
     }
 

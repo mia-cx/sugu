@@ -1009,13 +1009,24 @@ impl<'a> FnLower<'a> {
                 }
             }
             Self::check_mode(arg, Mode::Value, "value")?;
-            let (operand, ty) = self.value_before(&arg.value, position < last_write, None, out)?;
-            if matches!(ty, Ty::Struct(_) | Ty::Array(_)) {
-                return Err(error(
+            let unsupported = || {
+                error(
                     Code::UnsupportedFeature,
                     arg.value.span,
                     "print individual fields or array elements",
-                ));
+                )
+            };
+            // A whole owner cannot be printed even with an explicit move.
+            if let ExprKind::Var(name, _) = &arg.value.kind
+                && self.locals[self.variable(name, arg.value.span)?]
+                    .ty
+                    .move_only()
+            {
+                return Err(unsupported());
+            }
+            let (operand, ty) = self.value_before(&arg.value, position < last_write, None, out)?;
+            if matches!(ty, Ty::Struct(_) | Ty::Array(_)) {
+                return Err(unsupported());
             }
             values.push(operand);
         }

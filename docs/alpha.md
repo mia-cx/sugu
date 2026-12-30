@@ -31,8 +31,9 @@ sugu --version                  print the version (also -V)
 
 Pass `--no-alloc` to `check` or `build` for a target without an allocator.
 Both inspect function bodies again, including private functions in imported
-modules. `check` includes tests and unused modules. `build` checks only the
-modules it compiles and leaves tests out. An array literal, a push or an
+modules. `check` includes unused modules and still type-checks tests, which
+may use arrays even when the target has no allocator. `build` checks only
+the modules it compiles and leaves tests out. An array literal, a push or an
 owner that must free its storage needs an allocator. Reading a borrowed
 array does not. This checks Sugu operations, not the C library or the OS.
 
@@ -402,7 +403,7 @@ package that is only tested needs no `main`.
 - A test without an `expect` is an error. One that finishes without reaching an `expect`
   fails.
 - Each test runs alone in the interpreter, reaches nothing outside the program, and is
-  stopped after 10,000,000 statements and loop rounds. A panic or a stop fails that test
+  has 10,000,000 [units of fuel](embedding.md#execution-limits). A panic or a stop fails that test
   only. What a test prints is shown when it fails, up to 16 KB.
 - `check` also checks tests. `run`, `build`, `emit c`, `interface` and embedded scripts
   leave them out.

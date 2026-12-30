@@ -10,7 +10,7 @@ use crate::interp::{self, Env, Executable, Trap, Value};
 use crate::ir::Program;
 use crate::lower;
 
-/// Statements and loop iterations one test may execute.
+/// Interpreter fuel for one test.
 pub(crate) const STEPS: u64 = 10_000_000;
 
 /// What is kept of the text a test prints. The rest is only counted.

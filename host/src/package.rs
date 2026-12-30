@@ -71,8 +71,9 @@ fn require_no_alloc(root: &Path, program: &Program) -> Result<(), Error> {
     for (name, module) in &program.modules {
         let errors: Vec<_> = module
             .functions
-            .values()
-            .filter_map(|f| {
+            .iter()
+            .filter(|(name, _)| lower::test_in(name).is_none())
+            .filter_map(|(_, f)| {
                 let span = f.allocation()?;
                 Some(Diagnostic::new(
                     Code::NeedsAllocator,

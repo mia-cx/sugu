@@ -10,6 +10,35 @@ fn int(n: i32) -> Option<Value> {
 }
 
 #[test]
+fn removing_from_the_front_costs_fuel_for_the_elements_shifted() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            r#"
+fn drain(first: Bool) {
+    let xs: Array<Int> = []
+    while Array#len(&xs) < 4096 { Array#push(&mut xs, 0) }
+    while Array#len(&xs) > 0 {
+        if first {
+            Array#remove(&mut xs, 0)
+        } else {
+            Array#remove(&mut xs, Array#len(&xs) - 1)
+        }
+    }
+}
+"#,
+        )
+        .unwrap();
+    // Both loops fit. Shifting more than eight million elements does not.
+    runtime.set_fuel(100_000);
+    runtime.call(&script, "drain", &[false.into()]).unwrap();
+    assert!(matches!(
+        runtime.call(&script, "drain", &[true.into()]),
+        Err(CallError::OutOfFuel)
+    ));
+}
+
+#[test]
 fn live_arrays_share_a_budget_and_every_exit_returns_it() {
     let mut runtime = Runtime::new();
     let source = include_str!("../../tests/run/array-cleanup.sg");

@@ -9,8 +9,7 @@ use crate::interp::{self, Env, Trap};
 use crate::ir::{HostSig, Mode, Ty};
 use crate::lexer::is_identifier;
 
-/// Fuel for each call unless the host sets a budget: one unit per IR
-/// statement executed and per loop iteration.
+/// Fuel for each call unless the host sets a budget.
 const DEFAULT_FUEL: u64 = 1_000_000;
 
 static NEXT_RUNTIME: AtomicU64 = AtomicU64::new(0);
@@ -129,8 +128,9 @@ impl Runtime {
     }
 
     /// Sets the fuel each later call starts with. A call fails with
-    /// [`CallError::OutOfFuel`] when it would execute an IR statement or
-    /// start a loop iteration with none left.
+    /// [`CallError::OutOfFuel`] before a step it cannot afford. Each IR
+    /// statement and loop iteration costs one unit. Removing an element
+    /// costs one more per group of up to 64 elements shifted.
     pub fn set_fuel(&mut self, fuel: u64) {
         self.fuel = fuel;
     }

@@ -99,8 +99,8 @@ pub struct Env<'e> {
     /// Receives `print` output.
     pub out: &'e mut dyn Write,
     pub host: &'e mut HostCall<'e>,
-    /// Statements and loop iterations the run may execute; `None` is
-    /// unlimited.
+    /// Work budget for statements, loop iterations and shifts during
+    /// array removal. `None` is unlimited.
     pub fuel: Option<u64>,
     pub heap_limit: usize,
 }
@@ -410,7 +410,7 @@ impl<'a> Interp<'a, '_> {
                 if block.repeat {
                     // Reuse the loop cursor: iterations do not grow the stack.
                     // Charging the iteration bounds even a loop with no body.
-                    spend(&mut self.env.fuel)?;
+                    spend(&mut self.env.fuel, 1)?;
                     block.next = 0;
                 } else {
                     self.control.pop();
@@ -424,7 +424,7 @@ impl<'a> Interp<'a, '_> {
                 continue;
             };
             block.next += 1;
-            spend(&mut self.env.fuel)?;
+            spend(&mut self.env.fuel, 1)?;
             let locals = Slots {
                 locals: &self.locals,
                 base,
@@ -475,6 +475,10 @@ impl<'a> Interp<'a, '_> {
                             if index >= array.items.len() {
                                 return Err(panic(PANIC_INDEX, span.at(origin)));
                             }
+                            // Repeated removal at the front otherwise buys quadratic
+                            // work with a linear fuel budget. Charge before shifting.
+                            let shifted = array.items.len() - index - 1;
+                            spend(&mut self.env.fuel, shifted.div_ceil(64) as u64)?;
                             array.items.remove(index)
                         }
                         Rvalue::Use(op) => {
@@ -542,7 +546,7 @@ impl<'a> Interp<'a, '_> {
                 }
                 Stmt::Loop(stmts) => {
                     // The first iteration costs fuel like every later one.
-                    spend(&mut self.env.fuel)?;
+                    spend(&mut self.env.fuel, 1)?;
                     self.control.push(Block {
                         stmts,
                         next: 0,
@@ -655,16 +659,12 @@ impl<'a> Interp<'a, '_> {
     }
 }
 
-/// Charges one unit of fuel, failing when none is left.
-fn spend(fuel: &mut Option<u64>) -> Result<(), Trap> {
-    match fuel {
-        None => Ok(()),
-        Some(0) => Err(Trap::OutOfFuel),
-        Some(left) => {
-            *left -= 1;
-            Ok(())
-        }
+/// Charge the full cost before starting an operation.
+fn spend(fuel: &mut Option<u64>, cost: u64) -> Result<(), Trap> {
+    if let Some(left) = fuel {
+        *left = left.checked_sub(cost).ok_or(Trap::OutOfFuel)?;
     }
+    Ok(())
 }
 
 fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {

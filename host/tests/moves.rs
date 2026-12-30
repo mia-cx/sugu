@@ -18,6 +18,13 @@ fn check(body: &str) -> Vec<sugu::Diagnostic> {
 }
 
 #[test]
+fn print_does_not_suggest_a_move_that_it_still_cannot_print() {
+    let errors = check("let xs = [1]\nprint(xs)");
+    assert_eq!(errors[0].code, Code::UnsupportedFeature);
+    assert_eq!(errors[0].fix, None);
+}
+
+#[test]
 fn array_owners_cannot_be_copied_or_left_with_a_hole() {
     use Code::*;
     for (body, code) in [
