@@ -28,8 +28,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 # Large ones make an overflow likely at any plus sign.
 NUMBERS = [0, 1, -1, 7, 2**31 - 1, -(2**31) + 1]
-# It has room for a fixed number of variables, so it refuses a few programs.
-REFUSED = b"outside the direct generator's supported subset"
+# A function with very many variables is the only thing that it may refuse.
+TOO_LARGE = (1, b"", b"sugu: error: direct generator stack frame exceeds 4080 bytes\n")
 # A call beyond this many returns at once.
 CALLS = 200
 
@@ -179,7 +179,7 @@ class Writer:
 
 
 def compare(sugu, folder, seed):
-    """The status both ended with, or "refused", or what differs."""
+    """The status both ended with, or "too large", or what differs."""
     source = Writer(random.Random(seed)).program()
     path = folder / f"{seed}.sg"
     path.write_text(source)
@@ -191,8 +191,8 @@ def compare(sugu, folder, seed):
             return None, f"seed {seed}: `{command}` took too long\n{source}"
         ends.append((ran.returncode, ran.stdout, ran.stderr))
     path.unlink()
-    if ends[1][0] == 1 and REFUSED in ends[1][2]:
-        return "refused", None
+    if ends[1] == TOO_LARGE:
+        return "too large", None
     if ends[0] == ends[1] and ends[0][0] in (0, 101):
         return ends[0][0], None
     return None, f"seed {seed}\ninterpreter: {ends[0]}\ndirect: {ends[1]}\n{source}"
@@ -220,9 +220,9 @@ def main():
             if options.seed is not None or time.monotonic() > end:
                 break
     print(f"{counts[0]:,} programs ended normally and {counts[101]:,} panicked, all as in the interpreter. "
-          f"{counts['refused']:,} were refused.")
-    if counts["refused"] > counts.total() / 10:
-        sys.exit("too many programs were refused to say anything")
+          f"{counts['too large']:,} were too large.")
+    if counts["too large"] > max(1, counts.total() / 100):
+        sys.exit("too many programs were too large, so stack frames may have grown by mistake")
 
 
 if __name__ == "__main__":
