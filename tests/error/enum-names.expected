@@ -1,0 +1,8 @@
+status 1
+--- stderr
+{program}:16:11: error: only a copyable enum whose cases carry no values shows its name. Use `match` instead
+{program}:20:18: error: only a copyable enum whose cases carry no values shows its name. Use `match` instead
+{program}:24:11: error: only a copyable enum whose cases carry no values shows its name. Use `match` instead
+{program}:28:11: error: take the value out with `match` or `try`, and print that
+{program}:32:11: error: print individual fields or array elements
+{program}:36:11: error: only a copyable enum whose cases carry no values shows its name. Use `match` instead

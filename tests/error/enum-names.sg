@@ -1,0 +1,39 @@
+enum Token {
+    Word(String)
+    End
+}
+
+move enum Ticket {
+    Used
+    Fresh
+}
+
+struct Point {
+    x: Int
+}
+
+fn owned(token: Token) {
+    print(token)
+}
+
+fn held(token: Token) -> String {
+    return "at \(token)"
+}
+
+fn fixed() {
+    print(Token#End)
+}
+
+fn found(name: Option<Int>) {
+    print(name)
+}
+
+fn place(point: Point) {
+    print(point)
+}
+
+fn ticket() {
+    print(Ticket#Fresh)
+}
+
+fn main() {}
