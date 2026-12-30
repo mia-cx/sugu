@@ -1,7 +1,7 @@
 //! What the command line hands to the direct generator, and what comes back.
+use crate::interp::Trap;
+pub use crate::interp::World;
 use std::rc::Rc;
-use sugu::interp::Trap;
-pub use sugu::interp::World;
 
 /// Why a program didn't start. Nothing of it ran, so something else can still run it.
 #[derive(Debug)]

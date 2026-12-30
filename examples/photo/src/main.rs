@@ -15,6 +15,7 @@ use sugu::Runtime;
 mod picture;
 mod plugin;
 use picture::{OpenError, Picture};
+use plugin::{Plugin, Run};
 
 fn runtime() -> Result<Runtime, sugu::RegisterError> {
     let mut runtime = Runtime::new();
@@ -42,11 +43,15 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
-    const USAGE: &str =
-        "usage: photo INPUT OUTPUT [SCRIPT | [--half FILE]... --plugin FILE STRENGTH]";
+    const USAGE: &str = "usage: photo INPUT OUTPUT [SCRIPT | [--half FILE]... --plugin FILE STRENGTH [--interpret]]";
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [input, output, options @ ..] = args.as_slice() else {
         return Err(USAGE.into());
+    };
+    // To compare, or for a plugin from somebody you don't know.
+    let (options, run) = match options {
+        [options @ .., last] if last == "--interpret" => (options, Run::Interpreted),
+        _ => (options, Run::Generated),
     };
     let picture = match options {
         [] => poster(input, include_str!("../poster.sg"))?,
@@ -62,10 +67,14 @@ fn run() -> Result<(), Box<dyn Error>> {
             for half in halves.chunks(2) {
                 let half = std::fs::read_to_string(&half[1])?;
                 let (width, height, pixels) =
-                    plugin::shrink(&half, &picture.pixels, picture.width)?;
+                    Plugin::new(&half, "shrink", run)?.shrink(&picture.pixels, picture.width)?;
                 picture = Picture::new(width, height, pixels);
             }
-            picture.pixels = plugin::apply(&source, &picture.pixels, picture.width, strength)?;
+            picture.pixels = Plugin::new(&source, "apply", run)?.apply(
+                &picture.pixels,
+                picture.width,
+                strength,
+            )?;
             picture.match_palette();
             picture
         }
@@ -95,6 +104,29 @@ fn opened(made: Result<Picture, OpenError>, input: &str) -> Result<Picture, Box<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs the plugin both ways, which must agree also when it fails.
+    fn apply(source: &str, pixels: &[u8], width: u32, strength: i32) -> Result<Vec<u8>, String> {
+        let [slow, fast] = [Run::Interpreted, Run::Generated].map(|run| {
+            let mut plugin = Plugin::new(source, "apply", run).map_err(|e| e.to_string())?;
+            plugin
+                .apply(pixels, width, strength)
+                .map_err(|e| e.to_string())
+        });
+        assert!(slow == fast, "the two ways differ");
+        fast
+    }
+
+    type Shrunk = (u32, u32, Vec<u8>);
+
+    fn shrink(source: &str, pixels: &[u8], width: u32) -> Result<Shrunk, String> {
+        let [slow, fast] = [Run::Interpreted, Run::Generated].map(|run| {
+            let mut plugin = Plugin::new(source, "shrink", run).map_err(|e| e.to_string())?;
+            plugin.shrink(pixels, width).map_err(|e| e.to_string())
+        });
+        assert!(slow == fast, "the two ways differ");
+        fast
+    }
 
     #[test]
     fn bayer_matches_the_engine_before_palette_matching() {
@@ -132,8 +164,7 @@ mod tests {
                 },
             )
             .unwrap();
-            let bytes =
-                plugin::apply(include_str!("../bayer.sg"), &pixels, 2048, strength).unwrap();
+            let bytes = apply(include_str!("../bayer.sg"), &pixels, 2048, strength).unwrap();
             assert_eq!(bytes.len(), expected.data().len());
             for (at, (got, want)) in bytes.iter().zip(expected.data()).enumerate() {
                 assert_eq!(got, want, "strength {strength}, byte {at}");
@@ -158,7 +189,7 @@ mod tests {
             pixels.chunks_exact_mut(4).for_each(|pixel| pixel[3] = 255);
             let mut expected = Picture::new(width, height, pixels.clone());
             expected.shrink(width as i32 / 2);
-            let got = plugin::shrink(include_str!("../half.sg"), &pixels, width).unwrap();
+            let got = shrink(include_str!("../half.sg"), &pixels, width).unwrap();
             assert_eq!((got.0, got.1), (expected.width, expected.height));
             assert_eq!(got.2, expected.pixels);
         }
@@ -197,7 +228,7 @@ mod tests {
             },
         })
         .unwrap();
-        let got = plugin::shrink(include_str!("../half.sg"), &pixels, width).unwrap();
+        let got = shrink(include_str!("../half.sg"), &pixels, width).unwrap();
         assert_eq!((got.0, got.1), (width / 2, height / 2));
         // The engine rounds its products of colour and alpha to 32 bits. So where the exact
         // average lies in the middle between two bytes, it can take the lower one.
@@ -227,9 +258,8 @@ mod tests {
 
     #[test]
     fn hidden_colours_never_show_at_an_edge() {
-        let half = |pixels: &[u8], width| {
-            plugin::shrink(include_str!("../half.sg"), pixels, width).unwrap()
-        };
+        let half =
+            |pixels: &[u8], width| shrink(include_str!("../half.sg"), pixels, width).unwrap();
         // Red beside green that nobody can see: half as opaque, and still red.
         let (red, hidden) = ([200, 0, 0, 255], [0, 255, 0, 0]);
         let mixed = [red, hidden, red, hidden].concat();
@@ -246,23 +276,23 @@ mod tests {
     fn odd_sizes_repeat_the_last_row_and_column() {
         let gray = |v: u8| [v, v, v, 255];
         let pixels = [10, 20, 30, 50, 60, 70, 90, 100, 110].map(gray).concat();
-        let half = plugin::shrink(include_str!("../half.sg"), &pixels, 3).unwrap();
+        let half = shrink(include_str!("../half.sg"), &pixels, 3).unwrap();
         assert_eq!(half, (2, 2, [35, 50, 95, 110].map(gray).concat()));
-        let one = plugin::shrink(include_str!("../half.sg"), &gray(9), 1).unwrap();
+        let one = shrink(include_str!("../half.sg"), &gray(9), 1).unwrap();
         assert_eq!(one, (1, 1, gray(9).to_vec()));
     }
 
     #[test]
     fn rows_for_half_the_size_fit_the_budget_and_must_agree() {
         let pixels = [7, 255, 0, 128].repeat(16_384 * 2);
-        let half = plugin::shrink(include_str!("../half.sg"), &pixels, 16_384).unwrap();
+        let half = shrink(include_str!("../half.sg"), &pixels, 16_384).unwrap();
         assert_eq!(half, (8_192, 1, [7, 255, 0, 128].repeat(8_192)));
         let bad = |body: &str| {
             let source = format!(
                 "fn shrink(top: Array<Int>, bottom: Array<Int>) -> Array<Int> {{ {body} }}"
             );
             let pixels: Vec<u8> = (0..32).collect();
-            plugin::shrink(&source, &pixels, 2).unwrap_err().to_string()
+            shrink(&source, &pixels, 2).unwrap_err().to_string()
         };
         assert_eq!(bad("return []"), "the first row has 0 channels");
         assert_eq!(bad("return [1, 2, 3]"), "the first row has 3 channels");
@@ -280,7 +310,7 @@ mod tests {
     #[test]
     fn a_full_width_row_fits_the_plugin_budget() {
         let pixels = [0, 255, 0, 128].repeat(16_384);
-        let result = plugin::apply(include_str!("../bayer.sg"), &pixels, 16_384, 0).unwrap();
+        let result = apply(include_str!("../bayer.sg"), &pixels, 16_384, 0).unwrap();
         assert_eq!(result, pixels);
     }
 

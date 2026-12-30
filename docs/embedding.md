@@ -6,8 +6,9 @@
 
 The `sugu` crate in `host/` is a library as well as the CLI. A Rust
 application compiles Sugu source in memory, registers host functions that
-scripts may call, and calls script functions by name. Execution uses the
-interpreter, so no C compiler is involved. The language is the one
+scripts may call, and calls script functions by name. The interpreter runs them,
+or [machine code](#machine-code) if the application asks for it. No C compiler is
+involved. The language is the one
 [the alpha contract](alpha.md) describes.
 
 ```rust
@@ -40,6 +41,7 @@ successful call afterwards. Run it from `host/` with
 | `runtime.set_input(reader)` | Offers input to later calls, which go on where the last one stopped reading. |
 | `runtime.register(name, f)` | Lets scripts compiled afterwards call `f` as `name`. |
 | `runtime.compile(source)` | Checks source into a `Script`, or returns `CompileError`. |
+| `runtime.compile_entry(source, name)` | The same, and makes [machine code](#machine-code) for calls of that function where it can. `script.generated()` says whether it did. For scripts that you trust. |
 | `runtime.call(&script, name, &args)` | Calls a script function; returns `Option<Value>` or `CallError`. |
 | `runtime.call_as::<R>(&script, name, args)` | The same with Rust types, including `Vec<i32>` for `Array<Int>`. The arguments form a tuple and `R` gives the result type. `()` stands for no result. |
 | `runtime.module(path, interface)` | Starts a [module of the host](#host-modules). `bind` adds a function, and `register` checks everything and adds the module. |
@@ -86,6 +88,43 @@ budget before it allocates its own slots for the incoming list. The Rust vectors
 belong to the host and use its memory. This works only for whole arguments and
 results of `call_as`. Host callbacks and values inside an `Option` or `Result`
 still use the types described below.
+
+### Machine code
+
+`compile_entry` makes a function that works on whole rows of numbers much faster. It makes the
+code while it compiles, before the first call, and never changes it later.
+
+```rust
+let script = runtime.compile_entry("fn half(row: Array<Int>) -> Array<Int> {
+    for x in &mut row { x /= 2 }
+    return move row
+}", "half")?;
+let row: Vec<i32> = runtime.call_as(&script, "half", (vec![8, 6],))?;
+```
+
+Only functions like these can get machine code:
+
+- It takes up to four parameters, each an `Int` or an `Array<Int>`, and returns an
+  `Array<Int>`. None of them is a borrow.
+- Every function that it calls is in the same source, takes up to eight parameters that are
+  not borrows, and works with the same rules. Calls go at most 16 functions deep, the first
+  one included, with no recursion.
+- They use only `Int`, `Bool` and `Array<Int>`, with arithmetic, comparisons, `if`, loops, and
+  lists that they make, read, change, append to and measure. Copying a list or removing an
+  item from one isn't included yet.
+- They use no text, input, files or programs, and no functions or types of the host.
+- The app builds the crate with its feature `direct`, which is on by default. It covers Linux
+  on x86-64 and macOS on Apple silicon.
+- The system allows new executable memory.
+
+Functions that it never calls don't matter. A function with very many variables or a lot of
+code can still be too large. In that and every other case, also if no function has that name,
+the script compiles as usual and the interpreter runs it. Results, fuel, limits and errors
+are the same both ways. The generated functions use at most 64 KiB of the calling thread's
+stack, plus what the runtime's own helpers need.
+
+`compile` never makes executable memory, also in a build that has the generator. The
+[trust model](#trust-model) says when to prefer it.
 
 ### Host functions
 
@@ -275,6 +314,9 @@ Each pixel takes four integers in red, green, blue and alpha order. The first
 row has `y = 0`. Strength runs from 0 to 1000. At zero, Bayer leaves the pixels
 alone. Rust still matches them to the same 16 colours and writes the PNG.
 
+The app runs a plugin as machine code where it can. `--interpret` at the end of the command
+uses the interpreter, which gives the same picture.
+
 The plugin has no host modules or services. Each row gets fuel for its width and
 the default heap limit. This colour operation expects a row of the same width, with
 every channel in 0 to 255. If the plugin fails or gives an invalid row, the
@@ -375,6 +417,10 @@ costs hardly any fuel either, even if the reader went through a large file first
 read is a `Panic` with `cannot read input`. The runtime does not limit total process memory or wall-clock time and gives no
 process isolation, so do not treat it as a security boundary.
 
+Prefer `compile` for scripts of people you don't know. A mistake in the interpreter gives a wrong
+result or ends the script. `compile_entry` runs machine code inside your app, where a mistake
+in its generator could damage the app's memory. The checks and limits are the same for both.
+
 `Runtime` and `Script` are not `Send`: callbacks may capture `Rc` state, and
 scripts share string literals through `Rc`. Create and use them on one
 thread.
@@ -383,5 +429,5 @@ thread.
 
 Imports from other files, script-defined structs or arrays other than `Array<Int>`
 as arguments or results, host functions with more than four parameters,
-reentrant callbacks, async or suspended execution, hot reloading, a JIT, and
-total process memory or wall-clock time budgets.
+reentrant callbacks, async or suspended execution, hot reloading, machine code that is
+made or improved while a script runs, and total process memory or wall-clock time budgets.

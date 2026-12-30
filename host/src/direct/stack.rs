@@ -1,10 +1,10 @@
 //! Count the same bytes as the interpreter even though native frames are
 //! smaller. A forwarded reference still carries its path from the owner.
 use super::{MAX_PARAMS, Result, Runtime};
+use crate::interp::{STACK, call_memory};
+use crate::ir::{Argument, Function, MAX_CALL_DEPTH, Mode, Step, Symbol};
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use sugu::interp::{STACK, call_memory};
-use sugu::ir::{Argument, Function, MAX_CALL_DEPTH, Mode, Step, Symbol};
 
 #[derive(Default)]
 struct Frame {

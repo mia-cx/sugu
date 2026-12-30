@@ -803,9 +803,14 @@ class Writer:
         return lines
 
     def leave(self, scope):
-        if self.returns == "status":
+        if self.returns in ("status", "status or error"):
             # Now and then it is out of range, which is a panic.
-            return f"return {self.random.choice([0, 0, 1, 3, 101, 255, 256, -1])}"
+            status = self.random.choice([0, 0, 1, 3, 101, 255, 256, -1])
+            if self.returns == "status":
+                return f"return {status}"
+            if self.random.random() < 0.4:
+                return f"return Err({self.expression(scope, 'String')})"
+            return f"return Ok({status})"
         if not self.returns:
             return "return"
         self.moving = True
@@ -898,9 +903,10 @@ class Writer:
             lines += self.function(n)
         # Ends normally, or at the limit for active calls.
         lines += ["fn deep(n: Int) {", "if n > 0 {", "deep(n - 1)", "}", "}"]
-        self.returns = "status" if random.random() < 0.3 else None
+        self.returns = random.choice([None, None, None, "status", "status or error"])
         takes = "args: Array<String>" if self.given is not None else ""
-        lines.append(f"fn main({takes}) -> Int {{" if self.returns else f"fn main({takes}) {{")
+        returns = {None: "", "status": " -> Int", "status or error": " -> Result<Int, String>"}
+        lines.append(f"fn main({takes}){returns[self.returns]} {{")
         scope = {"r0": "Row", "r1": "Row", "calls": "none"}
         if takes:
             scope["args"] = "Array<String>"

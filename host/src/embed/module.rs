@@ -169,7 +169,12 @@ impl std::fmt::Display for Shape {
 mod sealed {
     pub trait Crosses {}
     pub trait Returns {}
-    pub trait Receives {}
+    pub trait Receives: Sized {
+        #[cfg(generator)]
+        fn integers(_: Vec<i32>) -> Self {
+            unreachable!("only Vec<i32> receives integer arrays")
+        }
+    }
     pub trait Binds<Args> {}
 }
 
@@ -396,7 +401,12 @@ impl Receives for () {
     fn receive(_: Option<interp::Value>) {}
 }
 
-impl sealed::Receives for Vec<i32> {}
+impl sealed::Receives for Vec<i32> {
+    #[cfg(generator)]
+    fn integers(items: Vec<i32>) -> Self {
+        items
+    }
+}
 impl Receives for Vec<i32> {
     fn shape() -> Option<Shape> {
         Some(Self::argument_shape())

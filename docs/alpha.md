@@ -1355,6 +1355,9 @@ make 2>&1 | sugu errors.sg
   the message and a line end to stderr, like `printError`, and exits with 1. With
   [`else`](#another-error-for-try), a script needs just one line for each step that can fail.
   Only the start of the program does this. A call to `main` gives the result.
+- `Result<Int, String>` is for a `main` that chooses its status. `Ok(status)` exits like a
+  returned `Int`. `Err(message)` writes the message in the same way and exits with 2, so 1
+  stays free for what the script found, as in `grep` and `diff`.
 - A test can call `main` like any other function. Its result is then an ordinary number,
   which may be out of that range.
 - `printError(…)` takes the same values as `print` and writes them to stderr. Everything
