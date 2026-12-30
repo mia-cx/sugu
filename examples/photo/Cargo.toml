@@ -12,3 +12,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png"]
 
 # Its dependencies are its own, so building Sugu doesn't need them.
 [workspace]
+
+[[bench]]
+name = "rows"
+harness = false

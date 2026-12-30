@@ -41,7 +41,7 @@ successful call afterwards. Run it from `host/` with
 | `runtime.register(name, f)` | Lets scripts compiled afterwards call `f` as `name`. |
 | `runtime.compile(source)` | Checks source into a `Script`, or returns `CompileError`. |
 | `runtime.call(&script, name, &args)` | Calls a script function; returns `Option<Value>` or `CallError`. |
-| `runtime.call_as::<R>(&script, name, args)` | The same with Rust types: a tuple of arguments, and `R` for the result. They can be a host's own types, an `Option` or a `Result`. `()` stands for no result. |
+| `runtime.call_as::<R>(&script, name, args)` | The same with Rust types, including `Vec<i32>` for `Array<Int>`. The arguments form a tuple and `R` gives the result type. `()` stands for no result. |
 | `runtime.module(path, interface)` | Starts a [module of the host](#host-modules). `bind` adds a function, and `register` checks everything and adds the module. |
 | `runtime.set_fuel(n)` | Sets the fuel each later call starts with. |
 | `runtime.set_heap_limit(bytes)` | Sets the shared budget for arrays, maps and computed text for each later call. |
@@ -60,10 +60,32 @@ return type returns `None`. Returned strings are owned by the caller.
 
 `compile` accepts a library of structs and functions with no required `main`.
 Scripts can use structs, arrays, maps and borrows internally. `call` passes and
-receives scalar values, and `call_as` also [types of the host](#host-modules). A call
+receives scalar values. `call_as` also accepts [types of the host](#host-modules),
+`Option`, `Result` and whole integer arrays. A call
 taking a borrow, or with a type that the host can't pass or receive, fails with `CallError::Arguments` before the body runs.
 `main` is an ordinary function name there. The CLI still requires
 `fn main()`.
+
+### Integer arrays
+
+Pass a Rust `Vec<i32>` by value for an `Array<Int>` parameter of a script, or get
+one back as the result. The script owns each list it receives and chooses how
+many items to return. For example, it can combine two rows into one shorter row.
+
+```rust
+let script = runtime.compile("fn reverse(xs: Array<Int>) -> Array<Int> {
+    Array#reverse(&mut xs)
+    return move xs
+}")?;
+let row: Vec<i32> = runtime.call_as(&script, "reverse", (vec![1, 2, 3],))?;
+assert_eq!(row, [3, 2, 1]);
+```
+
+Each direction costs one unit of fuel per item. The interpreter checks the heap
+budget before it allocates its own slots for the incoming list. The Rust vectors
+belong to the host and use its memory. This works only for whole arguments and
+results of `call_as`. Host callbacks and values inside an `Option` or `Result`
+still use the types described below.
 
 ### Host functions
 
@@ -101,7 +123,7 @@ when there is one certain edit. `CompileError::Internal` reports a compiler bug.
 | Variant | Meaning | Did anything run? |
 | --- | --- | --- |
 | `UnknownFunction` | The script has no function by that name. | No |
-| `Arguments` | Wrong argument count or types, a string over 2,147,483,647 bytes, or a non-scalar result. | No |
+| `Arguments` | Wrong argument count, unsupported types, a string over 2,147,483,647 bytes, or an integer array over 2,147,483,647 items. | No |
 | `ForeignScript` | Another runtime compiled the script. | No |
 | `MissingService` | The function [needs input or files](alpha.md#what-a-function-needs), itself or through what it calls, and the host set none. | No |
 | `Panic { message, span, module }` | `integer overflow`, `division by zero`, `index out of range`, `slice out of range`, `slice splits a character`, `call depth limit exceeded`, `out of memory`, `out of stack space` or `cannot read input`. | Yes |
@@ -230,12 +252,38 @@ let name = "cat.png".to_string();
 let photo: Result<Photo, OpenError> = runtime.call_as(&script, "poster", (name,))?;
 ```
 
-[`examples/photo`](../examples/photo) is this app with the real Ditherette engine:
+[`examples/photo`](../examples/photo) runs this kind of script with the Ditherette engine.
 
 ```sh
 cd examples/photo
 cargo run --release -- photo.jpg poster.png
 ```
+
+### A plugin that changes the pixels
+
+The same binary can load a [Bayer plugin](../examples/photo/bayer.sg) from disk.
+From `examples/photo`, run the following command. Edit the plugin and run it
+again to try a different pattern. The host needs no rebuild.
+
+```sh
+target/release/photo photo.jpg bayer.png --plugin bayer.sg 700
+```
+
+The host opens the photo at its original size. It calls
+`apply(row: Array<Int>, y: Int, strength: Int) -> Array<Int>` once per row.
+Each pixel takes four integers in red, green, blue and alpha order. The first
+row has `y = 0`. Strength runs from 0 to 1000. At zero, Bayer leaves the pixels
+alone. Rust still matches them to the same 16 colours and writes the PNG.
+
+The plugin has no host modules or services. Each row gets the default fuel
+and heap limits. This colour operation expects a row of the same width, with
+every channel in 0 to 255. If the plugin fails or gives an invalid row, the
+host discards the draft before opening the output file.
+
+Run `cargo test --release` in the same folder to compare all 524,288 bytes
+of eight Bayer results with Ditherette before palette matching. The [row
+benchmark](research/bayer-rows.md) separates the cost of passing pixels
+from the cost of changing them.
 
 ### The interface
 
@@ -295,8 +343,8 @@ cargo run --release -- photo.jpg poster.png
 - A panic in the host's function goes through to whoever called the script. The values that
   the script had are dropped on the way.
 
-`Runtime::register` stays as it is, for single functions without a module. Pixels can't be
-read in Sugu yet, and native programs can't use host modules.
+`Runtime::register` stays as it is, for single functions without a module.
+Native programs can't use host modules.
 
 ## Trust model
 
@@ -319,7 +367,7 @@ thread.
 
 ## Not included
 
-Imports from other files, structs and arrays as arguments or results, host functions with
-more than four parameters,
+Imports from other files, script-defined structs or arrays other than `Array<Int>`
+as arguments or results, host functions with more than four parameters,
 reentrant callbacks, async or suspended execution, hot reloading, a JIT, and
 total process memory or wall-clock time budgets.

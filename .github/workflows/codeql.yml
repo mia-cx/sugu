@@ -1,15 +1,19 @@
 name: CodeQL
 
-# Scans the languages a change touches, and all of them once a week.
+# Scans the languages that a pull request touches, except Rust, which takes six minutes. Each
+# night it scans what changed on main, with Rust, and everything on Mondays.
 on:
-  push:
-    branches: [main]
   pull_request:
   schedule:
     - cron: '23 4 * * 1'
+    - cron: '23 4 * * 0,2-6'
 
 permissions:
   contents: read
+
+concurrency:
+  group: codeql-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   changed:
@@ -26,8 +30,12 @@ jobs:
       - id: changed
         env:
           # A pull request is checked out as a merge, whose first parent is the base.
-          BEFORE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+          BEFORE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || '' }}
+          EVERYTHING: ${{ github.event.schedule == '23 4 * * 1' }}
         run: |
+          if [ -z "$BEFORE" ] && [ "$EVERYTHING" = false ]; then
+            BEFORE="$(git rev-list -1 --before='25 hours ago' HEAD)"
+          fi
           files="$(git ls-files)"
           if [ -n "$BEFORE" ] && changed="$(git diff --name-only "$BEFORE" HEAD)" &&
             ! grep -qx .github/workflows/codeql.yml <<< "$changed"; then files="$changed"; fi
@@ -38,7 +46,9 @@ jobs:
           scan c-cpp '\.(c|cc|cpp|cxx|h|hh|hpp|hxx)'
           scan javascript-typescript '\.([cm]?[jt]s|[jt]sx|html)'
           scan python '\.py'
-          scan rust '\.rs|(^|/)Cargo\.(toml|lock)'
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            scan rust '\.rs|(^|/)Cargo\.(toml|lock)'
+          fi
           echo "languages=$(jq -cn '$ARGS.positional' --args "${languages[@]}")" | tee -a "$GITHUB_OUTPUT"
 
   analyze:
