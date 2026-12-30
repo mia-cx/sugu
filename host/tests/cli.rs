@@ -615,3 +615,23 @@ fn a_terminal_shows_each_line_at_once() {
     assert_eq!(run(Command::new("timeout").args(["0.5", "./program"])), "");
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_only_loads_the_libraries_that_it_needs() {
+    let fixture = Fixture::new("fn main() {\n    print(7)\n}\n");
+    let executable = fixture.directory.join("small");
+    let built = Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .args(["build", "--no-cache"])
+        .arg(&fixture.source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    let program = fs::read(executable).unwrap();
+    let names = |library: &[u8]| program.windows(library.len()).any(|part| part == library);
+    assert!(names(b"libc.so"));
+    // Each one more takes memory and time in every program.
+    assert!(!names(b"libm.so"));
+}
