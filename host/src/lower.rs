@@ -766,7 +766,7 @@ fn lower_function(
 /// `if` whose branches both return. Loops never count.
 fn always_returns(stmts: &[ast::Stmt]) -> bool {
     stmts.iter().any(|stmt| match stmt {
-        ast::Stmt::Return { .. } | ast::Stmt::Break(_) | ast::Stmt::Continue(_) => true,
+        ast::Stmt::Return { .. } | ast::Stmt::Jump(_) => true,
         ast::Stmt::Match { arms, .. } => arms.iter().all(|arm| always_returns(&arm.body)),
         ast::Stmt::Provide { body, .. } => always_returns(body),
         ast::Stmt::If {
@@ -799,8 +799,7 @@ fn checks_something(stmts: &[ast::Stmt]) -> bool {
         | ast::Stmt::Provide { body, .. } => checks_something(body),
         ast::Stmt::Let { .. }
         | ast::Stmt::Assign { .. }
-        | ast::Stmt::Break(_)
-        | ast::Stmt::Continue(_)
+        | ast::Stmt::Jump(_)
         | ast::Stmt::Return { .. } => false,
     })
 }
@@ -1335,28 +1334,7 @@ impl<'a> FnLower<'a> {
                 }
                 _ => self.count(name, *span, over, body, out)?,
             },
-            ast::Stmt::Break(span) | ast::Stmt::Continue(span) => {
-                let leaves = matches!(stmt, ast::Stmt::Break(_));
-                let word = if leaves { "break" } else { "continue" };
-                let Some(around) = self.loops.last() else {
-                    let message = format!("`{word}` only works inside a loop");
-                    return Err(error(Code::UnexpectedToken, *span, message));
-                };
-                let scopes = around.scopes;
-                self.release_scopes(scopes, out, None);
-                // After an earlier exit in the same block, nothing gets here.
-                let moved = self.reached.then(|| self.moved_before(scopes));
-                if leaves {
-                    let broken = &mut self.loops.last_mut().unwrap().broken;
-                    broken.extend(moved.into_iter().flatten());
-                    out.push(Stmt::Break);
-                } else {
-                    if let Some(moved) = moved {
-                        self.ready_again(&moved)?;
-                    }
-                    out.push(Stmt::Continue);
-                }
-            }
+            ast::Stmt::Jump(jump) => self.jump(*jump, out)?,
             ast::Stmt::Return { span, value } => self.give_back(*span, value.as_ref(), out)?,
             ast::Stmt::Expr(expr) => match &expr.kind {
                 ExprKind::Call { callee, args }
@@ -1744,6 +1722,46 @@ impl<'a> FnLower<'a> {
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<Option<(Operand, Ty)>> {
+        let (value, types) = self.variant_operand(expr, "try", out)?;
+        let tag = self.temp(Ty::Bool);
+        let ok = types.value.clone().map(|ty| (self.temp(ty.clone()), ty));
+        let err = types
+            .error
+            .as_ref()
+            .map(|ty| (self.push_local("error", ty.clone()), ty));
+        out.push(Stmt::Unpack {
+            value,
+            tag,
+            payloads: [ok.as_ref().map(|(id, _)| *id), err.map(|(id, _)| id)],
+        });
+
+        let failure = self.try_failure(instead, &types, err, span)?;
+        out.push(Stmt::If {
+            cond: Operand::Local(tag),
+            then_body: vec![],
+            else_body: failure,
+        });
+        Ok(ok.map(|(id, ty)| (owned(id, &ty), ty)))
+    }
+
+    /// Only the failure path runs these statements. The success path keeps its temporaries.
+    fn try_failure(
+        &mut self,
+        instead: Option<&ast::Instead>,
+        types: &Variants,
+        err: Option<(LocalId, &Ty)>,
+        span: Span,
+    ) -> LResult<Vec<Stmt>> {
+        if let Some(ast::Instead::Jump(jump)) = instead {
+            let mut out = Vec::new();
+            if let Some((id, ty)) = err
+                && ty.needs_drop()
+            {
+                out.push(Stmt::Drop(id));
+            }
+            self.jump(*jump, &mut out)?;
+            return Ok(out);
+        }
         let Some(Ty::Variant(ret)) = &self.sig.ret else {
             return Err(error(
                 Code::TypeMismatch,
@@ -1751,8 +1769,10 @@ impl<'a> FnLower<'a> {
                 "`try` needs a function returning Result or Option. Handle both outcomes with `match` here",
             ));
         };
-        let (value, types) = self.variant_operand(expr, "try", out)?;
-        if instead.is_none() && types.error != ret.error {
+        if let Some(ast::Instead::Return { reason, value }) = instead {
+            return self.give_instead(reason.as_ref(), value, err.map(|(id, _)| id), span);
+        }
+        if types.error != ret.error {
             let message = match (&types.error, &ret.error) {
                 (Some(got), Some(want)) => format!(
                     "`try` would return an error of type {got}, but `{}` expects {want}. Say what to return instead, as in `try f() else e => Err(...)`", self.name
@@ -1762,35 +1782,6 @@ impl<'a> FnLower<'a> {
                 _ => unreachable!(),
             };
             return Err(error(Code::TypeMismatch, span, message));
-        }
-        let tag = self.temp(Ty::Bool);
-        let ok = types.value.clone().map(|ty| (self.temp(ty.clone()), ty));
-        let err = types
-            .error
-            .as_ref()
-            .map(|ty| (self.push_local("error", ty.clone()), ty));
-        let reason = instead.and_then(|instead| instead.reason.as_ref());
-        if let (Some((_, span)), None) = (reason, err) {
-            let message = "`None` has no reason to name. Write `else Err(...)` or `else None`";
-            return Err(error(Code::TypeMismatch, *span, message));
-        }
-        out.push(Stmt::Unpack {
-            value,
-            tag,
-            payloads: [ok.as_ref().map(|(id, _)| *id), err.map(|(id, _)| id)],
-        });
-
-        // On failure only, return Err or None with the caller's success type.
-        // Earlier argument temporaries still belong to the successful path.
-        if let Some(instead) = instead {
-            let err = err.map(|(id, _)| id);
-            let failure = self.give_instead(instead, err, span)?;
-            out.push(Stmt::If {
-                cond: Operand::Local(tag),
-                then_body: vec![],
-                else_body: failure,
-            });
-            return Ok(ok.map(|(id, ty)| (owned(id, &ty), ty)));
         }
         let ty = Ty::Variant(ret.clone());
         let dst = self.push_local("failure", ty.clone());
@@ -1813,20 +1804,15 @@ impl<'a> FnLower<'a> {
         }
         self.release_owners(&mut failure, None);
         failure.push(Stmt::Return(Some(owned(dst, &ty))));
-        out.push(Stmt::If {
-            cond: Operand::Local(tag),
-            then_body: vec![],
-            else_body: failure,
-        });
-        Ok(ok.map(|(id, ty)| (owned(id, &ty), ty)))
+        Ok(failure)
     }
 
-    /// Everything that runs only if a `try … else` fails. It ends with a `return`, so nothing
-    /// that it moves is missing afterwards.
+    /// Evaluate the replacement error only on failure. Moves here don't affect success.
     #[inline(never)]
     fn give_instead(
         &mut self,
-        instead: &ast::Instead,
+        reason: Option<&(String, Span)>,
+        value: &Expr,
         err: Option<LocalId>,
         span: Span,
     ) -> LResult<Vec<Stmt>> {
@@ -1835,15 +1821,19 @@ impl<'a> FnLower<'a> {
         // They stay in view, so a `try` in here releases them as well if it fails.
         let waiting = self.temps.clone();
         self.scopes.push(Vec::new());
-        if let Some((name, span)) = &instead.reason {
+        if let Some((name, span)) = reason {
+            let Some(id) = err else {
+                let message = "`None` has no reason to name. Write `else Err(...)` or `else None`";
+                return Err(error(Code::TypeMismatch, *span, message));
+            };
             self.unused(name, *span)?;
-            self.bind(name, err.expect("checked before"));
+            self.bind(name, id);
         } else if let Some(id) = err
             && self.locals[id].ty.needs_drop()
         {
             out.push(Stmt::Drop(id));
         }
-        self.give_back(span, Some(&instead.value), &mut out)?;
+        self.give_back(span, Some(value), &mut out)?;
         self.scopes.pop();
         self.temps = waiting;
         self.moved = moved;
@@ -2057,6 +2047,40 @@ impl<'a> FnLower<'a> {
         if self.lookup(name).is_some() {
             let message = format!("a variable named `{name}` is already visible here");
             return Err(error(Code::DuplicateName, span, message));
+        }
+        Ok(())
+    }
+
+    /// Jump from a statement or from partway through an expression. The success
+    /// path of a `try` still needs the temporaries, so leave their list intact.
+    fn jump(&mut self, jump: ast::Jump, out: &mut Vec<Stmt>) -> LResult<()> {
+        let Some(around) = self.loops.last() else {
+            let (word, span) = match jump {
+                ast::Jump::Break(span) => ("break", span),
+                ast::Jump::Continue(span) => ("continue", span),
+            };
+            let message = format!("`{word}` only works inside a loop");
+            return Err(error(Code::UnexpectedToken, span, message));
+        };
+        let scopes = around.scopes;
+        for &id in self.temps.iter().rev() {
+            out.push(Stmt::Drop(id));
+        }
+        self.release_scopes(scopes, out, None);
+        // After an earlier exit in the same block, nothing gets here.
+        let moved = self.reached.then(|| self.moved_before(scopes));
+        match jump {
+            ast::Jump::Break(_) => {
+                let broken = &mut self.loops.last_mut().unwrap().broken;
+                broken.extend(moved.into_iter().flatten());
+                out.push(Stmt::Break);
+            }
+            ast::Jump::Continue(_) => {
+                if let Some(moved) = moved {
+                    self.ready_again(&moved)?;
+                }
+                out.push(Stmt::Continue);
+            }
         }
         Ok(())
     }
