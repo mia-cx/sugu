@@ -1,6 +1,6 @@
 /// Whether `text` begins with `prefix`. Every text begins with `""`.
 export fn startsWith(text: String, prefix: String) -> Bool {
-    return matches(text, part: prefix, at: 0)
+    return String#len(prefix) <= String#len(text) and matches(text, part: prefix, at: 0)
 }
 
 test "startsWith" {
@@ -126,11 +126,8 @@ test "replaceAll" {
     expect(replaceAll("abc", old: "", new: "-"), "abc")
 }
 
-/// Whether the bytes of `part` stand in `text` from the byte `at`.
+/// Whether the bytes of `part` stand in `text` from the byte `at`. They must fit there.
 fn matches(text: String, part: String, at: Int) -> Bool {
-    if String#len(part) > String#len(text) - at {
-        return false
-    }
     for i in 0..String#len(part) {
         if String#byteAt(text, index: at + i) != String#byteAt(part, index: i) {
             return false

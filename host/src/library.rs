@@ -8,7 +8,10 @@ use crate::interface::Interface;
 use crate::lower::Interfaces;
 use crate::{ast, lexer, parser};
 
-const MODULES: [(&str, &str); 1] = [("std::math", include_str!("../std/math.sg"))];
+const MODULES: [(&str, &str); 2] = [
+    ("std::math", include_str!("../std/math.sg")),
+    ("std::text", include_str!("../std/text.sg")),
+];
 
 /// Whether a module name belongs to the library, also when no such module exists.
 /// No package can have a module like that.
