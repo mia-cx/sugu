@@ -1415,6 +1415,94 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
 - Writing needs a folder whose folders above can all be searched. Otherwise each write gives
   `Failed`.
 
+#### Listing a folder (planned)
+
+The compiler doesn't know `files#list` yet.
+
+This script counts the files in the allowed folder and everything below it.
+
+```sugu
+import std::files
+
+fn main() -> Int {
+    match count(".") {
+        Ok(files) => print(files, "files")
+        Err(reason) => {
+            printError("cannot look into every folder")
+            return 1
+        }
+    }
+    return 0
+}
+
+fn count(folder: String) -> Result<Int, files::ListError> {
+    let total = 0
+    let entries = try files#list(folder)
+    for entry in &entries {
+        match entry.kind {
+            File => total = total + 1
+            Folder => {
+                let inside = entry.name
+                if folder != "." {
+                    inside = folder + "/" + entry.name
+                }
+                total = total + (try count(inside))
+            }
+            else => {}
+        }
+    }
+    return Ok(total)
+}
+
+test "counts files in folders, too" {
+    let files: Map<String, String> = Map()
+    files["a.txt"] = ""
+    files["notes/b.txt"] = ""
+    files["notes/old/c.txt"] = ""
+    provide {FileRead = &files} {
+        expect(count("."), Ok(3))
+        expect(count("notes"), Ok(2))
+    }
+}
+```
+
+`files#list(folder: String) -> Result<Array<Entry>, ListError> needs {FileRead}` gives what
+lies directly in a folder. An `Entry` has a `name: String`, which is only the last part, and a
+`kind: Kind`:
+
+| `Kind` | What it is |
+| --- | --- |
+| `File` | a regular file, so `read` may open it |
+| `Folder` | a folder, so `list` may look into it |
+| `Link` | a symbolic link, wherever it leads. Neither `read` nor `list` follows it |
+| `Other` | anything else, such as a named pipe |
+
+| `ListError` | When |
+| --- | --- |
+| `Disallowed` | the name breaks a [rule for names](#reading-a-file), or leads through a symbolic link |
+| `Missing` | there is nothing with this name, also when a part before the last isn't a folder |
+| `NotAFolder` | the last part is a file or something else |
+| `BadName` | something in the folder has a name that isn't UTF-8 or has more than 255 bytes, so no other function here could take it |
+| `Failed` | anything else, such as a folder that this user can't look into |
+
+- **`"."` stands for the allowed folder itself,** and only as the whole argument of `list`. For
+  `read`, `create` and `overwrite` it stays disallowed, and so does `./a` everywhere.
+- The entries are in the order of the bytes of their names, on every system. Names that
+  begin with a dot are among them, but never `.` and `..`.
+- `BadName` hides nothing: a script that got a list has seen everything. Rename the file, or
+  move it out of the folder.
+- Something that comes, goes or changes while the folder is read may be in the list or not.
+  Each kind is what it was at that moment, and `read` checks again.
+- `list` looks at one folder and follows no links. Going deeper is up to the script, as above.
+- `--read FOLDER` allows it. Whoever may read every file by its name may know the names, too.
+- A list that is too large for the memory of the script panics with `out of memory`.
+- In a test, the names in the map make the folders: `notes/old/c.txt` gives a folder `notes`
+  with a folder `old` in it. A name that is in the map itself is a file. An empty map still
+  has the allowed folder, so `list(".")` gives `Ok([])`. There are no other empty
+  folders, no links and no other kinds, and names that `read` would refuse don't show up.
+- An app offers it with a function of its own beside the one for [reading](embedding.md).
+  Without one, `list` gives `Failed`.
+
 #### Staying inside the folder
 
 - The folder is opened once, before the program starts. The way to it may lead through
