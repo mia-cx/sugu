@@ -30,7 +30,7 @@ svg{display:block;flex-shrink:0}
 .wrap{width:calc(100% - var(--gutter)*2);max-width:1450px;margin:auto}
 .hero{isolation:isolate;container-type:size;position:relative;overflow:hidden;height:62.5vw;min-height:640px;max-height:1120px;background:var(--paper)}
 /* Covers the hero at 8:5 and crops what doesn't fit, most of it sky and the left shore. */
-.print{--w:max(100cqw,160cqh);position:absolute;width:var(--w);height:calc(var(--w)/1.6);left:calc((100cqw - var(--w))*.75);top:calc((100cqh - var(--w)/1.6)*.56);z-index:-1;pointer-events:none}
+.print{--w:max(100cqw,160cqh);position:absolute;width:var(--w);min-width:100%;aspect-ratio:8/5;left:calc((100cqw - var(--w))*.75);top:calc((100cqh - var(--w)/1.6)*.56);z-index:-1;pointer-events:none}
 .print>*{position:absolute;inset:0;width:100%;height:100%}
 .print #water{top:auto;height:27.777778%}
 /* The print measures 1440 by 900. Everything that moves is placed in those units. */
@@ -87,7 +87,7 @@ textarea,pre{font:inherit;tab-size:2;letter-spacing:inherit;white-space:inherit}
 }
 @media(min-width:1793px){.hero{max-height:none;height:clamp(51vw,100svh,62.5vw)}.opening{left:10%;width:41%;top:19%}.hero .wrap{width:80%;max-width:none}.intro p{font-size:1.7vw}.seal{font-size:2.4vw}}
 @media(min-width:1200px) and (min-aspect-ratio:19/10){.hero{height:50vw;max-height:none}.opening{top:17%;width:39%}.intro p{font-size:1.6vw}.editor{top:0;font-size:min(1.05vw,21px)}.pause{bottom:max(4%,calc(50vw - 100svh + 22px))}}
-@media(max-width:1090px) and (min-width:851px){:root{--gutter:8%}.hero{height:72vw}.opening{width:46%}.intro p{font-size:2.06vw}.editor{top:-12%}}
+@media(max-width:1090px) and (min-width:851px){:root{--gutter:8%}.hero{height:72vw}.print .bird{margin-left:6.6%}.opening{width:46%}.intro p{font-size:2.06vw}.editor{top:-12%}}
 @media(max-width:850px){
  :root{--gutter:6.5%}
  .hero{height:calc(425px + 109vw);min-height:780px;max-height:none}
@@ -160,13 +160,13 @@ footer a{gap:.4em;min-height:44px;font-weight:650;flex-shrink:0}
   <img id="lake" src="lake-1440.webp" srcset="lake-1440.webp 1440w, lake-2160.webp 2160w, lake-2880.webp 2880w" sizes="(max-width: 850px) 200vw, 100vw" alt="" fetchpriority="high">
   <canvas id="sun" aria-hidden="true"></canvas>
   <i class="cloud" style="--y:0;--h:38"></i><i class="cloud" style="--y:38;--h:58"></i><i class="cloud" style="--y:96;--h:31"></i><i class="cloud" style="--y:127;--h:38"></i><i class="cloud" style="--y:165;--h:13"></i><i class="cloud" style="--y:178;--h:32"></i><i class="cloud" style="--y:210;--h:28"></i><i class="cloud" style="--y:238;--h:32"></i><i class="cloud" style="--y:270;--h:48"></i>
-  <b class="bird" style="--n:0;--x:954.5;--y:275.5;--tilt:-16deg"><i></i><i></i></b>
-  <b class="bird" style="--n:1;--x:866;--y:295.5;--tilt:-8deg"><i></i><i></i></b>
-  <b class="bird" style="--n:2;--x:907.5;--y:311;--tilt:10deg"><i></i><i></i></b>
-  <b class="bird" style="--n:3;--x:812;--y:333;--tilt:5deg"><i></i><i></i></b>
-  <b class="bird" style="--n:4;--x:931.5;--y:349;--tilt:8deg"><i></i><i></i></b>
-  <b class="bird" style="--n:5;--x:754;--y:357.5;--tilt:-4deg"><i></i><i></i></b>
-  <b class="bird" style="--n:6;--x:792.5;--y:374.5;--tilt:8deg"><i></i><i></i></b>
+  <b class="bird" style="--n:0;--x:999.5;--y:275.5;--tilt:-16deg"><i></i><i></i></b>
+  <b class="bird" style="--n:1;--x:911;--y:295.5;--tilt:-8deg"><i></i><i></i></b>
+  <b class="bird" style="--n:2;--x:952.5;--y:311;--tilt:10deg"><i></i><i></i></b>
+  <b class="bird" style="--n:3;--x:857;--y:333;--tilt:5deg"><i></i><i></i></b>
+  <b class="bird" style="--n:4;--x:976.5;--y:349;--tilt:8deg"><i></i><i></i></b>
+  <b class="bird" style="--n:5;--x:799;--y:357.5;--tilt:-4deg"><i></i><i></i></b>
+  <b class="bird" style="--n:6;--x:837.5;--y:374.5;--tilt:8deg"><i></i><i></i></b>
   <canvas id="water" width="1440" height="250" aria-hidden="true"></canvas>
   <img src="shore-1440.webp" srcset="shore-1440.webp 1440w, shore-2160.webp 2160w, shore-2880.webp 2880w" sizes="(max-width: 850px) 200vw, 100vw" alt="">
   <img id="boat" src="boat.webp" alt="">
@@ -223,7 +223,7 @@ fn boatRise(t: Int) -> Int {
 }
 
 fn birdX(bird: Int, t: Int) -> Int {
-  return wave(t + bird * 90, every: 1500, by: 700)
+  return wave(t + bird * 90, every: 1500, by: 500)
 }
 
 fn birdY(bird: Int, t: Int) -> Int {
@@ -452,6 +452,8 @@ colorize()
 function focusHeight(){
  const i=source.value.indexOf('height = ')
  source.focus({preventScroll:true})
+ const lines=text=>text.split('\n').length
+ source.scrollTo(0,(lines(source.value.slice(0,i))-4)*source.scrollHeight/lines(source.value))
  if(i>=0)source.setSelectionRange(i+9,i+9+source.value.slice(i+9).match(/^-?\d*/)[0].length)
 }
 function showEditor(open){
