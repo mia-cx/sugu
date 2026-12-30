@@ -902,6 +902,114 @@ fn main() {
 - No package can have a module called `std`, or a folder of that name with `.sg` files.
 - A panic inside the library names its module as the place, as in `at std::math:45:16`.
 
+### Arguments and input (planned)
+
+The compiler still rejects `needs`, `provide`, `printError` and a `main` with a parameter or
+a result. These rules describe the addition that follows enums.
+
+This script counts what stands before the first space of each input line. Blank and
+indented lines count under `""`. It fails when a line starts with the word `error`.
+
+```sugu
+import std::input
+import std::text
+
+fn main(args: Array<String>) -> Int {
+    let counts: Map<String, Int> = Map()
+    while true {
+        match input#line() {
+            Some(line) => count(&mut counts, line)
+            None => break
+        }
+    }
+    for word in &counts {
+        print(word, counts[word])
+    }
+    if Map#has(&counts, "error") {
+        printError("found errors")
+        return 1
+    }
+    return 0
+}
+
+fn count(counts: &mut Map<String, Int>, line: String) {
+    let words = text#split(line, " ")
+    counts[words[0]] = Map#getOr(&counts, words[0], 0) + 1
+}
+
+test "counts errors" {
+    provide {Input = "error a\nok b\nerror c\n"} {
+        expect(main([]), 1)
+    }
+}
+```
+
+```sh
+make 2>&1 | sugu errors.sg
+```
+
+#### Starting and ending
+
+- `main` takes nothing, or one `Array<String>` by value. It gets every argument after
+  `PATH`, or after the name of a native program, in order and unchanged. Arguments that
+  start with `-` belong to the program too, so options for `sugu` come before `PATH`. The
+  name of the program isn't among them.
+- If `main` takes nothing, any argument stops the program before it starts, with a message
+  on stderr and status 2.
+- `main` returns nothing, which exits with 0, or an `Int` from 0 to 255 as the exit status.
+  Any other number panics with `exit status out of range`.
+- A test can call `main` like any other function. Its result is then an ordinary number,
+  which may be out of that range.
+- `printError(…)` takes the same values as `print` and writes them to stderr. Everything
+  printed before appears first.
+- When the reader of the output has closed it, as `head` does, the next write ends the
+  program without a message, with status 141. Any other failure to write ends it with a
+  message on stderr and status 1. Neither is a panic.
+
+#### Reading lines
+
+`input#line()` gives the next line of the standard input, or `None` at its end. After the
+end, every further call gives `None`.
+
+- A line ends with `\n` or `\r\n`, which isn't part of the result. A lone `\r` is an
+  ordinary character. The last line counts even without a line end. These are the lines
+  that `text#lines` gives for the same text.
+- An empty line is `Some("")`. Empty input gives `None` at once.
+- Bytes that aren't valid UTF-8 become `\u{FFFD}` (�), one for each longest invalid part, as
+  browsers do. The same holds for arguments. A line with a zero byte keeps it.
+- What was printed before is visible before the program waits for input.
+- A line longer than a `String` can hold, or than the memory limit allows, panics with
+  `out of memory`. A failure to read panics with `cannot read input`.
+
+#### What a function needs
+
+A service is something outside the program that a function uses. `Input` is the only one so
+far.
+
+- `needs {Input}` after the result says that a function uses it, also through the functions
+  it calls. `input#line` is declared as `fn line() -> Option<String> needs {Input}`.
+- An `export fn` that needs a service must say so. Another function may, and the checker works it
+  out if it doesn't. Naming a service that the function doesn't need is an error, as is an
+  unknown name or the same name twice.
+- `sugu interface` prints it. Adding it to an exported function is a change that callers
+  have to answer for in their own signature.
+- `needs` and `provide` are ordinary names everywhere else.
+
+#### Who provides it
+
+- `sugu run`, `sugu PATH` and native programs provide the standard input to `main`, because
+  whoever starts them chose what it is.
+- A [host that embeds Sugu](embedding.md) offers input or doesn't. A call to a function that
+  needs it is refused before any of its code runs if the host doesn't. Only the called
+  function counts, so a script that also contains a function that reads can still be used.
+- In a test, `provide {Input = text} { … }` gives `text` to everything called inside the
+  block, as if it were the whole standard input. The text is evaluated once, before the
+  block. What isn't read is dropped at the end, and an inner `provide` replaces an outer one
+  until its own end. `provide` can only stand in a test.
+- A test that uses input outside `provide` is an error, so no test waits for a terminal.
+- Under `--no-alloc`, `input#line()` and a `main` with arguments are refused, because the
+  line and the array need storage.
+
 ### Declarations and names
 
 - The entry file needs `fn main()` with no parameters and no return type.
