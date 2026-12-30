@@ -15,6 +15,9 @@ use sugu::package::{self, Problem};
 use sugu::testing::{self, Failure};
 use sugu::{emit_c, ir, native};
 
+#[cfg(feature = "direct")]
+mod direct;
+
 const USAGE: &str = "\
 Usage:
   sugu check [--json] PATH    check a program
@@ -52,6 +55,8 @@ const CLOSED_PIPE: u8 = 141;
 const STACK_BYTES: usize = 512 << 20;
 
 enum Cli {
+    #[cfg(feature = "direct")]
+    Direct(PathBuf),
     Check {
         source: PathBuf,
         json: bool,
@@ -109,6 +114,25 @@ fn execute(args: &[OsString]) -> ExitCode {
         }
     };
     match cli {
+        #[cfg(feature = "direct")]
+        Cli::Direct(source) => {
+            let program = match package::compile(&source) {
+                Ok(program) => program,
+                Err(error) => return report(error),
+            };
+            let outcome = match direct::run(&program) {
+                Ok(outcome) => outcome,
+                Err(message) => return fail(&message),
+            };
+            let written = flush_stdout(outcome.output.as_bytes());
+            if let Some((module, span)) = outcome.panic {
+                return panic_at(&source, &module, span, ir::PANIC_OVERFLOW);
+            }
+            match written {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => program_output_error(error),
+            }
+        }
         Cli::Help => write_stdout(format!("{USAGE}\n").as_bytes()),
         Cli::Version => write_stdout(format!("sugu {}\n", env!("CARGO_PKG_VERSION")).as_bytes()),
         Cli::Check {
@@ -181,6 +205,8 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
     };
     let rest: Vec<&OsString> = rest.iter().collect();
     match command.to_str() {
+        #[cfg(feature = "direct")]
+        Some("direct") => Ok(Cli::Direct(single_path("direct", &rest)?)),
         Some("help" | "-h" | "--help") if rest.is_empty() => Ok(Cli::Help),
         Some("--version" | "-V") if rest.is_empty() => Ok(Cli::Version),
         Some("help" | "-h" | "--help" | "--version" | "-V") => Err(format!(
@@ -613,21 +639,8 @@ fn run(
     // Flush before reporting a panic so stdout output precedes it.
     let flushed = out.flush();
     match (result, flushed) {
-        (Err((module, Trap::Panic { message, span })), _) => {
-            complain(&format!(
-                "panic: {message}\n  at {}:{}:{}",
-                package::source_path(path, &module).to_string_lossy(),
-                span.line,
-                span.col
-            ));
-            ExitCode::from(PANIC_STATUS)
-        }
-        (Err((_, Trap::Output(error))), _) | (Ok(_), Err(error)) => {
-            if error.kind() == io::ErrorKind::BrokenPipe {
-                return ExitCode::from(CLOSED_PIPE);
-            }
-            fail(&format!("cannot write output: {error}"))
-        }
+        (Err((module, Trap::Panic { message, span })), _) => panic_at(path, &module, span, message),
+        (Err((_, Trap::Output(error))), _) | (Ok(_), Err(error)) => program_output_error(error),
         (Err((_, Trap::OutOfFuel | Trap::Host { .. })), _) => {
             unreachable!("the CLI runs with unlimited fuel and no host functions")
         }
@@ -635,9 +648,31 @@ fn run(
     }
 }
 
-fn write_stdout(bytes: &[u8]) -> ExitCode {
+fn panic_at(path: &Path, module: &str, span: Span, message: &str) -> ExitCode {
+    complain(&format!(
+        "panic: {message}\n  at {}:{}:{}",
+        package::source_path(path, module).to_string_lossy(),
+        span.line,
+        span.col
+    ));
+    ExitCode::from(PANIC_STATUS)
+}
+
+fn program_output_error(error: io::Error) -> ExitCode {
+    if error.kind() == io::ErrorKind::BrokenPipe {
+        return ExitCode::from(CLOSED_PIPE);
+    }
+    fail(&format!("cannot write output: {error}"))
+}
+
+fn flush_stdout(bytes: &[u8]) -> io::Result<()> {
     let mut stdout = io::stdout().lock();
-    match stdout.write_all(bytes).and_then(|()| stdout.flush()) {
+    stdout.write_all(bytes)?;
+    stdout.flush()
+}
+
+fn write_stdout(bytes: &[u8]) -> ExitCode {
+    match flush_stdout(bytes) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => fail(&format!("cannot write output: {error}")),
     }

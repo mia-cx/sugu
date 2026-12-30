@@ -1,0 +1,89 @@
+//! System V AMD64. RAX holds the current result, R10 the other operand.
+use super::{Branch, Code, FRAME};
+
+pub(super) const A: u8 = 0;
+pub(super) const B: u8 = 10;
+pub(super) const SP: u8 = 4;
+pub(super) const FP: u8 = 5;
+pub(super) const ARGS: &[u8] = &[7, 6, 2, 1, 8, 9];
+
+impl Code {
+    pub fn enter(&mut self) {
+        self.0.extend([0x55, 0x48, 0x89, 0xe5]); // push rbp, mov rbp,rsp
+        self.0.extend([0x48, 0x81, 0xec]);
+        self.0.extend(FRAME.to_le_bytes());
+    }
+
+    pub fn leave(&mut self) {
+        self.0.extend([0xc9, 0xc3]); // leave, ret
+    }
+
+    pub fn constant(&mut self, value: u32) {
+        self.0.push(0xb8);
+        self.0.extend(value.to_le_bytes());
+    }
+
+    fn op(&mut self, opcode: u8, reg: u8, base: u8, mode: u8) {
+        let rex = 0x48 | (reg >> 3) << 2 | (base >> 3);
+        self.0
+            .extend([rex, opcode, mode | (reg & 7) << 3 | (base & 7)]);
+    }
+
+    pub fn copy(&mut self, dst: u8, src: u8) {
+        self.op(0x89, src, dst, 0xc0);
+    }
+
+    // Always use a 32-bit displacement. RSP also needs a SIB byte.
+    fn memory(&mut self, opcode: u8, reg: u8, base: u8, slot: usize) {
+        self.op(opcode, reg, base, 0x80);
+        if base == SP {
+            self.0.push(0x24);
+        }
+        self.0.extend((slot as u32 * 8).to_le_bytes());
+    }
+
+    pub fn load(&mut self, dst: u8, base: u8, slot: usize) {
+        self.memory(0x8b, dst, base, slot);
+    }
+
+    pub fn store(&mut self, src: u8, base: u8, slot: usize) {
+        self.memory(0x89, src, base, slot);
+    }
+
+    pub fn address(&mut self, dst: u8, base: u8, slot: usize) {
+        self.memory(0x8d, dst, base, slot);
+    }
+
+    pub fn add(&mut self) {
+        self.0.extend([0x44, 0x01, 0xd0]); // add eax,r10d
+    }
+
+    pub fn branch(&mut self, when: Branch) -> usize {
+        match when {
+            Branch::Always => self.0.push(0xe9),
+            Branch::NoOverflow => self.0.extend([0x0f, 0x81]),
+            Branch::Zero => self.0.extend([0x85, 0xc0, 0x0f, 0x84]),
+            Branch::Nonzero => self.0.extend([0x85, 0xc0, 0x0f, 0x85]),
+        }
+        let at = self.0.len();
+        self.0.extend([0; 4]);
+        at
+    }
+
+    pub fn patch(&mut self, at: usize) {
+        let distance = self.0.len() - at - 4;
+        self.0[at..at + 4].copy_from_slice(&(distance as u32).to_le_bytes());
+    }
+
+    pub fn call(&mut self, target: usize) {
+        let distance = target as i32 - self.0.len() as i32 - 5;
+        self.0.push(0xe8);
+        self.0.extend(distance.to_le_bytes());
+    }
+
+    pub fn host(&mut self, address: usize) {
+        self.0.extend([0x49, 0xbb]); // movabs r11, address
+        self.0.extend(address.to_le_bytes());
+        self.0.extend([0x41, 0xff, 0xd3]); // call r11
+    }
+}
