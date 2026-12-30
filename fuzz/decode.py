@@ -26,7 +26,7 @@ BETWEEN = "\n@@next@@\n"
 SCALARS = ["String", "Bool", "Int", "Float"]
 NAMES = ["n", "name", "createdAt", "x1", "is_open", "N", "labels", "id"]
 KEYS = [*NAMES, "", "a.b", "é", 'q"', "日本", "\n", "[0]"]
-TEXTS = ["", "a", 'say "hi"', "é日👍", "\\", "\t\u2028", "null", "1"]
+TEXTS = ["", "a", 'say "hi"', "é日👍", "\\", "\t\u2028", "\b\f\x01\x7f", "null", "1"]
 LIMIT = 128
 
 
@@ -211,7 +211,7 @@ class Wrong(Exception):
 
 def quoted(key):
     """As `json#quote` writes it."""
-    simple = {'"': '\\"', "\\": "\\\\", "\b": "\\b", "\f": "\\f", "\n": "\\n", "\r": "\\r", "\t": "\\t"}
+    simple = {'"': '\\"', "\\": "\\\\", "\n": "\\n", "\r": "\\r", "\t": "\\t"}
     return '"' + "".join(simple.get(c) or (f"\\u{ord(c):04x}" if c < " " else c) for c in key) + '"'
 
 
