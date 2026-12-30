@@ -2,33 +2,29 @@ import std::files
 import std::path
 import std::text
 
-fn insert(source: String, header: String) -> String {
+// None if the header is there already.
+fn insert(source: String, header: String) -> Option<String> {
     let prefix = ""
     let body = source
     let newline = "\n"
-    match text#splitOnce(source, "\n") {
-        Some(parts) => {
-            if text#endsWith(parts.before, "\r") {
-                newline = "\r\n"
-            }
-            if text#startsWith(parts.before, "#!") {
-                prefix = parts.before + "\n"
-                body = parts.after
-            }
+    if let Some(parts) = text#splitOnce(source, "\n") {
+        if text#endsWith(parts.before, "\r") {
+            newline = "\r\n"
         }
-        None => {
-            if text#startsWith(source, "#!") {
-                prefix = source + "\n"
-                body = ""
-            }
+        if text#startsWith(parts.before, "#!") {
+            prefix = parts.before + "\n"
+            body = parts.after
         }
+    } else if text#startsWith(source, "#!") {
+        prefix = source + "\n"
+        body = ""
     }
     if body == header or
             text#startsWith(body, header + "\n") or
             text#startsWith(body, header + "\r\n") {
-        return source
+        return None
     }
-    return prefix + header + newline + body
+    return Some(prefix + header + newline + body)
 }
 
 fn visit(folder: String, header: String, apply: Bool) -> Result<Nothing, String> {
@@ -42,10 +38,7 @@ fn visit(folder: String, header: String, apply: Bool) -> Result<Nothing, String>
             continue
         }
         let source = try files#read(name) else Err("cannot read " + name)
-        let next = insert(source, header)
-        if next == source {
-            continue
-        }
+        let next = try insert(source, header) else continue
         if apply {
             try files#overwrite(name, next) else Err("cannot write " + name)
         }
