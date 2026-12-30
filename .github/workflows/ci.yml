@@ -26,6 +26,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace -- --test-threads=2
       - run: cargo build --release
+      - run: python3 fuzz/fuzz.py --seconds 60
   site:
     name: Site
     runs-on: ubuntu-latest
