@@ -140,8 +140,8 @@ also reports at most one body error per function, in source order.
 ### Statement ends
 
 A newline ends a statement when it follows a token that can end one: an
-identifier, an integer or string literal, `true`, `false`, `return`, `)`, or `}`.
-Newlines inside parentheses never end a statement, so argument and parameter
+identifier, an integer or string literal, `true`, `false`, `return`, `)`, `]` or `}`.
+Newlines inside parentheses or square brackets never end a statement, so argument and parameter
 lists may span lines. Other newlines are ignored, so a line ending in `+`, `,`,
 `(`, `{`, or `=` continues on the next line.
 
@@ -170,11 +170,12 @@ Consequences:
 | `Int` | signed 32-bit integers, -2147483648 to 2147483647 |
 | `Bool` | `true`, `false` |
 | `String` | immutable UTF-8 text from string literals |
+| [`Array<T>`](#arrays) | an ordered, growable list of values of one type |
 | [Named struct](#structs) | one or more fields of any of these types, including structs |
 
 There are no implicit conversions. A function without `-> Type` returns no value;
 calls to it may only be used as statements. Other type names, including `I64`,
-`U8`, `Unit`, `Array`, `Option`, and `Result`, are rejected.
+`U8`, `Unit`, `Option`, and `Result`, are rejected.
 
 ### Structs
 
@@ -259,6 +260,46 @@ fn main() {
   again on every path back to the condition. A move in the condition also
   counts on the path out of the loop.
 
+### Arrays
+
+An `Array<T>` has one owner even when `T` can be copied. Pass it with `move`
+or borrow it for a call. A struct containing an array must say `move struct`.
+
+```sugu
+test "keep the last two" {
+    let xs: Array<Int> = []
+    Array#push(&mut xs, 3)
+    Array#push(&mut xs, xs[0] + 1)
+    Array#push(&mut xs, 5)
+    expect(Array#remove(&mut xs, 0), 3)
+    xs[0] = 7
+    expect(xs, [7, 5])
+    expect(Array#len(&xs), 2)
+}
+```
+
+- A literal evaluates its elements once, left to right. Without a declared
+  type, the first element gives the type. An empty `[]` needs a type from its
+  destination, such as a variable, parameter, field or return type.
+- The built-in functions need no import. `Array#len(&xs)` gives the number
+  of elements as an `Int`. `Array#push(&mut xs, value)` adds one at the end.
+  `Array#remove(&mut xs, i)` returns the element at `i` and shifts the rest
+  down one position, keeping them in order.
+- Indices start at zero. Reading, writing or removing outside the array
+  panics with `index out of range`. You may read a copyable field such as
+  `tiles[i].width` even if the tile itself cannot be copied. To take ownership
+  of an element, remove it. You cannot borrow an element or move it out by index.
+- In `xs[i] = value`, evaluate the index once, then the new value. Check the
+  index and write to the array as it stands after both, even if it grew or
+  shrank. The new value replaces the old one before its storage is freed.
+- Replacing or discarding an array frees its storage and all the elements
+  it still owns. Local owners are released when their block ends, including on
+  an early return. A move hands this duty to the recipient. The interpreter
+  also releases every initialized owner when a call fails. A native panic
+  ends the process.
+- An array holds at most 2,147,483,647 elements. A request that exceeds this
+  limit or cannot obtain storage panics with `out of memory`.
+
 ### Grammar
 
 ```ebnf
@@ -271,12 +312,13 @@ fn_decl   = [ "export" ] "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
 params    = param { "," param } [ "," ] ;
 param     = IDENT ":" [ mode ] type ;
 mode      = "&" [ "mut" ] ;
-type      = [ IDENT "::" ] IDENT ;
+type      = [ IDENT "::" ] IDENT | "Array" "<" type ">" ;
 
 block     = "{" { stmt END } "}" ;          (* END: a statement-ending newline, or before "}" *)
 stmt      = let | assign | if | while | return | expr ;
 let       = "let" IDENT [ ":" type ] "=" expr ;
-assign    = IDENT { "." IDENT } "=" expr ;
+assign    = IDENT { selector } "=" expr ;
+selector  = "." IDENT | "[" expr "]" ;
 if        = "if" expr block [ "else" ( block | if ) ] ;
 while     = "while" expr block ;
 return    = "return" [ expr ] ;
@@ -288,8 +330,9 @@ not       = "not" not | compare ;
 compare   = sum [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) sum ] ;
 sum       = product { ( "+" | "-" ) product } ;
 product   = unary { ( "*" | "/" | "%" ) unary } ;
-unary     = "-" unary | "move" IDENT | primary { "." IDENT } ;
-primary   = INT | STRING | "true" | "false" | IDENT | call | "(" expr ")" ;
+unary     = "-" unary | "move" IDENT | primary { selector } ;
+primary   = INT | STRING | "true" | "false" | IDENT | call | array | "(" expr ")" ;
+array     = "[" [ expr { "," expr } [ "," ] ] "]" ;
 call      = [ IDENT ( "#" | "::" ) ] IDENT "(" [ args ] ")" ;
 args      = arg { "," arg } [ "," ] ;
 arg       = [ IDENT ":" ] [ mode ] expr ;
@@ -323,10 +366,11 @@ test "half rounds towards zero" {
 failure with its place and both values, and exits with 1 if there is one. A file or
 package that is only tested needs no `main`.
 
-- `expect(actual, expected)` compares two values of one type, a struct field by field. The
+- `expect(actual, expected)` compares two values of one type, a struct field by field
+  and an array by length, then element by element. The
   test ends at the first difference and names the full field path, such as `to.x`.
   Checking a variable or field this way leaves its owner in place.
-- The expected value must be written out: a number, text, `true`, `false`, or a struct made
+- The expected value must be written out: a number, text, `true`, `false`, or a struct or array made
   of those. To check something that has no single answer, compare it yourself, as in
   `expect(sum == total, true)`.
 - A test without an `expect` is an error. One that finishes without reaching an `expect`
@@ -582,7 +626,7 @@ API.
 
 ## Not in this alpha
 
-Enums, `match`, arrays, maps, `Option`, `Result`, `try`, explicit `panic`,
+Enums, `match`, maps, `Option`, `Result`, `try`, explicit `panic`,
 `for`, `break`, `continue`, default arguments, string operations, `I64`, `U8`,
 floats, barrel modules, inline paths such as `net::http#listen()`, regions, resources,
 closures, generics, async, the JavaScript backend, and token, AST, or IR dumps.
