@@ -113,13 +113,21 @@ fn tests_directory() -> PathBuf {
 }
 
 fn sugu(args: &[&str]) -> Outcome {
-    outcome(
+    let mut run = outcome(
         Command::new(env!("CARGO_BIN_EXE_sugu"))
             .args(args)
             .current_dir(tests_directory())
             .output()
             .unwrap(),
-    )
+    );
+    // Only a script has this limit, so a native program doesn't name it.
+    if let Some((rest, last)) = run.stderr.trim_end().rsplit_once('\n')
+        && last.starts_with("  The limit is ")
+        && rest.contains("panic: out of memory\n")
+    {
+        run.stderr = format!("{rest}\n");
+    }
+    run
 }
 
 fn outcome(output: Output) -> Outcome {

@@ -680,6 +680,67 @@ fn ends(dir: &Path, program: &str, args: &[&str]) -> (Option<i32>, String, Strin
 }
 
 #[test]
+fn a_script_gets_512_mib_or_what_the_command_line_allows() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("memory-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    // Growing takes room for the old and the new list, so this needs several times as many MiB
+    // as the numbers have.
+    let source = "import std::text\n\
+        fn main(args: Array<String>) -> Result<Nothing, String> {\n\
+        let mib = try text#parseInt(args[0])\nlet xs = [0.0]\n\
+        while Array#len(&xs) < mib * 131072 { Array#push(&mut xs, 1.0) }\n\
+        print(\"done\")\nreturn Ok()\n}";
+    fs::write(dir.join("a.sg"), source).unwrap();
+    let run = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sugu"));
+        let output = command.current_dir(&dir).args(args).output().unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (
+            output.status.code(),
+            text(output.stdout),
+            text(output.stderr),
+        )
+    };
+    let done = (Some(0), "done\n".to_string(), String::new());
+    // This takes more than the 64 MiB of an embedded script.
+    assert_eq!(run(&["--memory", "64", "a.sg", "16"]).0, Some(101));
+    assert_eq!(run(&["a.sg", "16"]), done);
+    for lane in [&[][..], &["--interpret"]] {
+        let (status, out, err) = run(&[lane, &["--memory", "2", "a.sg", "1"]].concat());
+        assert_eq!((status, out.as_str()), (Some(101), ""), "{err}");
+        assert!(err.starts_with("panic: out of memory\n  at a.sg:"), "{err}");
+        let hint = "  The limit is 2 MiB. `--memory MIB` before the path sets another\n";
+        assert!(err.ends_with(hint), "{err}");
+        assert_eq!(
+            run(&[lane, &["--memory", "16", "a.sg", "1"]].concat()),
+            done
+        );
+    }
+    // A text has a longest length of its own, which more memory doesn't change.
+    let joined = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/panic/string-size.sg");
+    for lane in [&[][..], &["--interpret"]] {
+        let (status, _, err) =
+            run(&[lane, &["--memory", "9000", joined.to_str().unwrap()]].concat());
+        assert_eq!(status, Some(101), "{err}");
+        assert!(err.starts_with("panic: out of memory\n"), "{err}");
+    }
+    for (args, message) in [
+        (&["--memory"][..], "needs a number of MiB"),
+        (&["--memory", "0", "a.sg"], "and not `0`"),
+        (&["--memory", "2G", "a.sg"], "and not `2G`"),
+        (
+            &["--memory", "1", "--memory", "2", "a.sg"],
+            "more than once",
+        ),
+    ] {
+        let (status, _, err) = run(args);
+        assert_eq!(status, Some(2), "{err}");
+        assert!(err.contains(message), "{err}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn an_error_from_main_is_printed_and_gives_a_status() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("main-{}", std::process::id()));
     fs::create_dir_all(dir.join("p")).unwrap();
