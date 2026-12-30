@@ -34,11 +34,12 @@ fn scan(source: String) -> Array<Token> {
             line = line + 1
             start = at
         } else if byte > 32 {
+            let comment = byte == 47 and at < end and String#byteAt(source, at) == 47
             if word(byte) {
                 while at < end and word(String#byteAt(source, at)) {
                     at = at + 1
                 }
-            } else if byte == 47 {
+            } else if comment {
                 while at < end and String#byteAt(source, at) != 10 {
                     at = at + 1
                 }
@@ -50,7 +51,7 @@ fn scan(source: String) -> Array<Token> {
                 }
             }
             let text = String#slice(source, first, at)
-            if byte != 47 or
+            if not comment or
                     strings#startsWith(text, "///") and not strings#startsWith(text, "////") {
                 Array#push(&mut tokens, Token(text: text, line: line, column: first - start + 1))
             }
@@ -172,7 +173,7 @@ fn members(p: &mut Parser, fields: Bool) -> String {
 // below, or the first error code and its position.
 fn parse(source: String) -> String {
     let p = Parser(tokens: scan(source), at: 0, error: "", references: [])
-    let types = ["Int", "String", "Bool", "Array"]
+    let structs: Array<Token> = []
     let functions = ["print", "replace", "expect"]
     let positions: Array<String> = []
     let declarations: Array<String> = []
@@ -200,10 +201,14 @@ fn parse(source: String) -> String {
                 docs = docs + "move "
             }
             require(&mut p, "struct")
-            let name = declare(&mut p, &mut types)
+            let name = identifier(&mut p)
+            Array#push(&mut structs, name)
             Array#push(&mut positions, location(name))
             require(&mut p, "{")
             let body = members(&mut p, true)
+            if body == "" {
+                fail(&mut p, "empty-struct", name)
+            }
             Array#push(&mut declarations, docs + "struct " + name.text + " {\n" + body + "}\n")
         }
         if p.error == "" and peek(&p).text != "" and peek(&p).line == p.tokens[p.at - 1].line {
@@ -212,6 +217,13 @@ fn parse(source: String) -> String {
     }
     if p.error != "" {
         return p.error
+    }
+    let types = ["Int", "String", "Bool", "Array"]
+    for name in &structs {
+        if contains(&types, name.text) or contains(&functions, name.text) {
+            return "duplicate-name " + location(name)
+        }
+        Array#push(&mut types, name.text)
     }
     for name in &p.references {
         if not contains(&types, name.text) {
