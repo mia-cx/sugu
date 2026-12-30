@@ -461,6 +461,11 @@ class Writer:
         random, chance = self.random, self.random.random()
         some = lambda ty: ty != "Row" and ty not in KINDS
         place = self.pick(scope, some, writes=True)
+        if random.random() < 0.15 and (lines := self.looked(scope)):
+            return lines
+        rows = lambda ty: ty.startswith("Array<") and self.sortable(ty[6:-1])
+        if random.random() < 0.15 and (some := self.pick(scope, rows, writes=True)):
+            return [self.order(some[0], some[1][6:-1])]
         if chance < 0.2 or not place:
             ty = random.choice(self.types)
             made = self.fresh(scope, ty)
@@ -485,13 +490,26 @@ class Writer:
             return [self.unused(scope, old, ty)]
         return self.assign(scope, text, ty)
 
+    def looked(self, scope):
+        """What a list says about its elements, which is an option."""
+        if self.random.random() < 0.5 and (some := self.pick(scope, self.compared)):
+            call = f"Array#find(&{some[0]}, {self.sought(scope, some)})"
+        elif some := self.pick(scope, lambda has: has in ("Array<Int>", "Array<Float>", "Array<String>")):
+            call = f"Array#{self.random.choice(['min', 'max'])}(&{some[0]})"
+        else:
+            return None
+        return [f"match {call} {{", "Some(it) => print(it)", 'None => print("none")', "}"]
+
+    def sortable(self, item):
+        """The fields that rows of this type can be sorted by, also inside of others."""
+        fields, keys = self.structs[item][0] if item in self.structs else [], []
+        for field, kind in fields:
+            keys += [field] if kind in ("Int", "Float", "String") else [f"{field}.{key}" for key in self.sortable(kind)]
+        return keys
+
     def order(self, text, item):
         """A list that is sorted or turned around."""
-        fields = [(field, kind) for field, kind in self.structs[item][0]] if item in self.structs else []
-        keys = [field for field, kind in fields if kind in ("Int", "Float", "String")]
-        for field, kind in fields:
-            if kind in self.structs:
-                keys += [f"{field}.{inner}" for inner, kind in self.structs[kind][0] if kind in ("Int", "Float", "String")]
+        keys = self.sortable(item)
         if keys and self.random.random() < 0.8:
             return f"Array#sortBy(&mut {text}, by: .{self.random.choice(keys)})"
         if item in ("Int", "Float", "String") and self.random.random() < 0.7:
