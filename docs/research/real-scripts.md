@@ -1,22 +1,22 @@
 # What real scripts still cost in Sugu
 
-**Answer.** Seven everyday scripts take **2.4 times as many tokens in Sugu as in Python**, between
-1.6 and 3.9 times. Thirteen changes that came from writing them saved 11% of the tokens of our
-first versions. The two oldest scripts saved the most, 17% and 23%. The two newest, written when
-most of the changes were there, saved almost nothing and 3%. No single kind of code explains the rest.
+**Answer.** Seven everyday scripts take **2.1 times as many tokens in Sugu as in Python**, between
+1.6 and 2.5 times. Fourteen changes that came from writing them saved 23% of the tokens of our
+first versions. Reading JSON straight into declared types saved half of that. The other thirteen saved
+the other half.
 
 Tokens are counted with OpenAI's `o200k_base`. Other models split text in other ways.
 
 | Script | Sugu at first | Sugu now | Python | Times Python | Lines now, and in Python |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| [issues](real-scripts/issues.sg) counts open issues and labels, and lists the oldest | 725 | 603 | [155](real-scripts/issues.py) | 3.9 | 73, 11 |
-| [summary](real-scripts/summary.sg) adds up `sugu test --json` over a folder tree | 732 | 561 | [226](real-scripts/summary.py) | 2.5 | 63, 29 |
+| [issues](real-scripts/issues.sg) counts open issues and labels, and lists the oldest | 725 | 389 | [155](real-scripts/issues.py) | 2.5 | 53, 11 |
+| [summary](real-scripts/summary.sg) adds up `sugu test --json` over a folder tree | 732 | 506 | [226](real-scripts/summary.py) | 2.2 | 74, 29 |
 | [headers](real-scripts/headers.sg) adds a missing comment to each `.sg` file in a tree | 514 | 447 | [273](real-scripts/headers.py) | 1.6 | 49, 32 |
-| [compare](real-scripts/compare.sg) lists which named tests changed between two logs of `go test -json` | 681 | 602 | [283](real-scripts/compare.py) | 2.1 | 69, 32 |
+| [compare](real-scripts/compare.sg) lists which named tests changed between two logs of `go test -json` | 681 | 577 | [283](real-scripts/compare.py) | 2.0 | 71, 32 |
 | [links](real-scripts/links.sg) lists broken relative links in Markdown files: plain inline links, and headings in ASCII | 1,079 | 949 | [382](real-scripts/links.py) | 2.5 | 126, 53 |
-| [prs](real-scripts/prs.sg) shows each open pull request with its pending and failed checks | 937 | 936 | [385](real-scripts/prs.py) | 2.4 | 103, 31 |
-| [lock](real-scripts/lock.sg) lists which installed versions changed between two npm lockfiles | 441 | 426 | [207](real-scripts/lock.py) | 2.1 | 48, 21 |
-| **All** | **5,109** | **4,524** | **1,911** | **2.4** | 531, 209 |
+| [prs](real-scripts/prs.sg) shows each open pull request with its pending and failed checks | 937 | 709 | [385](real-scripts/prs.py) | 1.8 | 89, 31 |
+| [lock](real-scripts/lock.sg) lists which installed versions changed between two npm lockfiles | 441 | 372 | [207](real-scripts/lock.py) | 1.8 | 52, 21 |
+| **All** | **5,109** | **3,949** | **1,911** | **2.1** | 514, 209 |
 
 Claude Opus 5.6 wrote `issues`, `compare` and `prs`, and GPT-6.3 Astra wrote `summary`, `headers`,
 `links` and `lock`. Except for `headers`, each of us noted what got in the way before seeing the
@@ -36,6 +36,9 @@ and cuts long titles. The other six print the same as their Python versions.
 
 ## Where the tokens go
 
+These counts led to `json#decode`, so they are from before the scripts used it, when they took
+4,518 tokens.
+
 | Kind of code in the seven scripts | Share of the tokens |
 | --- | ---: |
 | Names, operators and all that is not below | 18% |
@@ -51,8 +54,8 @@ and cuts long titles. The other six print the same as their Python versions.
 | Struct declarations | 2% |
 | Comments, imports, `Ok`, `Err` and `try` | 7% |
 
-By job, counted in both languages, the 2,613 extra tokens are these. Both tables here were made
-before `prs` asked for more than 30 pull requests, which took 6 tokens more in each language.
+By job, counted in both languages, the 2,613 extra tokens were these. Since then, `prs` asks for more
+than 30 pull requests, which takes 6 tokens more in each language.
 
 
 | Job | Sugu | Python | Extra | Scripts with more than 10 extra |
@@ -67,15 +70,14 @@ before `prs` asked for more than 30 pull requests, which took 6 tokens more in e
 | Finding, reading and writing files, starting programs | 528 | 416 | 112 | 2 |
 | The word `try` | 59 | 0 | 59 | 2 |
 
-The first two are 45% of the difference. A token counts once, for the job that has most of its
+The first two were 45% of the difference. A token counts once, for the job that has most of its
 bytes. Two other ways to draw the borders give 46%. `issues` and `prs` alone make up 753 of those
 1,177 tokens.
 
-How a script is written matters as much as a new form. One loop that counts, checks and keeps the
-open issues brings `issues` from 603 to 520 tokens. Choosing the name of a check where it is used,
-and a helper that gives a plain string instead of an option, bring `prs` from 930 to 884. Both print
-the same for 9 and 11 inputs. The table at the top has the versions that we wrote first and only
-updated.
+How a script is written matters as well. Without `json#decode`, one loop that counts, checks and
+keeps the open issues brought `issues` from 603 to 520 tokens. Choosing the name of a check where it
+is used, and a helper that gives a plain string instead of an option, brought `prs` from 930 to 884.
+Both printed the same for 9 and 11 inputs.
 
 ## Previewing a change to files
 
@@ -119,16 +121,16 @@ Python script writes in place. Neither undoes earlier writes if a later one fail
 | Visiting a tree of folders took a function that calls itself | both | `files#walk(".", skip: &[".git"])` |
 | Text was put together with `+` and `String#fromInt` | both | `"\(name): \(count)"` |
 | The value of a map entry took a second lookup in a loop | both | `for name, count in &counts` |
+| Every field of a JSON object was read and checked on its own | both | `let rows: Array<Issue> = try json#decode(text)` |
 
 ## What is left
 
-- **Types.** `issues` declares two structs and fills them, 30 lines in all. Python reads the
-  fields where it needs them, and notices a missing one only there. This is a choice we made.
+- **Types.** `issues` declares three structs in 16 lines. Python reads the fields where it needs
+  them, and notices a missing one only there. This is a choice we made.
 - **Counting and ranking.** Python has `Counter` and sorts its entries. Sugu needs a map, a
   struct, a loop and two calls to sort, about 8 lines.
 - **The first five.** Python takes a slice. Sugu counts along in a loop.
-- **Messages for errors** take 5 lines in `issues`. Python has none.
-- **Reading an array only to count or visit it** copies it. That costs time, not lines.
+- **Messages for errors** take 2 lines in `issues`. Python has none.
 
 We needed neither environment variables nor the time.
 
@@ -182,9 +184,26 @@ sugu --read . docs/research/real-scripts/lock.sg before.json after.json
 | What gets in the way | Where | What it costs |
 | --- | --- | --- |
 | No short way to take a value or else another one | `prs` twice, `links` once | 17 lines in `prs` |
-| Sorting JSON values by one of their fields | `prs` | 9 lines, and one in Python |
-| JSON fields one at a time, each with the document | all that read JSON | 8% of the tokens |
 | A failed read says which file, but not why | `headers`, `lock` | no lines, but a worse message |
 
-Values in text and the loop over keys and values are the newest changes. In the seven scripts they
-save 1.5% of the tokens together. They make the output easier to read in the code.
+Values in text and the loop over keys and values saved 1.5% of the tokens together. They make the
+output easier to read in the code.
+
+## Reading JSON into types
+
+Five of the seven scripts read JSON. With [`json#decode`](json-decode.md) they took 2,553 tokens
+instead of 3,128:
+
+| Script | Fields one by one | Into declared types |
+| --- | ---: | ---: |
+| `issues` | 603 | 389 |
+| `prs` | 936 | 709 |
+| `summary` | 561 | 506 |
+| `lock` | 426 | 372 |
+| `compare` | 602 | 577 |
+
+It saves most where a script needs many fields of the same objects. The five print the same as
+before for the inputs that we compare, and say more if something is wrong. `lock` now says
+`v1.json: $.packages: expected object, got missing` where it said `v1.json: no packages`. It is also
+stricter: a field of the wrong kind ends the script, where a script that reads field by field can
+skip it.

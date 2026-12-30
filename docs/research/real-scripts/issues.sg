@@ -1,12 +1,16 @@
 import std::files
 import std::json
 
+struct Label {
+    name: String
+}
+
 move struct Issue {
     number: Int
     title: String
-    created: String
-    open: Bool
-    labels: Array<String>
+    createdAt: String
+    state: String
+    labels: Array<Label>
 }
 
 struct Count {
@@ -14,34 +18,17 @@ struct Count {
     count: Int
 }
 
-fn issues(doc: &json::Document) -> Option<Array<Issue>> {
-    let all: Array<Issue> = []
-    for row in &(try json#items(&doc, doc.root)) {
-        let labels: Array<String> = []
-        for label in &(try json#arrayField(&doc, row, "labels")) {
-            Array#push(&mut labels, try json#stringField(&doc, label, "name"))
-        }
-        let issue = Issue(
-            number: try json#intField(&doc, row, "number"),
-            title: try json#stringField(&doc, row, "title"),
-            created: try json#stringField(&doc, row, "createdAt"),
-            open: (try json#stringField(&doc, row, "state")) == "OPEN",
-            labels: move labels,
-        )
-        Array#push(&mut all, move issue)
-    }
-    return Some(move all)
-}
-
-fn report(all: &mut Array<Issue>) {
+fn main(args: Array<String>) -> Result<Nothing, String> {
+    let text = try files#read(args[0]) else Err("cannot read \(args[0])")
+    let all: Array<Issue> = try json#decode(text) else e => Err(e.reason)
     let open = 0
     let counts: Map<String, Int> = Map()
     for issue in &all {
-        if issue.open {
+        if issue.state == "OPEN" {
             open += 1
         }
         for label in &issue.labels {
-            counts[label] = Map#getOr(&counts, label, 0) + 1
+            counts[label.name] = Map#getOr(&counts, label.name, 0) + 1
         }
     }
     print(Array#len(&all), "issues,", open, "open")
@@ -54,20 +41,13 @@ fn report(all: &mut Array<Issue>) {
     for row in &rows {
         print(row.count, row.name)
     }
-    Array#sortBy(&mut all, by: .created)
+    Array#sortBy(&mut all, by: .createdAt)
     let shown = 0
     for issue in &all {
-        if issue.open and shown < 5 {
+        if issue.state == "OPEN" and shown < 5 {
             shown += 1
-            print("#\(issue.number) \(String#slice(issue.created, 0, 10)) \(issue.title)")
+            print("#\(issue.number) \(String#slice(issue.createdAt, 0, 10)) \(issue.title)")
         }
     }
-}
-
-fn main(args: Array<String>) -> Result<Nothing, String> {
-    let text = try files#read(args[0]) else Err("cannot read \(args[0])")
-    let doc = try json#parse(text) else e => Err("invalid JSON at \(e.at): \(e.reason)")
-    let all = try issues(&doc) else Err("not a list of issues")
-    report(&mut all)
     return Ok()
 }
