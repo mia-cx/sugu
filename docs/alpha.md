@@ -333,6 +333,14 @@ test "keep the last two" {
 - An array holds at most 2,147,483,647 elements. A request that exceeds this
   limit or cannot obtain storage panics with `out of memory`.
 
+The [undo example](../examples/undo.sg) edits 16 tiles and keeps the last
+eight changes. Build it to run all 20,000 edits at native speed.
+
+```sh
+sugu build examples/undo.sg -o undo
+./undo
+```
+
 ### Grammar
 
 ```ebnf

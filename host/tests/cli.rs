@@ -130,62 +130,44 @@ fn building_cannot_destroy_the_input_program() {
     assert_eq!(fs::read_to_string(&fixture.source).unwrap(), source);
 }
 
-#[test]
 #[cfg(target_os = "linux")]
-fn native_arrays_free_every_buffer_and_report_growth_failure_at_the_literal() {
-    let fixture = Fixture::new(include_str!("../../tests/run/array-cleanup.sg"));
+fn track_storage(fixture: &Fixture, flags: &[&str]) -> PathBuf {
     let emitted = Command::new(env!("CARGO_BIN_EXE_sugu"))
         .args(["emit", "c"])
         .arg(&fixture.source)
         .output()
         .unwrap();
     success(&emitted);
-    // At most two buffers survive from the last edit. During the next edit
-    // we hold the outer array, its two rows and one replacement or spare.
-    let prefix = r#"
-#include <stdlib.h>
-static int live, peak;
-static void *grow(void *old, size_t bytes) {
-    if (getenv("FAIL_GROW")) return NULL;
-    if (!old && ++live > peak) peak = live;
-    return realloc(old, bytes);
-}
-static void release(void *old) {
-    if (old) --live;
-    free(old);
-}
-#define realloc grow
-#define free release
-#define main run_sugu
-"#;
-    let suffix = r#"
-#undef main
-int main(void) {
-    int status = run_sugu();
-    return status || live || !peak || peak > 6;
-}
-"#;
-    let source = fixture.directory.join("arrays.c");
+    fs::write(fixture.directory.join("program.c"), emitted.stdout).unwrap();
     let program = fixture.directory.join("arrays");
-    fs::write(
-        &source,
-        [prefix.as_bytes(), &emitted.stdout, suffix.as_bytes()].concat(),
-    )
-    .unwrap();
     let built = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
-        .args(["-std=c11", "-O1", "-fsanitize=address", "-no-pie"])
-        .arg(&source)
+        .args(["-std=c11", "-I"])
+        .arg(&fixture.directory)
+        .args(flags)
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/storage.c"))
         .arg("-o")
         .arg(&program)
         .output()
         .unwrap();
     success(&built);
+    program
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn native_arrays_free_every_buffer_and_report_growth_failure_at_the_literal() {
+    let fixture = Fixture::new(include_str!("../../tests/run/array-cleanup.sg"));
+    let program = track_storage(&fixture, &["-O1", "-fsanitize=address", "-no-pie"]);
     let result = Command::new(&program)
         .env("ASAN_OPTIONS", "detect_leaks=1")
         .output()
         .unwrap();
     success(&result);
     assert_eq!(result.stdout, b"2000 4\n");
+    // At most two buffers survive from the last edit. During the next edit
+    // we hold the outer array, its two rows and one replacement or spare.
+    let [peak_buffers, ..] = storage(&result);
+    assert!((1..=6).contains(&peak_buffers));
     let failed = Command::new(program)
         .env("FAIL_GROW", "1")
         .output()
@@ -198,6 +180,76 @@ int main(void) {
             fixture.source.display()
         )
     );
+}
+
+#[cfg(target_os = "linux")]
+fn storage(result: &Output) -> [usize; 4] {
+    String::from_utf8_lossy(&result.stderr)
+        .split_whitespace()
+        .map(|s| s.parse().unwrap())
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap()
+}
+
+const UNDO: &str = include_str!("../../examples/undo.sg");
+
+#[test]
+fn undo_restores_only_the_last_eight_edits_across_the_end_of_the_ring() {
+    // Each tile has been inverted twice, then the first three once more.
+    let fixture = Fixture::new(&UNDO.replace("edit(65536, 20000)", "edit(1, 35)"));
+    let program = fixture.directory.join("undo");
+    let compiler = || Command::new(env!("CARGO_BIN_EXE_sugu"));
+    success(
+        &compiler()
+            .arg("build")
+            .arg(&fixture.source)
+            .arg("-o")
+            .arg(&program)
+            .output()
+            .unwrap(),
+    );
+    for result in [
+        compiler().arg("run").arg(&fixture.source).output().unwrap(),
+        Command::new(program).output().unwrap(),
+    ] {
+        success(&result);
+        assert_eq!(
+            String::from_utf8(result.stdout).unwrap(),
+            "\
+17 edits, 8 undo slots
+35 edits, 8 undo slots
+Undo tile 2 pixel 0 red 253 -> 2
+Undo tile 1 pixel 0 red 254 -> 1
+Undo tile 0 pixel 0 red 255 -> 0
+Undo tile 15 pixel 0 red 15 -> 240
+Undo tile 14 pixel 0 red 14 -> 241
+Undo tile 13 pixel 0 red 13 -> 242
+Undo tile 12 pixel 0 red 12 -> 243
+Undo tile 11 pixel 0 red 11 -> 244
+"
+        );
+    }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn undo_storage_stays_bounded_before_teardown() {
+    let fixture = Fixture::new(UNDO);
+    let program = track_storage(&fixture, &["-O2"]);
+    let result = Command::new(program).output().unwrap();
+    success(&result);
+    assert!(
+        result
+            .stdout
+            .starts_with(b"10000 edits, 8 undo slots\n20000 edits, 8 undo slots\n")
+    );
+    let [buffers, halfway, end, peak] = storage(&result);
+    eprintln!("undo bytes at 10k {halfway}, at 20k {end}, peak {peak} in {buffers} buffers");
+    let tile = 256 * 256 * 4;
+    let pixels = (16 + 8) * tile;
+    assert!(halfway >= pixels && end >= pixels);
+    assert!(end <= halfway + 16 * tile);
 }
 
 #[test]
