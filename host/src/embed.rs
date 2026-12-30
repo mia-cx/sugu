@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::diag::{Diagnostic, Span};
-use crate::interp::{self, Env, FileError, Trap};
+use crate::interp::{self, Env, FileError, Trap, WriteError, WriteMode};
 use crate::ir::{HostSig, Mode, Services, Ty};
 use crate::lexer::is_identifier;
 
@@ -106,6 +106,7 @@ pub struct Runtime {
     errors: Vec<u8>,
     input: Option<interp::Input>,
     files: Option<Box<interp::ReadFile<'static>>>,
+    writer: Option<Box<interp::WriteFile<'static>>>,
     fuel: u64,
     heap_limit: usize,
 }
@@ -135,6 +136,7 @@ impl Default for Runtime {
             errors: Vec::new(),
             input: None,
             files: None,
+            writer: None,
             fuel: DEFAULT_FUEL,
             heap_limit: interp::DEFAULT_HEAP_LIMIT,
         }
@@ -180,6 +182,23 @@ impl Runtime {
     /// ```
     pub fn set_files(&mut self, read: impl FnMut(&str) -> Result<String, FileError> + 'static) {
         self.files = Some(Box::new(read));
+    }
+
+    /// Lets later calls write files, with `files#create` and `files#overwrite`. `write` gets
+    /// a name as [`Runtime::set_files`] does, a text of at most 67,108,864 bytes, and what to
+    /// do with a file that is there. `Folder::write` is one for a folder on disk:
+    ///
+    /// ```no_run
+    /// let mut runtime = sugu::Runtime::new();
+    /// let folder = sugu::Folder::open("reports")?;
+    /// runtime.set_writer(move |name, text, mode| folder.write(name, text, mode));
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn set_writer(
+        &mut self,
+        write: impl FnMut(&str, &str, WriteMode) -> Result<(), WriteError> + 'static,
+    ) {
+        self.writer = Some(Box::new(write));
     }
 
     /// Bounds live arrays, maps and computed text in each subsequent call.
@@ -380,6 +399,9 @@ impl Runtime {
         if self.files.is_some() {
             missing = missing.without(Services::FILE_READ);
         }
+        if self.writer.is_some() {
+            missing = missing.without(Services::FILE_WRITE);
+        }
         if !missing.is_empty() {
             return Err(CallError::MissingService {
                 function: name.into(),
@@ -394,6 +416,7 @@ impl Runtime {
             err: Some(&mut self.errors),
             input: self.input.as_mut(),
             files: self.files.as_deref_mut().map(|files| files as _),
+            writer: self.writer.as_deref_mut().map(|writer| writer as _),
             host: &mut host,
             fuel: Some(self.fuel),
             heap_limit: self.heap_limit,
@@ -585,7 +608,7 @@ pub enum CallError {
     /// The script was compiled by a different runtime. Nothing ran.
     ForeignScript,
     /// The function needs a service that the host doesn't offer, such as
-    /// [`Runtime::set_input`] or [`Runtime::set_files`]. Nothing ran.
+    /// [`Runtime::set_input`], [`Runtime::set_files`] or [`Runtime::set_writer`]. Nothing ran.
     MissingService { function: String, service: String },
     /// A Sugu panic at the operation or call that caused it, including
     /// an index out of range or a request beyond the heap limit.

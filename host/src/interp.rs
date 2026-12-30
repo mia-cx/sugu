@@ -19,7 +19,7 @@ use std::rc::Rc;
 #[cfg(unix)]
 pub use disk::Folder;
 use files::Provided;
-pub use files::{FileError, LARGEST_FILE};
+pub use files::{FileError, LARGEST_FILE, WriteError, WriteMode};
 pub use held::Held;
 pub use input::{Input, ReadError, text as valid_text};
 use map::Map;
@@ -149,6 +149,9 @@ impl Array {
 /// Gives the text of a file by its name.
 pub type ReadFile<'f> = dyn FnMut(&str) -> Result<String, FileError> + 'f;
 
+/// Gives the file with this name a text.
+pub type WriteFile<'f> = dyn FnMut(&str, &str, WriteMode) -> Result<(), WriteError> + 'f;
+
 /// Runs a host function. Arguments match its signature; the result must too.
 pub type HostCall<'h> = dyn FnMut(HostId, Vec<Value>) -> Result<Option<Value>, String> + 'h;
 
@@ -162,6 +165,8 @@ pub struct Env<'e> {
     pub input: Option<&'e mut Input>,
     /// What `files#read()` asks for the text of a file, after it has checked the name.
     pub files: Option<&'e mut ReadFile<'e>>,
+    /// Who writes a file for `files#create()` and `files#overwrite()`.
+    pub writer: Option<&'e mut WriteFile<'e>>,
     pub host: &'e mut HostCall<'e>,
     /// Work budget for statements, loops, text, array copies and shifts
     /// during removal. `None` is unlimited.
@@ -335,6 +340,7 @@ pub fn run(
     arguments: Vec<String>,
     input: &mut Input,
     files: Option<&mut ReadFile>,
+    writer: Option<&mut WriteFile>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<u8, (Rc<str>, Trap)> {
@@ -352,6 +358,7 @@ pub fn run(
         err: Some(err),
         input: Some(input),
         files: files.map(|files| files as _),
+        writer: writer.map(|writer| writer as _),
         host: &mut no_hosts,
         fuel: None,
         heap_limit: DEFAULT_HEAP_LIMIT,
@@ -656,17 +663,25 @@ impl<'a> Interp<'a, '_> {
                     }
                 }
                 Stmt::Drop(id) => self.locals[base + id] = Value::Moved,
-                Stmt::Provide { text, files, body } => {
+                Stmt::Provide {
+                    text,
+                    files,
+                    written,
+                    body,
+                } => {
                     let input = text.map(|text| {
                         let Value::Str(text) = read(locals, text) else {
                             unreachable!("validated text")
                         };
                         input::Provided { text, at: 0 }
                     });
-                    let files = files
-                        .as_ref()
-                        .map(|files| locals.absolute(files, origin))
-                        .transpose()?;
+                    let owner = |files: &Option<Place>| {
+                        let files = files.as_ref();
+                        files
+                            .map(|files| locals.absolute(files, origin))
+                            .transpose()
+                    };
+                    let (files, written) = (owner(files)?, owner(written)?);
                     self.control.push(Block {
                         stmts: body,
                         next: 0,
@@ -676,6 +691,7 @@ impl<'a> Interp<'a, '_> {
                         blocks: self.control.len(),
                         input,
                         files,
+                        written,
                     });
                 }
                 Stmt::CompareOwned {
@@ -732,6 +748,27 @@ impl<'a> Interp<'a, '_> {
                             &mut self.env.fuel,
                             &self.remaining,
                         )?,
+                        Rvalue::WriteFile {
+                            name,
+                            text,
+                            overwrite,
+                            span,
+                        } => {
+                            let (Value::Str(name), Value::Str(text)) =
+                                (read(locals, *name), read(locals, *text))
+                            else {
+                                unreachable!("validated text")
+                            };
+                            let mode = match overwrite {
+                                true => WriteMode::Overwrite,
+                                false => WriteMode::Create,
+                            };
+                            let done = self.write_file(name, text, mode, span.at(origin))?;
+                            Value::Variant {
+                                tag: usize::from(done.is_err()),
+                                value: done.err().map(|error| Box::new(Value::Int(error as i32))),
+                            }
+                        }
                         Rvalue::ReadFile(name, span) => {
                             let Value::Str(name) = read(locals, *name) else {
                                 unreachable!("validated text")
@@ -1011,6 +1048,35 @@ impl<'a> Interp<'a, '_> {
         }
     }
 
+    fn write_file(
+        &mut self,
+        name: Text,
+        text: Text,
+        mode: WriteMode,
+        span: Span,
+    ) -> Result<Result<(), WriteError>, Trap> {
+        text::charge(&mut self.env.fuel, text.len())?;
+        if text.len() > LARGEST_FILE {
+            return Ok(Err(WriteError::TooLarge));
+        }
+        let provided = self.provided.iter().rev();
+        if let Some(files) = provided.filter_map(|p| p.written.as_ref()).next() {
+            let Value::Map(map) = self.locals[files.root].project_mut(&files.path) else {
+                unreachable!("validated map")
+            };
+            let key = Value::Str(name);
+            let exists = map.find(&key, &mut self.env.fuel)?.is_some();
+            if exists && mode == WriteMode::Create {
+                return Ok(Err(WriteError::AlreadyExists));
+            }
+            map.insert(key, Value::Str(text), &mut self.env.fuel, span)?;
+            return Ok(Ok(()));
+        }
+        let writer = self.env.writer.as_mut();
+        let writer = writer.expect("the caller checked what the function needs");
+        Ok(writer(&name, &text, mode))
+    }
+
     fn invoke(
         &mut self,
         callee: &Callee,
@@ -1186,6 +1252,7 @@ fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
         Rvalue::Text(..)
         | Rvalue::ReadLine(_)
         | Rvalue::ReadFile(..)
+        | Rvalue::WriteFile { .. }
         | Rvalue::EmptyArray(..)
         | Rvalue::EmptyMap(..)
         | Rvalue::Map { .. }

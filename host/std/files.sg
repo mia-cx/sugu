@@ -28,7 +28,46 @@ export fn read(name: String) -> Result<String, ReadError> needs {FileRead} {
     }
 }
 
-/// Every way to read a file asks this first, also a test and a host.
+/// Why a file couldn't be written.
+export enum WriteError {
+    /// The name isn't allowed, or leads through a symbolic link.
+    Disallowed
+    /// A folder in the name doesn't exist.
+    Missing
+    /// Something has this name already. Only `create` gives this.
+    AlreadyExists
+    /// It is a folder, or something else that isn't a regular file.
+    NotAFile
+    /// The text has more than 67,108,864 bytes.
+    TooLarge
+    /// Anything else, such as a full disk or a file that this user can't change.
+    Failed
+}
+
+/// Makes a new file with this text. Never changes a file that exists.
+export fn create(name: String, text: String) -> Result<Nothing, WriteError> needs {FileWrite} {
+    if not allowed(name) {
+        return Err(WriteError#Disallowed)
+    }
+    match Files#create(name, text) {
+        Ok => return Ok()
+        Err(code) => return Err(writeReason(code))
+    }
+}
+
+/// Makes a file with this text, or puts it in place of the old text, which is lost. Whoever
+/// opens the file sees all of the old text or all of the new one.
+export fn overwrite(name: String, text: String) -> Result<Nothing, WriteError> needs {FileWrite} {
+    if not allowed(name) {
+        return Err(WriteError#Disallowed)
+    }
+    match Files#overwrite(name, text) {
+        Ok => return Ok()
+        Err(code) => return Err(writeReason(code))
+    }
+}
+
+/// Every way to reach a file asks this first, also a test and a host.
 fn allowed(name: String) -> Bool {
     for i in 0..String#len(name) {
         if String#byteAt(name, i) == 0 {
@@ -64,6 +103,26 @@ fn reason(code: Int) -> ReadError {
     return ReadError#Failed
 }
 
+/// The numbers that the compiler's writers give.
+fn writeReason(code: Int) -> WriteError {
+    if code == 1 {
+        return WriteError#Disallowed
+    }
+    if code == 2 {
+        return WriteError#Missing
+    }
+    if code == 3 {
+        return WriteError#NotAFile
+    }
+    if code == 4 {
+        return WriteError#TooLarge
+    }
+    if code == 7 {
+        return WriteError#AlreadyExists
+    }
+    return WriteError#Failed
+}
+
 test "names stay below the folder" {
     let files: Map<String, String> = Map()
     files["a"] = "one"
@@ -83,4 +142,34 @@ test "names stay below the folder" {
         expect(read("./a"), Err(ReadError#Disallowed))
         expect(read("b/.."), Err(ReadError#Disallowed))
     }
+}
+
+test "create keeps what is there and overwrite doesn't" {
+    let files: Map<String, String> = Map()
+    files["old"] = "one"
+    provide {FileWrite = &mut files} {
+        expect(create("new", "two"), Ok())
+        expect(create("new", "three"), Err(WriteError#AlreadyExists))
+        expect(create("old", "three"), Err(WriteError#AlreadyExists))
+        expect(overwrite("old", "four"), Ok())
+        expect(overwrite("folder/fresh", ""), Ok())
+        expect(create("../new", "five"), Err(WriteError#Disallowed))
+        expect(overwrite("a/", "five"), Err(WriteError#Disallowed))
+    }
+    expect(files["new"], "two")
+    expect(files["old"], "four")
+    expect(files["folder/fresh"], "")
+    expect(Map#len(&files), 3)
+}
+
+test "one map is a folder to read and write" {
+    let files: Map<String, String> = Map()
+    provide {FileRead = &files, FileWrite = &mut files} {
+        expect(read("a"), Err(ReadError#Missing))
+        expect(create("a", "one"), Ok())
+        expect(read("a"), Ok("one"))
+        expect(overwrite("a", "two"), Ok())
+        expect(read("a"), Ok("two"))
+    }
+    expect(files["a"], "two")
 }

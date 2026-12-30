@@ -340,6 +340,7 @@ fn settle_needs(
             let examples = [
                 (Services::INPUT, "Input = \"a line\\n\""),
                 (Services::FILE_READ, "FileRead = &files"),
+                (Services::FILE_WRITE, "FileWrite = &mut files"),
             ];
             let examples = examples.iter().filter(|(service, _)| needed.has(*service));
             let example = examples
@@ -410,7 +411,8 @@ pub(crate) fn signature(
 
 fn service_named((name, span): &(String, Span)) -> LResult<Services> {
     Services::named(name).ok_or_else(|| {
-        let message = format!("no service is called `{name}`. There are `Input` and `FileRead`");
+        let message =
+            format!("no service is called `{name}`. There are `Input`, `FileRead` and `FileWrite`");
         error(Code::UnknownService, *span, message)
     })
 }
@@ -692,6 +694,7 @@ fn reaches(callee: &ast::Callee, module: &str) -> Option<Services> {
     match (module, alias.as_str(), callee.name.as_str()) {
         ("std::input", "Input", "readLine") => Some(Services::INPUT),
         ("std::files", "Files", "read") => Some(Services::FILE_READ),
+        ("std::files", "Files", "create" | "overwrite") => Some(Services::FILE_WRITE),
         _ => None,
     }
 }
@@ -1103,7 +1106,16 @@ impl<'a> FnLower<'a> {
         out: &mut Vec<Stmt>,
     ) -> LResult<()> {
         let mut given = Services::default();
-        let (mut text, mut files) = (None, None);
+        let (mut text, mut files, mut written) = (None, None, None);
+        // One variable can stand for a folder that is read and written.
+        let named = |service: &str| {
+            let (_, arg) = services.iter().find(|((name, _), _)| name == service)?;
+            match &arg.value.kind {
+                ExprKind::Var(name, _) => Some(name),
+                _ => None,
+            }
+        };
+        let shared = named("FileRead").is_some() && named("FileRead") == named("FileWrite");
         let lent = self.reservations.len();
         for (at, (service, arg)) in services.iter().enumerate() {
             let found = service_named(service)?;
@@ -1129,7 +1141,13 @@ impl<'a> FnLower<'a> {
                 text = Some(input);
                 continue;
             }
-            Self::check_mode(arg, Mode::Read, "FileRead")?;
+            let writes = found == Services::FILE_WRITE;
+            let mode = if writes { Mode::Mut } else { Mode::Read };
+            Self::check_mode(arg, mode, &service.0)?;
+            if shared {
+                // Both are one loan, so the first doesn't stand in the way of the second.
+                self.reservations.truncate(lent);
+            }
             let (place, ty, _) = self.borrow_place(arg, lent, out)?;
             if !ty.maps_text() {
                 let message = format!("files are a Map<String, String>, found {ty}");
@@ -1137,17 +1155,26 @@ impl<'a> FnLower<'a> {
             }
             self.reservations.push(Reservation {
                 place: place.clone(),
-                writes: false,
+                writes: writes || shared,
                 kind: Loan::Provide,
             });
-            files = Some(place);
+            if writes {
+                written = Some(place);
+            } else {
+                files = Some(place);
+            }
         }
         let before = self.provided;
         self.provided = before.with(given);
         let body = self.block(body)?;
         self.provided = before;
         self.reservations.truncate(lent);
-        out.push(Stmt::Provide { text, files, body });
+        out.push(Stmt::Provide {
+            text,
+            files,
+            written,
+            body,
+        });
         Ok(())
     }
 
@@ -1175,9 +1202,25 @@ impl<'a> FnLower<'a> {
         if services == Services::INPUT {
             return Ok((Rvalue::ReadLine(at), result(None)));
         }
-        let params = [("name".into(), Ty::String)];
-        let name = self.arguments(callee, &params, &[Mode::Value], args, span, out)?;
-        Ok((Rvalue::ReadFile(name[0].value(), at), result(Some(Ty::Int))))
+        let params = ["name", "text"].map(|name| (name.to_string(), Ty::String));
+        let count = if services == Services::FILE_READ {
+            1
+        } else {
+            2
+        };
+        let modes = [Mode::Value; 2];
+        let args = self.arguments(callee, &params[..count], &modes[..count], args, span, out)?;
+        if services == Services::FILE_READ {
+            return Ok((Rvalue::ReadFile(args[0].value(), at), result(Some(Ty::Int))));
+        }
+        let write = Rvalue::WriteFile {
+            name: args[0].value(),
+            text: args[1].value(),
+            overwrite: callee.name == "overwrite",
+            span: at,
+        };
+        let nothing = Variants::result(None, Ty::Int);
+        Ok((write, Ty::Variant(nothing.into())))
     }
 
     fn match_cases(&mut self, input: &Arg, arms: &[ast::Arm], out: &mut Vec<Stmt>) -> LResult<()> {
@@ -2205,6 +2248,7 @@ impl<'a> FnLower<'a> {
             out.push(Stmt::CheckBorrow(place.clone()));
         }
         let span = base.span;
+        self.unwritten(name, &place, span)?;
         let mutable = arg.mode == Mode::Mut;
         // A nested call finishes before this call starts. It may read a
         // reservation but must leave the entire root unchanged.
@@ -2670,6 +2714,7 @@ impl<'a> FnLower<'a> {
         Ok(match &expr.kind {
             ExprKind::Move(name) => {
                 let named = self.variable(name, span)?;
+                self.unwritten(name, &named.place, span)?;
                 let (id, ty) = (named.place.root, &named.ty);
                 if !ty.move_only() {
                     return Err(error(
@@ -2684,6 +2729,7 @@ impl<'a> FnLower<'a> {
             }
             ExprKind::Var(name, byte) => {
                 let named = self.variable(name, span)?;
+                self.unwritten(name, &named.place, span)?;
                 let ty = &named.ty;
                 if ty.move_only() {
                     self.movable(name, &named, span)?;
@@ -3075,6 +3121,17 @@ impl<'a> FnLower<'a> {
         Ok(named.clone())
     }
 
+    /// A `provide` that writes has its map for itself, so nothing else can even read it.
+    fn unwritten(&self, name: &str, place: &Place, span: Span) -> LResult<()> {
+        let taken =
+            |by: &Reservation| by.kind == Loan::Provide && by.writes && by.place.overlaps(place);
+        if !self.reservations.iter().any(taken) {
+            return Ok(());
+        }
+        let message = format!("`provide` writes to `{name}`, so look at it after the block");
+        Err(error(Code::BorrowConflict, span, message))
+    }
+
     /// Reading a field does not consume any of the values containing it.
     fn projection(&mut self, expr: &Expr, out: &mut Vec<Stmt>) -> LResult<Selection> {
         let (base, selectors) = expr.projection();
@@ -3100,7 +3157,11 @@ impl<'a> FnLower<'a> {
             };
             (whole(root), ty)
         };
-        self.select(place, ty, selectors, out)
+        let selected = self.select(place, ty, selectors, out)?;
+        if let ExprKind::Var(name, _) = &base.kind {
+            self.unwritten(name, &selected.place, base.span)?;
+        }
+        Ok(selected)
     }
 
     fn select(

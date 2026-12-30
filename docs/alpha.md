@@ -15,6 +15,7 @@ sugu check [--json] PATH        check a program; print nothing on success
 sugu run PATH [ARGUMENT]...     check, then interpret the program
 sugu PATH [ARGUMENT]...         the same, when PATH ends in .sg or has a slash
 sugu --read FOLDER PATH ...     the same, and let it read the files in FOLDER
+sugu --write FOLDER PATH ...    the same, and let it write files there
                                 (also after `run`)
 sugu test [--json] PATH         run the tests in a file or package
 sugu test --faults [--json] PATH
@@ -1029,7 +1030,8 @@ fn main() {
 - `sugu interface std` prints everything the library offers, and `sugu interface std::math`
   one module of it.
 - `std::math` has `min`, `max`, `clamp` and `abs`.
-- `std::input` has [`line`](#reading-lines), and `std::files` has [`read`](#reading-a-file).
+- `std::input` has [`line`](#reading-lines), and `std::files` has [`read`](#reading-a-file), and
+  [`create` and `overwrite`](#writing-a-file).
 - `std::text` has `startsWith`, `endsWith`, `contains`, `find`, `findFrom`, `split`,
   `lines`, `trim`, `replaceAll` and `parseInt`. They compare exact bytes, like `==`.
 - No package can have a module called `std`, or a folder of that name with `.sg` files.
@@ -1113,8 +1115,8 @@ end, every further call gives `None`.
 
 #### What a function needs
 
-A service is something outside the program that a function uses. There are two so far:
-`Input`, and `FileRead` for [files](#files).
+A service is something outside the program that a function uses. There are three so far:
+`Input`, and `FileRead` and `FileWrite` for [files](#files).
 
 - `needs {Input}` after the result says that a function uses it, also through the functions
   it calls. `input#line` is declared as `fn line() -> Option<String> needs {Input}`.
@@ -1231,10 +1233,7 @@ sugu --read logs compare.sg monday.log tuesday.log
 - Arguments are always UTF-8, so a program can't be given a file name that isn't. The `�`
   that stands for wrong bytes only finds a file that has `�` in its name.
 
-#### Writing a file (planned)
-
-The compiler doesn't know `files#create`, `files#overwrite`, the service `FileWrite` or the
-option `--write` yet.
+#### Writing a file
 
 This script keeps the errors of a build in a new report.
 
@@ -1303,18 +1302,20 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
 | `Missing` | a folder in the name doesn't exist. No folder is made |
 | `AlreadyExists` | only for `create`: something has this name, also a folder or a link |
 | `NotAFile` | only for `overwrite`: it is a folder, or something else that isn't a regular file |
-| `TooLarge` | the text has more than 67,108,864 bytes |
+| `TooLarge` | the text has more than 67,108,864 bytes. A script runs out of memory before that, so only an app with a higher limit sees this |
 | `Failed` | anything else, such as a full disk or a file that this user can't change |
 
 - Anyone who opens the file sees all of the old text or all of the new one, also when the
   write fails or the program is stopped. The new text first goes into a hidden file beside
   it, which then takes the name in one step.
 - This is no promise about a power failure. The system may write to the disk later.
-- A program that is stopped by force can leave the hidden file behind. Its name starts with
-  `.sugu-`. A write that fails removes it.
-- `overwrite` keeps the permissions of the old file. A file that is read-only gives `Failed`
-  and stays, even if the folder would allow replacing it. Other hard links to the old file
-  keep the old text.
+- A program that is stopped in the middle, also with Ctrl-C, can leave the hidden file
+  behind. Its name starts with `.sugu-`. A write that fails removes it.
+- `overwrite` keeps the owner, group, permissions and access list of the old file. If it
+  can't, such as for a file of another user, it gives `Failed` and the file stays. The
+  same goes for a file with special bits, such as those of `sudo` that let it run as its
+  owner. A file that is read-only stays too, even if the folder would allow replacing it. Other hard links
+  to the old file keep the old text.
 - If two programs overwrite a file at the same time, the last one wins.
 - A disk without hard links, such as many USB sticks, gives `Failed` for `create`.
 - Nothing can delete, rename or append yet.
@@ -1322,13 +1323,16 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
 #### Staying inside the folder
 
 - The folder is opened once, before the program starts. The way to it may lead through
-  links, because whoever starts the program chose it.
+  links, because whoever starts the program chose it. This user must be allowed to list it,
+  and the folders inside, also for writing.
 - Each part of a name is opened from the folder that the part before it opened. A symbolic
   link is never followed, not even one that stays inside.
-- A folder that was reached this way stays readable for that call, also when someone moves
-  it elsewhere in the meantime. Hard links and mounted folders inside count as part of the
+- A folder that was reached this way stays readable and writable for that call, also when
+  someone moves it elsewhere in the meantime. The file is then where the folder went. Hard
+  links and mounted folders inside count as part of the
   allowed folder.
-- A named pipe or a device is refused without waiting for it.
+- A named pipe or a device is refused without waiting for it. It is opened for a moment to
+  see what it is, which a program at the other end of a pipe can notice.
 
 #### Who allows it
 
@@ -1349,7 +1353,7 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
   texts. The same rules for names and size hold, and a name that isn't in the map is
   `Missing`. With `FileRead` alone, nothing can change the map inside the block. `provide {Input = text, FileRead =
   &files} { … }` gives both, and each service stands at most once.
-- Writing (planned) works the same way with `--write FOLDER` and the service `FileWrite`. It is a
+- Writing works the same way with `--write FOLDER` and the service `FileWrite`. It is a
   permission of its own. `--write` doesn't allow reading, both can name the same folder or
   two different ones, and each stands at most once, in any order.
 - A folder is a real limit only if nothing in it is trusted by others. A script that may
@@ -1360,7 +1364,8 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
 - In a test, `provide {FileWrite = &mut files} { … }` writes into the map, and the test can
   look at it after the block. Inside the block, the test itself can't use the map. If
   `FileRead = &files` in the same `provide` names the same variable, the block reads what it
-  wrote. Two different maps stand for two folders.
+  wrote. Two different maps stand for two folders. A map has no
+  folders of its own, so `a/b` needs no `a`.
 
 ### Declarations and names
 
