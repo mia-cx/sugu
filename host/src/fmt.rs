@@ -499,7 +499,9 @@ fn lay_out(nodes: &[Node], place: Place) -> String {
 fn break_open(brackets: &Brackets, indent: usize, out: &mut String) {
     let inner = indent + INDENT;
     out.push(brackets.open);
-    for item in &brackets.items {
+    for (at, item) in brackets.items.iter().enumerate() {
+        // Services and a value in parentheses have no comma after the last one.
+        let comma = brackets.list || at + 1 < brackets.items.len();
         for comment in &item.above {
             new_line(inner, out);
             out.push_str(comment);
@@ -509,10 +511,10 @@ fn break_open(brackets: &Brackets, indent: usize, out: &mut String) {
             column: inner,
             indent: inner,
             hanging: inner + INDENT,
-            after: usize::from(brackets.list),
+            after: usize::from(comma),
         };
         out.push_str(&lay_out(&item.nodes, place));
-        if brackets.list {
+        if comma {
             out.push(',');
         }
         if let Some(comment) = &item.beside {
@@ -771,6 +773,30 @@ mod tests {
         let expected = format!(
             "fn f() {{\n    let x = try g(\n        1, // why\n        2,\n    ) else Err(\n        \
              {long} +\n            {long} +\n            {long},\n    )\n}}\n"
+        );
+        assert_eq!(format(&source).as_deref(), Some(expected.as_str()));
+    }
+
+    #[test]
+    fn a_long_list_of_services_keeps_its_commas() {
+        let result = "Result<Array<LoadedDocumentCollection>, LoadDocumentError>";
+        let source = format!(
+            "fn f(path: String, // source\n) -> {result} needs {{FileRead, FileWrite, Programs, Log}} {{ return g() }}"
+        );
+        let expected = format!(
+            "fn f(\n    path: String, // source\n) -> {result} needs {{\n    \
+             FileRead,\n    FileWrite,\n    Programs,\n    Log\n}} {{\n    return g()\n}}\n"
+        );
+        assert_eq!(format(&source).as_deref(), Some(expected.as_str()));
+        assert_eq!(format(&expected).as_deref(), Some(expected.as_str()));
+        let long: Vec<_> = (0..5).map(|i| format!("aLongParameter{i}: Int")).collect();
+        let source = format!(
+            "fn f({}) needs {{FileRead, FileWrite}} {{ return }}",
+            long.join(", ")
+        );
+        let expected = format!(
+            "fn f(\n    {},\n) needs {{FileRead, FileWrite}} {{\n    return\n}}\n",
+            long.join(",\n    ")
         );
         assert_eq!(format(&source).as_deref(), Some(expected.as_str()));
     }
