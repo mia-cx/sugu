@@ -373,16 +373,14 @@ const calls={water:250,sun:203,cloud:clouds.length,lean:outlines.length,birdX:bi
 const water={canvas:$('#water'),source:document.createElement('canvas')}
 const sun={canvas:$('#sun')}
 // Where the birds and the cursor are, in tenths of a unit.
-const flock={x:[...birds].map(()=>0),y:[...birds].map(()=>0),homes:[],width:0}
+const flock={x:[...birds].map(()=>0),y:[...birds].map(()=>0),homes:null}
 let pointer,cursor,calm
 // Once per frame, before anything moves, so that the browser measures only once.
 function look(){
  if(!pointer){cursor=null;return}
  const print=$('.print').getBoundingClientRect(),across=14400/print.width,down=9000/print.height
  cursor=[(pointer.clientX-print.left)*across,(pointer.clientY-print.top)*down]
- if(flock.width===print.width)return
- flock.width=print.width
- flock.homes=[...birds].map(bird=>[(bird.offsetLeft+bird.offsetWidth/2)*across,(bird.offsetTop+bird.offsetHeight/2)*down])
+ flock.homes??=[...birds].map(bird=>[(bird.offsetLeft+bird.offsetWidth/2)*across,(bird.offsetTop+bird.offsetHeight/2)*down])
 }
 function away(n){
  if(!cursor)return [99999,99999]
@@ -395,6 +393,7 @@ function more(){
  return {birdX:apart.map((to,n)=>[flock.x[n],...to]),birdY:apart.map((to,n)=>[flock.y[n],...to]),wings:apart}
 }
 function point(event){clearTimeout(calm);pointer=event}
+addEventListener('resize',()=>{flock.homes=null})
 addEventListener('pointermove',point)
 addEventListener('pointerdown',point)
 document.documentElement.addEventListener('mouseleave',()=>{pointer=null})
@@ -425,7 +424,8 @@ function draw(moves){
    left.style.transform=`skewY(${angle}deg)`
    right.style.transform=`skewY(${-angle}deg)`
  })
- flock.x=[...moves.birdX];flock.y=[...moves.birdY]
+ // A limit, so that an edit can't send a bird too far for the next call to count.
+ for(const [axis,to] of [['x',moves.birdX],['y',moves.birdY]])flock[axis]=[...to].map(at=>Math.max(-99999,Math.min(99999,at)))
  trees.forEach(({canvas,height},n)=>{canvas.style.transform=`matrix(1,0,${-moves.lean[n]/10/height},1,0,0)`})
  boat.style.transform=`translateY(${-moves.boatRise[0]/12.2}%) rotate(${moves.boatTilt[0]/10}deg)`
 }
@@ -554,7 +554,7 @@ function showEditor(open){
 edit.onclick=()=>showEditor(true)
 $('.jump').onclick=()=>{$('.hero').scrollIntoView();showEditor(true)}
 $('.close').onclick=()=>showEditor(false)
-$('#reset').onclick=()=>{source.value=source.defaultValue;source.oninput();focusHeight()}
+$('#reset').onclick=()=>{flock.x.fill(0);flock.y.fill(0);source.value=source.defaultValue;source.oninput();focusHeight()}
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!demo.hidden)showEditor(false)})
 </script>
 </body>
