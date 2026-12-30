@@ -1,0 +1,58 @@
+// Each tile holds packed RGBA pixels. An edit inverts the first channel
+// of one pixel and puts the previous tile in the next undo slot.
+move struct Change {
+    tile: Int
+    pixel: Int
+    before: Array<Int>
+}
+
+fn edit(pixels: Int, edits: Int) {
+    let tiles: Array<Array<Int>> = []
+    for number in 0..16 {
+        let tile: Array<Int> = []
+        // Repeat the tile number in all four bytes.
+        let color = number * 16843009
+        for pixel in 0..pixels {
+            Array#push(&mut tile, color)
+        }
+        Array#push(&mut tiles, move tile)
+    }
+
+    let history: Array<Change> = []
+    for i in 0..edits {
+        let tile = i % 16
+        let pixel = i * 17 % pixels
+        let draft = Array#copy(&tiles[tile])
+        let red = draft[pixel] % 256
+        draft[pixel] = draft[pixel] - red + (255 - red)
+        let old = replace(&mut tiles[tile], move draft)
+        let change = Change(tile: tile, pixel: pixel, before: move old)
+        if i < 8 {
+            Array#push(&mut history, move change)
+        } else {
+            history[i % 8] = move change
+        }
+        let done = i + 1
+        if done == edits / 2 or done == edits {
+            print(done, "edits,", Array#len(&history), "undo slots")
+        }
+    }
+
+    let slot = edits % 8
+    while Array#len(&history) > 0 {
+        if slot == 0 {
+            slot = Array#len(&history)
+        }
+        slot = slot - 1
+        let change = Array#remove(&mut history, slot)
+        let tile = change.tile
+        let pixel = change.pixel
+        let red = tiles[tile][pixel] % 256
+        tiles[tile] = replace(&mut change.before, [])
+        print("Undo tile", tile, "pixel", pixel, "red", red, "->", tiles[tile][pixel] % 256)
+    }
+}
+
+fn main() {
+    edit(65536, 20000)
+}

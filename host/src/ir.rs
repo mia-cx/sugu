@@ -268,8 +268,22 @@ pub struct Place {
 
 impl Place {
     pub fn overlaps(&self, other: &Self) -> bool {
-        self.root == other.root
-            && (self.path.starts_with(&other.path) || other.path.starts_with(&self.path))
+        if self.root != other.root {
+            return false;
+        }
+        for (lhs, rhs) in self.path.iter().zip(&other.path) {
+            match (lhs, rhs) {
+                (Step::Field(a), Step::Field(b)) if a == b => {}
+                (Step::Field(_), Step::Field(_)) => return false,
+                // Lowering saves every written index in a local of its own. Two places
+                // share one only through the name of a loop, for the same element.
+                (Step::Index(Operand::Local(a), _), Step::Index(Operand::Local(b), _))
+                    if a == b => {}
+                // Different indices may still be equal.
+                _ => return true,
+            }
+        }
+        true
     }
 }
 
@@ -293,6 +307,10 @@ pub enum Rvalue {
     Use(Operand),
     EmptyArray(Ty, Offset),
     Len(Place),
+    CopyArray {
+        place: Place,
+        span: Offset,
+    },
     Remove {
         place: Place,
         index: Operand,
@@ -323,6 +341,8 @@ pub enum Rvalue {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stmt {
+    /// Check the saved indices at the argument, before evaluating later ones.
+    CheckBorrow(Place),
     /// Interpreter-only test assertion. Reads both owners in place.
     CompareArray {
         values: [Place; 2],
@@ -402,6 +422,7 @@ impl Function {
             // when the callee never owns a local array.
             Stmt::Assign { dst, value } if self.locals[*dst].ty.needs_drop() => Some(match value {
                 Rvalue::EmptyArray(_, span)
+                | Rvalue::CopyArray { span, .. }
                 | Rvalue::Call { span, .. }
                 | Rvalue::Remove { span, .. } => span.at(self.origin),
                 _ => self.origin,

@@ -1,0 +1,10 @@
+fn add(to: &mut Int, xs: &Array<Int>) {
+    to = to + xs[0]
+}
+
+fn main() {
+    let xs = [1, 2]
+    for x in &mut xs {
+        add(&mut x, &xs)
+    }
+}

@@ -383,14 +383,15 @@ fn field(ty: &Ty, name: &str, span: Span) -> LResult<(usize, Ty)> {
     ))
 }
 
-fn project(root: LocalId, mut ty: Ty, fields: &[(&str, Span)]) -> LResult<(Place, Ty)> {
-    let mut path = Vec::with_capacity(fields.len());
-    for &(name, span) in fields {
-        let (index, next) = field(&ty, name, span)?;
-        path.push(Step::Field(index));
-        ty = next;
+fn indexed(ty: Ty, span: Span) -> LResult<Ty> {
+    match ty {
+        Ty::Array(item) => Ok((*item).clone()),
+        _ => Err(error(
+            Code::TypeMismatch,
+            span,
+            format!("cannot index {ty}"),
+        )),
     }
-    Ok((Place { root, path }, ty))
 }
 
 fn lower_function(
@@ -494,6 +495,26 @@ fn is_array_call(callee: &ast::Callee) -> bool {
     !callee.is_type && matches!(&callee.qualifier, Some((name, _)) if name == "Array")
 }
 
+/// What a name stands for.
+#[derive(Clone)]
+struct Named {
+    place: Place,
+    ty: Ty,
+    /// Whether it may be changed.
+    writes: bool,
+    /// The loops that lend it, by their position among the reservations. Empty for
+    /// a variable. What such a name changes is no conflict with these loops.
+    lent: Vec<usize>,
+}
+
+struct Reservation {
+    place: Place,
+    writes: bool,
+    /// A loop reserves its array for the whole body, an argument its variable until
+    /// the call starts.
+    by_loop: bool,
+}
+
 struct FnLower<'a> {
     /// Whether this is a test, where `expect` may be used.
     test: bool,
@@ -505,9 +526,10 @@ struct FnLower<'a> {
     callees: Vec<Symbol>,
     locals: Vec<Local>,
     /// Visible variables, innermost block last.
-    scopes: Vec<Vec<(String, LocalId)>>,
-    /// Borrows in arguments already evaluated, including enclosing calls.
-    reservations: Vec<(Place, bool)>,
+    scopes: Vec<Vec<(String, Named)>>,
+    /// Arrays of the loops around this point, and borrows in arguments already
+    /// evaluated, including enclosing calls.
+    reservations: Vec<Reservation>,
     /// Locals that take results nobody looks at, one for each type.
     discards: Vec<LocalId>,
     /// Temporary owners created in the current statement.
@@ -518,11 +540,13 @@ struct FnLower<'a> {
 
 impl<'a> FnLower<'a> {
     fn release_owners(&self, out: &mut Vec<Stmt>) {
-        for (_, id) in self.scopes.iter().flatten().rev() {
-            if self.locals[*id].ty.needs_drop()
-                && !matches!(self.sig.modes.get(*id), Some(Mode::Mut | Mode::Read))
+        for (_, named) in self.scopes.iter().flatten().rev() {
+            let id = named.place.root;
+            if named.lent.is_empty()
+                && named.ty.needs_drop()
+                && !matches!(self.sig.modes.get(id), Some(Mode::Mut | Mode::Read))
             {
-                out.push(Stmt::Drop(*id));
+                out.push(Stmt::Drop(id));
             }
         }
     }
@@ -542,9 +566,10 @@ impl<'a> FnLower<'a> {
             self.stmt(stmt, &mut out)?;
             self.finish_temps(&mut out, None);
         }
-        for (_, id) in self.scopes.pop().unwrap().into_iter().rev() {
+        for (_, named) in self.scopes.pop().unwrap().into_iter().rev() {
+            let id = named.place.root;
             self.moved.remove(&id);
-            if self.locals[id].ty.needs_drop() {
+            if named.ty.needs_drop() {
                 out.push(Stmt::Drop(id));
             }
         }
@@ -578,23 +603,29 @@ impl<'a> FnLower<'a> {
                 out.push(Stmt::Assign { dst, value: rvalue });
             }
             ast::Stmt::Assign { target, value } => {
-                let ExprKind::Var(name, _) = &target.kind else {
+                let ExprKind::Var(name, _) = &target.projection().0.kind else {
+                    unreachable!("the parser requires a variable")
+                };
+                let Some(named) = self.lookup(name).cloned() else {
+                    return Err(unknown_variable(name, target.span));
+                };
+                self.writable(name, &named, target.span)?;
+                let whole = matches!(target.kind, ExprKind::Var(..));
+                if !whole || !named.lent.is_empty() {
                     let (place, ty) = self.projection(target, out)?;
-                    self.writable(place.root, target.span)?;
+                    self.unlent(name, &place, &named.lent, target.span)?;
                     let what = match &target.kind {
                         ExprKind::Field(_, name) => format!("field `{name}`"),
+                        ExprKind::Var(name, _) => format!("`{name}`"),
                         _ => "array element".into(),
                     };
                     let value = self.typed_operand(value, ty, &what, out)?;
                     self.initialized(place.root, target.span)?;
                     out.push(Stmt::SetField { place, value });
                     return Ok(());
-                };
-                let Some(dst) = self.lookup(name) else {
-                    return Err(unknown_variable(name, target.span));
-                };
-                self.writable(dst, target.span)?;
-                let ty = self.locals[dst].ty.clone();
+                }
+                self.unlent(name, &named.place, &[], target.span)?;
+                let (dst, ty) = (named.place.root, named.ty);
                 let (rvalue, value_ty) = self.rvalue(value, Some(&ty), out)?;
                 if ty != value_ty {
                     let message =
@@ -648,64 +679,9 @@ impl<'a> FnLower<'a> {
             ast::Stmt::For {
                 name,
                 span,
-                from,
-                to,
+                over,
                 body,
-            } => {
-                self.unused(name, *span)?;
-                let from = self.typed_operand(from, Ty::Int, "a range", out)?;
-                let next = self.temp(Ty::Int);
-                out.push(Stmt::Assign {
-                    dst: next,
-                    value: Rvalue::Use(from),
-                });
-                let to = self.typed_operand(to, Ty::Int, "a range", out)?;
-                let end = self.temp(Ty::Int);
-                out.push(Stmt::Assign {
-                    dst: end,
-                    value: Rvalue::Use(to),
-                });
-                self.finish_temps(out, None);
-
-                let entry = self.moved.clone();
-                let cond = self.temp(Ty::Bool);
-                let at = Offset::between(self.origin, *span);
-                let binary = |op, rhs| Rvalue::Binary {
-                    op,
-                    lhs: Operand::Local(next),
-                    rhs,
-                    span: at,
-                };
-                self.scopes.push(Vec::new());
-                let own = self.declare(name, Ty::Int);
-                let mut looped = vec![
-                    Stmt::Assign {
-                        dst: cond,
-                        value: binary(BinOp::Lt, Operand::Local(end)),
-                    },
-                    Stmt::If {
-                        cond: Operand::Local(cond),
-                        then_body: Vec::new(),
-                        else_body: vec![Stmt::Break],
-                    },
-                    // The body gets a copy, so it can't change how often it runs.
-                    Stmt::Assign {
-                        dst: own,
-                        value: Rvalue::Use(Operand::Local(next)),
-                    },
-                    // Never overflows, because `next` is still below `end`.
-                    Stmt::Assign {
-                        dst: next,
-                        value: binary(BinOp::Add, Operand::Int(1)),
-                    },
-                ];
-                looped.extend(self.block(body)?);
-                self.scopes.pop();
-                self.ready_again(&entry, body)?;
-                // The range may be empty.
-                self.moved = entry;
-                out.push(Stmt::Loop(looped));
-            }
+            } => self.count(name, *span, over, body, out)?,
             ast::Stmt::Return { span, value } => {
                 let name = self.name;
                 let value = match (value, &self.sig.ret) {
@@ -754,6 +730,117 @@ impl<'a> FnLower<'a> {
                 }
             },
         }
+        Ok(())
+    }
+
+    /// Both kinds of `for`. A hidden counter runs over the range or the indices.
+    fn count(
+        &mut self,
+        name: &str,
+        span: Span,
+        over: &ast::Over,
+        body: &[ast::Stmt],
+        out: &mut Vec<Stmt>,
+    ) -> LResult<()> {
+        self.unused(name, span)?;
+        let next = self.temp(Ty::Int);
+        let end = self.temp(Ty::Int);
+        let array = match over {
+            ast::Over::Range(from, to) => {
+                let from = self.typed_operand(from, Ty::Int, "a range", out)?;
+                out.push(Stmt::Assign {
+                    dst: next,
+                    value: Rvalue::Use(from),
+                });
+                let to = self.typed_operand(to, Ty::Int, "a range", out)?;
+                out.push(Stmt::Assign {
+                    dst: end,
+                    value: Rvalue::Use(to),
+                });
+                None
+            }
+            ast::Over::Array(array) => {
+                let writes = array.mode == Mode::Mut;
+                let start = self.reservations.len();
+                let (place, ty, lent) = self.borrow_place(array, start, out)?;
+                let Ty::Array(item) = ty else {
+                    let message = format!("a loop runs over an array or a range, not {ty}");
+                    return Err(error(Code::TypeMismatch, array.value.span, message));
+                };
+                out.push(Stmt::Assign {
+                    dst: next,
+                    value: Rvalue::Use(Operand::Int(0)),
+                });
+                out.push(Stmt::Assign {
+                    dst: end,
+                    value: Rvalue::Len(place.clone()),
+                });
+                Some((place, (*item).clone(), writes, lent))
+            }
+        };
+        self.finish_temps(out, None);
+
+        let entry = self.moved.clone();
+        let cond = self.temp(Ty::Bool);
+        let at = Offset::between(self.origin, span);
+        let binary = |op, rhs| Rvalue::Binary {
+            op,
+            lhs: Operand::Local(next),
+            rhs,
+            span: at,
+        };
+        self.scopes.push(Vec::new());
+        // The body sees this counter or the element there. It can't change how
+        // often the loop runs.
+        let own = if let Some((mut place, ty, writes, mut lent)) = array {
+            let own = self.temp(Ty::Int);
+            lent.push(self.reservations.len());
+            self.reservations.push(Reservation {
+                place: place.clone(),
+                writes,
+                by_loop: true,
+            });
+            place.path.push(Step::Index(Operand::Local(own), at));
+            let named = Named {
+                place,
+                ty,
+                writes,
+                lent,
+            };
+            self.scopes.last_mut().unwrap().push((name.into(), named));
+            own
+        } else {
+            self.declare(name, Ty::Int)
+        };
+        let mut looped = vec![
+            Stmt::Assign {
+                dst: cond,
+                value: binary(BinOp::Lt, Operand::Local(end)),
+            },
+            Stmt::If {
+                cond: Operand::Local(cond),
+                then_body: Vec::new(),
+                else_body: vec![Stmt::Break],
+            },
+            Stmt::Assign {
+                dst: own,
+                value: Rvalue::Use(Operand::Local(next)),
+            },
+            // Never overflows, because `next` is still below `end`.
+            Stmt::Assign {
+                dst: next,
+                value: binary(BinOp::Add, Operand::Int(1)),
+            },
+        ];
+        looped.extend(self.block(body)?);
+        self.scopes.pop();
+        if matches!(over, ast::Over::Array(_)) {
+            self.reservations.pop();
+        }
+        self.ready_again(&entry, body)?;
+        // There may be nothing to run over.
+        self.moved = entry;
+        out.push(Stmt::Loop(looped));
         Ok(())
     }
 
@@ -863,7 +950,7 @@ impl<'a> FnLower<'a> {
             ));
         };
         Self::check_mode(slot, Mode::Mut, "slot")?;
-        let (_, ty) = self.borrowed_place(&slot.value)?;
+        let ty = self.borrowed_type(&slot.value)?;
         let params = [("slot".into(), ty.clone()), ("next".into(), ty.clone())];
         let mut args =
             self.arguments(callee, &params, &[Mode::Mut, Mode::Value], args, span, out)?;
@@ -1090,9 +1177,7 @@ impl<'a> FnLower<'a> {
             };
             // A whole owner cannot be printed even with an explicit move.
             if let ExprKind::Var(name, _) = &arg.value.kind
-                && self.locals[self.variable(name, arg.value.span)?]
-                    .ty
-                    .move_only()
+                && self.variable(name, arg.value.span)?.ty.move_only()
             {
                 return Err(unsupported());
             }
@@ -1148,20 +1233,39 @@ impl<'a> FnLower<'a> {
         Ok((Callee::Fn(index), sig))
     }
 
-    fn writable(&self, id: LocalId, span: Span) -> LResult<()> {
-        if self.sig.modes.get(id) == Some(&Mode::Read) {
-            let name = &self.locals[id].name;
-            return Err(error(
-                Code::ReadOnly,
-                span,
-                format!("`{name}` is a read-only parameter"),
-            ));
+    fn writable(&self, name: &str, named: &Named, span: Span) -> LResult<()> {
+        if named.writes {
+            return Ok(());
+        }
+        let message = if named.lent.is_empty() {
+            format!("`{name}` is a read-only parameter")
+        } else {
+            format!("`{name}` is read-only, because its loop runs over an array with `&`")
+        };
+        Err(error(Code::ReadOnly, span, message))
+    }
+
+    /// Refuses to change what a loop around this point runs over, unless one of
+    /// `lent` hands it out.
+    fn unlent(&self, name: &str, place: &Place, lent: &[usize], span: Span) -> LResult<()> {
+        let conflict = self
+            .reservations
+            .iter()
+            .enumerate()
+            .any(|(at, by)| by.by_loop && !lent.contains(&at) && place.overlaps(&by.place));
+        if conflict {
+            let message = format!("`{name}` can't change while a loop runs over it");
+            return Err(error(Code::BorrowConflict, span, message));
         }
         Ok(())
     }
 
-    fn movable(&self, id: LocalId, span: Span) -> LResult<()> {
-        let name = &self.locals[id].name;
+    fn movable(&self, name: &str, named: &Named, span: Span) -> LResult<()> {
+        let id = named.place.root;
+        if !named.lent.is_empty() {
+            let message = format!("cannot move `{name}` out of the array its loop runs over");
+            return Err(error(Code::InvalidMove, span, message));
+        }
         if matches!(self.sig.modes.get(id), Some(Mode::Mut | Mode::Read)) {
             return Err(error(
                 Code::InvalidMove,
@@ -1169,7 +1273,8 @@ impl<'a> FnLower<'a> {
                 format!("cannot move the borrowed parameter `{name}`"),
             ));
         }
-        if self.reservations.iter().any(|(place, _)| place.root == id) {
+        self.unlent(name, &named.place, &[], span)?;
+        if self.reservations.iter().any(|by| by.place.root == id) {
             return Err(error(
                 Code::BorrowConflict,
                 span,
@@ -1195,32 +1300,74 @@ impl<'a> FnLower<'a> {
         ))
     }
 
-    fn borrowed_place(&self, expr: &Expr) -> LResult<(Place, Ty)> {
-        let (base, fields) = expr.projection();
+    fn borrow_root(&self, base: &Expr) -> LResult<Named> {
         let ExprKind::Var(name, _) = &base.kind else {
             return Err(error(
                 Code::InvalidBorrow,
                 base.span,
-                "borrow a variable or one of its fields",
+                "borrow a variable, field or array element",
             ));
         };
-        let root = self.variable(name, base.span)?;
-        project(root, self.locals[root].ty.clone(), &fields)
+        self.variable(name, base.span)
     }
 
-    fn borrow(&mut self, arg: &Arg, start: usize) -> LResult<(Argument, Ty)> {
-        let (place, ty) = self.borrowed_place(&arg.value)?;
-        let root = place.root;
-        let name = &self.locals[root].name;
-        let span = arg.value.projection().0.span;
+    // Built-ins infer their signature before lowering arguments in source
+    // order. In particular, do not evaluate an index for type inference.
+    fn borrowed_type(&self, expr: &Expr) -> LResult<Ty> {
+        let (base, selectors) = expr.projection();
+        let mut ty = self.borrow_root(base)?.ty;
+        for selector in selectors {
+            ty = match &selector.kind {
+                ExprKind::Field(_, name) => field(&ty, name, selector.span)?.1,
+                ExprKind::Index(..) => indexed(ty, selector.span)?,
+                _ => unreachable!(),
+            };
+        }
+        Ok(ty)
+    }
+
+    fn borrow(&mut self, arg: &Arg, start: usize, out: &mut Vec<Stmt>) -> LResult<(Argument, Ty)> {
+        let (place, ty, _) = self.borrow_place(arg, start, out)?;
+        let mutable = arg.mode == Mode::Mut;
+        self.reservations.push(Reservation {
+            place: place.clone(),
+            writes: mutable,
+            by_loop: false,
+        });
+        Ok((Argument::Borrow { place, mutable }, ty))
+    }
+
+    /// Checks a borrow against those of the same call, which begin at `start`, and
+    /// all before. Also returns the loops that lend the place.
+    fn borrow_place(
+        &mut self,
+        arg: &Arg,
+        start: usize,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<(Place, Ty, Vec<usize>)> {
+        let (base, selectors) = arg.value.projection();
+        let named = self.borrow_root(base)?;
+        let ExprKind::Var(name, _) = &base.kind else {
+            unreachable!("checked by borrow_root")
+        };
+        let (place, ty) = self.select(named.place.clone(), named.ty.clone(), selectors, out)?;
+        if place
+            .path
+            .iter()
+            .any(|step| matches!(step, Step::Index(..)))
+        {
+            out.push(Stmt::CheckBorrow(place.clone()));
+        }
+        let span = base.span;
         let mutable = arg.mode == Mode::Mut;
         // A nested call finishes before this call starts. It may read a
         // reservation but must leave the entire root unchanged.
         if mutable {
-            self.writable(root, span)?;
+            self.writable(name, &named, span)?;
+            self.unlent(name, &place, &named.lent, span)?;
             if self.reservations[..start]
                 .iter()
-                .any(|(p, _)| p.root == root)
+                .any(|by| !by.by_loop && by.place.root == place.root)
             {
                 let message = format!("`{name}` is reserved by an earlier argument");
                 return Err(error(Code::BorrowConflict, span, message));
@@ -1228,13 +1375,12 @@ impl<'a> FnLower<'a> {
         }
         if self.reservations[start..]
             .iter()
-            .any(|(p, writes)| (mutable || *writes) && place.overlaps(p))
+            .any(|by| (mutable || by.writes) && place.overlaps(&by.place))
         {
             let message = format!("overlapping borrows of `{name}` require two readers");
             return Err(error(Code::BorrowConflict, span, message));
         }
-        self.reservations.push((place.clone(), mutable));
-        Ok((Argument::Borrow { place, mutable }, ty))
+        Ok((place, ty, named.lent))
     }
 
     /// Evaluates arguments in the order written and returns them in
@@ -1307,7 +1453,7 @@ impl<'a> FnLower<'a> {
                     self.value_before(&arg.value, position < last_write, Some(param_ty), out)?;
                 (Argument::Value(value), ty)
             } else {
-                self.borrow(arg, start)?
+                self.borrow(arg, start, out)?
             };
             if ty != *param_ty {
                 let message = format!(
@@ -1417,7 +1563,7 @@ impl<'a> FnLower<'a> {
     ) -> LResult<Option<(Rvalue, Ty)>> {
         let name = callee.name.as_str();
         let mode = match name {
-            "len" => Mode::Read,
+            "len" | "copy" => Mode::Read,
             "push" | "remove" => Mode::Mut,
             _ => {
                 return Err(error(
@@ -1438,7 +1584,7 @@ impl<'a> FnLower<'a> {
             ));
         };
         Self::check_mode(arg, mode, "array")?;
-        let (_, ty) = self.borrowed_place(&arg.value)?;
+        let ty = self.borrowed_type(&arg.value)?;
         let Ty::Array(item) = &ty else {
             return Err(error(
                 Code::TypeMismatch,
@@ -1446,6 +1592,13 @@ impl<'a> FnLower<'a> {
                 format!("expected an array, found {ty}"),
             ));
         };
+        if name == "copy" && item.move_only() {
+            return Err(error(
+                Code::InvalidMove,
+                span,
+                format!("cannot copy {ty} because each {item} has a single owner"),
+            ));
+        }
         let mut params = vec![("array".into(), ty.clone())];
         if name == "push" {
             params.push(("value".into(), (**item).clone()));
@@ -1461,6 +1614,7 @@ impl<'a> FnLower<'a> {
         let span = Offset::between(self.origin, span);
         Ok(match name {
             "len" => Some((Rvalue::Len(place), Ty::Int)),
+            "copy" => Some((Rvalue::CopyArray { place, span }, ty)),
             "push" => {
                 out.push(Stmt::Push {
                     place,
@@ -1499,8 +1653,8 @@ impl<'a> FnLower<'a> {
                 )
             }
             ExprKind::Move(name) => {
-                let id = self.variable(name, span)?;
-                let ty = &self.locals[id].ty;
+                let named = self.variable(name, span)?;
+                let (id, ty) = (named.place.root, &named.ty);
                 if !ty.move_only() {
                     return Err(error(
                         Code::InvalidMove,
@@ -1508,20 +1662,23 @@ impl<'a> FnLower<'a> {
                         format!("{ty} copies by value, so write `{name}` without `move`"),
                     ));
                 }
-                self.movable(id, span)?;
+                self.movable(name, &named, span)?;
                 self.moved.insert(id, span);
                 (Rvalue::Use(Operand::Take(id)), ty.clone())
             }
             ExprKind::Var(name, byte) => {
-                let id = self.variable(name, span)?;
-                let ty = &self.locals[id].ty;
+                let named = self.variable(name, span)?;
+                let ty = &named.ty;
                 if ty.move_only() {
-                    self.movable(id, span)?;
+                    self.movable(name, &named, span)?;
                     let message =
                         format!("{ty} cannot be copied. Write `move {name}` to transfer it");
                     return Err(Some(Box::new(Diagnostic::needs_move(span, *byte, message))));
                 }
-                (Rvalue::Use(Operand::Local(id)), ty.clone())
+                if !named.lent.is_empty() {
+                    return Ok((Rvalue::Field(named.place), named.ty));
+                }
+                (Rvalue::Use(Operand::Local(named.place.root)), named.ty)
             }
             ExprKind::Field(..) | ExprKind::Index(..) => {
                 let (place, ty) = self.projection(expr, out)?;
@@ -1732,29 +1889,24 @@ impl<'a> FnLower<'a> {
         Ok(())
     }
 
-    fn variable(&self, name: &str, span: Span) -> LResult<LocalId> {
-        let id = self
+    fn variable(&self, name: &str, span: Span) -> LResult<Named> {
+        let named = self
             .lookup(name)
             .ok_or_else(|| unknown_variable(name, span))?;
-        self.initialized(id, span)?;
-        Ok(id)
+        self.initialized(named.place.root, span)?;
+        Ok(named.clone())
     }
 
     /// Reading a field does not consume any of the values containing it.
     fn projection(&mut self, expr: &Expr, out: &mut Vec<Stmt>) -> LResult<(Place, Ty)> {
-        let mut base = expr;
-        let mut selectors = Vec::new();
-        while let ExprKind::Field(inner, _) | ExprKind::Index(inner, _) = &base.kind {
-            selectors.push(base);
-            base = inner;
-        }
-        let (root, mut ty) = if let ExprKind::Var(name, _) = &base.kind {
-            let id = self.variable(name, base.span)?;
-            (id, self.locals[id].ty.clone())
+        let (base, selectors) = expr.projection();
+        let (place, ty) = if let ExprKind::Var(name, _) = &base.kind {
+            let named = self.variable(name, base.span)?;
+            (named.place, named.ty)
         } else {
             let (operand, ty) = self.operand(base, out)?;
             let (Operand::Local(root) | Operand::Take(root)) = operand else {
-                let first = selectors.last().unwrap();
+                let first = selectors[0];
                 if let ExprKind::Field(_, name) = &first.kind {
                     return Err(error(
                         Code::UnknownField,
@@ -1768,10 +1920,19 @@ impl<'a> FnLower<'a> {
                     format!("cannot index {ty}"),
                 ));
             };
-            (root, ty)
+            (whole(root), ty)
         };
-        let mut path = Vec::with_capacity(selectors.len());
-        for selector in selectors.into_iter().rev() {
+        self.select(place, ty, selectors, out)
+    }
+
+    fn select(
+        &mut self,
+        Place { root, mut path }: Place,
+        mut ty: Ty,
+        selectors: Vec<&Expr>,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<(Place, Ty)> {
+        for selector in selectors {
             match &selector.kind {
                 ExprKind::Field(_, name) => {
                     let (index, next) = field(&ty, name, selector.span)?;
@@ -1779,13 +1940,7 @@ impl<'a> FnLower<'a> {
                     ty = next;
                 }
                 ExprKind::Index(_, index) => {
-                    let Ty::Array(item) = ty else {
-                        return Err(error(
-                            Code::TypeMismatch,
-                            selector.span,
-                            format!("cannot index {ty}"),
-                        ));
-                    };
+                    ty = indexed(ty, selector.span)?;
                     let (operand, got) = self.value_before(index, true, None, out)?;
                     if got != Ty::Int {
                         return Err(error(
@@ -1799,7 +1954,6 @@ impl<'a> FnLower<'a> {
                         operand,
                         Offset::between(self.origin, selector.span),
                     ));
-                    ty = (*item).clone();
                 }
                 _ => unreachable!(),
             }
@@ -1807,21 +1961,27 @@ impl<'a> FnLower<'a> {
         Ok((Place { root, path }, ty))
     }
 
-    fn lookup(&self, name: &str) -> Option<LocalId> {
+    fn lookup(&self, name: &str) -> Option<&Named> {
         self.scopes
             .iter()
             .rev()
             .flat_map(|scope| scope.iter().rev())
             .find(|(n, _)| n == name)
-            .map(|(_, id)| *id)
+            .map(|(_, named)| named)
     }
 
     fn declare(&mut self, name: &str, ty: Ty) -> LocalId {
-        let id = self.push_local(name, ty);
+        let id = self.push_local(name, ty.clone());
+        let named = Named {
+            place: whole(id),
+            ty,
+            writes: self.sig.modes.get(id) != Some(&Mode::Read),
+            lent: Vec::new(),
+        };
         self.scopes
             .last_mut()
             .expect("a function always has a scope")
-            .push((name.to_string(), id));
+            .push((name.to_string(), named));
         id
     }
 
@@ -1851,6 +2011,14 @@ fn owned(id: LocalId, ty: &Ty) -> Operand {
 
 fn error(code: Code, span: Span, message: impl Into<String>) -> Option<Box<Diagnostic>> {
     Some(Box::new(Diagnostic::new(code, span, message)))
+}
+
+/// A local without a way inside.
+fn whole(root: LocalId) -> Place {
+    Place {
+        root,
+        path: Vec::new(),
+    }
 }
 
 fn unknown_variable(name: &str, span: Span) -> Option<Box<Diagnostic>> {
