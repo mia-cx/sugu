@@ -111,6 +111,7 @@ impl Code {
             Branch::Equal => self.0.extend([0x0f, 0x84]),
             Branch::Zero => self.0.extend([0x85, 0xc0, 0x0f, 0x84]),
             Branch::Nonzero => self.0.extend([0x85, 0xc0, 0x0f, 0x85]),
+            Branch::Address => self.0.extend([0x48, 0x85, 0xc0, 0x0f, 0x85]), // test rax,rax; jnz
         }
         let at = self.0.len();
         self.0.extend([0; 4]);

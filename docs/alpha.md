@@ -257,6 +257,45 @@ fn main() {
   A result or option holds a tag and space for its largest payload, with
   the same 4,096-byte limit as a struct.
 
+### Success without a value (planned)
+
+The compiler doesn't know `Nothing` or `Ok()` yet.
+
+Some functions can fail but have nothing to give back. They return `Result<Nothing, E>`.
+
+```sugu
+fn check(age: Int) -> Result<Nothing, String> {
+    if age < 0 {
+        return Err("an age can't be negative")
+    }
+    return Ok()
+}
+
+fn both(a: Int, b: Int) -> Result<Nothing, String> {
+    try check(a)
+    try check(b)
+    return Ok()
+}
+
+fn main() {
+    match both(3, -1) {
+        Ok => print("fine")
+        Err(reason) => print(reason)
+    }
+}
+```
+
+- `Nothing` stands only in the first place of a `Result`. There is no value of it, and no
+  variable, field, parameter or list can have it as its type.
+- `Ok()` is the success. The end of the function doesn't stand for it, so a forgotten
+  `return Ok()` is an error like any missing return.
+- The arm is `Ok =>`, without a name. `Ok(value) =>` is an error here, and `Ok =>` is one
+  where there is a value.
+- `try f()` stands alone as a statement. It gives nothing that could be used.
+- Everything else is as for other results: it can't be ignored, and it can be stored,
+  passed on and compared, as in `expect(check(3), Ok())`.
+- A host writes `Result<(), E>` in Rust.
+
 ### Optional values
 
 Return `Option<T>` when finding nothing is an ordinary outcome.
@@ -1111,6 +1150,94 @@ sugu --read logs compare.sg monday.log tuesday.log
 - Arguments are always UTF-8, so a program can't be given a file name that isn't. The `�`
   that stands for wrong bytes only finds a file that has `�` in its name.
 
+#### Writing a file (planned)
+
+The compiler doesn't know `files#create`, `files#overwrite`, the service `FileWrite` or the
+option `--write` yet.
+
+This script keeps the errors of a build in a new report.
+
+```sugu
+import std::files
+import std::input
+import std::text
+
+fn main(args: Array<String>) -> Int {
+    if Array#len(&args) != 1 {
+        printError("give the name of the report")
+        return 2
+    }
+    match save(args[0]) {
+        Ok => return 0
+        Err(reason) => match reason {
+            AlreadyExists => printError("there is a report with this name already")
+            else => printError("cannot write it")
+        }
+    }
+    return 1
+}
+
+fn save(name: String) -> Result<Nothing, files::WriteError> {
+    let errors: Array<String> = []
+    while true {
+        match input#line() {
+            Some(line) => {
+                if text#contains(line, part: "error") {
+                    Array#push(&mut errors, line + "\n")
+                }
+            }
+            None => break
+        }
+    }
+    return files#create(name, String#join(&errors, ""))
+}
+
+test "keeps errors and never replaces a report" {
+    let files: Map<String, String> = Map()
+    provide {Input = "ok\nerror a\n", FileWrite = &mut files} {
+        expect(save("today"), Ok())
+        expect(save("today"), Err(files::WriteError#AlreadyExists))
+    }
+    expect(files["today"], "error a\n")
+}
+```
+
+```sh
+make 2>&1 | sugu --write reports keep.sg today.txt
+```
+
+There are two functions, so a script always says whether an old file may be lost.
+
+| | There is no such file | There is one |
+| --- | --- | --- |
+| `files#create(name, text)` | makes it | `AlreadyExists`, and the file stays as it is |
+| `files#overwrite(name, text)` | makes it | has the new text afterwards |
+
+Both are declared with `(name: String, text: String) -> Result<Nothing, WriteError> needs
+{FileWrite}`.
+
+| `WriteError` | When |
+| --- | --- |
+| `Disallowed` | the name breaks a [rule for names](#reading-a-file), or a folder in it is a symbolic link. For `overwrite` also if the file itself is one |
+| `Missing` | a folder in the name doesn't exist. No folder is made |
+| `AlreadyExists` | only for `create`: something has this name, also a folder or a link |
+| `NotAFile` | only for `overwrite`: it is a folder, or something else that isn't a regular file |
+| `TooLarge` | the text has more than 67,108,864 bytes |
+| `Failed` | anything else, such as a full disk or a file that this user can't change |
+
+- Anyone who opens the file sees all of the old text or all of the new one, also when the
+  write fails or the program is stopped. The new text first goes into a hidden file beside
+  it, which then takes the name in one step.
+- This is no promise about a power failure. The system may write to the disk later.
+- A program that is stopped by force can leave the hidden file behind. Its name starts with
+  `.sugu-`. A write that fails removes it.
+- `overwrite` keeps the permissions of the old file. A file that is read-only gives `Failed`
+  and stays, even if the folder would allow replacing it. Other hard links to the old file
+  keep the old text.
+- If two programs overwrite a file at the same time, the last one wins.
+- A disk without hard links, such as many USB sticks, gives `Failed` for `create`.
+- Nothing can delete, rename or append yet.
+
 #### Staying inside the folder
 
 - The folder is opened once, before the program starts. The way to it may lead through
@@ -1139,8 +1266,20 @@ sugu --read logs compare.sg monday.log tuesday.log
   the rules for names, and what it returns has the same size limit.
 - In a test, `provide {FileRead = &files} { … }` gives a `Map<String, String>` from names to
   texts. The same rules for names and size hold, and a name that isn't in the map is
-  `Missing`. Nothing can change the map inside the block. `provide {Input = text, FileRead =
+  `Missing`. With `FileRead` alone, nothing can change the map inside the block. `provide {Input = text, FileRead =
   &files} { … }` gives both, and each service stands at most once.
+- Writing (planned) works the same way with `--write FOLDER` and the service `FileWrite`. It is a
+  permission of its own. `--write` doesn't allow reading, both can name the same folder or
+  two different ones, and each stands at most once, in any order.
+- A folder is a real limit only if nothing in it is trusted by others. A script that may
+  write where programs, settings or a `.git` folder are can change what they do. Give it a
+  folder for its results.
+- Native programs write to the folder they were started in, and a host offers writing or
+  doesn't.
+- In a test, `provide {FileWrite = &mut files} { … }` writes into the map, and the test can
+  look at it after the block. Inside the block, the test itself can't use the map. If
+  `FileRead = &files` in the same `provide` names the same variable, the block reads what it
+  wrote. Two different maps stand for two folders.
 
 ### Declarations and names
 
