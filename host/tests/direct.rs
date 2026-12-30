@@ -1,4 +1,4 @@
-//! The first program for the development backend. Both runs have fixed answers.
+//! The interpreter and the direct backend must agree on output and panic locations.
 
 use std::fs;
 use std::path::Path;
@@ -7,15 +7,81 @@ use std::process::Command;
 #[cfg(feature = "direct")]
 #[test]
 fn direct_exits_quietly_when_the_reader_has_closed_the_pipe() {
+    let path =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("pipe-{}.sg", std::process::id()));
+    // The failed write should stop the loop before the overflow.
+    fs::write(
+        &path,
+        "fn main() {\nfor i in 0..10000 { print(i) }\nprint(2147483647 + 1)\n}",
+    )
+    .unwrap();
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
     let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
-        .args(["direct", "tests/direct"])
+        .arg("direct")
+        .arg(&path)
         .stdout(writer)
         .output()
         .unwrap();
+    fs::remove_file(path).unwrap();
     assert_eq!(output.status.code(), Some(141), "{output:?}");
     assert!(output.stderr.is_empty());
+}
+
+#[cfg(feature = "direct")]
+#[test]
+fn nested_loops_forward_a_borrow_and_recursion_stops_at_the_call_limit() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("loops-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let source = r#"struct Row {
+    n: Int
+    label: String
+}
+fn advance(row: &mut Row, stop: Int) {
+    if row.n >= stop { return }
+    row.n = row.n + 1
+    row.label = String#fromInt(row.n)
+    if row.n >= 5012 { print(row.label) }
+    repeat(&mut row, stop)
+}
+fn repeat(row: &mut Row, stop: Int) {
+    advance(&mut row, stop)
+}
+fn main() {
+    let row = Row(n: 0, label: String#fromInt(0))
+    for i in -2..2 {
+        let j = 0
+        while j < 5 {
+            j = j + 1
+            if j == 2 { continue }
+            if j > 3 { break }
+            if i <= 0 {
+                advance(&mut row, row.n + j)
+            } else {
+                print(row.label, j)
+            }
+        }
+    }
+    print(row.n)
+    advance(&mut row, 10000)
+}
+"#;
+    fs::write(root.join("loops.sg"), source).unwrap();
+    for command in ["run", "direct"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .current_dir(&root)
+            .args([command, "loops.sg"])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(101), "{command}: {output:?}");
+        // main plus 5,000 advances and 4,999 repeats fill the stack.
+        assert_eq!(output.stdout, b"12 1\n12 3\n12\n5012\n");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            "panic: call depth limit exceeded\n  at loops.sg:10:5\n"
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[cfg(feature = "direct")]

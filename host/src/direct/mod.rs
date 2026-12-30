@@ -1,6 +1,5 @@
-//! First direct backend. A Sugu call passes the runtime followed by one
-//! machine word per argument. A nonzero return identifies the failing add.
-//! Only a parameterless main calling leaf procedures is supported so far.
+//! A call passes the runtime, remaining depth and one word per argument.
+//! A nonzero return unwinds through every caller's cleanup block.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "amd64.rs"]
 mod arch;
@@ -13,26 +12,29 @@ mod runtime;
 use arch::{A, ARGS, B, FP, SP};
 use runtime::Runtime;
 use std::collections::BTreeMap;
+use std::io::{self, Write};
 use std::rc::Rc;
 use sugu::Span;
 use sugu::ir::{
-    Argument, BinOp, Callee, Function, Mode, Operand, Place, Program, Rvalue, Step, Stmt, TextOp,
-    Ty,
+    Argument, BinOp, Callee, Function, Mode, Offset, Operand, PANIC_CALL_DEPTH, PANIC_OVERFLOW,
+    Place, Program, Rvalue, Step, Stmt, Symbol, TextOp, Ty,
 };
 
-// SP points at outgoing stack arguments. Two private words follow them.
+// SP points at outgoing stack arguments. Three private words follow them.
 // Fixed frames keep every addressing displacement in range on both targets.
 const FRAME: u32 = 2048;
 const CONTEXT: usize = 16;
-const STATUS: usize = CONTEXT + 1;
+const DEPTH: usize = CONTEXT + 1;
+const STATUS: usize = DEPTH + 1;
 const FIRST_LOCAL: usize = STATUS + 1;
 // Even conditional branches can reach across the whole mapping on ARM64.
 const MAX_CODE: usize = 512 * 1024;
 const UNSUPPORTED: &str = "program outside the direct generator's supported subset";
 type Result<T> = std::result::Result<T, &'static str>;
-type Site = (Rc<str>, Span);
+type Site = (Rc<str>, Span, &'static str);
 
 enum Branch {
+    Call,
     Always,
     Zero,
     Nonzero,
@@ -43,6 +45,10 @@ enum Branch {
 struct Code(Vec<u8>);
 
 impl Code {
+    fn patch(&mut self, at: usize) {
+        self.patch_to(at, self.0.len());
+    }
+
     fn argument(&mut self, index: usize) {
         if let Some(&reg) = ARGS.get(index) {
             self.copy(reg, A);
@@ -60,58 +66,62 @@ impl Code {
 #[derive(Default)]
 struct Generator<'a> {
     code: Code,
-    targets: BTreeMap<(&'a str, &'a str), usize>,
+    calls: Vec<(usize, &'a Symbol)>,
     traps: Vec<Site>,
 }
 
 pub(super) struct Outcome {
-    pub output: String,
-    pub panic: Option<Site>,
+    pub result: io::Result<Option<Site>>,
     #[cfg(test)]
     releases: Vec<(String, usize)>,
 }
 
 /// Accepts the validated program from package::compile. Reject the entire
 /// unsupported subset before mapping any executable memory.
-pub(super) fn run(program: &Program) -> std::result::Result<Outcome, String> {
+pub(super) fn run(
+    program: &Program,
+    output: &mut dyn Write,
+) -> std::result::Result<Outcome, String> {
     let entry = program.main.as_ref().unwrap();
     let main = &program.modules[&entry.module].functions[&entry.name];
     if !main.param_modes.is_empty() {
         return Err(UNSUPPORTED.into());
     }
     let mut generator = Generator::default();
+    let mut targets = BTreeMap::new();
     for (module, file) in &program.modules {
         for (name, function) in &file.functions {
-            if module == &entry.module && name == &entry.name {
-                continue;
-            }
-            if !function.callees.is_empty() {
-                return Err(UNSUPPORTED.into());
-            }
             let start = generator.function(module, function)?;
-            generator.targets.insert((module, name), start);
+            targets.insert((module, name), start);
         }
     }
-    let start = generator.function(&entry.module, main)?;
-    let mut runtime = Runtime::default();
-    // SAFETY: all targets are resolved before use. Main takes just the
-    // runtime. Frames are bounded and callees cannot call other Sugu code.
+    for (at, symbol) in generator.calls {
+        generator
+            .code
+            .patch_to(at, targets[&(&symbol.module, &symbol.name)]);
+    }
+    let start = targets[&(&entry.module, &entry.name)];
+    let mut runtime = Runtime::new(output);
+    // SAFETY: all calls target complete procedures. Main takes only the
+    // two hidden arguments. At MAX_CALL_DEPTH the fixed frames use less
+    // than 20 MiB of the CLI worker's 512 MiB stack.
     let status = unsafe { memory::execute(&generator.code.0, start, &mut runtime) }
         .map_err(|error| format!("cannot run generated code: {error}"))?;
     if !runtime.all_released() {
         return Err("direct generator left owned text alive".into());
     }
-    let panic = status.checked_sub(1).map(|id| generator.traps[id].clone());
     Ok(Outcome {
-        output: runtime.output,
-        panic,
+        result: match runtime.error {
+            Some(error) => Err(error),
+            None => Ok(status.checked_sub(1).map(|id| generator.traps[id].clone())),
+        },
         #[cfg(test)]
         releases: runtime.releases,
     })
 }
 
-impl Generator<'_> {
-    fn function(&mut self, module: &Rc<str>, f: &Function) -> Result<usize> {
+impl<'p> Generator<'p> {
+    fn function(&mut self, module: &Rc<str>, f: &'p Function) -> Result<usize> {
         if f.ret.is_some() || f.param_modes.len() > CONTEXT {
             return Err(UNSUPPORTED);
         }
@@ -151,12 +161,14 @@ impl Generator<'_> {
         let start = self.code.0.len();
         self.code.enter();
         self.code.store(ARGS[0], SP, CONTEXT);
+        self.code.store(ARGS[1], SP, DEPTH);
         for (i, &slot) in locals.iter().take(f.param_modes.len()).enumerate() {
-            if let Some(&reg) = ARGS.get(i + 1) {
+            let arg = i + 2;
+            if let Some(&reg) = ARGS.get(arg) {
                 self.code.store(reg, SP, slot);
             } else {
                 // Saved FP and return address precede the incoming stack words.
-                self.code.load(A, FP, 2 + i + 1 - ARGS.len());
+                self.code.load(A, FP, 2 + arg - ARGS.len());
                 self.code.store(A, SP, slot);
             }
         }
@@ -166,14 +178,14 @@ impl Generator<'_> {
         }
         let mut body = Body {
             code: &mut self.code,
-            targets: &self.targets,
+            calls: &mut self.calls,
             traps: &mut self.traps,
             exits: Vec::new(),
             module,
             f,
             locals,
         };
-        body.statements(&f.body)?;
+        body.statements(&f.body, None)?;
         body.code.constant(0);
         for at in body.exits {
             body.code.patch(at);
@@ -196,17 +208,31 @@ impl Generator<'_> {
     }
 }
 
-struct Body<'a> {
+struct Loop {
+    start: usize,
+    breaks: Vec<usize>,
+}
+
+struct Body<'a, 'p> {
     code: &'a mut Code,
-    targets: &'a BTreeMap<(&'a str, &'a str), usize>,
+    calls: &'a mut Vec<(usize, &'p Symbol)>,
     traps: &'a mut Vec<Site>,
     exits: Vec<usize>,
     module: &'a Rc<str>,
-    f: &'a Function,
+    f: &'p Function,
     locals: Vec<usize>,
 }
 
-impl Body<'_> {
+impl Body<'_, '_> {
+    fn require(&mut self, ok: Branch, span: Offset, message: &'static str) {
+        let next = self.code.branch(ok);
+        self.traps
+            .push((self.module.clone(), span.at(self.f.origin), message));
+        self.code.constant(self.traps.len() as u32);
+        self.exits.push(self.code.branch(Branch::Always));
+        self.code.patch(next);
+    }
+
     fn operand(&mut self, value: Operand) -> Result<()> {
         match value {
             Operand::Int(n) => self.code.constant(n as u32),
@@ -271,53 +297,63 @@ impl Body<'_> {
                 self.code.argument(1);
                 self.code.helper(runtime::from_int as *const () as usize);
             }
-            Rvalue::Binary {
-                op: BinOp::Add,
-                lhs,
-                rhs,
-                span,
-            } => {
+            Rvalue::Binary { op, lhs, rhs, span } => {
                 self.operand(*rhs)?;
                 self.code.copy(B, A);
                 self.operand(*lhs)?;
-                self.code.add();
-                let ok = self.code.branch(Branch::NoOverflow);
-                self.traps
-                    .push((self.module.clone(), span.at(self.f.origin)));
-                self.code.constant(self.traps.len() as u32);
-                self.exits.push(self.code.branch(Branch::Always));
-                self.code.patch(ok);
+                match op {
+                    BinOp::Add => {
+                        self.code.add();
+                        self.require(Branch::NoOverflow, *span, PANIC_OVERFLOW);
+                    }
+                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne => {
+                        self.code.compare(*op)
+                    }
+                    _ => return Err(UNSUPPORTED),
+                }
             }
             _ => return Err(UNSUPPORTED),
         }
         self.store(dst, None)
     }
 
-    fn call(&mut self, id: usize, args: &[Argument]) -> Result<()> {
-        let symbol = &self.f.callees[id];
-        let target = self
-            .targets
-            .get(&(&symbol.module, &symbol.name))
-            .ok_or(UNSUPPORTED)?;
+    fn call(&mut self, id: usize, args: &[Argument], span: Offset) -> Result<()> {
+        if args.len() > CONTEXT {
+            return Err(UNSUPPORTED);
+        }
         // Load the lowest registers last. The result register doubles as
         // the first argument on ARM64.
         for (i, arg) in args.iter().enumerate().rev() {
             match arg {
                 Argument::Value(op) => self.operand(*op)?,
                 Argument::Borrow { place, .. } if place.path.is_empty() => {
-                    self.code.address(A, SP, self.locals[place.root]);
+                    let slot = self.locals[place.root];
+                    if place.root < self.f.param_modes.len() {
+                        self.code.load(A, SP, slot);
+                    } else {
+                        self.code.address(A, SP, slot);
+                    }
                 }
                 _ => return Err(UNSUPPORTED),
             }
-            self.code.argument(i + 1);
+            self.code.argument(i + 2);
         }
+        // The current frame counts towards the limit. No global counter
+        // needs restoring on early returns or panics.
+        self.code.constant(u32::MAX);
+        self.code.copy(B, A);
+        self.code.load(A, SP, DEPTH);
+        self.code.add();
+        self.require(Branch::Nonzero, span, PANIC_CALL_DEPTH);
+        self.code.argument(1);
         self.code.load(ARGS[0], SP, CONTEXT);
-        self.code.call(*target);
+        self.calls
+            .push((self.code.branch(Branch::Call), &self.f.callees[id]));
         self.exits.push(self.code.branch(Branch::Nonzero));
         Ok(())
     }
 
-    fn statements(&mut self, body: &[Stmt]) -> Result<()> {
+    fn statements(&mut self, body: &[Stmt], mut enclosing: Option<&mut Loop>) -> Result<()> {
         for stmt in body {
             if self.code.0.len() > MAX_CODE {
                 return Err("direct generator code limit exceeded");
@@ -347,17 +383,54 @@ impl Body<'_> {
                 Stmt::Call {
                     callee: Callee::Fn(id),
                     args,
-                    ..
-                } => self.call(*id, args)?,
+                    span,
+                } => self.call(*id, args, *span)?,
                 Stmt::If {
                     cond,
                     then_body,
                     else_body,
-                } if else_body.is_empty() => {
+                } => {
                     self.operand(*cond)?;
+                    // Loop conditions lower to an empty then arm and a break.
+                    if then_body.is_empty() {
+                        let skip = self.code.branch(Branch::Nonzero);
+                        self.statements(else_body, enclosing.as_deref_mut())?;
+                        self.code.patch(skip);
+                        continue;
+                    }
                     let skip = self.code.branch(Branch::Zero);
-                    self.statements(then_body)?;
+                    self.statements(then_body, enclosing.as_deref_mut())?;
+                    let end = (!else_body.is_empty()).then(|| self.code.branch(Branch::Always));
                     self.code.patch(skip);
+                    if let Some(end) = end {
+                        self.statements(else_body, enclosing.as_deref_mut())?;
+                        self.code.patch(end);
+                    }
+                }
+                Stmt::Loop(body) => {
+                    let mut current = Loop {
+                        start: self.code.0.len(),
+                        breaks: Vec::new(),
+                    };
+                    self.statements(body, Some(&mut current))?;
+                    let back = self.code.branch(Branch::Always);
+                    self.code.patch_to(back, current.start);
+                    for at in current.breaks {
+                        self.code.patch(at);
+                    }
+                }
+                Stmt::Break => {
+                    let current = enclosing.as_deref_mut().expect("break inside loop");
+                    current.breaks.push(self.code.branch(Branch::Always));
+                }
+                Stmt::Continue => {
+                    let current = enclosing.as_ref().expect("continue inside loop");
+                    let back = self.code.branch(Branch::Always);
+                    self.code.patch_to(back, current.start);
+                }
+                Stmt::Return(None) => {
+                    self.code.constant(0);
+                    self.exits.push(self.code.branch(Branch::Always));
                 }
                 Stmt::Print {
                     values,
@@ -375,6 +448,7 @@ impl Body<'_> {
                         self.operand(op)?;
                         self.code.argument(1);
                         self.code.helper(runtime::print as *const () as usize);
+                        self.exits.push(self.code.branch(Branch::Nonzero));
                     }
                 }
                 _ => return Err(UNSUPPORTED),
@@ -395,15 +469,15 @@ fn replacement_and_both_exits_release_each_buffer_at_its_last_owner() {
     )
     .unwrap();
     let main = include_str!("../../tests/direct/main.sg");
-    for (flag, printed) in [("false", 12), ("true", 6)] {
+    for (flag, printed) in [("false", 2), ("true", 1)] {
         fs::write(root.join("main.sg"), main.replace("false", flag)).unwrap();
         let program = sugu::package::compile(&root).unwrap();
-        let outcome = run(&program).unwrap();
+        let outcome = run(&program, &mut std::io::sink()).unwrap();
         // The old label dies before printing. The temporary dies after
         // the first line. Only the normal return prints a second line.
         assert_eq!(
             outcome.releases,
-            [("0".into(), 0), ("36".into(), 6), ("37".into(), printed)]
+            [("0".into(), 0), ("36".into(), 1), ("37".into(), printed)]
         );
     }
     fs::remove_dir_all(root).unwrap();

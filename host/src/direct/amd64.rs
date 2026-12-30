@@ -1,5 +1,5 @@
 //! System V AMD64. RAX holds the current result, R10 the other operand.
-use super::{Branch, Code, FRAME};
+use super::{BinOp, Branch, Code, FRAME};
 
 pub(super) const A: u8 = 0;
 pub(super) const B: u8 = 10;
@@ -58,8 +58,23 @@ impl Code {
         self.0.extend([0x44, 0x01, 0xd0]); // add eax,r10d
     }
 
+    pub fn compare(&mut self, op: BinOp) {
+        let set = match op {
+            BinOp::Eq => 0x94,
+            BinOp::Ne => 0x95,
+            BinOp::Lt => 0x9c,
+            BinOp::Ge => 0x9d,
+            BinOp::Le => 0x9e,
+            BinOp::Gt => 0x9f,
+            _ => unreachable!(),
+        };
+        self.0
+            .extend([0x44, 0x39, 0xd0, 0x0f, set, 0xc0, 0x0f, 0xb6, 0xc0]); // cmp eax,r10d; setcc al; movzx eax,al
+    }
+
     pub fn branch(&mut self, when: Branch) -> usize {
         match when {
+            Branch::Call => self.0.push(0xe8),
             Branch::Always => self.0.push(0xe9),
             Branch::NoOverflow => self.0.extend([0x0f, 0x81]),
             Branch::Zero => self.0.extend([0x85, 0xc0, 0x0f, 0x84]),
@@ -70,15 +85,9 @@ impl Code {
         at
     }
 
-    pub fn patch(&mut self, at: usize) {
-        let distance = self.0.len() - at - 4;
-        self.0[at..at + 4].copy_from_slice(&(distance as u32).to_le_bytes());
-    }
-
-    pub fn call(&mut self, target: usize) {
-        let distance = target as i32 - self.0.len() as i32 - 5;
-        self.0.push(0xe8);
-        self.0.extend(distance.to_le_bytes());
+    pub fn patch_to(&mut self, at: usize, target: usize) {
+        let distance = target as i32 - at as i32 - 4;
+        self.0[at..at + 4].copy_from_slice(&distance.to_le_bytes());
     }
 
     pub fn host(&mut self, address: usize) {
