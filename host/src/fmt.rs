@@ -229,8 +229,8 @@ impl Reader {
         let mut type_depth = 0;
         loop {
             if let Some(Node::Comment { text, alone }) = self.comment() {
-                let ends_item =
-                    matches!(self.peek(), Some(Tok::Comma | Tok::RParen | Tok::RBracket));
+                let ends_item = type_depth == 0
+                    && matches!(self.peek(), Some(Tok::Comma | Tok::RParen | Tok::RBracket));
                 let before = items.last_mut().filter(|last| last.beside.is_none());
                 if !item.nodes.is_empty() {
                     if !alone && ends_item && item.beside.is_none() {
@@ -650,6 +650,14 @@ mod tests {
     fn a_comment_between_a_name_and_its_arguments_keeps_the_commas() {
         let source = "fn f() {\n    g(h // why\n    (1, // one\n    2))\n}\n";
         let formatted = format(source).unwrap();
+        assert_eq!(format(&formatted).unwrap(), formatted);
+    }
+
+    #[test]
+    fn comments_stay_with_each_result_type_in_a_parameter() {
+        let source = "fn f(r: Result<Int // the value\n, String // why\n>, n: Int) {}\n";
+        let formatted = format(source).unwrap();
+        assert!(formatted.contains("Result<Int // the value\n        , String // why\n        >,"));
         assert_eq!(format(&formatted).unwrap(), formatted);
     }
 
