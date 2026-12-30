@@ -774,6 +774,7 @@ fn no_script_writes_into_the_cache_that_sugu_runs() {
         let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
             .current_dir(&program.dir)
             .env("XDG_CACHE_HOME", program.dir.join("caches"))
+            .env("HOME", program.dir.join("home"))
             .args(["--write", write, "put.sg", name])
             .output()
             .unwrap();
@@ -795,26 +796,57 @@ fn main(args: Array<String>) {
 "#,
     )
     .unwrap();
-    fs::create_dir_all(cache.join("objects/deeper")).unwrap();
+    fs::create_dir_all(cache.join("objects-2/deeper")).unwrap();
     symlink(program.dir.join("caches"), program.dir.join("link")).unwrap();
     for (write, name) in [
         (".", "caches/sugu/x"),
-        (".", "caches/sugu/objects/x"),
-        (".", "caches/sugu/objects/deeper/x"),
-        ("caches", "sugu/objects/x"),
+        (".", "caches/sugu/objects-2/x"),
+        (".", "caches/sugu/objects-2/deeper/x"),
+        ("caches", "sugu/objects-2/x"),
         ("caches/sugu", "x"),
-        ("caches/sugu", "objects/x"),
-        ("caches/sugu/objects", "x"),
-        ("caches/sugu/objects/deeper", "x"),
+        ("caches/sugu", "objects-2/x"),
+        ("caches/sugu/objects-2", "x"),
+        ("caches/sugu/objects-2/deeper", "x"),
         ("link", "sugu/x"),
-        ("link/sugu/objects", "x"),
+        ("link/sugu/objects-2", "x"),
     ] {
         assert_eq!(run(write, name), "closed\n", "{write} {name}");
     }
-    for folder in ["", "objects", "objects/deeper"] {
+    for folder in ["", "objects-2", "objects-2/deeper"] {
         assert!(planted(&cache.join(folder)).is_empty(), "{folder}");
     }
+    // The default place stays closed even if this start keeps its cache elsewhere.
+    let default = match cfg!(target_os = "macos") {
+        true => "home/Library/Caches",
+        false => "home/.cache",
+    };
+    let below = format!("{default}/sugu/objects-2");
+    fs::create_dir_all(program.dir.join(&below)).unwrap();
+    assert_eq!(run(".", &format!("{below}/x")), "closed\n");
+    assert_eq!(run(&below, "x"), "closed\n");
+    assert_eq!(run(".", &format!("{default}/x")), "written\n");
     // Everything beside it stays open.
     assert_eq!(run(".", "caches/x"), "written\n");
     assert_eq!(run("caches", "y"), "written\n");
+}
+
+#[test]
+fn reading_works_below_a_folder_that_is_closed() {
+    let program = Program::new("below");
+    let inner = program.dir.join("closed/inner");
+    fs::create_dir_all(&inner).unwrap();
+    fs::write(inner.join("file"), "text").unwrap();
+    fs::write(
+        inner.join("show.sg"),
+        "import std::files\nfn main() {\nmatch files#read(\"file\") {\n\
+         Ok(text) => print(text)\nErr(reason) => print(\"no\")\n}\n}\n",
+    )
+    .unwrap();
+    let script = "chmod 000 .. && \"$0\" --read . show.sg; chmod 700 ..";
+    let output = Command::new("sh")
+        .args(["-c", script, env!("CARGO_BIN_EXE_sugu")])
+        .current_dir(&inner)
+        .output()
+        .unwrap();
+    assert_eq!(text(&output.stdout), "text\n", "{output:?}");
 }

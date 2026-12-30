@@ -102,7 +102,7 @@ impl Project {
     }
 
     fn entries(&self) -> Vec<PathBuf> {
-        let Ok(entries) = fs::read_dir(self.0.join("caches/sugu/objects")) else {
+        let Ok(entries) = fs::read_dir(self.0.join("caches/sugu/objects-2")) else {
             return Vec::new();
         };
         entries.map(|entry| entry.unwrap().path()).collect()
@@ -448,7 +448,7 @@ fn no_cache_neither_reads_nor_writes() {
     };
     assert_eq!(project.build(without_cache).0, 2);
     assert!(project.entries().is_empty());
-    assert!(!project.0.join("caches/sugu/check").exists());
+    assert!(!project.0.join("caches/sugu/check-2").exists());
     assert_eq!(project.build(|_| ()).0, 2);
     assert_eq!(project.build(without_cache).0, 2);
 }
@@ -480,7 +480,7 @@ fn a_cache_that_others_can_write_to_is_not_used() {
     };
     assert_eq!(project.build(|_| {}).0, 2);
     assert_eq!(project.build(|_| {}).0, 0);
-    for folder in [caches.clone(), caches.join("objects")] {
+    for folder in [caches.clone(), caches.join("objects-2")] {
         for open in [0o777, 0o770, 0o702] {
             mode(&folder, open);
             assert_eq!(project.build(|_| {}).0, 2, "{folder:?} {open:o}");
@@ -493,7 +493,65 @@ fn a_cache_that_others_can_write_to_is_not_used() {
     fs::rename(&caches, &elsewhere).unwrap();
     symlink(&elsewhere, &caches).unwrap();
     assert_eq!(project.build(|_| {}).0, 0);
-    fs::rename(elsewhere.join("objects"), project.0.join("moved")).unwrap();
-    symlink(project.0.join("moved"), elsewhere.join("objects")).unwrap();
+    fs::rename(elsewhere.join("objects-2"), project.0.join("moved")).unwrap();
+    symlink(project.0.join("moved"), elsewhere.join("objects-2")).unwrap();
     assert_eq!(project.build(|_| {}).0, 2);
+}
+
+#[test]
+fn an_entry_that_others_could_have_written_is_made_again() {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    let project = Project::new("entry");
+    assert_eq!(project.build(|_| {}).0, 2);
+    let entry = project.entries().remove(0);
+    assert_eq!(entry.metadata().unwrap().mode() & 0o777, 0o600);
+    for open in [0o666, 0o620] {
+        fs::set_permissions(&entry, fs::Permissions::from_mode(open)).unwrap();
+        assert_eq!(project.build(|_| {}).0, 1, "{open:o}");
+        assert_eq!(project.build(|_| {}).0, 0);
+    }
+    let elsewhere = project.0.join("elsewhere");
+    fs::rename(&entry, &elsewhere).unwrap();
+    symlink(&elsewhere, &entry).unwrap();
+    assert_eq!(project.build(|_| {}).0, 1);
+}
+
+#[test]
+fn a_cache_that_others_can_replace_is_not_used() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::new("above");
+    // Not below a folder that is closed to others, where the difference wouldn't show.
+    let shared = Path::new("/tmp").join(format!("sugu-above-{}", std::process::id()));
+    let caches = shared.join("caches");
+    fs::create_dir_all(&caches).unwrap();
+    let set = |folder: &Path, mode| {
+        fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let build = || {
+        let counted = project.build(|command| {
+            command.env("XDG_CACHE_HOME", &caches);
+        });
+        counted.0
+    };
+    set(&shared, 0o755);
+    set(&caches, 0o755);
+    assert_eq!(build(), 2);
+    assert_eq!(build(), 0);
+    for (folder, others, compiled) in [
+        (&caches, 0o777, 2),
+        (&caches, 0o775, 2),
+        // Like `/tmp`: only the owner of something may replace it.
+        (&caches, 0o1777, 0),
+        (&shared, 0o777, 2),
+    ] {
+        set(folder, others);
+        assert_eq!(build(), compiled, "{folder:?} {others:o}");
+        set(folder, 0o755);
+        assert_eq!(build(), 0);
+    }
+    // Nobody else gets below a folder that is closed to them.
+    set(&shared, 0o700);
+    set(&caches, 0o777);
+    assert_eq!(build(), 0);
+    fs::remove_dir_all(shared).unwrap();
 }

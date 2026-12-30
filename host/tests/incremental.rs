@@ -44,7 +44,7 @@ impl Project {
     }
 
     fn entries(&self) -> Vec<PathBuf> {
-        let Ok(entries) = fs::read_dir(self.0.join("cache/sugu/check")) else {
+        let Ok(entries) = fs::read_dir(self.0.join("cache/sugu/check-2")) else {
             return vec![];
         };
         entries.map(|e| e.unwrap().path()).collect()

@@ -76,8 +76,8 @@ const NAME_TOO_LONG: i32 = if cfg!(target_os = "macos") { 63 } else { 36 };
 /// about which folder this is.
 pub struct Folder {
     folder: OwnedFd,
-    /// The numbers of this folder and of those that it lies in.
-    above: Vec<Number>,
+    /// The numbers of this folder and of those that it lies in, if the way there is open.
+    above: Option<Vec<Number>>,
 }
 
 /// The disk and the number on it, by which the system knows a folder under any name.
@@ -96,10 +96,13 @@ impl Folder {
             .read(true)
             .custom_flags(flags)
             .open(&path)?;
-        let path = path.as_ref().canonicalize()?;
-        let above = path.ancestors().map(|path| Ok(number(&path.metadata()?)));
-        let mut above = above.collect::<io::Result<Vec<_>>>()?;
-        above.push(number(&folder.metadata()?));
+        let this = number(&folder.metadata()?);
+        let above = path.as_ref().canonicalize().and_then(|path| {
+            let above = path.ancestors().map(|path| Ok(number(&path.metadata()?)));
+            above.chain([Ok(this)]).collect::<io::Result<_>>()
+        });
+        // Only writing needs to know what lies above.
+        let above = above.ok();
         Ok(Self {
             folder: folder.into(),
             above,
@@ -108,7 +111,7 @@ impl Folder {
 
     /// The text of a file, by a name with parts between `/`.
     pub fn read(&self, name: &str) -> Result<String, FileError> {
-        let (folder, last) = self.reach(name, &[])?;
+        let (folder, last) = self.reach(name, None)?;
         let folder = folder.as_ref().unwrap_or(&self.folder);
         let file =
             open(folder, &last, flag::NONBLOCK).map_err(|error| match error.raw_os_error() {
@@ -126,13 +129,19 @@ impl Folder {
         if text.len() > LARGEST_FILE {
             return Err(WriteError::TooLarge);
         }
-        // Sugu links and runs what lies in its own cache.
-        let cache = crate::cache::folders();
-        let (folder, last) = self.reach(name, &cache).map_err(|error| match error {
+        let mut passed = self.above.clone().ok_or(WriteError::Failed)?;
+        let reached = self.reach(name, Some(&mut passed));
+        let (folder, last) = reached.map_err(|error| match error {
             FileError::Disallowed => WriteError::Disallowed,
             FileError::Missing => WriteError::Missing,
             _ => WriteError::Failed,
         })?;
+        // Sugu links and runs what lies in its own cache. Asked only now, because another
+        // Sugu may have made the cache while we were on the way.
+        let cache = crate::cache::folders();
+        if passed.iter().any(|folder| cache.contains(folder)) {
+            return Err(WriteError::Disallowed);
+        }
         let folder = folder.as_ref().unwrap_or(&self.folder);
         let old = match how {
             WriteMode::Create if exists(folder, &last) => return Err(WriteError::AlreadyExists),
@@ -151,16 +160,13 @@ impl Folder {
         hidden.publish(&last, how)
     }
 
-    /// The folder that the last part of a name lies in, or `None` for this one. The way
-    /// there must not lead through a `closed` folder.
+    /// The folder that the last part of a name lies in, or `None` for this one. Adds the
+    /// numbers of the folders on the way to `passed`.
     fn reach(
         &self,
         name: &str,
-        closed: &[Number],
+        mut passed: Option<&mut Vec<Number>>,
     ) -> Result<(Option<OwnedFd>, CString), FileError> {
-        if self.above.iter().any(|folder| closed.contains(folder)) {
-            return Err(FileError::Disallowed);
-        }
         let mut parts = name.split('/').peekable();
         let mut folder: Option<OwnedFd> = None;
         while let Some(part) = parts.next() {
@@ -173,9 +179,9 @@ impl Folder {
                 return Ok((folder, part));
             }
             let next = File::from(enter(folder.as_ref().unwrap_or(&self.folder), &part)?);
-            let about = next.metadata().map_err(|_| FileError::Failed)?;
-            if closed.contains(&number(&about)) {
-                return Err(FileError::Disallowed);
+            if let Some(passed) = &mut passed {
+                let about = next.metadata().map_err(|_| FileError::Failed)?;
+                passed.push(number(&about));
             }
             folder = Some(next.into());
         }

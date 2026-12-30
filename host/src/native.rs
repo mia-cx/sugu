@@ -140,7 +140,7 @@ impl ObjectCache {
     /// `None` leads to an ordinary build.
     fn open(compiler: &Compiler, program: &Path) -> Option<Self> {
         Some(ObjectCache {
-            files: Cache::open("objects", CACHE_LIMIT)?,
+            files: Cache::open("objects-2", CACHE_LIMIT)?,
             compiler: compiler.identity(program)?,
         })
     }
