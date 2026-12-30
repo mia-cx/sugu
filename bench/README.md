@@ -53,10 +53,12 @@ when each of the three text buffers loses its last owner.
 
 The experimental command generates machine code in memory from checked Sugu.
 Start with a parameterless `main` that can return an integer exit status.
-Functions can pass and return `Int`, `Bool`, `String` and lists of these types.
-They can call each other recursively and pass borrowed flat structs on to
-other functions. The same 10,000-call
-limit applies as in the interpreter. Each procedure gets a stack frame sized
+Functions can pass and return `Int`, `Bool`, `String`, structs and lists.
+Structs and lists can contain one another. Try
+`cargo run --features direct -- direct tests/run/for-array-fields.sg` to
+edit one field of a tile while reading another. Active calls share the
+interpreter's limits of 10,000 calls and 64 MiB, including the paths of
+borrowed fields and elements. Each procedure gets a stack frame sized
 for its arguments, locals and temporaries. The generator refuses a program
 before it starts if any frame needs more than 4,080 bytes. Generated code
 is limited to 512 KiB per function and 128 MiB for the whole program.
@@ -70,7 +72,8 @@ iteration, moves, element borrows, `replace`, `Array#len`, `Array#push`,
 `Array#remove` and `Array#copy`. List capacity and computed strings share
 the interpreter's 64 MiB limit. Each nonempty computed string counts once
 until its last owner lets go. Literals are free.
-It refuses unsupported operations before execution. Use only trusted inputs.
+Only functions reachable from `main` are generated. An unsupported operation
+in any of them stops the build before execution. Use only trusted inputs.
 Normal builds omit this command.
 
 On Linux amd64, `sh bench/direct-size.sh` builds the same revision twice.
