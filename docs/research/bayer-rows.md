@@ -1,9 +1,16 @@
-# What the first image plugin costs
+# What an image plugin costs
 
-A megapixel took **26 ms to pass through Sugu unchanged and 1.16 seconds
-with Bayer**. The interpreter spent about 98% of the time on the extra work
-in the plugin. A faster way to pass rows would save at most a small part of
-that time. For a live preview, try running the same code as machine code.
+As machine code, a Bayer plugin takes **92 ms for a megapixel**. In the interpreter, the same
+file takes 1.1 seconds. Both give the same bytes.
+
+| One megapixel | Interpreter | Machine code |
+| --- | --- | --- |
+| Each row unchanged | 26 ms | 5 ms |
+| [Bayer](../../examples/photo/bayer.sg) | 1.1 s | 92 ms |
+| [Half the size](../../examples/photo/half.sg) | 582 ms | 50 ms |
+
+A photo of 3462 × 2309 pixels, made half its size and then dithered, took 0.67 s instead of
+6.6 s. That is the whole command, with reading the JPEG, matching the colours and writing the PNG.
 
 ## Run it
 
@@ -13,17 +20,15 @@ cargo bench --bench rows
 ```
 
 The [benchmark](../../examples/photo/benches/rows.rs) passes the same 1000 × 1000
-RGBA image to two scripts. One returns each row untouched. The other applies
-[8 × 8 Bayer](../../examples/photo/bayer.sg) at full strength. Each time includes
-one compilation, converting bytes to integers and back, 1000 calls, checking
-the results and building a new image. File handling and palette matching
-are outside the measurement.
+RGBA image to each script, both ways. Each time includes one compilation, converting bytes to
+integers and back, one call per row (or per two rows), checking the results and building a new
+image. File handling and palette matching are outside the measurement. It takes the middle one
+of five runs, and stops if the two ways differ or a supported system uses the interpreter for both.
 
-On Linux amd64 with a Ryzen 9 7950X, five runs of the release benchmark gave
-medians of 25.9 ms and 1162 ms. The difference of 1136 ms estimates the extra
-cost of Bayer, including its extra compilation work. Peak resident memory
-for the whole process ranged from 10,940 to 11,204 KiB across those runs.
-That includes the input and output images. The interpreter gets a row at a time.
+The table is from Linux amd64 with a Ryzen 9 7950X. Three runs of the benchmark differed by at
+most 2 ms for machine code. Apple silicon isn't measured yet.
+
+[Which functions get machine code](../embedding.md#machine-code) is in the embedding guide.
 
 ## What matched
 
@@ -41,10 +46,9 @@ input all leave the input and the previous output intact.
 
 ## Half the size
 
-[Half the size](../../examples/photo/half.sg) takes two rows and returns a shorter one. The same
-megapixel took 571 ms (567 to 575 in three runs), again nearly all of it in the interpreter.
-On opaque noise with even sides, all bytes matched Ditherette's area resize.
+The plugin takes two rows and returns a shorter one. On opaque noise with even sides, all
+bytes matched Ditherette's area resize.
 
 A fixed budget didn't fit both plugins. The default of 1,000,000 units of fuel was enough for
 Bayer on the widest row, but not for two such rows here. So the host gives 500 units per pixel
-of width now. A loop without an end still stops.
+of width now. A loop without an end still stops, also as machine code.

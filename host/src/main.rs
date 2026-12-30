@@ -15,14 +15,7 @@ use sugu::package::{self, Problem};
 use sugu::testing::{self, Failure};
 use sugu::{emit_c, ir, native};
 
-#[cfg(generator)]
-mod direct;
-#[cfg(not(generator))]
-#[path = "no_direct.rs"]
-mod direct;
-mod world;
-
-use world::{Refused, World};
+use sugu::direct::{self, Refused, World};
 
 const USAGE: &str = "\
 Usage:

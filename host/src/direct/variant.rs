@@ -1,7 +1,7 @@
 //! A tag selects one contiguous payload. All other words stay empty so
 //! switching cases, including in a loop, releases the previous owners.
 use super::{A, ARGS, B, BinOp, Body, Branch, Loop, Operand, Place, Result, Ty, UNSUPPORTED};
-use sugu::ir::{MatchArm, MatchMode};
+use crate::ir::{MatchArm, MatchMode};
 
 impl Body<'_, '_> {
     pub(super) fn variant(&mut self, dst: usize, tag: usize, value: Option<Operand>) -> Result<()> {
