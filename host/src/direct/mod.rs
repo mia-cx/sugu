@@ -151,7 +151,8 @@ impl Code {
 /// nothing of the program ran.
 pub fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<Outcome, Refused> {
     let entry = plan.main();
-    let mut runtime = Runtime::new(Some(world), crate::interp::DEFAULT_HEAP_LIMIT);
+    let memory = world.memory;
+    let mut runtime = Runtime::new(Some(world), memory);
     let image = link::build(plan, &mut runtime)?;
     let mapping = memory::map(&image.bytes)
         .map_err(|error| Refused(format!("cannot run generated code: {error}")))?;
@@ -181,7 +182,7 @@ pub fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<Outcome,
             [argument, 0, 0, 0],
         )
     };
-    let leaked = !runtime.all_released(crate::interp::DEFAULT_HEAP_LIMIT);
+    let leaked = !runtime.all_released(memory);
     let result = if let Some(error) = runtime.error {
         Err((entry.module.clone(), Trap::Output(error)))
     } else if let Some(id) = status.checked_sub(1) {
@@ -1037,6 +1038,7 @@ fn replacement_and_both_exits_release_each_buffer_at_its_last_owner() {
             programs: None,
             out: &mut std::io::sink(),
             err: &mut std::io::sink(),
+            memory: crate::interp::DEFAULT_HEAP_LIMIT,
         };
         let outcome = run(&program, world).unwrap();
         // The old label dies before printing. The temporary dies after

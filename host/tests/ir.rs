@@ -48,6 +48,7 @@ fn start(program: Program, out: &mut Vec<u8>) -> Result<u8, (std::rc::Rc<str>, i
         programs: None,
         out,
         err: &mut std::io::sink(),
+        memory: interp::DEFAULT_HEAP_LIMIT,
     };
     interp::run(program, world)
 }
