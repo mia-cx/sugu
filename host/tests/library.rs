@@ -213,12 +213,22 @@ fn an_embedded_script_uses_it_and_a_panic_names_its_module() {
     let error = runtime
         .call(&script, "g", &[sugu::Value::Int(i32::MIN)])
         .unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .starts_with("panic: integer overflow at std::math:"),
-        "{error}"
-    );
+    // The error must point past the tests omitted from the embedded source.
+    let sugu::CallError::Panic {
+        message,
+        module,
+        span,
+    } = error
+    else {
+        panic!("{error}");
+    };
+    assert_eq!(message, "integer overflow");
+    assert_eq!(module, "std::math");
+    let line = include_str!("../std/math.sg")
+        .lines()
+        .nth(span.line as usize - 1)
+        .unwrap();
+    assert_eq!(&line[span.col as usize - 1..], "-n");
 }
 
 #[test]

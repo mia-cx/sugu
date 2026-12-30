@@ -8,15 +8,19 @@ use crate::interface::Interface;
 use crate::lower::Interfaces;
 use crate::{ast, lexer, parser};
 
-const MODULES: [(&str, &str); 7] = [
-    ("std::files", include_str!("../std/files.sg")),
-    ("std::process", include_str!("../std/process.sg")),
-    ("std::input", include_str!("../std/input.sg")),
-    ("std::json", include_str!("../std/json.sg")),
-    ("std::math", include_str!("../std/math.sg")),
-    ("std::path", include_str!("../std/path.sg")),
-    ("std::text", include_str!("../std/text.sg")),
-];
+// Only the library test runner links the original sources.
+macro_rules! modules {
+    ($($name:literal),*) => {
+        const MODULES: &[(&str, &str)] = &[$(
+            (concat!("std::", $name), include_str!(concat!(env!("OUT_DIR"), "/", $name, ".sg"))),
+        )*];
+        pub const WITH_TESTS: &[(&str, &str)] = &[$(
+            (concat!("std::", $name), include_str!(concat!("../std/", $name, ".sg"))),
+        )*];
+    };
+}
+
+modules!("files", "process", "input", "json", "math", "path", "text");
 
 /// Modules with such a name come from the app that runs a script.
 pub const HOST: &str = "host::";
@@ -70,14 +74,15 @@ pub fn publish(files: &BTreeMap<Rc<str>, ast::File>) -> Interfaces {
     interfaces
 }
 
-pub fn files() -> BTreeMap<Rc<str>, ast::File> {
+/// Parses the modules for interface publication or the library's own tests.
+pub fn files(modules: &[(&str, &str)]) -> BTreeMap<Rc<str>, ast::File> {
     let parsed = |(name, source): &(&str, &str)| (Rc::from(*name), parse(source));
-    MODULES.iter().map(parsed).collect()
+    modules.iter().map(parsed).collect()
 }
 
 /// Every module whose name is `name` or starts with it, such as `std`.
 pub fn interfaces(name: &str) -> Vec<(&'static str, Interface)> {
-    let mut published = publish(&files());
+    let mut published = publish(&files(MODULES));
     let inside = format!("{name}::");
     let modules = MODULES.iter().map(|(name, _)| *name);
     modules
