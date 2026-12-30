@@ -76,6 +76,14 @@ pub enum Stmt {
         cond: Expr,
         body: Vec<Stmt>,
     },
+    /// `for name in from..to`, without `to` itself.
+    For {
+        name: String,
+        span: Span,
+        from: Expr,
+        to: Expr,
+        body: Vec<Stmt>,
+    },
     Return {
         span: Span,
         value: Option<Expr>,
