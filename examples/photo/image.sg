@@ -1,0 +1,25 @@
+/// A picture that the app keeps.
+move struct Image
+
+/// Why a picture can't be opened.
+enum OpenError {
+    Missing
+    NotAnImage
+    /// It has more than 67,108,864 pixels, or a side of more than 16,384.
+    TooLarge
+}
+
+/// Opens a PNG or JPEG file.
+fn open(name: String) -> Result<Image, OpenError>
+
+fn width(image: &Image) -> Int
+
+fn height(image: &Image) -> Int
+
+/// Makes the picture smaller, down to this width, and keeps its proportions. A picture that
+/// is already smaller stays as it is.
+fn shrink(image: &mut Image, width: Int)
+
+/// Reduces the picture to 16 colors. A strength of 0 gives flat areas, and 10 spreads the
+/// whole difference to the pixels around.
+fn dither(image: &mut Image, strength: Int)

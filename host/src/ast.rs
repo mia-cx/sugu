@@ -30,6 +30,8 @@ pub struct TypeDecl {
     pub name: String,
     pub span: Span,
     pub is_enum: bool,
+    /// Only the interface of a host module can leave it out.
+    pub has_body: bool,
     pub members: Vec<Member>,
 }
 

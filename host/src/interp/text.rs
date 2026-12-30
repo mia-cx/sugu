@@ -25,6 +25,28 @@ pub struct Buffer {
 // overhead. These dominate the cost of a list of short strings.
 pub(super) const BUFFER_OVERHEAD: usize = 96;
 
+/// The length of the text in a value that crosses to or from the host. There is at most one.
+pub fn longest_text(value: &Value) -> usize {
+    match value {
+        Value::Str(text) => text.len(),
+        Value::Variant {
+            value: Some(value), ..
+        } => longest_text(value),
+        _ => 0,
+    }
+}
+
+/// What the text that leaves with `value` still takes of the memory.
+pub(super) fn charged(value: &Value) -> usize {
+    match value {
+        Value::Str(text @ Text::Computed(_)) => text.len() + BUFFER_OVERHEAD,
+        Value::Variant {
+            value: Some(value), ..
+        } => charged(value),
+        _ => 0,
+    }
+}
+
 impl Drop for Buffer {
     fn drop(&mut self) {
         self.remaining

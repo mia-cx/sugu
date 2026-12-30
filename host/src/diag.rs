@@ -152,7 +152,7 @@ macro_rules! codes {
 codes! {
     UnreadableFile "unreadable-file" "The file or folder doesn't exist or can't be opened."
     MissingMainFile "missing-main-file" "A package needs a `main.sg` in its top folder."
-    ReservedModule "reserved-module" "Names that start with `std` belong to the standard library. Move the file to another folder."
+    ReservedModule "reserved-module" "Names that start with `std` belong to the standard library, and names below `host` to an app that runs scripts. Move the file to another folder."
     InvalidModulePath "invalid-module-path" "Folder and file names become module names, so each must be a Sugu name such as `color_mix`."
     InvalidUtf8 "invalid-utf8" "Source files are UTF-8 text. Save the file in that encoding."
 

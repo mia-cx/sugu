@@ -55,6 +55,7 @@ pub struct Definition {
     pub depth: usize,
     pub move_only: bool,
     owns_collection: bool,
+    owns_foreign: bool,
     has_text: bool,
     pub fingerprint: crate::interface::Fingerprint,
     pub(crate) interpreter_bytes: std::cell::OnceCell<usize>,
@@ -98,10 +99,12 @@ impl Definition {
         }
         let mut depth = 1;
         let mut owns_collection = false;
+        let mut owns_foreign = members.contents().next().is_none() && members.cases().is_empty();
         let mut has_text = false;
         for ty in members.contents() {
             depth = depth.max(ty.depth() + 1);
             owns_collection |= ty.owns_collection();
+            owns_foreign |= ty.owns_foreign();
             has_text |= ty.has_text();
             ty.visit_named(&mut |child| key.extend_from_slice(&child.fingerprint));
         }
@@ -113,6 +116,7 @@ impl Definition {
             layout: layout.pad_to_align(),
             depth,
             owns_collection,
+            owns_foreign,
             has_text,
             fingerprint: crate::cache::sha256(&[&key]),
             interpreter_bytes: Default::default(),
@@ -121,6 +125,11 @@ impl Definition {
 
     pub fn layout(&self) -> Layout {
         self.layout
+    }
+
+    /// Whether only the host can look into it. Every other type has members.
+    pub fn is_foreign(&self) -> bool {
+        self.members.fields().is_empty() && self.members.cases().is_empty()
     }
 }
 
@@ -238,7 +247,18 @@ impl Ty {
     }
 
     pub fn needs_drop(&self) -> bool {
-        self.owns_collection() || self.has_text()
+        self.owns_collection() || self.has_text() || self.owns_foreign()
+    }
+
+    /// Whether a value of the host is in it, which has to go as soon as its owner ends.
+    fn owns_foreign(&self) -> bool {
+        match self {
+            Ty::Array(item) => item.owns_foreign(),
+            Ty::Map(types) => types.value.owns_foreign(),
+            Ty::Variant(types) => types.payloads().any(Ty::owns_foreign),
+            Ty::Named(def) => def.owns_foreign,
+            Ty::Int | Ty::Bool | Ty::String => false,
+        }
     }
 
     /// Native calls return a large variant's tag in a register and write its
@@ -412,7 +432,7 @@ pub struct Symbol {
 #[derive(Clone)]
 pub struct HostSig {
     pub name: String,
-    pub params: Vec<Ty>,
+    pub params: Vec<(Ty, Mode)>,
     /// `None` for functions that return no value.
     pub ret: Option<Ty>,
 }

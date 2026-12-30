@@ -7,6 +7,7 @@
 #[cfg(unix)]
 mod disk;
 mod files;
+mod held;
 mod input;
 mod map;
 mod text;
@@ -19,9 +20,11 @@ use std::rc::Rc;
 pub use disk::Folder;
 use files::Provided;
 pub use files::{FileError, LARGEST_FILE};
+pub use held::Held;
 pub use input::{Input, ReadError, text as valid_text};
 use map::Map;
 use text::Text;
+pub use text::longest_text;
 
 use crate::diag::Span;
 use crate::ir::{
@@ -61,6 +64,8 @@ pub enum Value {
     },
     Array(Box<Array>),
     Map(Box<Map>),
+    /// Belongs to the host. Only a call to the host has a second reference for its time.
+    Held(Rc<Held>),
     /// Only in parameter slots. Points directly to the owning frame.
     Ref(Place),
     /// A transfer emptied this local. A later assignment can fill it again.
@@ -158,12 +163,10 @@ pub struct Env<'e> {
 }
 
 impl Env<'_> {
-    /// Test assertions and embedded calls both send scalars to the host.
+    /// Test assertions and embedded calls both send values to the host.
     fn send(&mut self, host: HostId, args: Vec<Value>, span: Span) -> Result<Option<Value>, Trap> {
         for arg in &args {
-            if let Value::Str(s) = arg {
-                text::charge(&mut self.fuel, s.len())?;
-            }
+            text::charge(&mut self.fuel, longest_text(arg))?;
         }
         (self.host)(host, args).map_err(|message| Trap::Host {
             host,
@@ -200,7 +203,9 @@ fn memory(ty: &Ty) -> usize {
         // The same named type can occur in many alternatives at each level.
         Ty::Named(def) => *def.interpreter_bytes.get_or_init(|| {
             let sizes = def.members.contents().map(memory);
-            if def.members.cases().is_empty() {
+            if def.is_foreign() {
+                size_of::<Held>()
+            } else if def.members.cases().is_empty() {
                 sizes.sum()
             } else {
                 sizes.max().unwrap_or(0)
@@ -396,7 +401,16 @@ pub(crate) fn trace(
     env: Env,
     watch: bool,
 ) -> Traced {
-    trace_with(program, func, env, watch, |_| Ok(args))
+    trace_with(program, func, env, watch, |remaining| {
+        let mut held = Vec::new();
+        for arg in &args {
+            held::collect(arg, &mut held);
+        }
+        match held::settle(remaining, &held) {
+            true => Ok(args),
+            false => Err(panic(PANIC_MEMORY, func.code.origin)),
+        }
+    })
 }
 
 /// Like `trace`, for arguments that count toward the memory limit.
@@ -448,9 +462,9 @@ fn trace_with(
     interp.locals.clear();
     // A panic leaves the blocks around it open.
     interp.provided.clear();
-    // A computed string can outlive the stack when returned to the host.
+    // Text and the host's own values can outlive the stack when returned to the host.
     let returned_bytes = match &returned {
-        Ok(Some(Value::Str(s @ Text::Computed(_)))) => s.len() + text::BUFFER_OVERHEAD,
+        Ok(Some(value)) => text::charged(value) + held::charged(value),
         _ => 0,
     };
     debug_assert_eq!(
@@ -858,6 +872,7 @@ impl<'a> Interp<'a, '_> {
                             Value::Moved
                             | Value::Array(_)
                             | Value::Map(_)
+                            | Value::Held(_)
                             | Value::Struct(_)
                             | Value::Variant { .. }
                             | Value::Ref(_) => {
@@ -918,9 +933,9 @@ impl<'a> Interp<'a, '_> {
                         consume(&mut self.locals, base, &call.function.strings, operand)
                     });
                     if self.calls.len() == 1
-                        && let Some(Value::Str(s)) = &value
+                        && let Some(value) = &value
                     {
-                        text::charge(&mut self.env.fuel, s.len())?;
+                        text::charge(&mut self.env.fuel, longest_text(value))?;
                     }
                     let value = self.leave(value);
                     if self.calls.is_empty() {
@@ -1051,13 +1066,36 @@ impl<'a> Interp<'a, '_> {
                 }
             }
             Callee::Host(host) => {
-                let caller = Slots {
-                    locals: &self.locals,
-                    base: caller_base,
-                    strings,
-                };
-                let args = args.iter().map(|arg| read(caller, arg.value())).collect();
-                let result = self.env.send(*host, args, span)?;
+                // What the host may have changed, or gives to the script.
+                let mut held = Vec::new();
+                let mut values = Vec::with_capacity(args.len());
+                for arg in args {
+                    values.push(match arg {
+                        Argument::Value(value) => {
+                            consume(&mut self.locals, caller_base, strings, *value)
+                        }
+                        Argument::Borrow { place, mutable } => {
+                            let caller = Slots {
+                                locals: &self.locals,
+                                base: caller_base,
+                                strings,
+                            };
+                            let owner = caller.absolute(place, caller_origin)?;
+                            let value = self.locals[owner.root].project(&owner.path).clone();
+                            if *mutable {
+                                held::collect(&value, &mut held);
+                            }
+                            value
+                        }
+                    });
+                }
+                let result = self.env.send(*host, values, span)?;
+                if let Some(result) = &result {
+                    held::collect(result, &mut held);
+                }
+                if !held::settle(&self.remaining, &held) {
+                    return Err(panic(PANIC_MEMORY, span));
+                }
                 if let Some(dst) = dst {
                     *slot_mut(&mut self.locals, dst) =
                         result.expect("the host returns its declared type");
@@ -1341,6 +1379,7 @@ fn int(value: &Value) -> i32 {
         | Value::Variant { .. }
         | Value::Array(_)
         | Value::Map(_)
+        | Value::Held(_)
         | Value::Ref(_)
         | Value::Moved => {
             unreachable!("the validator checks operand types")
