@@ -744,40 +744,68 @@ fn embedded_scripts_are_standalone() {
     );
 }
 
+/// The least fuel with which `go` in this script ends.
+fn least_fuel(source: &str) -> u64 {
+    let mut runtime = Runtime::new();
+    let script = runtime.compile(source).unwrap();
+    (0..500)
+        .find(|fuel| {
+            runtime.set_fuel(*fuel);
+            runtime.call(&script, "go", &[]).is_ok()
+        })
+        .expect("the function ends")
+}
+
+fn list(count: usize, each: impl Fn(usize) -> String, between: &str) -> String {
+    (0..count).map(each).collect::<Vec<_>>().join(between)
+}
+
 #[test]
 fn copying_a_struct_costs_fuel_for_its_size() {
-    // What `call` needs beyond a function that copies a struct of one field.
-    let extra = |fields: usize, call: &str| {
-        let least = |fields: usize| {
-            let names = |each: fn(usize) -> String| (0..fields).map(each).collect::<Vec<_>>();
-            let source = format!(
-                "struct Big {{\n{}\n}}\nmove struct Box {{\nbig: Big\nxs: Array<Int>\n}}\n\
-                 fn same(a: Big) -> Int {{ return a.f0 }}\n\
-                 fn go() -> Int {{\nlet box = Box(big: Big({}), xs: [])\nlet a = Big({})\n{call}\nreturn 1\n}}",
-                names(|n| format!("f{n}: Int")).join("\n"),
-                names(|n| format!("f{n}: 1")).join(", "),
-                names(|n| format!("f{n}: 1")).join(", "),
-            );
-            let mut runtime = Runtime::new();
-            let script = runtime.compile(&source).unwrap();
-            (0..500)
-                .find(|fuel| {
-                    runtime.set_fuel(*fuel);
-                    runtime.call(&script, "go", &[]).is_ok()
-                })
-                .expect("the function ends")
-        };
-        // Building the values costs the same with and without the copy.
-        least(fields) - least(1)
+    let needed = |fields: usize, copy: &str| {
+        let types = list(fields, |n| format!("f{n}: Int"), "\n");
+        let values = list(fields, |n| format!("f{n}: 1"), ", ");
+        least_fuel(&format!(
+            "struct Big {{\n{types}\n}}\nmove struct Box {{\nbig: Big\nxs: Array<Int>\n}}\n\
+             fn same(a: Big) -> Int {{ return a.f0 }}\n\
+             fn go() -> Int {{\nlet a = Big({values})\nlet box = Box(big: a, xs: [])\n{copy}\nreturn 1\n}}",
+        ))
     };
-    let built = |fields| extra(fields, "");
-    for call in ["let b = a", "same(a)", "let b = box.big"] {
+    for copy in ["let b = a", "same(a)", "let b = box.big"] {
+        let one = needed(1, copy) - needed(1, "");
         for (fields, units) in [(8, 0), (9, 1), (16, 1), (17, 2), (100, 12)] {
-            assert_eq!(
-                extra(fields, call) - built(fields),
-                units,
-                "{call}: {fields}"
-            );
+            let cost = needed(fields, copy) - needed(fields, "");
+            assert_eq!(cost - one, units, "{copy}: {fields} fields");
+        }
+    }
+}
+
+#[test]
+fn many_values_in_one_statement_cost_fuel() {
+    for (count, units) in [(8, 0), (9, 1), (17, 2), (100, 12)] {
+        let build = |count: usize| {
+            let types = list(count, |n| format!("f{n}: Int"), "\n");
+            let values = list(count, |n| format!("f{n}: 1"), ", ");
+            format!(
+                "struct Big {{\n{types}\n}}\nfn go() -> Int {{\nlet a = Big({values})\nreturn 1\n}}"
+            )
+        };
+        let call = |count: usize| {
+            let params = list(count, |n| format!("p{n}: Int"), ", ");
+            let args = list(count, |_| "1".into(), ", ");
+            format!("fn f({params}) {{}}\nfn go() -> Int {{\nf({args})\nreturn 1\n}}")
+        };
+        let print = |count: usize| {
+            let args = list(count, |_| "1".into(), ", ");
+            format!("fn go() -> Int {{\nprint({args})\nreturn 1\n}}")
+        };
+        for (what, source) in [
+            ("a constructor", &build as &dyn Fn(usize) -> String),
+            ("a call", &call),
+            ("print", &print),
+        ] {
+            let cost = least_fuel(&source(count)) - least_fuel(&source(1));
+            assert_eq!(cost, units, "{what} with {count} values");
         }
     }
 }

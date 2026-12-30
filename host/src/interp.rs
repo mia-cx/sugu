@@ -595,6 +595,7 @@ impl<'a> Interp<'a, '_> {
                             }
                         }
                         Rvalue::Struct { fields, .. } => {
+                            spend(&mut self.env.fuel, beyond_first(fields.len() as u64))?;
                             copying(locals, fields, &mut self.env.fuel)?;
                             Value::Struct(
                                 fields
@@ -628,6 +629,7 @@ impl<'a> Interp<'a, '_> {
                     self.invoke(callee, args, span.at(origin), None)?
                 }
                 Stmt::Print(values) => {
+                    spend(&mut self.env.fuel, beyond_first(values.len() as u64))?;
                     for op in values {
                         if let Value::Str(s) = read(locals, *op) {
                             text::charge(&mut self.env.fuel, s.len())?;
@@ -714,6 +716,7 @@ impl<'a> Interp<'a, '_> {
         if self.calls.len() >= MAX_CALL_DEPTH as usize {
             return Err(panic(PANIC_CALL_DEPTH, span));
         }
+        spend(&mut self.env.fuel, beyond_first(args.len() as u64))?;
         let caller = self.calls.last().expect("an active caller");
         let caller_origin = caller.function.code.origin;
         let caller_base = caller.locals_base;
@@ -797,9 +800,13 @@ fn spend(fuel: &mut Option<u64>, cost: u64) -> Result<(), Trap> {
     Ok(())
 }
 
-/// How many values one unit of fuel copies. The statement itself pays for the first group,
-/// so small structs cost nothing extra.
+/// How many values one unit of fuel copies or passes on. The statement itself pays for the
+/// first group, so small structs and short lists of arguments cost nothing extra.
 const COPIED: u64 = 8;
+
+fn beyond_first(values: u64) -> u64 {
+    values.saturating_sub(1) / COPIED
+}
 
 /// What copying a value costs on top of its statement. A struct is one value per field.
 fn price(value: &Value) -> u64 {
@@ -811,7 +818,7 @@ fn price(value: &Value) -> u64 {
         }
     }
     match value {
-        Value::Struct(_) | Value::Variant { .. } => count(value).saturating_sub(1) / COPIED,
+        Value::Struct(_) | Value::Variant { .. } => beyond_first(count(value)),
         _ => 0,
     }
 }

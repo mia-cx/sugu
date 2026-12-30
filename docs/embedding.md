@@ -113,7 +113,7 @@ fuel bounds how many lines one call can print.
 
 | Limit | Default | Notes |
 | --- | --- | --- |
-| Fuel | 1,000,000 per call | One unit per IR statement executed and per loop iteration. Removing an element costs one extra unit for each group of up to 64 elements shifted. Copying an array costs one extra unit per element and per field, including nested fields. Copying a struct, result or option of more than 8 values costs one extra unit per 8 further values. Configurable. |
+| Fuel | 1,000,000 per call | One unit per IR statement executed and per loop iteration. Removing an element costs one extra unit for each group of up to 64 elements shifted. Copying an array costs one extra unit per element and per field, including nested fields. Copying a struct, result or option of more than 8 values costs one extra unit per 8 further values, and so does a constructor, call or `print` with more than 8 of them. Configurable. |
 | Call depth | 10,000 active calls | The language's limit, counting the entry call and host calls. Not configurable. |
 | Call memory | 64 MB | What the variables of all active calls take together. Not configurable. |
 | Heap storage | 64 MiB per call | Capacity of all live arrays and bytes of computed text. Configurable. |
