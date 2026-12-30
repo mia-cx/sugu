@@ -815,8 +815,8 @@ test "print the keys of a map in order" {
 - `sum` checks each step. It panics with `integer overflow` or `float overflow`, even if later elements would bring it back.
 - Sorting and reversing happen in place. They move elements and copy none, need no
   allocator and can't run out of memory. Only `Map#keys` makes storage.
-- These functions are written in Sugu, and a module gets its own copy for each type that it
-  uses them with. So a call counts as one level of the [call depth](#runtime-behavior), and
+- These functions are written in Sugu, and each call gets its own copy for its types. So
+  whatever goes wrong inside names the place of the call. A call counts as one level of the [call depth](#runtime-behavior), and
   `sortBy` takes a few more for many rows.
 
 ### Maps

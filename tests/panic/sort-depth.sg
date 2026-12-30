@@ -1,0 +1,27 @@
+// The limit is hit inside of `sortBy`, and the message names the call that led there.
+struct R {
+    k: Int
+}
+
+fn rows() -> Array<R> {
+    let all: Array<R> = []
+    for i in 0..40 {
+        Array#push(&mut all, R(k: 40 - i))
+    }
+    return move all
+}
+
+fn main() {
+    let first = rows()
+    Array#sortBy(&mut first, by: .k)
+    deep(9995)
+}
+
+fn deep(n: Int) {
+    if n > 0 {
+        deep(n - 1)
+        return
+    }
+    let last = rows()
+    Array#sortBy(&mut last, by: .k)
+}
