@@ -16,6 +16,9 @@ seed, and shows the program.
 | [rules](rules.py) | Writes programs with nested structs, enums, arrays, maps, borrows, moves, loops and calls. | Sugu refuses exactly the programs that break a rule by a separate model of [docs/alpha.md](../docs/alpha.md). The others print what the model says, interpreted and natively, and a native program that ends normally has freed everything it allocated. |
 | [packages](packages.py) | Edits a package of five files that use each other's functions and types. | A check that remembers earlier ones says what a fresh one says. A program built from the cache prints what the interpreter prints. |
 
+[direct.py](direct.py) stands on its own. It compares the direct generator with the
+interpreter, and runs on Apple silicon too.
+
 Only Sugu, the C compiler and the programs they make are started, each with a limit on
 time, memory and the size of files, in a temporary folder that is removed afterwards. It
 needs Python 3.11 or newer on Linux, and Cargo.
