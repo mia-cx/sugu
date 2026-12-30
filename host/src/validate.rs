@@ -342,7 +342,7 @@ impl Checker<'_> {
                         int(a)?;
                         int(b)?;
                     }
-                    TextOp::FromInt(n) => int(n)?,
+                    TextOp::FromInt(n) | TextOp::Encode(n) => int(n)?,
                     TextOp::FromFloat(n) => expect(Ty::Float, self.operand(n)?, "number")?,
                     TextOp::Fixed(n, digits) => {
                         expect(Ty::Float, self.operand(n)?, "number")?;

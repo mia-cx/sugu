@@ -592,6 +592,7 @@ name, as in `import String as labels`. Arguments can be named as shown.
 | `String#slice(text: String, start: Int, end: Int)` | New `String` containing the bytes from `start` up to but excluding `end`. |
 | `String#join(parts: &Array<String>, separator: String)` | One `String` with the separator between successive parts. No parts gives `""`. |
 | `String#fromInt(value: Int)` | Decimal `String`, with a minus sign only for negative values and no leading zeros. |
+| `String#fromCodePoint(value: Int)` | `Some` with the character that has this number in Unicode, such as `"é"` for 233, or `None` if there is none. That is a negative number, one above 1,114,111, and 55,296 to 57,343, which only UTF-16 uses. 0 gives a NUL character. |
 
 `String#len("é")` is 2. Its bytes are 195 and 169. Use `String#byteAt`
 to read either byte. Brackets like `name[0]` work on arrays and maps.

@@ -82,6 +82,17 @@ static inline sugu_str sugu_join(const sugu_str *parts, int32_t n, sugu_str sep,
     return out;
 }
 
+static inline sugu_str sugu_encode(int32_t value, int line, int col) {
+    uint32_t n = (uint32_t)value;
+    if (n > 0x10ffff || (n >= 0xd800 && n < 0xe000)) n = 0xfffd;
+    uint32_t len = n < 0x80 ? 1 : n < 0x800 ? 2 : n < 0x10000 ? 3 : 4;
+    sugu_str text = sugu_text(len, line, col);
+    char *to = (char *)text.ptr;
+    for (uint32_t i = len; i-- > 1; n >>= 6) to[i] = (char)(0x80 | (n & 0x3f));
+    to[0] = (char)(len == 1 ? n : (0xf00u >> len & 0xffu) | n);
+    return text;
+}
+
 static inline sugu_str sugu_from_int(int32_t value, int line, int col) {
     char digits[11]; /* -2147483648 */
     char *p = digits + sizeof digits;

@@ -31,6 +31,7 @@ helpers! {
     MoveBuffer => runtime::move_buffer,
     Retain => runtime::retain,
     FromInt => runtime::from_int,
+    Encode => runtime::encode,
     FromFloat => runtime::from_float,
     Fixed => runtime::fixed,
     Len => runtime::len,

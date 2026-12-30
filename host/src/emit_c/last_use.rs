@@ -126,7 +126,10 @@ impl Transfers {
                                 read(state, a);
                                 read(state, b);
                             }
-                            TextOp::FromInt(_) | TextOp::FromFloat(_) | TextOp::Fixed(..) => {}
+                            TextOp::FromInt(_)
+                            | TextOp::Encode(_)
+                            | TextOp::FromFloat(_)
+                            | TextOp::Fixed(..) => {}
                         },
                         // Numbers, indices and array owners cannot be text copies.
                         Rvalue::Variant { value: None, .. }
