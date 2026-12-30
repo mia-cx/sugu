@@ -1,0 +1,97 @@
+// Decimal numbers: every operator, conversion and spelling.
+import std::text
+
+struct Point {
+    x: Float
+    y: Float
+}
+
+enum Shape {
+    Circle(Float)
+    Box(Point)
+    Empty
+}
+
+fn area(shape: Shape) -> Float {
+    match shape {
+        Circle(radius) => return 3.141592653589793 * radius * radius
+        Box(size) => return size.x * size.y
+        Empty => return 0.0
+    }
+}
+
+fn average(xs: &Array<Float>) -> Option<Float> {
+    if Array#len(&xs) == 0 {
+        return None
+    }
+    let total = 0.0
+    for x in &xs {
+        total = total + x
+    }
+    return Some(total / Float#fromInt(Array#len(&xs)))
+}
+
+fn scale(value: &mut Float, by: Float) {
+    value = value * by
+}
+
+fn show(name: String, value: Float) {
+    print(name, value, String#fixed(value, digits: 3), String#fromFloat(-value) + "!")
+}
+
+fn main() {
+    print(1.5, 0.25, 6.02e23, 1e-9, 1e0, -1.5, 100.0)
+    print(0.1 + 0.2, 1.0 / 3.0, 7.5 % 2.0, -7.5 % 2.0, 7.5 % -2.0, 2.0 - 0.5 * 3.0)
+    print(1e15, 1e16, 9007199254740993.0, 123456789.125, 0.0001, 0.00001, 1.5e-7, 5e-324)
+    // There is one zero.
+    let zero = -0.0
+    print(zero, 0.0 * -1.0, -zero, zero == 0.0, Float#sqrt(zero), -5e-324 / 4.0, -4.0 % 2.0)
+    show("third", 1.0 / 3.0)
+    show("large", 1.7976931348623157e308)
+    show("tiny", -0.0001)
+    print(
+        String#fixed(2.675, digits: 2),
+        String#fixed(0.125, digits: 2),
+        String#fixed(2.5, digits: 0),
+    )
+    print(
+        String#fixed(1e22, digits: 1),
+        String#fixed(-0.4, digits: 0),
+        String#fixed(0.1, digits: 30),
+    )
+    print(Float#round(2.5), Float#round(-2.5), Float#round(0.49999999999999994), Float#round(-0.4))
+    print(Float#floor(-1.5), Float#floor(1.5), Float#ceil(-1.5), Float#ceil(1.5), Float#ceil(-0.5))
+    print(Float#floor(2147483647.9), Float#ceil(-2147483648.9), Float#round(2147483647.4))
+    print(Float#sqrt(2.0), Float#fromInt(-2147483648), Float#sqrt(0.0))
+    print(1.5 < 2.0, 1.5 <= 1.5, 1.5 > 2.0, 1.5 >= 2.0, 1.5 == 1.5, 1.5 != 1.5)
+    let prices = [1.5, 2.0, 4.0]
+    scale(&mut prices[1], by: 1.5)
+    match average(&prices) {
+        Some(value) => print("average", value)
+        None => print("none")
+    }
+    let shapes = [Shape#Circle(2.0), Shape#Box(Point(x: 1.5, y: 4.0)), Shape#Empty]
+    let sizes: Map<String, Float> = Map()
+    for i in 0..3 {
+        sizes[String#fromInt(i)] = area(shapes[i])
+    }
+    print(sizes["0"], sizes["1"], sizes["2"], Map#getOr(&sizes, "3", 0.5))
+    let texts = ["1.5", "-0", "1E+5", "1.7976931348623158e308", "1e999", "1.", "0x1"]
+    for given in &texts {
+        match text#parseFloat(given) {
+            Ok(value) => print(value)
+            Err(problem) => print(problem)
+        }
+    }
+    // Two steps, never one that rounds differently.
+    let a = 1.0 + 1e-8
+    print(a * a - 1.00000002)
+}
+
+test "floats compare in every place" {
+    let prices = [1.5, 2.0, 4.0]
+    expect(average(&prices), Some(2.5))
+    expect(0.0 * -1.0, 0.0)
+    expect(area(Shape#Circle(1.0)), 3.141592653589793)
+    expect([Point(x: 0.1 + 0.2, y: 1.0)], [Point(x: 0.30000000000000004, y: 1.0)])
+}

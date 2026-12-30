@@ -654,6 +654,7 @@ impl<'p> Body<'_, 'p> {
     fn text(&mut self, dst: usize, op: &TextOp, span: Offset) -> Result<()> {
         let (helper, args): (*const (), &[_]) = match *op {
             TextOp::FromInt(n) => (runtime::from_int as _, &[n]),
+            TextOp::FromFloat(_) | TextOp::Fixed(..) => return Err(UNSUPPORTED),
             TextOp::Len(s) => (runtime::len as _, &[s]),
             TextOp::Equal(a, b, _) => (runtime::equal as _, &[a, b]),
             TextOp::Concat(a, b) => (runtime::concat as _, &[a, b]),

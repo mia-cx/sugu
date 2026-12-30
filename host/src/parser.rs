@@ -262,7 +262,7 @@ impl Parser {
             self.bump();
             (name, name_span) = self.ident("a name after `as`")?;
         }
-        if matches!(name.as_str(), "Array" | "Map" | "String") {
+        if matches!(name.as_str(), "Array" | "Map" | "String" | "Float") {
             return Err(error_at(
                 Code::DuplicateName,
                 name_span,
@@ -789,6 +789,11 @@ impl Parser {
                 i32::try_from(-i64::from(magnitude)).expect("lexer caps literal magnitude at 2^31");
             return self.node(ExprKind::Int(value), span);
         }
+        if let Tok::Float(bits) = *self.peek() {
+            self.bump();
+            let value = -f64::from_bits(bits);
+            return self.node(ExprKind::Float(value.to_bits()), span);
+        }
         self.enter()?;
         let operand = self.unary()?;
         self.depth -= 1;
@@ -813,6 +818,7 @@ impl Parser {
                 }
                 ExprKind::Int(magnitude.try_into().expect("checked against 2^31"))
             }
+            Tok::Float(bits) => ExprKind::Float(bits),
             Tok::True => ExprKind::Bool(true),
             Tok::False => ExprKind::Bool(false),
             Tok::None => ExprKind::None,
@@ -1011,6 +1017,7 @@ impl Parser {
     fn node(&self, kind: ExprKind, span: Span) -> PResult<Expr> {
         let (height, may_write) = match &kind {
             ExprKind::Int(_)
+            | ExprKind::Float(_)
             | ExprKind::Bool(_)
             | ExprKind::None
             | ExprKind::Str(_)
@@ -1096,6 +1103,7 @@ impl Parser {
             Tok::Invalid(error) => return error.clone(),
             Tok::Ident(name) => format!("`{name}`"),
             Tok::Int(n) => format!("`{n}`"),
+            Tok::Float(bits) => format!("`{}`", crate::float::text(f64::from_bits(*bits))),
             Tok::Str(_) => "a string literal".into(),
             Tok::Doc(_) => "a `///` comment".into(),
             Tok::Newline => "the end of the line".into(),
@@ -1182,6 +1190,7 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::Ge => ">=",
         Tok::Ident(_)
         | Tok::Int(_)
+        | Tok::Float(_)
         | Tok::Str(_)
         | Tok::Doc(_)
         | Tok::Newline

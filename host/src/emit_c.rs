@@ -11,9 +11,10 @@ use std::fmt::Write;
 
 use crate::ir::Services;
 use crate::ir::{
-    Argument, BinOp, Callee, Function, LocalId, MAX_CALL_DEPTH, MAX_FRAME, MatchMode, Mode, Module,
-    Offset, Operand, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_INPUT, PANIC_OVERFLOW,
-    PANIC_STACK, PANIC_STATUS, Program, Rvalue, SMALL_CALL, SMALL_FRAME, Step, Stmt, TextOp, Ty,
+    Argument, BinOp, Callee, FloatOp, Function, LocalId, MAX_CALL_DEPTH, MAX_FRAME, MatchMode,
+    Mode, Module, Offset, Operand, PANIC_CALL_DEPTH, PANIC_DIGITS, PANIC_DIVIDE_BY_ZERO,
+    PANIC_FLOAT, PANIC_INPUT, PANIC_OVERFLOW, PANIC_ROOT, PANIC_STACK, PANIC_STATUS, Program,
+    Rvalue, SMALL_CALL, SMALL_FRAME, Step, Stmt, TextOp, Ty,
 };
 use crate::lower::Interfaces;
 
@@ -220,8 +221,14 @@ static inline {written} sugu_write_file(sugu_str name, sugu_str text, bool overw
 ",
         );
     }
-    c.push_str(&prototypes);
     let prefix = module_prefix(path);
+    let mut bodies = String::new();
+    for (name, function) in &module.functions {
+        bodies.push('\n');
+        emit_function(&mut bodies, &prefix, name, function, counted);
+    }
+    decimals(&mut c, &bodies);
+    c.push_str(&prototypes);
     for (name, function) in &module.functions {
         let signature = signature(&prefix, name, function);
         let _ = writeln!(c, "{}{signature};", linkage(function));
@@ -238,10 +245,7 @@ static inline {written} sugu_write_file(sugu_str name, sugu_str text, bool overw
         }
         c.push_str("};\n");
     }
-    for (name, function) in &module.functions {
-        c.push('\n');
-        emit_function(&mut c, &prefix, name, function, counted);
-    }
+    c.push_str(&bodies);
     if let Some(main) = main {
         c.push_str(&start());
         c.push_str(&entry(&prefix, &main.name, &module.functions[&main.name]));
@@ -290,6 +294,80 @@ static inline void sugu_print_str(FILE *to, sugu_str value) {
     fwrite(value.ptr, 1, value.len, to);
 }
 "#;
+
+/// The same number in C, without rounding it again.
+fn exact(value: f64) -> String {
+    let bits = value.to_bits();
+    let (exponent, digits) = ((bits >> 52 & 0x7ff) as i32, bits & ((1 << 52) - 1));
+    let sign = if value < 0.0 { "-" } else { "" };
+    match exponent {
+        0 if digits == 0 => "0.0".into(),
+        0 => format!("({sign}0x0.{digits:013x}p-1022)"),
+        _ => format!("({sign}0x1.{digits:013x}p{})", exponent - 1023),
+    }
+}
+
+/// What functions about decimal numbers need. Their names in `bodies` tell.
+fn decimals(c: &mut String, bodies: &str) {
+    // A program can have a function with the same name, which C knows as `sugu_fn_...`.
+    let uses = |name: &str| {
+        let inside = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let mut found = bodies.match_indices(name);
+        found.any(|(at, _)| !bodies[..at].ends_with(inside))
+    };
+    if !uses("sugu_float_") {
+        return;
+    }
+    for (name, message) in [
+        ("FLOAT", PANIC_FLOAT),
+        ("DIVIDE", PANIC_DIVIDE_BY_ZERO),
+        ("OVERFLOW", PANIC_OVERFLOW),
+        ("ROOT", PANIC_ROOT),
+        ("DIGITS", PANIC_DIGITS),
+    ] {
+        let _ = writeln!(c, "#define SUGU_{name} \"{message}\"");
+    }
+    c.push_str(include_str!("float.c"));
+    let texts = ["text", "fixed", "result"].map(|name| format!("sugu_float_{name}("));
+    let prints = uses("sugu_float_print(");
+    let texts = texts.iter().any(|name| uses(name));
+    if prints || texts {
+        c.push_str(include_str!("spell.c"));
+    }
+    if prints {
+        c.push_str(
+            "
+static void sugu_float_print(FILE *to, double value) {
+    char out[32];
+    fwrite(out, 1, (size_t)sugu_float_spell(out, value), to);
+}
+",
+        );
+    }
+    if texts {
+        let most = crate::float::MOST_DIGITS;
+        let _ = writeln!(c, "#include <locale.h>\n#define SUGU_DIGITS_MOST {most}");
+        c.push_str(include_str!("float_text.c"));
+    }
+    if uses("sugu_float_result(") {
+        let result = Ty::Variant(crate::ir::Variants::result(Some(Ty::Float), Ty::Int).into());
+        let result = c_type(&result);
+        let _ = write!(
+            c,
+            "
+static inline {result} sugu_float_result(sugu_str text, int line, int col) {{
+    {result} read = {{0}};
+    int failed = sugu_float_read(text, &read.f0, line, col);
+    if (failed) {{
+        read.tag = 1;
+        read.f1 = failed;
+    }}
+    return read;
+}}
+"
+        );
+    }
+}
 
 fn opens_folder(main: &Function) -> bool {
     main.needs.has(Services::FILE_READ) || main.needs.has(Services::FILE_WRITE)
@@ -811,7 +889,7 @@ fn emit_function(c: &mut String, prefix: &str, name: &str, function: &Function, 
         }
         if id >= function.param_modes.len() {
             let zero = match local.ty {
-                Ty::Int => "0",
+                Ty::Int | Ty::Float => "0",
                 Ty::Bool => "false",
                 Ty::String => "{0}",
                 Ty::Named(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_) => "{0}",
@@ -1110,6 +1188,7 @@ impl Emitter<'_> {
                     }
                     let helper = match self.function.operand_ty(*operand) {
                         Ty::Int => "sugu_print_int",
+                        Ty::Float => "sugu_float_print",
                         Ty::Bool => "sugu_print_bool",
                         Ty::String => "sugu_print_str",
                         Ty::Named(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_) => {
@@ -1195,6 +1274,10 @@ impl Emitter<'_> {
                         format!("sugu_slice({}, {}, {}, {here})", v(s), v(a), v(b))
                     }
                     TextOp::FromInt(n) => format!("sugu_from_int({}, {here})", v(n)),
+                    TextOp::FromFloat(n) => format!("sugu_float_text({}, {here})", v(n)),
+                    TextOp::Fixed(n, digits) => {
+                        format!("sugu_float_fixed({}, {}, {here})", v(n), v(digits))
+                    }
                     TextOp::Concat(a, b) => format!("sugu_concat({}, {}, {here})", v(a), v(b)),
                     TextOp::Equal(a, b, eq) => format!(
                         "{}sugu_equal({}, {})",
@@ -1207,6 +1290,23 @@ impl Emitter<'_> {
                         format!("sugu_join({parts}.data, {parts}.len, {}, {here})", v(sep))
                     }
                 }
+            }
+            Rvalue::Float(op, value, span) => {
+                let at = span.at(self.function.origin);
+                let name = match op {
+                    FloatOp::FromInt => return format!("((double){})", self.operand(*value)),
+                    FloatOp::Round => "round",
+                    FloatOp::Floor => "floor",
+                    FloatOp::Ceil => "ceil",
+                    FloatOp::Sqrt => "sqrt",
+                };
+                let value = self.operand(*value);
+                format!("sugu_float_{name}({value}, {}, {})", at.line, at.col)
+            }
+            Rvalue::ReadFloat(text, span) => {
+                let at = span.at(self.function.origin);
+                let text = self.operand(*text);
+                format!("sugu_float_result({text}, {}, {})", at.line, at.col)
             }
             Rvalue::ReadFile(name, span) => {
                 let at = span.at(self.function.origin);
@@ -1278,11 +1378,21 @@ impl Emitter<'_> {
                 } else {
                     ""
                 };
+                let float = self.function.operand_ty(*lhs) == Ty::Float;
                 let (lhs, rhs) = (self.operand(*lhs), self.operand(*rhs));
+                let finite = |symbol: &str| {
+                    let (line, col) = (span.line, span.col);
+                    format!("sugu_float_finite({lhs} {symbol} {rhs}, {line}, {col})")
+                };
                 let checked =
                     |helper: &str| format!("{helper}({lhs}, {rhs}, {}, {})", span.line, span.col);
                 let compare = |symbol: &str| format!("({lhs}{suffix} {symbol} {rhs}{suffix})");
                 match op {
+                    BinOp::Add if float => finite("+"),
+                    BinOp::Sub if float => finite("-"),
+                    BinOp::Mul if float => finite("*"),
+                    BinOp::Div if float => checked("sugu_float_div"),
+                    BinOp::Rem if float => checked("sugu_float_rem"),
                     BinOp::Add => checked("sugu_add"),
                     BinOp::Sub => checked("sugu_sub"),
                     BinOp::Mul => checked("sugu_mul"),
@@ -1295,6 +1405,9 @@ impl Emitter<'_> {
                     BinOp::Eq => compare("=="),
                     BinOp::Ne => compare("!="),
                 }
+            }
+            Rvalue::Neg { operand, .. } if self.function.operand_ty(*operand) == Ty::Float => {
+                format!("-{}", self.operand(*operand))
             }
             Rvalue::Neg { operand, span } => {
                 let span = span.at(self.function.origin);
@@ -1426,6 +1539,7 @@ impl Emitter<'_> {
             Operand::Int(i32::MIN) => "INT32_MIN".into(),
             Operand::Int(n) if n < 0 => format!("({n})"),
             Operand::Int(n) => n.to_string(),
+            Operand::Float(bits) => exact(f64::from_bits(bits)),
             Operand::Bool(b) => b.to_string(),
             Operand::Str(id) => format!("sugu_strings[{id}]"),
         }
@@ -1435,6 +1549,7 @@ impl Emitter<'_> {
 fn c_type(ty: &Ty) -> Cow<'static, str> {
     match ty {
         Ty::Int => "int32_t".into(),
+        Ty::Float => "double".into(),
         Ty::Bool => "bool".into(),
         Ty::String => "sugu_str".into(),
         Ty::Array(item) => format!("sugu_array_{}", c_type(item)).into(),
