@@ -600,11 +600,12 @@ fn run(
     let mut out = BufWriter::new(io::stdout().lock());
     let mut err = io::LineWriter::new(io::stderr().lock());
     let mut input = interp::Input::new(io::stdin());
+    let mut files = folder.map(|folder| move |name: &str| folder.read(name));
     let result = interp::run(
         program,
         arguments.collect(),
         &mut input,
-        folder.as_ref(),
+        files.as_mut().map(|files| files as _),
         &mut out,
         &mut err,
     );

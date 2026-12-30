@@ -4,7 +4,9 @@
 //! call and block nesting never consumes the host thread's stack. Each call
 //! into the interpreter starts with fresh stacks, fuel, and call depth.
 
-mod folder;
+#[cfg(unix)]
+mod disk;
+mod files;
 mod input;
 mod map;
 mod text;
@@ -13,8 +15,10 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::rc::Rc;
 
-use folder::Provided;
-pub use folder::{FileError, Folder, LARGEST_FILE};
+#[cfg(unix)]
+pub use disk::Folder;
+use files::Provided;
+pub use files::{FileError, LARGEST_FILE};
 pub use input::{Input, ReadError, text as valid_text};
 use map::Map;
 use text::Text;
@@ -318,7 +322,7 @@ pub fn run(
     mut program: Program,
     arguments: Vec<String>,
     input: &mut Input,
-    folder: Option<&Folder>,
+    files: Option<&mut ReadFile>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<u8, (Rc<str>, Trap)> {
@@ -330,16 +334,12 @@ pub fn run(
     let entry = program
         .function(&main.module, &main.name)
         .expect("validated main");
-    let mut files = |name: &str| folder.expect("only used with one").read(name);
     let mut no_hosts = |_, _| unreachable!("the CLI registers no host functions");
     let env = Env {
         out,
         err: Some(err),
         input: Some(input),
-        files: match folder {
-            Some(_) => Some(&mut files),
-            None => None,
-        },
+        files: files.map(|files| files as _),
         host: &mut no_hosts,
         fuel: None,
         heap_limit: DEFAULT_HEAP_LIMIT,
