@@ -2,4 +2,4 @@
 "@sugu/web": patch
 ---
 
-`print` and strings show the name of an enum case, as in `"cannot read \(name): \(e)"`.
+`print` and strings show the case of an enum whose cases carry no values, as in `"cannot read \(name): \(e)"`.

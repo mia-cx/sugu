@@ -3102,7 +3102,9 @@ impl<'a> FnLower<'a> {
                     return Err(error(Code::TypeMismatch, expr.span, ENUM_WITH_VALUES));
                 }
                 _ => {
-                    let message = format!("a string shows String, Int, Float and Bool, found {ty}");
+                    let message = format!(
+                        "a string shows String, Int, Float, Bool and enums without values, found {ty}"
+                    );
                     return Err(error(Code::TypeMismatch, expr.span, message));
                 }
             };
