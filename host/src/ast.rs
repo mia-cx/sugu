@@ -23,6 +23,8 @@ pub struct Import {
 }
 
 pub struct StructDecl {
+    pub move_only: bool,
+    pub keyword_byte: usize,
     pub export: Option<Span>,
     pub docs: Option<String>,
     pub name: String,
@@ -112,7 +114,8 @@ pub enum ExprKind {
     Int(i32),
     Bool(bool),
     Str(String),
-    Var(String),
+    Var(String, usize),
+    Move(String),
     Field(Box<Expr>, String),
     Neg(Box<Expr>),
     Not(Box<Expr>),

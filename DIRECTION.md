@@ -107,47 +107,35 @@ design decisions.
 
 ## Current state
 
-The repository contains a Rust stage-zero scalar alpha (`0.1.0-alpha.1`), an
-interpreter over typed IR, and a C backend with native builds through GCC or
-Clang. Functions, mutable locals, branches, loops, recursion, checked Int32,
-booleans, and literal strings work in single-file programs. Independent CLI
-tests compare interpreter/native results and exercise diagnostics, evaluation
-order, arithmetic traps, build safety, and optimized/UBSan C output.
+Stage 1 of the [build plan](docs/build-plan.md) is done, and
+[every limit it can be measured against is met](docs/research/stage-1.md). Stage 2,
+owned data, is under way.
 
-The Rust [embedding prototype](docs/embedding.md) compiles in-memory libraries,
-calls scalar functions, registers typed host callbacks, and returns failures as
-data. Output is captured by the runtime. Heap-backed execution stacks and
-per-call fuel bound script execution; callbacks remain trusted and memory is
-unbounded. It is a prototype API, not a sandbox.
-
-The [alpha contract](docs/alpha.md) defines implemented behavior. The wider
-language proposal remains in the [README](README.md) and design notes.
-Borrowing, resources, regions, JavaScript, and self-hosting are unimplemented;
-memory feasibility and performance gates remain unperformed.
+- **Language.** Programs span several modules and use numbers, text, booleans, nested
+  structs and borrows for the length of a call. Moves are in review. Lists, freeing,
+  decimals, `match` and failures with `try` don't exist yet. The
+  [alpha contract](docs/alpha.md) says exactly what works.
+- **Tools.** One program checks, runs, builds, formats and tests, and gives agents errors
+  and interfaces as data. `sugu test --faults` shows what tests miss.
+- **Running.** An interpreter is the reference. Release builds go through C. Both must
+  agree. A fuzzer that compares them with a separate model of the rules is in review.
+- **Embedding.** Rust programs can run Sugu functions with limits on work and memory. It
+  is a [prototype](docs/embedding.md) and not a sandbox.
+- **Not started:** Sugu's own code generator, JIT, permissions, plugins, web, Windows, and
+  Sugu written in Sugu.
 
 ## Immediate priority
 
-Follow the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29.
-Stage 1, modules, is under way. Embedding runs without an external C
-compiler. Interpretation is the initial execution strategy. JIT compilation is a
-goal on platforms that allow it; it follows the interpreter and passes the same
-semantic conformance gates.
+Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29:
+moves, then one owned list together with its freeing, then text and the first library
+functions. After that, measure again whether Sugu saves tokens.
 
-Extend the working scalar core toward the bootstrap subset in thin slices.
-Resolve copying versus resource ownership, borrow validity during storage changes,
-region escapes, cleanup dependencies, and unambiguous call elaboration before
-expanding the language. Use conservative rejection where a rule is unresolved.
+Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.
 
-Stage zero uses Rust, C emission for initial native execution, and an interpreter
-over typed IR as the semantic reference.
-Rust's checked borrowing supports the indexed compiler design; a cheap port to
-Sugu remains a hypothesis. Trial one parser/lowering pass before broad host
-investment. Stable F# is the fallback if Rust needs excessive scaffolding.
-
-Check JavaScript against the same portable behavior. Explicitly model invalid
-storage in the interpreter so host reachability cannot conceal native lifetime
-bugs. Require measured copying and peak-memory growth limits before the port.
-Repeat the replaced-state measurements with compiler output and on Apple silicon.
+Stage zero uses Rust. A cheap port to Sugu remains a hypothesis, so try one parser and
+checking pass in Sugu before investing much more in the Rust version. Stable F# is the
+fallback if Rust needs too much scaffolding. Repeat the replaced-state measurements with
+the compiler's own output and on Apple silicon.
 
 ## Design decisions
 
@@ -248,8 +236,9 @@ No change may break these limits. They are for a 50,000-line project on heph
 | Its private memory | 104 KB | 104 KB |
 | Its resident memory | 1.7 MB | 1.7 MB |
 
-The speed of compiled programs and of the test runner has not been compared with
-Blood yet. ([measurements](docs/research/codegen.md#baselines))
+Compiled programs and the test runner must be at least as fast as Blood's.
+([baselines](docs/research/codegen.md#baselines),
+[results after stage 1](docs/research/stage-1.md), [how to measure](bench/README.md))
 
 ## Design constraints
 

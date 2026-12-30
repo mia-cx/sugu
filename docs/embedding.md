@@ -68,7 +68,7 @@ type is fixed by Rust.
 - Scripts call host functions by bare name, positionally. Host parameters
   have no names; diagnostics call them `#1`, `#2`, and so on.
 - `register` rejects names that are not identifiers or are keywords or
-  reserved words (`RegisterError::InvalidName`), and `print` or an already
+  reserved words (`RegisterError::InvalidName`), and `print`, `replace`, `expect` or an already
   registered name (`RegisterError::Taken`).
 - A script that defines a function with a host function's name does not
   compile.

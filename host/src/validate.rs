@@ -89,6 +89,16 @@ impl Checker<'_> {
                 let value_ty = self.rvalue(value)?;
                 expect(dst_ty, value_ty, "assignment")
             }
+            Stmt::Replace { dst, place, next } => {
+                self.writable(place.root)?;
+                self.writable(*dst)?;
+                if *dst == place.root {
+                    return Err("replace result aliases its slot".into());
+                }
+                let ty = self.place(place)?;
+                expect(ty.clone(), self.operand(*next)?, "replacement")?;
+                expect(ty, self.local(*dst)?, "old value")
+            }
             Stmt::SetField { place, value } => {
                 self.writable(place.root)?;
                 expect(
@@ -147,7 +157,13 @@ impl Checker<'_> {
     fn rvalue(&self, rvalue: &Rvalue) -> Result<Ty, String> {
         match rvalue {
             Rvalue::Use(operand) => self.operand(*operand),
-            Rvalue::Field(place) => self.place(place),
+            Rvalue::Field(place) => {
+                let ty = self.place(place)?;
+                if ty.move_only() {
+                    return Err("copy of a move-only field".into());
+                }
+                Ok(ty)
+            }
             Rvalue::Struct { def, fields } => {
                 if fields.len() != def.fields.len() {
                     return Err(format!("wrong field count for {}", def.name));
@@ -284,7 +300,22 @@ impl Checker<'_> {
 
     fn operand(&self, operand: Operand) -> Result<Ty, String> {
         match operand {
-            Operand::Local(id) => self.local(id),
+            Operand::Local(id) | Operand::Take(id) => {
+                let ty = self.local(id)?;
+                let take = matches!(operand, Operand::Take(_));
+                if ty.move_only() != take {
+                    return Err(format!("invalid ownership transfer of {ty}"));
+                }
+                if take
+                    && matches!(
+                        self.function.param_modes.get(id),
+                        Some(Mode::Read | Mode::Mut)
+                    )
+                {
+                    return Err("move from a borrowed parameter".into());
+                }
+                Ok(ty)
+            }
             Operand::Int(_) => Ok(Ty::Int),
             Operand::Bool(_) => Ok(Ty::Bool),
             Operand::Str(id) if id < self.module.strings.len() => Ok(Ty::String),
@@ -323,6 +354,7 @@ fn returns(stmts: &[Stmt]) -> bool {
             ..
         } => returns(then_body) && returns(else_body),
         Stmt::Assign { .. }
+        | Stmt::Replace { .. }
         | Stmt::SetField { .. }
         | Stmt::Call { .. }
         | Stmt::Print(_)

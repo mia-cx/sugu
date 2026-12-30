@@ -102,6 +102,18 @@ fn every_code_names_the_mistake_it_describes() {
         (Code::UnexpectedToken, "fn main( { }"),
         (Code::UnsupportedFeature, "enum Pixel"),
         (Code::EmptyStruct, "struct Pixel {}\nfn main() {}"),
+        (
+            Code::MoveRequired,
+            "move struct T { x: Int }\nfn main() { let t = T(x: 1)\nlet u = t }",
+        ),
+        (
+            Code::InvalidMove,
+            "fn main() { let n = 1\nlet copy = move n }",
+        ),
+        (
+            Code::MovedValue,
+            "move struct T { x: Int }\nfn main() { let t = T(x: 1)\nlet u = move t\nprint(t.x) }",
+        ),
         (Code::TooLarge, &wide),
         (
             Code::UnknownField,
@@ -316,6 +328,18 @@ fn json_lists_every_error_with_its_place_and_fix() {
         check_json("no-main", &[("lib.sg", b"")]).1,
         "[{\"code\":\"missing-main-file\",\"file\":\"DIR/main.sg\",\"line\":null,\"column\":null,\"message\":\"package `DIR` has no `main.sg`\",\"fix\":null}]\n"
     );
+}
+
+#[test]
+fn a_move_fix_inserts_the_keyword_before_the_exact_owner_or_declaration() {
+    let mut source = "// é\nmove struct T { x: Int }\nstruct Pair { t: T }\nfn main() { let t = T(x: 1)\nlet p = Pair(t: t) }".to_owned();
+    for target in ["struct Pair", "t)"] {
+        let diagnostic = errors(&source).remove(0);
+        let fix = diagnostic.fix.unwrap();
+        assert_eq!(fix.start, source.find(target).unwrap());
+        source.replace_range(fix.start..fix.end, &fix.replacement);
+    }
+    assert!(errors(&source).is_empty());
 }
 
 #[test]

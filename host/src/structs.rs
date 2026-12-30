@@ -132,9 +132,19 @@ impl Group<'_> {
                 )));
             }
             let ty = self.field(path, file, &field.ty)?;
+            if ty.move_only() && !decl.move_only {
+                return Err(Some(Diagnostic::needs_move(
+                    decl.span,
+                    decl.keyword_byte,
+                    format!(
+                        "field `{}` owns a {ty}, so declare `move struct {}`",
+                        field.name, decl.name
+                    ),
+                )));
+            }
             fields.push((field.name.clone(), ty));
         }
-        let def = Struct::new(path.clone(), decl.name.clone(), fields);
+        let def = Struct::new(path.clone(), decl.name.clone(), fields, decl.move_only);
         if def.depth > MAX_DEPTH {
             return Err(Some(too_deep(decl.span)));
         }
