@@ -1458,6 +1458,7 @@ This script counts the files in the allowed folder and everything below it.
 
 ```sugu
 import std::files
+import std::path
 
 fn main() -> Int {
     match count(".") {
@@ -1479,7 +1480,7 @@ fn count(folder: String) -> Result<Int, files::ListError> {
             Folder => {
                 let inside = entry.name
                 if folder != "." {
-                    inside = folder + "/" + entry.name
+                    inside = path#join(folder, entry.name)
                 }
                 total += try count(inside)
             }
