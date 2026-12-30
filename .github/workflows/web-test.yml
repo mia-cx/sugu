@@ -1,0 +1,30 @@
+name: Website tests
+
+# The page contains the interpreter from host/, so a change to the language runs these too.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - .github/workflows/web-test.yml
+      - apps/web/**
+      - host/**
+      - Cargo.*
+      - rust-toolchain.toml
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+jobs:
+  site:
+    name: Site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup target add wasm32-unknown-unknown
+      - run: cargo fmt --package sugu-web-engine -- --check
+      - run: cargo clippy --package sugu-web-engine --no-deps --all-targets -- -D warnings
+      - run: ./apps/web/build.sh
+      - run: node --test
+        working-directory: apps/web
