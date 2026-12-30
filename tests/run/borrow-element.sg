@@ -1,0 +1,24 @@
+fn set(n: &mut Int, value: Int) {
+    n = value
+}
+
+fn forward(row: &mut Array<Int>, i: Int) {
+    set(&mut row[i], row[i] + 1)
+}
+
+fn both(a: &Int, b: &Int) {
+    print(a, b)
+}
+
+fn main() {
+    let rows = [[1, 2], [3]]
+    let i = 0
+    forward(&mut rows[replace(&mut i, 1)], i)
+    both(&rows[0][1], &rows[1][0])
+    let before = replace(&mut rows[i], [rows[0][1], 6])
+    Array#push(&mut rows[i], 9)
+    print(before[0], Array#remove(&mut rows[i], 1), rows[i][1])
+    i = 0
+    set(&mut rows[0][i], replace(&mut i, 1))
+    print(rows[0][0], rows[0][1])
+}

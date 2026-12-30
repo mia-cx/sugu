@@ -432,6 +432,9 @@ impl<'a> Interp<'a, '_> {
             };
             let origin = call.function.code.origin;
             match stmt {
+                Stmt::CheckBorrow(place) => {
+                    locals.project(place, origin)?;
+                }
                 Stmt::Drop(id) => self.locals[base + id] = Value::Moved,
                 Stmt::CompareArray {
                     values: [a, b],
@@ -448,9 +451,10 @@ impl<'a> Interp<'a, '_> {
                     })?;
                 }
                 Stmt::Push { place, value, span } => {
+                    let path = locals.indices(place, origin)?;
                     let value = consume(&mut self.locals, base, &call.function.strings, *value);
                     let root = slot_mut(&mut self.locals, base + place.root);
-                    let Value::Array(array) = root.project_mut(&place.path) else {
+                    let Value::Array(array) = root.project_mut(&path) else {
                         unreachable!()
                     };
                     array.push(value, span.at(origin))?;
@@ -468,8 +472,9 @@ impl<'a> Interp<'a, '_> {
                         })),
                         Rvalue::Remove { place, index, span } => {
                             let index = int(&read(locals, *index)) as usize;
+                            let path = locals.indices(place, origin)?;
                             let root = slot_mut(&mut self.locals, base + place.root);
-                            let Value::Array(array) = root.project_mut(&place.path) else {
+                            let Value::Array(array) = root.project_mut(&path) else {
                                 unreachable!()
                             };
                             if index >= array.items.len() {
@@ -503,9 +508,10 @@ impl<'a> Interp<'a, '_> {
                     *root.project_mut(&path) = value;
                 }
                 Stmt::Replace { dst, place, next } => {
+                    let path = locals.indices(place, origin)?;
                     let value = consume(&mut self.locals, base, &call.function.strings, *next);
                     let root = slot_mut(&mut self.locals, base + place.root);
-                    let old = std::mem::replace(root.project_mut(&place.path), value);
+                    let old = std::mem::replace(root.project_mut(&path), value);
                     self.locals[base + dst] = old;
                 }
                 Stmt::Call { callee, args, span } => {
@@ -584,6 +590,7 @@ impl<'a> Interp<'a, '_> {
             return Err(panic(PANIC_CALL_DEPTH, span));
         }
         let caller = self.calls.last().expect("an active caller");
+        let caller_origin = caller.function.code.origin;
         let caller_base = caller.locals_base;
         let strings = &caller.function.strings;
         let dst = dst.map(|dst| caller_base + dst);
@@ -631,7 +638,8 @@ impl<'a> Interp<'a, '_> {
                                 Value::Ref(owner) => (owner.root, owner.path.as_slice()),
                                 _ => (slot, &[][..]),
                             };
-                            let path = [prefix, &place.path].concat();
+                            let indices = caller.indices(place, caller_origin)?;
+                            let path = [prefix, indices.as_ref()].concat();
                             Value::Ref(Place { root, path })
                         }
                     };

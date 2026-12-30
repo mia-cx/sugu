@@ -492,6 +492,7 @@ impl Emitter<'_> {
 
     fn stmt(&mut self, stmt: &Stmt, depth: usize) {
         match stmt {
+            Stmt::CheckBorrow(place) => self.line(depth, &format!("(void)&{};", self.place(place))),
             Stmt::CompareArray { .. } => unreachable!("tests are interpreted"),
             Stmt::Drop(id) => {
                 let name = c_type(&self.function.locals[*id].ty);
