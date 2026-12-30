@@ -1,9 +1,11 @@
 //! Handle zero marks an empty slot. Literal handles precede the reusable
 //! slots for computed strings and live as long as the program.
 mod array;
+mod float;
 mod map;
 mod services;
 pub(super) use array::*;
+pub(super) use float::*;
 pub(super) use map::*;
 pub use services::*;
 use std::cell::Cell;
@@ -158,7 +160,10 @@ fn release(rt: &mut Runtime, old: usize) {
 }
 
 pub(super) extern "C" fn from_int(rt: &mut Runtime, n: usize) -> usize {
-    let value = (n as i32).to_string();
+    number(rt, (n as i32).to_string())
+}
+
+fn number(rt: &mut Runtime, value: String) -> usize {
     if cost(value.len()) > rt.remaining.get() {
         return 0;
     }
@@ -216,6 +221,7 @@ pub(super) extern "C" fn slice(rt: &mut Runtime, s: usize, start: usize, end: us
 pub(super) const INT: u32 = 0;
 pub(super) const TEXT: u32 = 1;
 pub(super) const BOOL: u32 = 2;
+pub(super) const FLOAT: u32 = 3;
 /// Added to the kind for `printError`.
 pub(super) const ERROR: u32 = 4;
 
@@ -229,6 +235,7 @@ pub(super) extern "C" fn print(rt: &mut Runtime, value: usize, kind: u32, last: 
     };
     let result = ready.and_then(|()| match kind & !ERROR {
         INT => write!(to, "{}", value as i32),
+        FLOAT => to.write_all(sugu::float::text(f64::from_bits(value as u64)).as_bytes()),
         TEXT => to.write_all(rt.pool.get(value).as_bytes()),
         BOOL => to.write_all(if value == 0 { b"false" } else { b"true" }),
         _ => unreachable!(),

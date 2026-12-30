@@ -31,6 +31,51 @@ impl Code {
         self.emit(0x72a00000 | (value >> 16) << 5); // movk w0,lsl #16
     }
 
+    pub fn float_bits(&mut self, bits: u64) {
+        self.constant(bits as u32);
+        self.emit(0xf2c00000 | ((bits >> 32) as u32 & 0xffff) << 5); // movk x0,lsl #32
+        self.emit(0xf2e00000 | ((bits >> 48) as u32) << 5); // movk x0,lsl #48
+    }
+
+    pub fn discard_sign(&mut self) {
+        self.emit(0xd37ff800); // lsl x0,x0,#1
+    }
+
+    pub fn int_to_float(&mut self) {
+        self.emit(0x1e620000); // scvtf d0,w0
+        self.emit(0x9e660000); // fmov x0,d0
+    }
+
+    pub fn sqrt(&mut self) {
+        self.emit(0x9e670000); // fmov d0,x0
+        self.emit(0x1e61c000); // fsqrt d0,d0
+        self.emit(0x9e660000); // fmov x0,d0
+    }
+
+    pub fn float_binary(&mut self, op: BinOp) {
+        self.emit(0x9e670000); // fmov d0,x0
+        self.emit(0x9e670121); // fmov d1,x9
+        let instruction = match op {
+            BinOp::Add => 0x1e612800,
+            BinOp::Sub => 0x1e613800,
+            BinOp::Mul => 0x1e610800,
+            BinOp::Div => 0x1e611800,
+            _ => {
+                self.emit(0x1e612000); // fcmp d0,d1
+                // For finite inputs these flags also give signed integer order.
+                self.set_bool(op);
+                return;
+            }
+        };
+        self.emit(instruction);
+        self.emit(0x9e660000); // fmov x0,d0
+    }
+
+    pub fn finite(&mut self) {
+        self.emit(0xd374f809); // ubfx x9,x0,#52,#11
+        self.emit(0xf11ffd3f); // cmp x9,#2047
+    }
+
     pub fn copy(&mut self, dst: u8, src: u8) {
         self.emit(0xaa0003e0 | (src as u32) << 16 | dst as u32);
     }
@@ -82,6 +127,11 @@ impl Code {
     }
 
     pub fn compare(&mut self, op: BinOp) {
+        self.emit(0x6b09001f); // cmp w0,w9
+        self.set_bool(op);
+    }
+
+    fn set_bool(&mut self, op: BinOp) {
         let cond = match op {
             BinOp::Eq => 0,
             BinOp::Ne => 1,
@@ -91,7 +141,6 @@ impl Code {
             BinOp::Le => 13,
             _ => unreachable!(),
         };
-        self.emit(0x6b09001f); // cmp w0,w9
         self.emit(0x1a9f07e0 | (cond ^ 1) << 12); // cset w0,cond
     }
 
@@ -102,9 +151,10 @@ impl Code {
             Branch::Always => 0x5400000e,     // b.al
             Branch::NoOverflow => 0x54000007, // b.vc
             Branch::Equal => 0x54000000,      // b.eq
+            Branch::NotEqual => 0x54000001,   // b.ne
             Branch::Zero => 0x34000000,       // cbz w0
             Branch::Nonzero => 0x35000000,    // cbnz w0
-            Branch::Address => 0xb5000000,    // cbnz x0
+            Branch::Nonzero64 => 0xb5000000,  // cbnz x0
         });
         at
     }

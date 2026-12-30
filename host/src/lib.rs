@@ -7,7 +7,6 @@
 mod ast;
 mod cache;
 mod embed;
-mod float;
 mod incremental;
 mod lexer;
 mod library;
@@ -23,6 +22,8 @@ pub mod diag;
 pub mod emit_c;
 #[doc(hidden)]
 pub mod faults;
+#[doc(hidden)]
+pub mod float;
 #[doc(hidden)]
 pub mod fmt;
 #[doc(hidden)]

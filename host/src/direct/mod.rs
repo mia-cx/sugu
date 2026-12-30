@@ -7,6 +7,7 @@ mod arch;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "arm64.rs"]
 mod arch;
+mod float;
 mod layout;
 mod memory;
 mod runtime;
@@ -71,9 +72,10 @@ enum Branch {
     Always,
     Zero,
     Nonzero,
-    Address,
+    Nonzero64,
     NoOverflow,
     Equal,
+    NotEqual,
 }
 
 #[derive(Default)]
@@ -215,8 +217,7 @@ pub(super) fn run<'a>(
         Err((entry.module.clone(), Trap::Output(error)))
     } else if let Some(id) = status.checked_sub(1) {
         let (module, span, message) = generator.traps[id].clone();
-        // A slice can fail on its bounds or a character boundary before
-        // reaching the allocation checked at this same source position.
+        // A helper can report a more specific error than the allocation at this site.
         let message = runtime.message.unwrap_or(message);
         Err((module, Trap::Panic { message, span }))
     } else {
@@ -408,6 +409,7 @@ impl<'p> Body<'_, 'p> {
     fn operand(&mut self, value: Operand) -> Result<()> {
         match value {
             Operand::Int(n) => self.code.constant(n as u32),
+            Operand::Float(bits) => self.code.float_bits(bits),
             Operand::Bool(b) => self.code.constant(b.into()),
             Operand::Str(id) => self
                 .code
@@ -460,7 +462,7 @@ impl<'p> Body<'_, 'p> {
                     // A map subscript has already checked the key and saved its slot.
                     let item = match ty {
                         Ty::Array(item) => {
-                            self.require(Branch::Address, span, PANIC_INDEX);
+                            self.require(Branch::Nonzero64, span, PANIC_INDEX);
                             item.as_ref()
                         }
                         Ty::Map(types) => &types.value,
@@ -559,7 +561,7 @@ impl<'p> Body<'_, 'p> {
                 self.code.store(ARGS[1], SP, REMOVE_LIST);
                 self.code.store(ARGS[2], SP, REMOVE_INDEX);
                 self.code.helper(runtime::element as *const () as usize);
-                self.require(Branch::Address, *span, PANIC_INDEX);
+                self.require(Branch::Nonzero64, *span, PANIC_INDEX);
                 self.code.argument(2);
                 self.pointer(ARGS[1], dst);
                 self.code.transfer(self.layouts.get(ty), true);
@@ -586,6 +588,20 @@ impl<'p> Body<'_, 'p> {
             } => {
                 return self.call(*id, args, *span, Some(dst));
             }
+            Rvalue::ReadFloat(text, _) => {
+                self.operand(*text)?;
+                self.code.argument(1);
+                self.pointer(ARGS[2], dst);
+                self.code.helper(runtime::read_float as *const () as usize);
+                return Ok(());
+            }
+            Rvalue::Float(op, value, span) => return self.float(dst, *op, *value, *span),
+            Rvalue::Neg { operand, .. } if *ty == Ty::Float => {
+                self.operand(*operand)?;
+                self.code.copy(B, A);
+                self.code.constant(0);
+                self.code.float_binary(BinOp::Sub);
+            }
             Rvalue::Neg { operand, span } => {
                 self.operand(*operand)?;
                 self.code.negate();
@@ -594,6 +610,9 @@ impl<'p> Body<'_, 'p> {
             Rvalue::Not(operand) => {
                 self.operand(*operand)?;
                 self.code.invert_bool();
+            }
+            Rvalue::Binary { op, lhs, rhs, span } if self.f.operand_ty(*lhs) == Ty::Float => {
+                self.float_binary(*op, *lhs, *rhs, *span)?;
             }
             Rvalue::Binary { op, lhs, rhs, span } => {
                 self.operand(*rhs)?;
@@ -653,7 +672,7 @@ impl<'p> Body<'_, 'p> {
         match op {
             MapOp::Index(_) => self.require(Branch::Nonzero, span, PANIC_KEY),
             MapOp::Get(_) | MapOp::Remove(_) | MapOp::GetOr(..) => {
-                let found = self.code.branch(Branch::Address);
+                let found = self.code.branch(Branch::Nonzero64);
                 if let MapOp::GetOr(_, fallback) = op {
                     self.pointer(ARGS[1], dst);
                     self.write(fallback)?;
@@ -684,7 +703,8 @@ impl<'p> Body<'_, 'p> {
     fn text(&mut self, dst: usize, op: &TextOp, span: Offset) -> Result<()> {
         let (helper, args): (*const (), &[_]) = match *op {
             TextOp::FromInt(n) => (runtime::from_int as _, &[n]),
-            TextOp::FromFloat(_) | TextOp::Fixed(..) => return Err(UNSUPPORTED),
+            TextOp::FromFloat(n) => (runtime::from_float as _, &[n]),
+            TextOp::Fixed(n, digits) => (runtime::fixed as _, &[n, digits]),
             TextOp::Len(s) => (runtime::len as _, &[s]),
             TextOp::Equal(a, b, _) => (runtime::equal as _, &[a, b]),
             TextOp::Concat(a, b) => (runtime::concat as _, &[a, b]),
@@ -822,7 +842,7 @@ impl<'p> Body<'_, 'p> {
                     } else {
                         self.code.helper(runtime::push as *const () as usize);
                     }
-                    self.require(Branch::Address, *span, PANIC_MEMORY);
+                    self.require(Branch::Nonzero64, *span, PANIC_MEMORY);
                     self.code.argument(1);
                     self.write(*value)?;
                 }
@@ -910,6 +930,7 @@ impl<'p> Body<'_, 'p> {
                     for (i, &op) in values.iter().enumerate() {
                         let kind = match self.f.operand_ty(op) {
                             Ty::Int => runtime::INT,
+                            Ty::Float => runtime::FLOAT,
                             Ty::String => runtime::TEXT,
                             Ty::Bool => runtime::BOOL,
                             _ => return Err(UNSUPPORTED),

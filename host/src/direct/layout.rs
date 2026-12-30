@@ -56,7 +56,7 @@ impl Layouts {
 
     pub fn check(&mut self, ty: &Ty) -> Result<()> {
         match ty {
-            Ty::Int | Ty::Bool | Ty::String => Ok(()),
+            Ty::Int | Ty::Float | Ty::Bool | Ty::String => Ok(()),
             Ty::Array(item) => self.check(item),
             Ty::Map(types) => self.check(&types.value),
             Ty::Named(def) if !def.is_foreign() => {
@@ -134,7 +134,7 @@ impl Layouts {
 
     pub fn id(&self, ty: &Ty) -> usize {
         match ty {
-            Ty::Int | Ty::Bool => Kind::Word as usize,
+            Ty::Int | Ty::Float | Ty::Bool => Kind::Word as usize,
             Ty::String => Kind::Text as usize,
             Ty::Array(_) => Kind::List as usize,
             Ty::Map(_) => Kind::Map as usize,
