@@ -1,0 +1,10 @@
+enum State {
+    Done
+}
+
+fn main() {
+    let xs: Map<Int, State> = Map()
+    match &xs[1] {
+        Done => print("too late")
+    }
+}

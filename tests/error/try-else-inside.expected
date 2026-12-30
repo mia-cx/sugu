@@ -1,0 +1,3 @@
+status 1
+--- stderr
+{program}:2:27: error: `else` belongs to a `try`. Inside a larger expression, put both in parentheses, as in `1 + (try f() else None)`

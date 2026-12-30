@@ -38,72 +38,162 @@ impl Offset {
     }
 }
 
-/// The defining module and field order travel with the type, including
-/// across aliases. The interpreter and native targets use the same indices.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Struct {
+/// Fields coexist, while cases share storage and can have no payload.
+#[derive(Debug)]
+pub enum Members {
+    Fields(Vec<(String, Ty)>),
+    Cases(Vec<(String, Option<Ty>)>),
+}
+
+/// A named type has the same identity and layout through every import alias.
+#[derive(Debug)]
+pub struct Definition {
     pub module: Rc<str>,
     pub name: String,
-    pub fields: Vec<(String, Ty)>,
+    pub members: Members,
     layout: Layout,
     pub depth: usize,
     pub move_only: bool,
     owns_collection: bool,
+    owns_foreign: bool,
     has_text: bool,
     pub fingerprint: crate::interface::Fingerprint,
+    pub(crate) interpreter_bytes: std::cell::OnceCell<usize>,
 }
 
-impl Struct {
-    pub fn new(module: Rc<str>, name: String, fields: Vec<(String, Ty)>, move_only: bool) -> Self {
-        let empty = Layout::new::<()>();
-        let add = |all: Layout, field: &(String, Ty)| {
-            all.extend(field.1.layout())
-                .expect("checked structs are small")
-                .0
-        };
-        let layout = fields.iter().fold(empty, add).pad_to_align();
-        let mut depth = 1;
+// Shared payload types can occur on exponentially many paths through an enum.
+impl PartialEq for Definition {
+    fn eq(&self, other: &Self) -> bool {
+        self.fingerprint == other.fingerprint
+    }
+}
+impl Eq for Definition {}
+
+impl Definition {
+    pub fn new(module: Rc<str>, name: String, members: Members, move_only: bool) -> Self {
+        let mut layout = Layout::new::<()>();
         let mut key = format!("{module}::{name} {move_only}").into_bytes();
-        for (field, ty) in &fields {
-            key.extend_from_slice(format!(" {field}: {ty}").as_bytes());
-            depth = depth.max(ty.depth() + 1);
-            ty.visit_structs(&mut |child| key.extend_from_slice(&child.fingerprint));
+        match &members {
+            Members::Fields(fields) => {
+                for (field, ty) in fields {
+                    key.extend_from_slice(format!(" {field}: {ty}").as_bytes());
+                    layout = layout.extend(ty.layout()).unwrap().0;
+                }
+            }
+            Members::Cases(cases) => {
+                key.extend_from_slice(b" enum");
+                for (case, payload) in cases {
+                    key.extend_from_slice(format!(" {case}").as_bytes());
+                    if let Some(ty) = payload {
+                        key.extend_from_slice(format!("({ty})").as_bytes());
+                        let item = ty.layout();
+                        layout = Layout::from_size_align(
+                            layout.size().max(item.size()),
+                            layout.align().max(item.align()),
+                        )
+                        .unwrap();
+                    }
+                }
+                layout = Layout::new::<u32>().extend(layout).unwrap().0;
+            }
         }
-        Struct {
+        let mut depth = 1;
+        let mut owns_collection = false;
+        let mut owns_foreign = members.contents().next().is_none() && members.cases().is_empty();
+        let mut has_text = false;
+        for ty in members.contents() {
+            depth = depth.max(ty.depth() + 1);
+            owns_collection |= ty.owns_collection();
+            owns_foreign |= ty.owns_foreign();
+            has_text |= ty.has_text();
+            ty.visit_named(&mut |child| key.extend_from_slice(&child.fingerprint));
+        }
+        Self {
             module,
             name,
-            owns_collection: fields.iter().any(|(_, ty)| ty.owns_collection()),
-            has_text: fields.iter().any(|(_, ty)| ty.has_text()),
-            fields,
-            layout,
-            depth,
+            members,
             move_only,
+            layout: layout.pad_to_align(),
+            depth,
+            owns_collection,
+            owns_foreign,
+            has_text,
             fingerprint: crate::cache::sha256(&[&key]),
+            interpreter_bytes: Default::default(),
         }
     }
 
     pub fn layout(&self) -> Layout {
         self.layout
     }
+
+    /// Whether only the host can look into it. Every other type has members.
+    pub fn is_foreign(&self) -> bool {
+        self.members.fields().is_empty() && self.members.cases().is_empty()
+    }
 }
 
-/// Result has two payloads. Option's second alternative, None, has no payload.
+impl Members {
+    /// The types whose layouts affect this declaration.
+    pub fn contents(&self) -> impl Iterator<Item = &Ty> {
+        self.fields()
+            .iter()
+            .map(|(_, ty)| ty)
+            .chain(self.cases().iter().filter_map(|(_, ty)| ty.as_ref()))
+    }
+
+    pub fn fields(&self) -> &[(String, Ty)] {
+        match self {
+            Members::Fields(fields) => fields,
+            Members::Cases(_) => &[],
+        }
+    }
+
+    pub fn cases(&self) -> &[(String, Option<Ty>)] {
+        match self {
+            Members::Cases(cases) => cases,
+            Members::Fields(_) => &[],
+        }
+    }
+}
+
+/// Result has a payload for the error and mostly one for the success. Option's second alternative, None, has no payload.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Variants {
-    pub value: Ty,
+    /// `None` for `Nothing`, which only a result can have.
+    pub value: Option<Ty>,
     pub error: Option<Ty>,
 }
 
 impl Variants {
+    pub fn option(value: Ty) -> Self {
+        Self {
+            value: Some(value),
+            error: None,
+        }
+    }
+
+    pub fn result(value: Option<Ty>, error: Ty) -> Self {
+        Self {
+            value,
+            error: Some(error),
+        }
+    }
+
     pub fn payloads(&self) -> impl Iterator<Item = &Ty> {
-        std::iter::once(&self.value).chain(&self.error)
+        self.value.iter().chain(&self.error)
     }
 
     pub fn payload(&self, ok: bool) -> Option<&Ty> {
-        if ok {
-            Some(&self.value)
-        } else {
-            self.error.as_ref()
+        if ok { &self.value } else { &self.error }.as_ref()
+    }
+
+    /// How the type is written when `spell` writes the types in it.
+    pub fn spelled(&self, spell: impl Fn(&Ty) -> String) -> String {
+        let value = self.value.as_ref().map_or("Nothing".into(), &spell);
+        match &self.error {
+            Some(error) => format!("Result<{value}, {}>", spell(error)),
+            None => format!("Option<{value}>"),
         }
     }
 
@@ -127,12 +217,14 @@ pub struct MapTypes {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Int,
+    /// A finite binary64 number.
+    Float,
     Bool,
     String,
     Array(Rc<Ty>),
     Map(Rc<MapTypes>),
     Variant(Rc<Variants>),
-    Struct(Rc<Struct>),
+    Named(Rc<Definition>),
 }
 
 impl Ty {
@@ -141,13 +233,60 @@ impl Ty {
         match self {
             Ty::Array(_) | Ty::Map(_) => true,
             Ty::Variant(types) => types.payloads().any(Ty::move_only),
-            Ty::Struct(def) => def.move_only,
+            Ty::Named(def) => def.move_only,
             _ => false,
         }
     }
 
+    /// Order is the runtime tag, including for built-in results and options.
+    pub fn case_count(&self) -> usize {
+        match self {
+            Ty::Variant(_) => 2,
+            Ty::Named(def) => def.members.cases().len(),
+            _ => 0,
+        }
+    }
+
+    pub fn case(&self, index: usize) -> (&str, Option<&Ty>) {
+        match self {
+            Ty::Variant(types) => (types.tag(index == 0), types.payload(index == 0)),
+            Ty::Named(def) => {
+                let (name, payload) = &def.members.cases()[index];
+                (name, payload.as_ref())
+            }
+            _ => unreachable!("a case belongs to a tagged type"),
+        }
+    }
+
+    /// Whether it is a `Map<String, String>`, which stands for files in a test.
+    pub fn maps_text(&self) -> bool {
+        matches!(self, Ty::Map(types) if types.key == Ty::String && types.value == Ty::String)
+    }
+
+    /// Whether it is an `Array<process::Call>`, which stands for programs in a test.
+    pub fn lists_calls(&self) -> bool {
+        matches!(self, Ty::Array(item) if matches!(&**item, Ty::Named(def)
+            if &*def.module == "std::process" && def.name == "Call"))
+    }
+
+    pub fn plain_enum(&self) -> bool {
+        matches!(self, Ty::Named(def) if !def.move_only && !def.members.cases().is_empty()
+            && def.members.cases().iter().all(|(_, payload)| payload.is_none()))
+    }
+
     pub fn needs_drop(&self) -> bool {
-        self.owns_collection() || self.has_text()
+        self.owns_collection() || self.has_text() || self.owns_foreign()
+    }
+
+    /// Whether a value of the host is in it, which has to go as soon as its owner ends.
+    fn owns_foreign(&self) -> bool {
+        match self {
+            Ty::Array(item) => item.owns_foreign(),
+            Ty::Map(types) => types.value.owns_foreign(),
+            Ty::Variant(types) => types.payloads().any(Ty::owns_foreign),
+            Ty::Named(def) => def.owns_foreign,
+            Ty::Int | Ty::Float | Ty::Bool | Ty::String => false,
+        }
     }
 
     /// Native calls return a large variant's tag in a register and write its
@@ -160,7 +299,7 @@ impl Ty {
         match self {
             Ty::Array(_) | Ty::Map(_) => true,
             Ty::Variant(types) => types.payloads().any(Ty::owns_collection),
-            Ty::Struct(def) => def.owns_collection,
+            Ty::Named(def) => def.owns_collection,
             _ => false,
         }
     }
@@ -168,7 +307,7 @@ impl Ty {
     pub fn has_text(&self) -> bool {
         match self {
             Ty::String => true,
-            Ty::Struct(def) => def.has_text,
+            Ty::Named(def) => def.has_text,
             Ty::Array(item) => item.has_text(),
             Ty::Map(types) => types.key.has_text() || types.value.has_text(),
             Ty::Variant(types) => types.payloads().any(Ty::has_text),
@@ -181,18 +320,18 @@ impl Ty {
             Ty::Array(item) => item.depth() + 1,
             Ty::Map(types) => types.value.depth() + 1,
             Ty::Variant(types) => types.payloads().map(Ty::depth).max().unwrap() + 1,
-            Ty::Struct(def) => def.depth,
+            Ty::Named(def) => def.depth,
             _ => 0,
         }
     }
 
     /// Visit both alternatives before computing interface and cache dependencies.
-    pub fn visit_structs(&self, visit: &mut impl FnMut(&Struct)) {
+    pub fn visit_named(&self, visit: &mut impl FnMut(&Definition)) {
         match self {
-            Ty::Array(item) => item.visit_structs(visit),
-            Ty::Map(types) => types.value.visit_structs(visit),
-            Ty::Variant(types) => types.payloads().for_each(|ty| ty.visit_structs(visit)),
-            Ty::Struct(def) => visit(def),
+            Ty::Array(item) => item.visit_named(visit),
+            Ty::Map(types) => types.value.visit_named(visit),
+            Ty::Variant(types) => types.payloads().for_each(|ty| ty.visit_named(visit)),
+            Ty::Named(def) => visit(def),
             _ => {}
         }
     }
@@ -202,13 +341,14 @@ impl Ty {
     pub fn layout(&self) -> Layout {
         match self {
             Ty::Int => Layout::new::<i32>(),
+            Ty::Float => Layout::new::<f64>(),
             Ty::Bool => Layout::new::<bool>(),
             Ty::String | Ty::Array(_) => Layout::new::<[u64; 2]>(),
             // Entry buffer, length, capacity, root, oldest, newest and free list.
             Ty::Map(_) => Layout::new::<[u64; 4]>(),
             Ty::Variant(types) => {
-                let a = types.value.layout();
-                let b = types.error.as_ref().map_or(Layout::new::<()>(), Ty::layout);
+                let [a, b] = [true, false]
+                    .map(|ok| types.payload(ok).map_or(Layout::new::<()>(), Ty::layout));
                 let payload =
                     Layout::from_size_align(a.size().max(b.size()), a.align().max(b.align()))
                         .unwrap();
@@ -218,20 +358,21 @@ impl Ty {
                     .0
                     .pad_to_align()
             }
-            Ty::Struct(def) => def.layout,
+            Ty::Named(def) => def.layout,
         }
     }
 
     pub fn name(&self) -> &str {
         match self {
             Ty::Int => "Int",
+            Ty::Float => "Float",
             Ty::Bool => "Bool",
             Ty::String => "String",
             Ty::Array(_) => "Array",
             Ty::Map(_) => "Map",
             Ty::Variant(types) if types.error.is_some() => "Result",
             Ty::Variant(_) => "Option",
-            Ty::Struct(def) => &def.name,
+            Ty::Named(def) => &def.name,
         }
     }
 }
@@ -239,10 +380,7 @@ impl Ty {
 impl std::fmt::Display for Ty {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         if let Ty::Variant(types) = self {
-            return match &types.error {
-                Some(error) => write!(f, "Result<{}, {error}>", types.value),
-                None => write!(f, "Option<{}>", types.value),
-            };
+            return f.write_str(&types.spelled(Ty::to_string));
         }
         if let Ty::Array(item) = self {
             return write!(f, "Array<{item}>");
@@ -250,7 +388,7 @@ impl std::fmt::Display for Ty {
         if let Ty::Map(types) = self {
             return write!(f, "Map<{}, {}>", types.key, types.value);
         }
-        if let Ty::Struct(def) = self
+        if let Ty::Named(def) = self
             && !def.module.is_empty()
         {
             write!(f, "{}::", def.module)?;
@@ -278,16 +416,24 @@ impl Module {
                     value: Rvalue::Text(op, _),
                     ..
                 } => op.result() == Ty::String,
+                Stmt::Assign {
+                    value: Rvalue::ReadLine(_) | Rvalue::ReadFile(..) | Rvalue::ProgramText { .. },
+                    ..
+                } => true,
                 Stmt::If {
                     then_body,
                     else_body,
                     ..
                 } => creates(then_body) || creates(else_body),
+                Stmt::Match { arms, .. } => arms.iter().any(|arm| creates(&arm.body)),
                 Stmt::Loop(body) => creates(body),
                 _ => false,
             })
         }
-        self.functions.values().any(|f| creates(&f.body))
+        // Arguments that aren't UTF-8 become new text.
+        let arguments = |main: &Function| !main.param_modes.is_empty();
+        self.functions.get("main").is_some_and(arguments)
+            || self.functions.values().any(|f| creates(&f.body))
     }
 }
 
@@ -295,7 +441,7 @@ impl Module {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Module {
     /// Includes unused declarations whose imported fields must stay valid.
-    pub structs: BTreeMap<String, Rc<Struct>>,
+    pub types: BTreeMap<String, Rc<Definition>>,
     pub functions: BTreeMap<Rc<str>, Function>,
     /// String literal contents, indexed by `StrId`. Shared so a running
     /// program can hand a literal around without copying it.
@@ -303,7 +449,7 @@ pub struct Module {
 }
 
 /// A function's canonical identity, independent of aliases and declaration order.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Symbol {
     pub module: Rc<str>,
     pub name: Rc<str>,
@@ -313,9 +459,63 @@ pub struct Symbol {
 #[derive(Clone)]
 pub struct HostSig {
     pub name: String,
-    pub params: Vec<Ty>,
+    pub params: Vec<(Ty, Mode)>,
     /// `None` for functions that return no value.
     pub ret: Option<Ty>,
+}
+
+/// What a function uses outside the program, itself or through what it calls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Services(u8);
+
+impl Services {
+    pub(crate) fn bits(self) -> u8 {
+        self.0
+    }
+
+    pub(crate) fn from_bits(bits: u8) -> Self {
+        Self(bits)
+    }
+
+    pub const INPUT: Self = Self(1);
+    pub const FILE_READ: Self = Self(2);
+    pub const FILE_WRITE: Self = Self(4);
+    pub const PROGRAMS: Self = Self(8);
+    const NAMES: [(&str, Self); 4] = [
+        ("Input", Self::INPUT),
+        ("FileRead", Self::FILE_READ),
+        ("FileWrite", Self::FILE_WRITE),
+        ("Programs", Self::PROGRAMS),
+    ];
+
+    pub fn named(name: &str) -> Option<Self> {
+        let found = Self::NAMES.iter().find(|(known, _)| *known == name);
+        found.map(|(_, service)| *service)
+    }
+
+    pub fn has(self, other: Self) -> bool {
+        other.without(self).is_empty()
+    }
+
+    pub fn is_empty(self) -> bool {
+        self == Self::default()
+    }
+
+    pub fn with(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+}
+
+/// As written in source: `Input`.
+impl std::fmt::Display for Services {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let names = Self::NAMES.iter().filter(|(_, s)| self.0 & s.0 != 0);
+        f.write_str(&names.map(|(name, _)| *name).collect::<Vec<_>>().join(", "))
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -329,6 +529,7 @@ pub struct Function {
     pub locals: Vec<Local>,
     /// `None` for functions that return no value.
     pub ret: Option<Ty>,
+    pub needs: Services,
     /// One target per Sugu call site, in this function's own numbering.
     pub callees: Vec<Symbol>,
     pub body: Vec<Stmt>,
@@ -342,6 +543,9 @@ pub struct Local {
     /// A constructor used only to return. Native code writes its payload
     /// before releasing the other locals and returns this tag afterwards.
     pub return_failed: Option<bool>,
+    /// First later local that may share this temporary's storage.
+    /// Permanent slots, including parameters, use `LocalId::MAX`.
+    pub reusable_from: LocalId,
 }
 
 /// The function a call runs: one defined in the program, or one the host
@@ -359,6 +563,8 @@ pub enum Operand {
     /// Transfer the contents of an owned slot, leaving it uninitialized.
     Take(LocalId),
     Int(i32),
+    /// The bits, so that operands can be compared.
+    Float(u64),
     Bool(bool),
     Str(StrId),
 }
@@ -383,6 +589,8 @@ impl Mode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     Field(usize),
+    /// An alias in the matching arm of a borrowed value.
+    Payload(usize),
     /// An array index or the slot already found by `MapOp::Index`.
     Index(Operand, Offset),
 }
@@ -439,16 +647,30 @@ pub enum TextOp {
     Slice(Operand, Operand, Operand),
     Join(Place, Operand),
     FromInt(Operand),
+    /// The character with this number, or `�` for a number without one.
+    Encode(Operand),
+    /// The text that `print` shows.
+    FromFloat(Operand),
+    /// A Float with this many digits after the point.
+    Fixed(Operand, Operand),
     Concat(Operand, Operand),
     Equal(Operand, Operand, bool),
+    /// Whether the first text comes before the second, by their bytes, is this.
+    Less(Operand, Operand, bool),
 }
 
 impl TextOp {
     pub fn result(&self) -> Ty {
         match self {
             Self::Len(_) | Self::ByteAt(..) => Ty::Int,
-            Self::Equal(..) => Ty::Bool,
-            Self::Slice(..) | Self::Join(..) | Self::FromInt(_) | Self::Concat(..) => Ty::String,
+            Self::Equal(..) | Self::Less(..) => Ty::Bool,
+            Self::Slice(..)
+            | Self::Join(..)
+            | Self::FromInt(_)
+            | Self::Encode(_)
+            | Self::FromFloat(_)
+            | Self::Fixed(..)
+            | Self::Concat(..) => Ty::String,
         }
     }
 }
@@ -469,15 +691,62 @@ pub enum MapOp {
     Key(Operand),
 }
 
+/// What takes one number and gives a Float, or takes a Float and gives a whole number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloatOp {
+    FromInt,
+    Round,
+    Floor,
+    Ceil,
+    Sqrt,
+}
+
+impl FloatOp {
+    /// What it takes and gives.
+    pub fn types(self) -> (Ty, Ty) {
+        match self {
+            Self::FromInt => (Ty::Int, Ty::Float),
+            Self::Round | Self::Floor | Self::Ceil => (Ty::Float, Ty::Int),
+            Self::Sqrt => (Ty::Float, Ty::Float),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Rvalue {
     Use(Operand),
     Variant {
-        types: Rc<Variants>,
-        ok: bool,
+        ty: Ty,
+        tag: usize,
         value: Option<Operand>,
     },
     Text(TextOp, Offset),
+    Float(FloatOp, Operand, Offset),
+    /// The Float that a text spells, or a number that says why it doesn't.
+    ReadFloat(Operand, Offset),
+    /// The next line of the input, as an option.
+    ReadLine(Offset),
+    /// The text of the file with this name, or a number that says why not.
+    ReadFile(Operand, Offset),
+    /// Gives a file a text. The error is a number that says why not.
+    WriteFile {
+        name: Operand,
+        text: Operand,
+        overwrite: bool,
+        span: Offset,
+    },
+    /// Runs a program to its end. Gives its status or a number that says why not. What
+    /// it wrote waits for two `ProgramText`.
+    RunProgram {
+        name: Operand,
+        args: Place,
+        span: Offset,
+    },
+    /// Takes what the last program wrote to its output, or to its error output.
+    ProgramText {
+        errors: bool,
+        span: Offset,
+    },
     EmptyArray(Ty, Offset),
     EmptyMap(Rc<MapTypes>, Offset),
     Map {
@@ -496,7 +765,7 @@ pub enum Rvalue {
         span: Offset,
     },
     Struct {
-        def: Rc<Struct>,
+        def: Rc<Definition>,
         fields: Vec<Operand>,
     },
     Field(Place),
@@ -521,8 +790,33 @@ pub enum Rvalue {
     },
 }
 
+/// How the selected arm gets its payload before the body runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MatchMode {
+    /// Alias the payload in place, keeping the source read-only.
+    Borrow,
+    /// Copy the payload, leaving the source available for reassignment.
+    Copy,
+    /// Consume an owned temporary, including when a fallback ignores it.
+    Take,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct MatchArm {
+    /// None is the last, fallback arm.
+    pub tag: Option<usize>,
+    /// The local for a copied or transferred payload. A borrow uses Step::Payload.
+    pub binding: Option<LocalId>,
+    pub body: Vec<Stmt>,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stmt {
+    Match {
+        source: Place,
+        mode: MatchMode,
+        arms: Vec<MatchArm>,
+    },
     /// Evaluate the tag and bind only the active alternative to its fresh slot.
     Unpack {
         value: Operand,
@@ -536,6 +830,13 @@ pub enum Stmt {
         values: [Place; 2],
         ty: Ty,
         field: String,
+        span: Offset,
+    },
+    /// Exchanges two elements of an array in place.
+    Swap {
+        place: Place,
+        a: Operand,
+        b: Operand,
         span: Offset,
     },
     Push {
@@ -573,7 +874,22 @@ pub enum Stmt {
         span: Offset,
     },
     /// All arguments have been evaluated before any bytes are written.
-    Print(Vec<Operand>),
+    Print {
+        values: Vec<Operand>,
+        /// Whether they go to standard error.
+        error: bool,
+    },
+    /// Everything in the body reads this text as its input, its files from one map and
+    /// writes them to another or the same. Programs give what stands in a list of calls,
+    /// which must all happen. Only in tests.
+    Provide {
+        text: Option<Operand>,
+        files: Option<Place>,
+        written: Option<Place>,
+        calls: Option<Place>,
+        body: Vec<Stmt>,
+        span: Offset,
+    },
     If {
         cond: Operand,
         then_body: Vec<Stmt>,
@@ -619,6 +935,13 @@ impl Function {
                 value: Rvalue::Text(op, span),
                 ..
             } if op.result() == Ty::String => Some(span.at(self.origin)),
+            Stmt::Assign {
+                value:
+                    Rvalue::ReadLine(span)
+                    | Rvalue::ReadFile(_, span)
+                    | Rvalue::ProgramText { span, .. },
+                ..
+            } => Some(span.at(self.origin)),
             // Storing through a borrow releases the caller's old value even
             // when the callee never owns a local collection.
             Stmt::Assign { dst, value } if self.locals[*dst].ty.owns_collection() => {
@@ -646,6 +969,7 @@ impl Function {
             } => self
                 .allocation_in(then_body)
                 .or_else(|| self.allocation_in(else_body)),
+            Stmt::Match { arms, .. } => arms.iter().find_map(|arm| self.allocation_in(&arm.body)),
             Stmt::Loop(body) => self.allocation_in(body),
             _ => None,
         })
@@ -709,6 +1033,16 @@ impl Function {
             }
             Stmt::Assign {
                 dst,
+                value:
+                    Rvalue::ReadLine(_)
+                    | Rvalue::ReadFile(..)
+                    | Rvalue::WriteFile { .. }
+                    | Rvalue::RunProgram { .. }
+                    | Rvalue::ProgramText { .. }
+                    | Rvalue::ReadFloat(..),
+            } => result(*dst),
+            Stmt::Assign {
+                dst,
                 value: Rvalue::Struct { .. } | Rvalue::Variant { .. } | Rvalue::Remove { .. },
             } if self.param_modes.get(*dst) == Some(&Mode::Mut) => result(*dst),
             _ => 0,
@@ -725,6 +1059,7 @@ impl Function {
         match operand {
             Operand::Local(id) | Operand::Take(id) => self.locals[id].ty.clone(),
             Operand::Int(_) => Ty::Int,
+            Operand::Float(_) => Ty::Float,
             Operand::Bool(_) => Ty::Bool,
             Operand::Str(_) => Ty::String,
         }
@@ -738,10 +1073,15 @@ pub const MAX_CALL_DEPTH: u32 = 10_000;
 /// Runtime panic messages shared by every lane.
 pub const PANIC_OVERFLOW: &str = "integer overflow";
 pub const PANIC_DIVIDE_BY_ZERO: &str = "division by zero";
+pub const PANIC_FLOAT: &str = "float overflow";
+pub const PANIC_ROOT: &str = "square root of a negative number";
+pub const PANIC_DIGITS: &str = "digits out of range";
 pub const PANIC_CALL_DEPTH: &str = "call depth limit exceeded";
 pub const PANIC_STACK: &str = "out of stack space";
 pub const PANIC_INDEX: &str = "index out of range";
 pub const PANIC_KEY: &str = "key not found";
+pub const PANIC_INPUT: &str = "cannot read input";
+pub const PANIC_STATUS: &str = "exit status out of range";
 pub const PANIC_MEMORY: &str = "out of memory";
 pub const PANIC_SLICE: &str = "slice out of range";
 pub const PANIC_BOUNDARY: &str = "slice splits a character";
@@ -769,6 +1109,11 @@ fn most_passed(stmts: &[Stmt], size: &impl Fn(&Stmt) -> usize) -> usize {
             else_body,
             ..
         } => most_passed(then_body, size).max(most_passed(else_body, size)),
+        Stmt::Match { arms, .. } => arms
+            .iter()
+            .map(|arm| most_passed(&arm.body, size))
+            .max()
+            .unwrap_or(0),
         Stmt::Loop(body) => most_passed(body, size),
         _ => size(stmt),
     });

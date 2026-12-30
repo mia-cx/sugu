@@ -1,8 +1,8 @@
 //! Recursive-descent parser. Stops at the first syntax error.
 
 use crate::ast::{
-    Arg, Arm, BinOp, Callee, Expr, ExprKind, File, FnDecl, Import, Over, Param, Stmt, StructDecl,
-    TypeName,
+    Arg, Arm, BinOp, Callee, Expr, ExprKind, File, FnDecl, Import, Instead, Over, Param, Stmt,
+    TypeDecl, TypeName,
 };
 use crate::diag::{Code, Diagnostic, Span};
 use crate::ir::Mode;
@@ -24,6 +24,13 @@ pub fn parse_interface(tokens: Vec<Token>) -> PResult<File> {
     Parser::new(tokens).file(true)
 }
 
+/// Parses a program or a published interface, for tools that only care about the text.
+/// A mistake is described as one in a program.
+pub fn parse_either(source: &str) -> PResult<File> {
+    let tokens = || crate::lexer::lex(source);
+    parse(tokens()).or_else(|error| parse_interface(tokens()).map_err(|_| error))
+}
+
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
@@ -31,11 +38,21 @@ struct Parser {
     /// Complete before the first function, so every later name can be checked
     /// against it.
     imports: Vec<Import>,
+    /// A declaration can follow a use of its constructors.
+    enums: std::collections::BTreeSet<String>,
 }
 
 impl Parser {
     fn new(tokens: Vec<Token>) -> Self {
+        let enums = tokens
+            .windows(2)
+            .filter_map(|pair| match (&pair[0].tok, &pair[1].tok) {
+                (Tok::Enum, Tok::Ident(name)) => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
         Parser {
+            enums,
             tokens,
             pos: 0,
             depth: 0,
@@ -45,7 +62,7 @@ impl Parser {
 
     fn file(mut self, interface: bool) -> PResult<File> {
         let mut functions = Vec::new();
-        let mut structs = Vec::new();
+        let mut types = Vec::new();
         let mut tests = Vec::new();
         loop {
             self.skip_newlines();
@@ -53,13 +70,13 @@ impl Parser {
             if *self.peek() == Tok::Eof {
                 return Ok(File {
                     imports: self.imports,
-                    structs,
+                    types,
                     functions,
                     tests,
                 });
             }
             if *self.peek() == Tok::Import {
-                if !functions.is_empty() || !structs.is_empty() || !tests.is_empty() {
+                if !functions.is_empty() || !types.is_empty() || !tests.is_empty() {
                     return Err(self.error(
                         Code::LateImport,
                         "imports go at the top of the file, before any declaration",
@@ -81,9 +98,9 @@ impl Parser {
                 None
             };
             match self.peek() {
-                Tok::Struct | Tok::Move => {
-                    structs.push(self.struct_decl(docs, export)?);
-                    self.end_of("struct")?;
+                Tok::Struct | Tok::Enum | Tok::Move => {
+                    types.push(self.type_decl(docs, export, interface)?);
+                    self.end_of("type declaration")?;
                 }
                 Tok::Fn => {
                     let mut decl = self.fn_header(docs)?;
@@ -106,7 +123,9 @@ impl Parser {
                     self.end_of("test")?;
                 }
                 _ if export.is_some() => {
-                    return Err(self.unexpected(&format!("`fn` or `struct` after `{EXPORT}`")));
+                    return Err(
+                        self.unexpected(&format!("`fn`, `struct` or `enum` after `{EXPORT}`"))
+                    );
                 }
                 Tok::Let => {
                     return Err(self.error(
@@ -114,7 +133,7 @@ impl Parser {
                         "module-level `let` is not supported in this alpha",
                     ));
                 }
-                _ => return Err(self.unexpected("`fn` or `struct`")),
+                _ => return Err(self.unexpected("`fn`, `struct` or `enum`")),
             }
         }
     }
@@ -133,39 +152,62 @@ impl Parser {
             span,
             params: Vec::new(),
             ret: None,
+            needs: None,
             body: self.block()?,
         })
     }
 
-    fn struct_decl(&mut self, docs: Option<String>, export: Option<Span>) -> PResult<StructDecl> {
+    fn type_decl(
+        &mut self,
+        docs: Option<String>,
+        export: Option<Span>,
+        interface: bool,
+    ) -> PResult<TypeDecl> {
         let move_only = self.eat(&Tok::Move);
         let keyword_byte = self.tokens[self.pos].byte;
-        self.expect(Tok::Struct, "`struct`")?;
-        let (name, span) = self.new_name("a struct name")?;
-        self.expect(Tok::LBrace, "`{`")?;
-        let mut fields = Vec::new();
-        while !self.eat(&Tok::RBrace) {
-            let (name, span) = self.ident("a field name")?;
-            self.expect(Tok::Colon, "`:` and a field type")?;
-            let ty = self.type_name()?;
-            fields.push(Param {
-                name,
-                span,
-                ty,
-                mode: Mode::Value,
-            });
+        let is_enum = self.eat(&Tok::Enum);
+        if !is_enum {
+            self.expect(Tok::Struct, "`struct` or `enum`")?;
+        }
+        let (name, span) = self.new_name("a type name")?;
+        let ends = matches!(self.peek(), Tok::Newline | Tok::Eof);
+        let has_body = !(interface && move_only && !is_enum && ends);
+        if has_body {
+            self.expect(Tok::LBrace, "`{`")?;
+        }
+        let mut members = Vec::new();
+        while has_body && !self.eat(&Tok::RBrace) {
+            let (name, span) = self.ident(if is_enum {
+                "a case name"
+            } else {
+                "a field name"
+            })?;
+            let ty = if !is_enum {
+                self.expect(Tok::Colon, "`:` and a field type")?;
+                Some(self.type_name()?)
+            } else if self.eat(&Tok::LParen) {
+                let payload = self.type_name()?;
+                self.eat(&Tok::Comma);
+                self.expect(Tok::RParen, "`)` after the payload type")?;
+                Some(payload)
+            } else {
+                None
+            };
+            members.push(crate::ast::Member { name, span, ty });
             if !self.eat(&Tok::Newline) && *self.peek() != Tok::RBrace {
-                return Err(self.unexpected("a newline or `}` after a field"));
+                return Err(self.unexpected("a newline or `}` after a field or case"));
             }
         }
-        Ok(StructDecl {
+        Ok(TypeDecl {
             move_only,
             keyword_byte,
             name,
             span,
             export,
             docs,
-            fields,
+            is_enum,
+            has_body,
+            members,
         })
     }
 
@@ -190,7 +232,7 @@ impl Parser {
         // Text the lexer rejected gets its own, more useful message.
         if !matches!(
             self.peek(),
-            Tok::Fn | Tok::Move | Tok::Struct | Tok::Export | Tok::Invalid(_)
+            Tok::Fn | Tok::Move | Tok::Struct | Tok::Enum | Tok::Export | Tok::Invalid(_)
         ) {
             let message = "`///` documents the declaration below it, and there is none; use `//` for other comments";
             return Err(error_at(Code::StrayDocs, start, message));
@@ -220,7 +262,7 @@ impl Parser {
             self.bump();
             (name, name_span) = self.ident("a name after `as`")?;
         }
-        if matches!(name.as_str(), "Array" | "Map" | "String") {
+        if matches!(name.as_str(), "Array" | "Map" | "String" | "Float") {
             return Err(error_at(
                 Code::DuplicateName,
                 name_span,
@@ -287,6 +329,11 @@ impl Parser {
         } else {
             None
         };
+        let needs = if self.names_block("needs") {
+            Some(self.services()?)
+        } else {
+            None
+        };
         Ok(FnDecl {
             export: None,
             docs,
@@ -294,8 +341,57 @@ impl Parser {
             span,
             params,
             ret,
+            needs,
             body: Vec::new(),
         })
+    }
+
+    /// Whether this word stands before `{`. Only then is it special, so it stays an
+    /// ordinary name everywhere else.
+    fn names_block(&self, word: &str) -> bool {
+        matches!(self.peek(), Tok::Ident(name) if name == word) && *self.peek_at(1) == Tok::LBrace
+    }
+
+    /// Reads `needs {A, B}`.
+    fn services(&mut self) -> PResult<Vec<(String, Span)>> {
+        self.bump();
+        self.bump();
+        let mut services = Vec::new();
+        loop {
+            services.push(self.ident("a service, such as `Input`")?);
+            if !self.eat(&Tok::Comma) || *self.peek() == Tok::RBrace {
+                break;
+            }
+        }
+        self.eat(&Tok::Newline);
+        self.expect(Tok::RBrace, "`,` or `}`")?;
+        Ok(services)
+    }
+
+    /// Reads `provide {Input = text, FileRead = &files} { ... }`.
+    fn provide_stmt(&mut self) -> PResult<Stmt> {
+        self.bump();
+        self.bump();
+        let mut services = Vec::new();
+        loop {
+            let service = self.ident("a service, such as `Input`")?;
+            self.expect(Tok::Assign, "`=`")?;
+            let mode = self.mode();
+            let value = self.expr()?;
+            let given = Arg {
+                mode,
+                name: None,
+                value,
+            };
+            services.push((service, given));
+            if !self.eat(&Tok::Comma) || *self.peek() == Tok::RBrace {
+                break;
+            }
+        }
+        self.eat(&Tok::Newline);
+        self.expect(Tok::RBrace, "`,` or `}`")?;
+        let body = self.block()?;
+        Ok(Stmt::Provide { services, body })
     }
 
     fn mode(&mut self) -> Mode {
@@ -388,6 +484,7 @@ impl Parser {
             }
             Tok::If => self.if_stmt(),
             Tok::Match => self.match_stmt(),
+            Tok::Ident(_) if self.names_block("provide") => self.provide_stmt(),
             Tok::While => {
                 self.bump();
                 let cond = self.expr()?;
@@ -439,14 +536,17 @@ impl Parser {
             }
             Tok::Else => Err(self.error(
                 Code::MisplacedElse,
-                "`else` must be on the same line as the `}` that closes the `if` block",
+                "`else` must be on the same line as the `}` that closes the `if` block, or as the `try` before it",
             )),
             _ => {
                 let start = self.pos;
                 let target = self.expr()?;
-                if !self.eat(&Tok::Assign) {
-                    return Ok(Stmt::Expr(target));
-                }
+                let update = match *self.peek() {
+                    Tok::Assign => None,
+                    Tok::Update(op) => Some((op, self.span())),
+                    _ => return Ok(Stmt::Expr(target)),
+                };
+                self.bump();
                 // Parentheses disappear from the expression tree.
                 let first = &self.tokens[start];
                 let mut base = &target;
@@ -462,6 +562,7 @@ impl Parser {
                 }
                 Ok(Stmt::Assign {
                     target: Box::new(target),
+                    update,
                     value: self.expr()?,
                 })
             }
@@ -470,42 +571,30 @@ impl Parser {
 
     fn match_stmt(&mut self) -> PResult<Stmt> {
         self.bump();
-        let value = self.expr()?;
+        let mode = if self.eat(&Tok::Amp) {
+            Mode::Read
+        } else {
+            Mode::Value
+        };
+        let input = Arg {
+            mode,
+            name: None,
+            value: self.expr()?,
+        };
         self.expect(Tok::LBrace, "`{`")?;
         self.enter()?;
-        let mut arms = [None, None];
-        let mut optional = None;
+        let mut arms = Vec::new();
         self.skip_newlines();
         while !self.eat(&Tok::RBrace) {
-            let at = self.span();
-            let variant = match self.peek() {
-                Tok::None => "None",
-                Tok::Ident(name) if name == "Some" => "Some",
-                Tok::Ident(name) if name == "Ok" => "Ok",
-                Tok::Ident(name) if name == "Err" => "Err",
-                _ => return Err(self.unexpected("`Ok(name)`, `Err(name)`, `Some(name)` or `None`")),
+            let span = self.span();
+            let name = match self.peek() {
+                Tok::None => "None".to_owned(),
+                Tok::Else => "else".to_owned(),
+                Tok::Ident(name) => name.clone(),
+                _ => return Err(self.unexpected("a case name")),
             };
             self.bump();
-            let option = matches!(variant, "Some" | "None");
-            if *optional.get_or_insert(option) != option {
-                return Err(error_at(
-                    Code::UnexpectedToken,
-                    at,
-                    "cannot mix Result and Option arms",
-                ));
-            }
-            let slot = &mut arms[usize::from(matches!(variant, "Err" | "None"))];
-            if slot.is_some() {
-                return Err(error_at(
-                    Code::UnexpectedToken,
-                    at,
-                    format!("duplicate `{variant}` arm"),
-                ));
-            }
-            let binding = if variant == "None" {
-                None
-            } else {
-                self.expect(Tok::LParen, "`(`")?;
+            let binding = if self.eat(&Tok::LParen) {
                 let (name, span) = self.ident("a payload name")?;
                 if name == "_" {
                     return Err(error_at(
@@ -516,6 +605,8 @@ impl Parser {
                 }
                 self.expect(Tok::RParen, "`)`")?;
                 Some((name, span))
+            } else {
+                None
             };
             self.expect(Tok::FatArrow, "`=>`")?;
             let body = if self.peek() == &Tok::LBrace {
@@ -523,28 +614,19 @@ impl Parser {
             } else {
                 vec![self.stmt()?]
             };
-            *slot = Some(Arm { binding, body });
+            arms.push(Arm {
+                name,
+                span,
+                binding,
+                body,
+            });
             if !matches!(self.peek(), Tok::Newline | Tok::RBrace) {
                 return Err(self.unexpected("a newline or `}` after a match arm"));
             }
             self.skip_newlines();
         }
         self.depth -= 1;
-        let [Some(ok), Some(err)] = arms else {
-            return Err(error_at(
-                Code::UnexpectedToken,
-                value.span,
-                match optional {
-                    Some(true) => "a `match` needs both a `Some` and a `None` arm",
-                    Some(false) => "a `match` needs both an `Ok` and an `Err` arm",
-                    None => "a `match` needs two arms",
-                },
-            ));
-        };
-        Ok(Stmt::Match {
-            value,
-            arms: Box::new([ok, err]),
-        })
+        Ok(Stmt::Match { input, arms })
     }
 
     fn if_stmt(&mut self) -> PResult<Stmt> {
@@ -571,9 +653,62 @@ impl Parser {
 
     fn expr(&mut self) -> PResult<Expr> {
         self.enter()?;
-        let expr = self.or();
+        let tries = *self.peek() == Tok::Try;
+        let mut expr = self.or();
+        if *self.peek() == Tok::Else && expr.is_ok() {
+            expr = self.or_else(expr, tries);
+        }
         self.depth -= 1;
         expr
+    }
+
+    /// Apart from `expr`, so that deep nesting pays no stack for it.
+    #[inline(never)]
+    fn or_else(&mut self, expr: PResult<Expr>, tries: bool) -> PResult<Expr> {
+        let mut expr = expr?;
+        let ExprKind::Try(_, instead) = &mut expr.kind else {
+            return Err(self.error(
+                Code::MisplacedElse,
+                "`else` belongs to a `try`. Inside a larger expression, put both in parentheses, as in `1 + (try f() else None)`",
+            ));
+        };
+        if !tries || instead.is_some() {
+            return Err(self.error(
+                Code::MisplacedElse,
+                "put `else` right after what the `try` stands for, inside the same parentheses",
+            ));
+        }
+        *instead = Some(Box::new(self.instead()?));
+        self.node(expr.kind, expr.span)
+    }
+
+    /// What a function returns if its `try` fails.
+    fn instead(&mut self) -> PResult<Instead> {
+        self.bump();
+        let reason = match (self.peek().clone(), self.peek_at(1)) {
+            (Tok::Ident(name), Tok::FatArrow) => {
+                let span = self.span();
+                self.bump();
+                self.bump();
+                Some((name, span))
+            }
+            _ => None,
+        };
+        let at = self.span();
+        let value = self.expr()?;
+        let fails = match &value.kind {
+            ExprKind::None => true,
+            ExprKind::Call { callee, .. } => callee.qualifier.is_none() && callee.name == "Err",
+            _ => false,
+        };
+        if fails {
+            return Ok(Instead { reason, value });
+        }
+        Err(error_at(
+            Code::MisplacedElse,
+            at,
+            "`else` after a `try` says what the function returns: `Err(...)` or `None`. To go on with another value, use `match`",
+        ))
     }
 
     fn or(&mut self) -> PResult<Expr> {
@@ -666,7 +801,7 @@ impl Parser {
             self.enter()?;
             let operand = self.unary()?;
             self.depth -= 1;
-            return self.node(ExprKind::Try(Box::new(operand)), span);
+            return self.node(ExprKind::Try(Box::new(operand), None), span);
         }
         if *self.peek() == Tok::Move {
             let at = self.span();
@@ -711,6 +846,11 @@ impl Parser {
                 i32::try_from(-i64::from(magnitude)).expect("lexer caps literal magnitude at 2^31");
             return self.node(ExprKind::Int(value), span);
         }
+        if let Tok::Float(bits) = *self.peek() {
+            self.bump();
+            let value = -f64::from_bits(bits);
+            return self.node(ExprKind::Float(value.to_bits()), span);
+        }
         self.enter()?;
         let operand = self.unary()?;
         self.depth -= 1;
@@ -735,6 +875,7 @@ impl Parser {
                 }
                 ExprKind::Int(magnitude.try_into().expect("checked against 2^31"))
             }
+            Tok::Float(bits) => ExprKind::Float(bits),
             Tok::True => ExprKind::Bool(true),
             Tok::False => ExprKind::Bool(false),
             Tok::None => ExprKind::None,
@@ -742,7 +883,11 @@ impl Parser {
             Tok::Ident(_)
                 if matches!(self.peek_at(1), Tok::LParen | Tok::Hash | Tok::ColonColon) =>
             {
-                return self.call();
+                return if self.is_case() {
+                    self.case()
+                } else {
+                    self.call()
+                };
             }
             Tok::Ident(name) => ExprKind::Var(name, self.tokens[self.pos].byte),
             Tok::LBracket => {
@@ -771,6 +916,56 @@ impl Parser {
         self.node(kind, span)
     }
 
+    // An import and a local type cannot share a name.
+    fn is_case(&self) -> bool {
+        let Tok::Ident(first) = self.peek() else {
+            return false;
+        };
+        match self.peek_at(1) {
+            Tok::Hash => self.enums.contains(first),
+            Tok::ColonColon => {
+                self.peek_at(3) == &Tok::Hash
+                    && self.imports.iter().any(|import| import.name == *first)
+            }
+            _ => false,
+        }
+    }
+
+    fn case(&mut self) -> PResult<Expr> {
+        let span = self.span();
+        let TypeName::Named(ty) = self.type_name()? else {
+            unreachable!()
+        };
+        self.expect(Tok::Hash, "`#`")?;
+        let case = self.ident("an enum case")?;
+        let value = if self.eat(&Tok::LParen) {
+            if self.peek() == &Tok::RParen {
+                return Err(error_at(
+                    Code::UnexpectedToken,
+                    case.1,
+                    format!(
+                        "give `{}` a value or omit the parentheses for a case without a payload",
+                        case.0
+                    ),
+                ));
+            }
+            let value = self.expr()?;
+            self.eat(&Tok::Comma);
+            self.expect(Tok::RParen, "`)` after the payload")?;
+            Some(Box::new(value))
+        } else {
+            None
+        };
+        self.node(
+            ExprKind::Case {
+                ty: Box::new(ty),
+                case: Box::new(case),
+                value,
+            },
+            span,
+        )
+    }
+
     fn call(&mut self) -> PResult<Expr> {
         let span = self.span();
         let callee = Box::new(self.callee()?);
@@ -796,7 +991,10 @@ impl Parser {
                 ));
             }
             let mode = self.mode();
-            let value = self.expr()?;
+            let value = match self.peek() {
+                Tok::Dot => self.selector()?,
+                _ => self.expr()?,
+            };
             args.push(Arg { name, value, mode });
             if !self.eat(&Tok::Comma) && *self.peek() != Tok::RParen {
                 return Err(self.unexpected("`,` or `)`"));
@@ -804,6 +1002,15 @@ impl Parser {
         }
         self.bump();
         self.node(ExprKind::Call { callee, args }, span)
+    }
+
+    fn selector(&mut self) -> PResult<Expr> {
+        let span = self.span();
+        let mut fields = Vec::new();
+        while self.eat(&Tok::Dot) {
+            fields.push(self.ident("a field name after `.`")?);
+        }
+        self.node(ExprKind::Selector(fields), span)
     }
 
     fn callee(&mut self) -> PResult<Callee> {
@@ -879,15 +1086,26 @@ impl Parser {
     fn node(&self, kind: ExprKind, span: Span) -> PResult<Expr> {
         let (height, may_write) = match &kind {
             ExprKind::Int(_)
+            | ExprKind::Float(_)
             | ExprKind::Bool(_)
             | ExprKind::None
             | ExprKind::Str(_)
+            | ExprKind::Selector(_)
             | ExprKind::Var(..) => (0, false),
             ExprKind::Move(_) => (0, true),
-            ExprKind::Try(operand)
-            | ExprKind::Field(operand, _)
-            | ExprKind::Neg(operand)
-            | ExprKind::Not(operand) => (operand.height + 1, operand.may_write),
+            ExprKind::Case { value, .. } => value
+                .as_ref()
+                .map_or((0, false), |v| (v.height + 1, v.may_write)),
+            ExprKind::Try(operand, instead) => {
+                let instead = instead.as_ref().map(|instead| &instead.value);
+                (
+                    operand.height.max(instead.map_or(0, |v| v.height)) + 1,
+                    operand.may_write || instead.is_some_and(|v| v.may_write),
+                )
+            }
+            ExprKind::Field(operand, _) | ExprKind::Neg(operand) | ExprKind::Not(operand) => {
+                (operand.height + 1, operand.may_write)
+            }
             ExprKind::Array(values) => (
                 values.iter().map(|v| v.height + 1).max().unwrap_or(0),
                 values.iter().any(|v| v.may_write),
@@ -961,6 +1179,7 @@ impl Parser {
             Tok::Invalid(error) => return error.clone(),
             Tok::Ident(name) => format!("`{name}`"),
             Tok::Int(n) => format!("`{n}`"),
+            Tok::Float(bits) => format!("`{}`", crate::float::text(f64::from_bits(*bits))),
             Tok::Str(_) => "a string literal".into(),
             Tok::Doc(_) => "a `///` comment".into(),
             Tok::Newline => "the end of the line".into(),
@@ -995,6 +1214,7 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::Import => "import",
         Tok::Export => EXPORT,
         Tok::Struct => "struct",
+        Tok::Enum => "enum",
         Tok::Move => "move",
         Tok::Try => "try",
         Tok::Match => "match",
@@ -1033,6 +1253,11 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::Hash => "#",
         Tok::Arrow => "->",
         Tok::Assign => "=",
+        Tok::Update(BinOp::Add) => "+=",
+        Tok::Update(BinOp::Sub) => "-=",
+        Tok::Update(BinOp::Mul) => "*=",
+        Tok::Update(BinOp::Div) => "/=",
+        Tok::Update(_) => "%=",
         Tok::Plus => "+",
         Tok::Minus => "-",
         Tok::Star => "*",
@@ -1046,6 +1271,7 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::Ge => ">=",
         Tok::Ident(_)
         | Tok::Int(_)
+        | Tok::Float(_)
         | Tok::Str(_)
         | Tok::Doc(_)
         | Tok::Newline
@@ -1155,7 +1381,7 @@ fn helper() {
             ),
             (
                 "export a#b\n",
-                "1:8: error: expected `fn` or `struct` after `export`, found `a`",
+                "1:8: error: expected `fn`, `struct` or `enum` after `export`, found `a`",
             ),
             (
                 "fn f() {\n    a::b#c()\n}\n",

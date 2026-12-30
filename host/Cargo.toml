@@ -6,6 +6,12 @@ rust-version = "1.97"
 description = "Stage-zero Sugu compiler: interpreter and C backend for the Sugu alpha"
 publish = false
 
+[features]
+default = ["direct"]
+# `sugu run` generates machine code in memory, on Linux amd64 and Apple silicon. Without it,
+# and on every other system, the interpreter runs all programs.
+direct = []
+
 [[bin]]
 name = "sugu"
 path = "src/main.rs"

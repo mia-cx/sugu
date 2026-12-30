@@ -74,7 +74,8 @@ pub fn find(path: &Path) -> Result<Outcome, Error> {
         }
         for (function, code) in &module.functions {
             // Printing from `main` is seen by whoever runs the program.
-            if lower::test_in(function).is_none() && **function != *"main" {
+            let written = lower::test_in(function).is_none() && !lower::built_in(function);
+            if written && **function != *"main" {
                 functions.push((name.to_string(), function.to_string(), code.origin));
             }
         }
@@ -188,6 +189,24 @@ fn possible(
         .filter_map(|piece| Some((piece.tok.as_ref()?, piece)))
         .skip_while(|(_, piece)| (piece.line, piece.col) != (name.line, name.col))
         .collect();
+    // The braces of `needs {Input}` come before those of the body, unless `needs` is the
+    // name of the result's type.
+    let brace = |from: usize| {
+        let mut rest = code.iter().enumerate().skip(from);
+        rest.find(|(_, (tok, _))| **tok == Tok::LBrace)
+            .map(|(at, _)| at)
+    };
+    let body = brace(0).and_then(|first| {
+        let before = |back: usize| Some(code.get(first.checked_sub(back)?)?.0);
+        let services = matches!(before(1), Some(Tok::Ident(word)) if word == "needs")
+            && !matches!(before(2), Some(Tok::Arrow | Tok::ColonColon));
+        if services {
+            brace(first + 1)
+        } else {
+            Some(first)
+        }
+    });
+    let body = body.unwrap_or(code.len());
     let end = |piece: &Piece| piece.start + piece.text.chars().count();
     let mut faults = Vec::new();
     let mut plant = |from: &Piece, to: &Piece, now: &str| {
@@ -227,7 +246,7 @@ fn possible(
         });
     };
     let mut depth = 0;
-    for (at, (tok, piece)) in code.iter().enumerate() {
+    for (at, (tok, piece)) in code.iter().enumerate().skip(body) {
         match tok {
             Tok::LBrace => depth += 1,
             Tok::RBrace if depth == 1 => break,
@@ -327,6 +346,16 @@ fn instead(tok: &Tok, after_operand: bool) -> Option<String> {
         Tok::Str(text) if !text.is_empty() => "\"\"",
         Tok::Int(n) if *n >= i32::MAX as u32 => return Some((n - 1).to_string()),
         Tok::Int(n) => return Some((n + 1).to_string()),
+        Tok::Float(bits) => {
+            let value = f64::from_bits(*bits);
+            // One more makes no difference to a very large number.
+            let other = if value < 1e15 {
+                value + 1.0
+            } else {
+                value / 2.0
+            };
+            return Some(crate::float::text(other));
+        }
         _ => return None,
     };
     Some(now.into())
@@ -365,11 +394,9 @@ impl<'a> Bench<'a> {
         broken.extend(after);
         let file = parser::parse(lexer::lex(&broken)).ok()?;
         let path: Rc<str> = fault.module.as_str().into();
-        let mut module = lower::module(&path, &file, &self.interfaces, &[], false, false).ok()?;
+        let module = lower::module(&path, &file, &self.interfaces, &[], false, false).ok()?;
         let name: Rc<str> = fault.function.as_str().into();
-        let code = module.functions.remove(&name)?;
-
-        let original = self.program.replace(&path, &name, code, module.strings);
+        let original = self.program.replace(&path, &name, module)?;
         let tests = &self.tests[&(fault.module.clone(), fault.function.clone())];
         let noticed = tests.iter().any(|((module, test), steps)| {
             let limit = (steps * PATIENCE + 1000).min(STEPS);

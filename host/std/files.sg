@@ -1,0 +1,264 @@
+import std::text
+
+/// Why a file couldn't be read.
+export enum ReadError {
+    /// The name isn't allowed, or leads through a symbolic link.
+    Disallowed
+    /// Nothing has this name.
+    Missing
+    /// It is a folder, or something else that isn't a regular file.
+    NotAFile
+    /// It has more than 67,108,864 bytes.
+    TooLarge
+    /// It isn't valid UTF-8.
+    NotText
+    /// Anything else, such as a file that this user can't open.
+    Failed
+}
+
+/// The text of a file in the allowed folder. The name has parts between `/`, none of them
+/// empty, `.`, `..` or longer than 255 bytes.
+export fn read(name: String) -> Result<String, ReadError> needs {FileRead} {
+    if not allowed(name) {
+        return Err(ReadError#Disallowed)
+    }
+    match Files#read(name) {
+        Ok(text) => return Ok(text)
+        Err(code) => return Err(reason(code))
+    }
+}
+
+/// What a folder can hold.
+export enum Kind {
+    /// A regular file, so `read` may open it.
+    File
+    /// A folder, so `list` may look into it.
+    Folder
+    /// A symbolic link. Nothing here follows one.
+    Link
+    /// Anything else, such as a named pipe.
+    Other
+}
+
+/// Something in a folder. Its name is only the last part.
+export struct Entry {
+    name: String
+    kind: Kind
+}
+
+/// Why a folder couldn't be listed.
+export enum ListError {
+    /// The name isn't allowed, or leads through a symbolic link.
+    Disallowed
+    /// Nothing has this name.
+    Missing
+    /// It is a file, or something else.
+    NotAFolder
+    /// Something in it has a name that isn't valid UTF-8 or has more than 255 bytes.
+    BadName
+    /// Anything else, such as a folder that this user can't look into.
+    Failed
+}
+
+/// What lies directly in a folder, in the order of the bytes of the names. `"."` is the
+/// allowed folder itself.
+export fn list(folder: String) -> Result<Array<Entry>, ListError> needs {FileRead} {
+    if folder != "." and not allowed(folder) {
+        return Err(ListError#Disallowed)
+    }
+    // No file can have such a name, so it asks for the folder.
+    match Files#read(folder + "/") {
+        Ok(listed) => return Ok(entries(listed))
+        Err(code) => return Err(listReason(code))
+    }
+}
+
+/// Each entry comes as a letter for its kind, its name and a `/`.
+fn entries(listed: String) -> Array<Entry> {
+    let all: Array<Entry> = []
+    let start = 0
+    for i in 0..String#len(listed) {
+        if String#byteAt(listed, i) == 47 {
+            let name = String#slice(listed, start + 1, i)
+            Array#push(&mut all, Entry(name: name, kind: kind(String#byteAt(listed, start))))
+            start = i + 1
+        }
+    }
+    return move all
+}
+
+fn kind(letter: Int) -> Kind {
+    if letter == 70 {
+        return Kind#File
+    }
+    if letter == 68 {
+        return Kind#Folder
+    }
+    if letter == 76 {
+        return Kind#Link
+    }
+    return Kind#Other
+}
+
+/// Why a file couldn't be written.
+export enum WriteError {
+    /// The name isn't allowed, or leads through a symbolic link.
+    Disallowed
+    /// A folder in the name doesn't exist.
+    Missing
+    /// Something has this name already. Only `create` gives this.
+    AlreadyExists
+    /// It is a folder, or something else that isn't a regular file.
+    NotAFile
+    /// The text has more than 67,108,864 bytes.
+    TooLarge
+    /// Anything else, such as a full disk or a file that this user can't change.
+    Failed
+}
+
+/// Makes a new file with this text. Never changes a file that exists.
+export fn create(name: String, text: String) -> Result<Nothing, WriteError> needs {FileWrite} {
+    if not allowed(name) {
+        return Err(WriteError#Disallowed)
+    }
+    match Files#create(name, text) {
+        Ok => return Ok()
+        Err(code) => return Err(writeReason(code))
+    }
+}
+
+/// Makes a file with this text, or puts it in place of the old text, which is lost. Whoever
+/// opens the file sees all of the old text or all of the new one.
+export fn overwrite(name: String, text: String) -> Result<Nothing, WriteError> needs {FileWrite} {
+    if not allowed(name) {
+        return Err(WriteError#Disallowed)
+    }
+    match Files#overwrite(name, text) {
+        Ok => return Ok()
+        Err(code) => return Err(writeReason(code))
+    }
+}
+
+/// Every way to reach a file asks this first, also a test and a host.
+fn allowed(name: String) -> Bool {
+    for i in 0..String#len(name) {
+        if String#byteAt(name, i) == 0 {
+            return false
+        }
+    }
+    let parts = text#split(name, "/")
+    for part in &parts {
+        if part == "" or part == "." or part == ".." or String#len(part) > 255 {
+            return false
+        }
+    }
+    return true
+}
+
+/// The numbers that the compiler's readers give.
+fn reason(code: Int) -> ReadError {
+    if code == 1 {
+        return ReadError#Disallowed
+    }
+    if code == 2 {
+        return ReadError#Missing
+    }
+    if code == 3 {
+        return ReadError#NotAFile
+    }
+    if code == 4 {
+        return ReadError#TooLarge
+    }
+    if code == 5 {
+        return ReadError#NotText
+    }
+    return ReadError#Failed
+}
+
+/// The numbers that listing gives, which are those of reading as far as they fit.
+fn listReason(code: Int) -> ListError {
+    if code == 1 {
+        return ListError#Disallowed
+    }
+    if code == 2 {
+        return ListError#Missing
+    }
+    if code == 3 {
+        return ListError#NotAFolder
+    }
+    if code == 5 {
+        return ListError#BadName
+    }
+    return ListError#Failed
+}
+
+/// The numbers that the compiler's writers give.
+fn writeReason(code: Int) -> WriteError {
+    if code == 1 {
+        return WriteError#Disallowed
+    }
+    if code == 2 {
+        return WriteError#Missing
+    }
+    if code == 3 {
+        return WriteError#NotAFile
+    }
+    if code == 4 {
+        return WriteError#TooLarge
+    }
+    if code == 7 {
+        return WriteError#AlreadyExists
+    }
+    return WriteError#Failed
+}
+
+test "names stay below the folder" {
+    let files: Map<String, String> = Map()
+    files["a"] = "one"
+    files["b/c"] = "two"
+    files["../a"] = "never"
+    provide {FileRead = &files} {
+        expect(read("a"), Ok("one"))
+        expect(read("b/c"), Ok("two"))
+        expect(read("b"), Err(ReadError#Missing))
+        expect(read("..."), Err(ReadError#Missing))
+        expect(allowed("a/.b/c..d/ e"), true)
+        expect(read("../a"), Err(ReadError#Disallowed))
+        expect(read(""), Err(ReadError#Disallowed))
+        expect(read("/a"), Err(ReadError#Disallowed))
+        expect(read("a/"), Err(ReadError#Disallowed))
+        expect(read("b//c"), Err(ReadError#Disallowed))
+        expect(read("./a"), Err(ReadError#Disallowed))
+        expect(read("b/.."), Err(ReadError#Disallowed))
+    }
+}
+
+test "create keeps what is there and overwrite doesn't" {
+    let files: Map<String, String> = Map()
+    files["old"] = "one"
+    provide {FileWrite = &mut files} {
+        expect(create("new", "two"), Ok())
+        expect(create("new", "three"), Err(WriteError#AlreadyExists))
+        expect(create("old", "three"), Err(WriteError#AlreadyExists))
+        expect(overwrite("old", "four"), Ok())
+        expect(overwrite("folder/fresh", ""), Ok())
+        expect(create("../new", "five"), Err(WriteError#Disallowed))
+        expect(overwrite("a/", "five"), Err(WriteError#Disallowed))
+    }
+    expect(files["new"], "two")
+    expect(files["old"], "four")
+    expect(files["folder/fresh"], "")
+    expect(Map#len(&files), 3)
+}
+
+test "one map is a folder to read and write" {
+    let files: Map<String, String> = Map()
+    provide {FileRead = &files, FileWrite = &mut files} {
+        expect(read("a"), Err(ReadError#Missing))
+        expect(create("a", "one"), Ok())
+        expect(read("a"), Ok("one"))
+        expect(overwrite("a", "two"), Ok())
+        expect(read("a"), Ok("two"))
+    }
+    expect(files["a"], "two")
+}

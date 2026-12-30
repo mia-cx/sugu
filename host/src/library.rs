@@ -8,15 +8,23 @@ use crate::interface::Interface;
 use crate::lower::Interfaces;
 use crate::{ast, lexer, parser};
 
-const MODULES: [(&str, &str); 2] = [
+const MODULES: [(&str, &str); 7] = [
+    ("std::files", include_str!("../std/files.sg")),
+    ("std::process", include_str!("../std/process.sg")),
+    ("std::input", include_str!("../std/input.sg")),
+    ("std::json", include_str!("../std/json.sg")),
     ("std::math", include_str!("../std/math.sg")),
+    ("std::path", include_str!("../std/path.sg")),
     ("std::text", include_str!("../std/text.sg")),
 ];
 
-/// Whether a module name belongs to the library, also when no such module exists.
-/// No package can have a module like that.
+/// Modules with such a name come from the app that runs a script.
+pub const HOST: &str = "host::";
+
+/// Whether a module name belongs to the library or to the app that runs a script, also when
+/// no such module exists. No package can have a module like that.
 pub fn owns(module: &str) -> bool {
-    module == "std" || module.starts_with("std::")
+    module == "std" || module.starts_with("std::") || module.starts_with(HOST)
 }
 
 pub fn source(module: &str) -> Option<&'static str> {
@@ -62,12 +70,14 @@ pub fn publish(files: &BTreeMap<Rc<str>, ast::File>) -> Interfaces {
     interfaces
 }
 
+pub fn files() -> BTreeMap<Rc<str>, ast::File> {
+    let parsed = |(name, source): &(&str, &str)| (Rc::from(*name), parse(source));
+    MODULES.iter().map(parsed).collect()
+}
+
 /// Every module whose name is `name` or starts with it, such as `std`.
 pub fn interfaces(name: &str) -> Vec<(&'static str, Interface)> {
-    let files = MODULES
-        .iter()
-        .map(|(name, source)| (Rc::from(*name), parse(source)));
-    let mut published = publish(&files.collect());
+    let mut published = publish(&files());
     let inside = format!("{name}::");
     let modules = MODULES.iter().map(|(name, _)| *name);
     modules

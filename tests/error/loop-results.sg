@@ -1,0 +1,31 @@
+fn number() -> Int {
+    return 1
+}
+
+fn lists() -> Array<Array<Int>> {
+    return [[1]]
+}
+
+fn notAList() {
+    for x in &number() {
+        print(x)
+    }
+}
+
+fn changed() {
+    for x in &mut lists() {
+        Array#push(&mut x, 1)
+    }
+}
+
+fn movedOut() {
+    for x in &lists() {
+        let own = move x
+    }
+}
+
+fn main() {
+    for x in &[] {
+        print("never")
+    }
+}

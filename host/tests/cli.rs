@@ -1,7 +1,7 @@
 //! Black-box checks of the compiler's commands. `conformance.rs` covers the language.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -306,6 +306,20 @@ fn joining_many_parts_allocates_just_the_result() {
 
 #[test]
 #[cfg(target_os = "linux")]
+fn enum_payloads_are_freed_on_early_return_break_and_fallback() {
+    let fixture = Fixture::new(include_str!("../../tests/run/enums.sg"));
+    let program = track_storage(
+        &fixture,
+        &["-O1", "-fsanitize=address,undefined", "-no-pie"],
+    );
+    let output = Command::new(program).output().unwrap();
+    success(&output);
+    let [peak_buffers, ..] = storage(&output);
+    assert!(peak_buffers > 0);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn shared_text_survives_its_first_owner_and_frees_its_last_buffer() {
     let fixture = Fixture::new(include_str!("../../tests/run/text-owners.sg"));
     let program = track_storage(
@@ -599,5 +613,126 @@ fn a_terminal_shows_each_line_at_once() {
     assert_eq!(shown.trim_end(), "first");
     // Into a pipe, it waits until there is more to write.
     assert_eq!(run(Command::new("timeout").args(["0.5", "./program"])), "");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_program_only_loads_the_libraries_that_it_needs() {
+    let fixture = Fixture::new("fn main() {\n    print(7)\n}\n");
+    let executable = fixture.directory.join("small");
+    let built = Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .args(["build", "--no-cache"])
+        .arg(&fixture.source)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(built.status.success(), "{built:?}");
+    let program = fs::read(executable).unwrap();
+    let names = |library: &[u8]| program.windows(library.len()).any(|part| part == library);
+    assert!(names(b"libc.so"));
+    // Each one more takes memory and time in every program.
+    assert!(!names(b"libm.so"));
+}
+
+const COMPILER: &str = env!("CARGO_BIN_EXE_sugu");
+
+/// Runs a program in every lane that this build has, with `args`, and gives the status,
+/// stdout and stderr that all of them agree on.
+fn ends(dir: &Path, program: &str, args: &[&str]) -> (Option<i32>, String, String) {
+    let native = dir.join("native");
+    let build = Command::new(COMPILER)
+        .args(["build", "--no-cache", "-o"])
+        .args([&native, &dir.join(program)])
+        .status();
+    assert!(build.unwrap().success());
+    let mut lanes = vec![
+        Command::new(native),
+        Command::new(COMPILER),
+        Command::new(COMPILER),
+    ];
+    lanes[1].arg("--interpret").arg(dir.join(program));
+    lanes[2].arg("run").arg(dir.join(program));
+    if cfg!(generator) {
+        let mut direct = Command::new(COMPILER);
+        direct.arg("direct").arg(dir.join(program));
+        lanes.push(direct);
+    }
+    let mut ends = lanes.into_iter().map(|mut lane| {
+        let output = lane
+            .env("XDG_CACHE_HOME", dir.join("cache"))
+            .args(args)
+            .output();
+        let output = output.unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (
+            output.status.code(),
+            text(output.stdout),
+            text(output.stderr),
+        )
+    });
+    let first = ends.next().unwrap();
+    for (lane, end) in ends.enumerate() {
+        assert_eq!(first, end, "lane {}", lane + 1);
+    }
+    first
+}
+
+#[test]
+fn an_error_from_main_is_printed_and_gives_status_1() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("main-{}", std::process::id()));
+    fs::create_dir_all(dir.join("p")).unwrap();
+    let end = |status, out: &str, err: &str| (Some(status), out.to_string(), err.to_string());
+    fs::write(
+        dir.join("a.sg"),
+        "import std::text\n\
+         fn main(args: Array<String>) -> Result<Nothing, String> {\n\
+         print(\"starts\")\n\
+         if args[0] == \"again\" {\nmatch main([\"x\"]) {\nOk => {}\n\
+         Err(message) => return Err(\"inner: \" + message)\n}\n}\n\
+         let n = try text#parseInt(args[0]) else Err(\"no number:\\n\" + args[0])\n\
+         print(n)\nreturn Ok()\n}",
+    )
+    .unwrap();
+    assert_eq!(ends(&dir, "a.sg", &["12"]), end(0, "starts\n12\n", ""));
+    assert_eq!(
+        ends(&dir, "a.sg", &["x"]),
+        end(1, "starts\n", "no number:\nx\n")
+    );
+    // A program that calls its own `main` gets the result, and nothing is printed.
+    assert_eq!(
+        ends(&dir, "a.sg", &["again"]),
+        end(1, "starts\nstarts\n", "inner: no number:\nx\n")
+    );
+    // The cache knows how a package starts, also when only one of its files changes.
+    let write = |file: &str, text: &str| fs::write(dir.join("p").join(file), text).unwrap();
+    let word = |word| {
+        write(
+            "lib.sg",
+            &format!("export fn word() -> String {{ return \"{word}\" }}"),
+        )
+    };
+    word("one");
+    let fails = "import lib\nfn main() -> Result<Nothing, String> { return Err(lib#word()) }";
+    write("main.sg", fails);
+    assert_eq!(ends(&dir, "p", &[]), end(1, "", "one\n"));
+    assert_eq!(ends(&dir, "p", &[]), end(1, "", "one\n"));
+    word("two");
+    assert_eq!(ends(&dir, "p", &[]), end(1, "", "two\n"));
+    write(
+        "main.sg",
+        "import lib\nfn main(args: Array<String>) -> Int { return String#len(lib#word() + args[0]) }",
+    );
+    assert_eq!(ends(&dir, "p", &["abcd"]), end(7, "", ""));
+    write(
+        "main.sg",
+        "import lib\nfn main(args: Array<String>) -> Result<Nothing, String> { return Err(lib#word() + args[0]) }",
+    );
+    assert_eq!(ends(&dir, "p", &["!"]), end(1, "", "two!\n"));
+    write("main.sg", "import lib\nfn main() { print(lib#word()) }");
+    assert_eq!(ends(&dir, "p", &[]), end(0, "two\n", ""));
+    write("main.sg", fails);
+    assert_eq!(ends(&dir, "p", &[]), end(1, "", "two\n"));
     fs::remove_dir_all(dir).unwrap();
 }

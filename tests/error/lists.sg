@@ -1,0 +1,56 @@
+// What the list functions refuse, and how they say it.
+struct Person {
+    name: String
+    tags: Bool
+}
+
+fn sortStructs(people: &mut Array<Person>) {
+    Array#sort(&mut people)
+}
+
+fn sortNumbersBy(xs: &mut Array<Int>) {
+    Array#sortBy(&mut xs, by: .age)
+}
+
+fn noField(people: &mut Array<Person>) {
+    Array#sortBy(&mut people)
+}
+
+fn wrongField(people: &mut Array<Person>) {
+    Array#sortBy(&mut people, by: .age)
+}
+
+fn wrongType(people: &mut Array<Person>) {
+    Array#sortBy(&mut people, by: .tags)
+}
+
+fn noDot(people: &mut Array<Person>) {
+    let name = "n"
+    Array#sortBy(&mut people, by: name)
+}
+
+fn withMode(people: &mut Array<Person>) {
+    Array#sortBy(&mut people, by: &.name)
+}
+
+fn elsewhere() {
+    print(.name)
+}
+
+fn sumTexts(words: &Array<String>) -> String {
+    return Array#sum(&words)
+}
+
+fn findList(rows: &Array<Array<Int>>) -> Bool {
+    return Array#contains(&rows, [1])
+}
+
+fn readOnly(xs: &Array<Int>) {
+    Array#sort(&mut xs)
+}
+
+fn swap(xs: &mut Array<Int>) {
+    Array#swap(&mut xs, 0, 1)
+}
+
+fn main() {}

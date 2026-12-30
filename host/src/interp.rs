@@ -4,22 +4,49 @@
 //! call and block nesting never consumes the host thread's stack. Each call
 //! into the interpreter starts with fresh stacks, fuel, and call depth.
 
+#[cfg(unix)]
+mod disk;
+mod files;
+mod held;
+mod input;
 mod map;
+#[cfg(unix)]
+mod processes;
+mod programs;
 mod text;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::rc::Rc;
 
+#[cfg(unix)]
+pub use disk::Folder;
+pub use files::{
+    Entry, EntryKind, FileError, LARGEST_FILE, ListError, WriteError, WriteMode, listing, too_large,
+};
+use files::{Expected, ExpectedCall, Provided};
+pub use held::Held;
+pub use input::{Input, ReadError, text as valid_text};
 use map::Map;
+#[cfg(unix)]
+pub use processes::{
+    Programs, find as find_program, lies_in, remember_endings, runs as is_program,
+};
+pub use programs::{LARGEST_OUTPUT, MOST_ARGUMENTS, Ran, RunError};
 use text::Text;
+pub use text::{encode, longest_text};
 
 use crate::diag::Span;
 use crate::ir::{
-    Argument, BinOp, Callee, Function, HostId, HostSig, LocalId, MAX_CALL_DEPTH, Mode, Operand,
-    PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_STACK,
+    Argument, BinOp, Callee, FloatOp, Function, HostId, HostSig, LocalId, MAX_CALL_DEPTH,
+    MatchMode, Mode, Module, Operand, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_FLOAT,
+    PANIC_INDEX, PANIC_INPUT, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_ROOT, PANIC_STACK, PANIC_STATUS,
     Place, Program, Rvalue, Step, Stmt, Ty,
 };
+
+/// The direct backend stores values in a separate buffer indexed by tree slot.
+#[cfg(feature = "direct")]
+pub type MapSlots = Map<usize, ()>;
 
 /// Why a run stopped early.
 pub enum Trap {
@@ -38,30 +65,67 @@ pub enum Trap {
     Output(io::Error),
 }
 
+/// A binary64 number. In a script it is neither infinite nor "not a number".
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Finite(f64);
+
+impl Finite {
+    /// Zero loses its sign, since a program has no way to see one.
+    pub fn new(value: f64) -> Option<Self> {
+        value.is_finite().then_some(Self(value + 0.0))
+    }
+
+    /// What a host gives. [`Value::finite`] tells whether a script may have it.
+    pub fn unchecked(value: f64) -> Self {
+        Self(value + 0.0)
+    }
+
+    pub fn get(self) -> f64 {
+        self.0
+    }
+}
+
 /// A runtime value. Strings are shared rather than indexed, so a string
 /// outlives the program whose literal or host call produced it.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 pub enum Value {
     Int(i32),
+    Float(Finite),
     Bool(bool),
     Str(Text),
     Struct(Box<[Value]>),
     Variant {
-        ok: bool,
+        tag: usize,
         value: Option<Box<Value>>,
     },
     Array(Box<Array>),
     Map(Box<Map>),
+    /// Belongs to the host. Only a call to the host has a second reference for its time.
+    Held(Rc<Held>),
     /// Only in parameter slots. Points directly to the owning frame.
     Ref(Place),
     /// A transfer emptied this local. A later assignment can fill it again.
     Moved,
 }
 
+impl Value {
+    /// Whether a script may have this value of a host.
+    pub fn finite(&self) -> bool {
+        match self {
+            Self::Float(n) => n.0.is_finite(),
+            Self::Variant { value, .. } => value.as_deref().is_none_or(Self::finite),
+            _ => true,
+        }
+    }
+}
+
 /// Default budget for arrays, maps and computed text per call, separate from the stack.
 pub const DEFAULT_HEAP_LIMIT: usize = 64 << 20;
 
-#[derive(PartialEq, Eq)]
+/// Bytes charged in addition to the UTF-8 data of each nonempty computed string.
+pub const TEXT_BUFFER_OVERHEAD: usize = text::BUFFER_OVERHEAD;
+
+#[derive(PartialEq)]
 pub struct Array {
     items: Vec<Value>,
     remaining: Rc<Cell<usize>>,
@@ -125,6 +189,15 @@ impl Array {
     }
 }
 
+/// Gives the text of a file by its name.
+pub type ReadFile<'f> = dyn FnMut(&str) -> Result<String, FileError> + 'f;
+
+/// Gives the file with this name a text.
+pub type WriteFile<'f> = dyn FnMut(&str, &str, WriteMode) -> Result<(), WriteError> + 'f;
+
+/// Runs a program to its end.
+pub type RunProgram<'f> = dyn FnMut(&str, &[&str]) -> Result<Ran, RunError> + 'f;
+
 /// Runs a host function. Arguments match its signature; the result must too.
 pub type HostCall<'h> = dyn FnMut(HostId, Vec<Value>) -> Result<Option<Value>, String> + 'h;
 
@@ -132,6 +205,16 @@ pub type HostCall<'h> = dyn FnMut(HostId, Vec<Value>) -> Result<Option<Value>, S
 pub struct Env<'e> {
     /// Receives `print` output.
     pub out: &'e mut dyn Write,
+    /// Receives `printError` output. Without it, that goes to `out` as well.
+    pub err: Option<&'e mut dyn Write>,
+    /// What `input#line()` reads. Whoever starts a function that needs input has it.
+    pub input: Option<&'e mut Input>,
+    /// What `files#read()` asks for the text of a file, after it has checked the name.
+    pub files: Option<&'e mut ReadFile<'e>>,
+    /// Who writes a file for `files#create()` and `files#overwrite()`.
+    pub writer: Option<&'e mut WriteFile<'e>>,
+    /// Who starts the programs for `process#run()`.
+    pub programs: Option<&'e mut RunProgram<'e>>,
     pub host: &'e mut HostCall<'e>,
     /// Work budget for statements, loops, text, array copies and shifts
     /// during removal. `None` is unlimited.
@@ -139,15 +222,20 @@ pub struct Env<'e> {
     pub heap_limit: usize,
 }
 
+/// What to tell a host that gives an infinity or "not a number".
+pub const NOT_FINITE: &str = "gave a number that isn't finite";
+
 impl Env<'_> {
-    /// Test assertions and embedded calls both send scalars to the host.
+    /// Test assertions and embedded calls both send values to the host.
     fn send(&mut self, host: HostId, args: Vec<Value>, span: Span) -> Result<Option<Value>, Trap> {
         for arg in &args {
-            if let Value::Str(s) = arg {
-                text::charge(&mut self.fuel, s.len())?;
-            }
+            text::charge(&mut self.fuel, longest_text(arg))?;
         }
-        (self.host)(host, args).map_err(|message| Trap::Host {
+        let result = (self.host)(host, args).and_then(|value| {
+            let fine = value.as_ref().is_none_or(Value::finite);
+            fine.then_some(value).ok_or_else(|| NOT_FINITE.into())
+        });
+        result.map_err(|message| Trap::Host {
             host,
             message,
             span,
@@ -174,22 +262,32 @@ pub(crate) struct LinkedFunction {
 
 /// The memory that active calls may take together, so that deep calls with large
 /// structs end in a panic as they do natively, and not in a full machine.
-const STACK: usize = 64 << 20;
+pub const STACK: usize = 64 << 20;
 
 /// The memory a value takes here, which is much more than its native layout.
-fn memory(ty: &Ty) -> usize {
+pub fn memory(ty: &Ty) -> usize {
     let inside = match ty {
-        Ty::Struct(def) => def.fields.iter().map(|(_, ty)| memory(ty)).sum(),
+        // The same named type can occur in many alternatives at each level.
+        Ty::Named(def) => *def.interpreter_bytes.get_or_init(|| {
+            let sizes = def.members.contents().map(memory);
+            if def.is_foreign() {
+                size_of::<Held>()
+            } else if def.members.cases().is_empty() {
+                sizes.sum()
+            } else {
+                sizes.max().unwrap_or(0)
+            }
+        }),
         Ty::Array(_) => size_of::<Array>(),
         Ty::Map(_) => size_of::<Map>(),
-        Ty::Variant(types) => memory(&types.value).max(types.error.as_ref().map_or(0, memory)),
-        Ty::Int | Ty::Bool | Ty::String => 0,
+        Ty::Variant(types) => types.payloads().map(memory).max().unwrap_or(0),
+        Ty::Int | Ty::Float | Ty::Bool | Ty::String => 0,
     };
     size_of::<Value>() + inside
 }
 
 /// The memory one call of a function takes.
-fn call_memory(code: &Function) -> usize {
+pub fn call_memory(code: &Function) -> usize {
     let modes = code.param_modes.iter().map(Some);
     let locals = code.locals.iter().zip(modes.chain(std::iter::repeat(None)));
     let locals = locals.map(|(local, mode)| match mode {
@@ -250,38 +348,51 @@ impl Executable {
         })
     }
 
-    /// Puts other code in place of a function with the same signature. Its text
-    /// literals are its own, so the rest of its module keeps theirs.
+    /// Puts the code that a changed module has for one function in the place of the old code
+    /// with the same signature. The text literals of the new code are its own, and so are the
+    /// functions that the compiler made for its calls, which stand behind all others. `None`
+    /// if the module has no such function.
     pub fn replace(
         &mut self,
-        module: &str,
+        path: &str,
         name: &str,
-        mut code: Function,
-        strings: Vec<Rc<str>>,
-    ) -> LinkedFunction {
-        let targets = std::mem::take(&mut code.callees)
-            .into_iter()
-            .map(|symbol| self.names[&symbol.module][&symbol.name])
-            .collect();
-        let function = LinkedFunction {
-            size: call_memory(&code),
-            code,
-            path: module.into(),
-            strings: strings.into(),
-            targets,
+        mut module: Module,
+    ) -> Option<LinkedFunction> {
+        let code = module.functions.remove(name)?;
+        let made = module.functions.into_iter();
+        let made = made.filter(|(name, _)| crate::lower::built_in(name));
+        let (names, made): (Vec<_>, Vec<_>) = made.unzip();
+        let first = self.functions.len();
+        let strings: Rc<[Rc<str>]> = module.strings.into();
+        let mut link = |mut code: Function| {
+            let targets = std::mem::take(&mut code.callees).into_iter().map(|symbol| {
+                let own = names.iter().position(|name| *name == symbol.name);
+                match own.filter(|_| *symbol.module == *path) {
+                    Some(index) => first + index,
+                    None => self.names[&symbol.module][&symbol.name],
+                }
+            });
+            LinkedFunction {
+                targets: targets.collect(),
+                size: call_memory(&code),
+                code,
+                path: path.into(),
+                strings: strings.clone(),
+            }
         };
-        self.restore(module, name, function)
+        let function = link(code);
+        let made: Vec<_> = made.into_iter().map(&mut link).collect();
+        self.functions.extend(made);
+        let id = self.names[path][name];
+        Some(std::mem::replace(&mut self.functions[id], function))
     }
 
-    /// Puts back what `replace` returned. Returns what stood there.
-    pub fn restore(
-        &mut self,
-        module: &str,
-        name: &str,
-        function: LinkedFunction,
-    ) -> LinkedFunction {
+    /// Puts back what `replace` returned.
+    pub fn restore(&mut self, module: &str, name: &str, function: LinkedFunction) {
         let id = self.names[module][name];
-        std::mem::replace(&mut self.functions[id], function)
+        self.functions[id] = function;
+        let linked = self.names.values().map(BTreeMap::len).sum();
+        self.functions.truncate(linked);
     }
 
     pub fn function(&self, module: &str, name: &str) -> Option<&LinkedFunction> {
@@ -289,9 +400,21 @@ impl Executable {
     }
 }
 
-/// Runs `main` with unlimited fuel and no hosts. A failure identifies the
-/// active module so the caller can report the correct source file.
-pub fn run(mut program: Program, out: &mut dyn Write) -> Result<(), (Rc<str>, Trap)> {
+/// What whoever starts a program lets it use, and where its output goes.
+pub struct World<'a> {
+    pub arguments: &'a [Rc<str>],
+    pub input: &'a mut Input,
+    pub files: Option<&'a mut ReadFile<'a>>,
+    pub writer: Option<&'a mut WriteFile<'a>>,
+    pub programs: Option<&'a mut RunProgram<'a>>,
+    pub out: &'a mut dyn Write,
+    pub err: &'a mut dyn Write,
+}
+
+/// Runs `main` with unlimited fuel and no hosts, and gives its exit status. A failure
+/// identifies the active module so the caller can report the correct source file.
+/// A `main` without parameters gets no `arguments`.
+pub fn run(mut program: Program, world: World) -> Result<u8, (Rc<str>, Trap)> {
     let main = program
         .main
         .take()
@@ -302,12 +425,37 @@ pub fn run(mut program: Program, out: &mut dyn Write) -> Result<(), (Rc<str>, Tr
         .expect("validated main");
     let mut no_hosts = |_, _| unreachable!("the CLI registers no host functions");
     let env = Env {
-        out,
+        out: world.out,
+        err: Some(world.err),
+        input: Some(world.input),
+        files: world.files.map(|files| files as _),
+        writer: world.writer.map(|writer| writer as _),
+        programs: world.programs.map(|programs| programs as _),
         host: &mut no_hosts,
         fuel: None,
         heap_limit: DEFAULT_HEAP_LIMIT,
     };
-    call(&program, entry, Vec::new(), env).map(|_| ())
+    let origin = entry.code.origin;
+    let status = trace_with(&program, entry, env, false, |remaining| {
+        if entry.code.param_modes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut array = Array {
+            items: Vec::new(),
+            remaining: remaining.clone(),
+            item_bytes: memory(&Ty::String),
+        };
+        for argument in world.arguments {
+            array.push(Value::Str(Text::Shared(argument.clone())), origin)?;
+        }
+        Ok(vec![Value::Array(Box::new(array))])
+    });
+    match status.returned? {
+        None => Ok(0),
+        Some(status) => {
+            u8::try_from(int(&status)).map_err(|_| (main.module, panic(PANIC_STATUS, origin)))
+        }
+    }
 }
 
 /// What a call returns, or why it stopped and in which module.
@@ -339,6 +487,26 @@ pub(crate) fn trace(
     env: Env,
     watch: bool,
 ) -> Traced {
+    trace_with(program, func, env, watch, |remaining| {
+        let mut held = Vec::new();
+        for arg in &args {
+            held::collect(arg, &mut held);
+        }
+        match held::settle(remaining, &held) {
+            true => Ok(args),
+            false => Err(panic(PANIC_MEMORY, func.code.origin)),
+        }
+    })
+}
+
+/// Like `trace`, for arguments that count toward the memory limit.
+fn trace_with(
+    program: &Executable,
+    func: &LinkedFunction,
+    env: Env,
+    watch: bool,
+    args: impl FnOnce(&Rc<Cell<usize>>) -> Result<Vec<Value>, Trap>,
+) -> Traced {
     let mut interp = Interp {
         program,
         remaining: Rc::new(Cell::new(env.heap_limit)),
@@ -346,6 +514,8 @@ pub(crate) fn trace(
         locals: Vec::new(),
         calls: Vec::new(),
         control: Vec::new(),
+        provided: Vec::new(),
+        wrote: Default::default(),
         ran: vec![false; if watch { program.functions.len() } else { 0 }],
         stack: 0,
     };
@@ -358,6 +528,16 @@ pub(crate) fn trace(
             ran: interp.ran,
         };
     }
+    let args = match args(&interp.remaining) {
+        Ok(args) => args,
+        Err(error) => {
+            return Traced {
+                returned: Err((func.path.clone(), error)),
+                fuel: interp.env.fuel,
+                ran: interp.ran,
+            };
+        }
+    };
     let base = interp.enter(func, None);
     for (slot, arg) in interp.locals[base..].iter_mut().zip(args) {
         *slot = arg;
@@ -367,9 +547,11 @@ pub(crate) fn trace(
         (active.function.path.clone(), error)
     });
     interp.locals.clear();
-    // A computed string can outlive the stack when returned to the host.
+    // A panic leaves the blocks around it open.
+    interp.provided.clear();
+    // Text and the host's own values can outlive the stack when returned to the host.
     let returned_bytes = match &returned {
-        Ok(Some(Value::Str(s @ Text::Computed(_)))) => s.len() + text::BUFFER_OVERHEAD,
+        Ok(Some(value)) => text::charged(value) + held::charged(value),
         _ => 0,
     };
     debug_assert_eq!(
@@ -408,6 +590,10 @@ struct Interp<'a, 'e> {
     /// depth limit.
     calls: Vec<Call<'a>>,
     control: Vec<Block<'a>>,
+    /// What `provide` blocks around the current statement give, innermost last.
+    provided: Vec<Provided>,
+    /// What the last program wrote to both its outputs, until the library takes it.
+    wrote: [String; 2],
     /// Which functions were called, by their number in the program.
     ran: Vec<bool>,
     /// The memory of all active calls, by `LinkedFunction::size`.
@@ -424,9 +610,10 @@ impl<'a> Interp<'a, '_> {
         self.locals
             .extend(function.code.locals.iter().map(|local| match local.ty {
                 Ty::Int => Value::Int(0),
+                Ty::Float => Value::Float(Finite(0.0)),
                 Ty::Bool => Value::Bool(false),
                 Ty::String => Value::Str(Text::Empty),
-                Ty::Struct(_) => Value::Struct(Box::default()),
+                Ty::Named(_) => Value::Struct(Box::default()),
                 Ty::Array(_) | Ty::Map(_) | Ty::Variant(_) => Value::Moved,
             }));
         self.calls.push(Call {
@@ -452,6 +639,7 @@ impl<'a> Interp<'a, '_> {
         // Return skips all pending branches and loops in this call, while its
         // caller's cursor already points to the statement after the call.
         self.control.truncate(call.control_base);
+        self.end_provided();
         self.locals.truncate(call.locals_base);
         let Some(dst) = call.dst else {
             return value;
@@ -473,7 +661,9 @@ impl<'a> Interp<'a, '_> {
                     spend(&mut self.env.fuel, 1)?;
                     block.next = 0;
                 } else {
+                    all_started(&self.provided, self.control.len() - 1)?;
                     self.control.pop();
+                    self.end_provided();
                     if self.control.len() == control_base {
                         let value = self.leave(None);
                         if self.calls.is_empty() {
@@ -495,24 +685,106 @@ impl<'a> Interp<'a, '_> {
                 Stmt::CheckBorrow(place) => {
                     locals.project(place, origin)?;
                 }
+                Stmt::Match { source, mode, arms } => {
+                    let Value::Variant { tag, value } = locals.project(source, origin)? else {
+                        unreachable!()
+                    };
+                    let selected = arms
+                        .iter()
+                        .position(|arm| arm.tag.is_none_or(|i| i == *tag))
+                        .expect("exhaustive match");
+                    spend(&mut self.env.fuel, selected as u64)?;
+                    let arm = &arms[selected];
+                    match mode {
+                        MatchMode::Borrow => {}
+                        MatchMode::Copy => {
+                            if let Some(id) = arm.binding {
+                                let payload = value.as_deref().expect("validated payload");
+                                spend(&mut self.env.fuel, price(payload))?;
+                                self.locals[base + id] = payload.clone();
+                            }
+                        }
+                        MatchMode::Take => {
+                            let slot = &mut self.locals[base + source.root];
+                            let Value::Variant { value, .. } =
+                                std::mem::replace(slot, Value::Moved)
+                            else {
+                                unreachable!()
+                            };
+                            if let Some(id) = arm.binding {
+                                self.locals[base + id] = *value.expect("validated payload");
+                            }
+                        }
+                    }
+                    self.control.push(Block {
+                        stmts: &arm.body,
+                        next: 0,
+                        repeat: false,
+                    });
+                }
                 Stmt::Unpack {
                     value,
                     tag,
                     payloads,
                 } => {
                     copying(locals, [value], &mut self.env.fuel)?;
-                    let Value::Variant { ok, value } =
+                    let Value::Variant { tag: index, value } =
                         consume(&mut self.locals, base, &call.function.strings, *value)
                     else {
                         unreachable!("only a tagged value can be unpacked")
                     };
-                    self.locals[base + tag] = Value::Bool(ok);
+                    self.locals[base + tag] = Value::Bool(index == 0);
                     if let Some(value) = value {
-                        let dst = payloads[usize::from(!ok)].expect("validated payload");
+                        let dst = payloads[index].expect("validated payload");
                         self.locals[base + dst] = *value;
                     }
                 }
                 Stmt::Drop(id) => self.locals[base + id] = Value::Moved,
+                Stmt::Provide {
+                    text,
+                    files,
+                    written,
+                    calls,
+                    body,
+                    span,
+                } => {
+                    let input = text.map(|text| {
+                        let Value::Str(text) = read(locals, text) else {
+                            unreachable!("validated text")
+                        };
+                        input::Provided { text, at: 0 }
+                    });
+                    let owner = |files: &Option<Place>| {
+                        let files = files.as_ref();
+                        files
+                            .map(|files| locals.absolute(files, origin))
+                            .transpose()
+                    };
+                    let (files, written) = (owner(files)?, owner(written)?);
+                    let calls = calls.as_ref().map(|list| {
+                        let Value::Array(list) = locals.project(list, origin)? else {
+                            unreachable!("validated list")
+                        };
+                        Ok(Expected {
+                            calls: list.items.iter().map(expected_call).collect(),
+                            started: 0,
+                            span: span.at(origin),
+                        })
+                    });
+                    let calls = calls.transpose()?;
+                    self.control.push(Block {
+                        stmts: body,
+                        next: 0,
+                        repeat: false,
+                    });
+                    self.provided.push(Provided {
+                        blocks: self.control.len(),
+                        input,
+                        files,
+                        written,
+                        calls,
+                    });
+                }
                 Stmt::CompareOwned {
                     values: [a, b],
                     ty,
@@ -522,6 +794,22 @@ impl<'a> Interp<'a, '_> {
                     let a = locals.project(a, origin)?;
                     let b = locals.project(b, origin)?;
                     compare(a, b, ty, field, &mut self.env, span.at(origin))?;
+                }
+                Stmt::Swap { place, a, b, span } => {
+                    let index = |operand| match read(locals, operand) {
+                        Value::Int(index) => index as usize,
+                        _ => unreachable!("validated index"),
+                    };
+                    let (a, b) = (index(*a), index(*b));
+                    let path = locals.indices(place, origin)?;
+                    let root = slot_mut(&mut self.locals, base + place.root);
+                    let Value::Array(array) = root.project_mut(&path) else {
+                        unreachable!()
+                    };
+                    if a.max(b) >= array.items.len() {
+                        return Err(panic(PANIC_INDEX, span.at(origin)));
+                    }
+                    array.items.swap(a, b);
                 }
                 Stmt::Push { place, value, span } => {
                     copying(locals, [value], &mut self.env.fuel)?;
@@ -567,6 +855,89 @@ impl<'a> Interp<'a, '_> {
                             &mut self.env.fuel,
                             &self.remaining,
                         )?,
+                        Rvalue::RunProgram { name, args, span } => {
+                            let Value::Str(name) = read(locals, *name) else {
+                                unreachable!("validated text")
+                            };
+                            let Value::Array(args) = locals.project(args, origin)? else {
+                                unreachable!("validated list")
+                            };
+                            let args = args.items.iter().map(|arg| match arg {
+                                Value::Str(text) => text.clone(),
+                                _ => unreachable!("validated text"),
+                            });
+                            let args: Vec<Text> = args.collect();
+                            let (tag, number) =
+                                match self.run_program(&name, &args, span.at(origin))? {
+                                    Ok(ran) => {
+                                        self.wrote = [ran.stdout, ran.stderr];
+                                        (0, ran.status)
+                                    }
+                                    Err(error) => (1, error as i32),
+                                };
+                            Value::Variant {
+                                tag,
+                                value: Some(Box::new(Value::Int(number))),
+                            }
+                        }
+                        Rvalue::ProgramText { errors, span } => {
+                            let text = std::mem::take(&mut self.wrote[usize::from(*errors)]);
+                            let (fuel, span) = (&mut self.env.fuel, span.at(origin));
+                            Value::Str(text::received(text, span, fuel, &self.remaining)?)
+                        }
+                        Rvalue::WriteFile {
+                            name,
+                            text,
+                            overwrite,
+                            span,
+                        } => {
+                            let (Value::Str(name), Value::Str(text)) =
+                                (read(locals, *name), read(locals, *text))
+                            else {
+                                unreachable!("validated text")
+                            };
+                            let mode = match overwrite {
+                                true => WriteMode::Overwrite,
+                                false => WriteMode::Create,
+                            };
+                            let done = self.write_file(name, text, mode, span.at(origin))?;
+                            Value::Variant {
+                                tag: usize::from(done.is_err()),
+                                value: done.err().map(|error| Box::new(Value::Int(error as i32))),
+                            }
+                        }
+                        Rvalue::ReadFloat(text, _) => {
+                            let Value::Str(text) = read(locals, *text) else {
+                                unreachable!("validated text")
+                            };
+                            text::charge(&mut self.env.fuel, text.len())?;
+                            let (tag, value) = match crate::float::read(&text) {
+                                Ok(n) => (0, Value::Float(Finite::new(n).expect("checked"))),
+                                Err(error) => (1, Value::Int(error as i32)),
+                            };
+                            let value = Some(Box::new(value));
+                            Value::Variant { tag, value }
+                        }
+                        Rvalue::ReadFile(name, span) => {
+                            let Value::Str(name) = read(locals, *name) else {
+                                unreachable!("validated text")
+                            };
+                            let (tag, value) = match self.read_file(&name, span.at(origin))? {
+                                Ok(text) => (0, Value::Str(text)),
+                                Err(error) => (1, Value::Int(error as i32)),
+                            };
+                            Value::Variant {
+                                tag,
+                                value: Some(Box::new(value)),
+                            }
+                        }
+                        Rvalue::ReadLine(span) => {
+                            let line = self.read_line(span.at(origin))?;
+                            Value::Variant {
+                                tag: usize::from(line.is_none()),
+                                value: line.map(|line| Box::new(Value::Str(line))),
+                            }
+                        }
                         Rvalue::EmptyArray(item, _) => Value::Array(Box::new(Array {
                             items: Vec::new(),
                             remaining: self.remaining.clone(),
@@ -624,10 +995,10 @@ impl<'a> Interp<'a, '_> {
                             spend(&mut self.env.fuel, price(value))?;
                             value.clone()
                         }
-                        Rvalue::Variant { ok, value, .. } => {
+                        Rvalue::Variant { tag, value, .. } => {
                             copying(locals, value, &mut self.env.fuel)?;
                             Value::Variant {
-                                ok: *ok,
+                                tag: *tag,
                                 value: value.map(|op| {
                                     Box::new(consume(
                                         &mut self.locals,
@@ -672,33 +1043,42 @@ impl<'a> Interp<'a, '_> {
                 Stmt::Call { callee, args, span } => {
                     self.invoke(callee, args, span.at(origin), None)?
                 }
-                Stmt::Print(values) => {
+                Stmt::Print { values, error } => {
                     passing(values.len(), &mut self.env.fuel)?;
                     for op in values {
                         if let Value::Str(s) = read(locals, *op) {
                             text::charge(&mut self.env.fuel, s.len())?;
                         }
                     }
+                    let out: &mut dyn Write = match &mut self.env.err {
+                        Some(err) if *error => {
+                            self.env.out.flush().map_err(Trap::Output)?;
+                            err
+                        }
+                        _ => self.env.out,
+                    };
                     for (i, operand) in values.iter().enumerate() {
                         if i > 0 {
-                            self.env.out.write_all(b" ").map_err(Trap::Output)?;
+                            out.write_all(b" ").map_err(Trap::Output)?;
                         }
                         match read(locals, *operand) {
                             Value::Moved
                             | Value::Array(_)
                             | Value::Map(_)
+                            | Value::Held(_)
                             | Value::Struct(_)
                             | Value::Variant { .. }
                             | Value::Ref(_) => {
                                 unreachable!("only scalars reach print")
                             }
-                            Value::Int(n) => write!(self.env.out, "{n}"),
-                            Value::Bool(b) => write!(self.env.out, "{b}"),
-                            Value::Str(text) => self.env.out.write_all(text.as_bytes()),
+                            Value::Int(n) => write!(out, "{n}"),
+                            Value::Float(n) => out.write_all(crate::float::text(n.0).as_bytes()),
+                            Value::Bool(b) => write!(out, "{b}"),
+                            Value::Str(text) => out.write_all(text.as_bytes()),
                         }
                         .map_err(Trap::Output)?;
                     }
-                    self.env.out.write_all(b"\n").map_err(Trap::Output)?;
+                    out.write_all(b"\n").map_err(Trap::Output)?;
                 }
                 Stmt::If {
                     cond,
@@ -730,9 +1110,13 @@ impl<'a> Interp<'a, '_> {
                         .iter()
                         .rposition(|block| block.repeat)
                         .expect("the validator rejects both outside a loop");
-                    self.control.truncate(control_base + innermost + 1);
+                    let left = control_base + innermost + 1;
+                    all_started(&self.provided, left)?;
+                    self.control.truncate(left);
+                    self.end_provided();
                     if matches!(stmt, Stmt::Break) {
                         self.control.pop();
+                        self.end_provided();
                     } else {
                         // The end of the body starts the next round and charges it.
                         let block = self.control.last_mut().expect("the loop");
@@ -740,14 +1124,15 @@ impl<'a> Interp<'a, '_> {
                     }
                 }
                 Stmt::Return(value) => {
+                    all_started(&self.provided, control_base)?;
                     copying(locals, value, &mut self.env.fuel)?;
                     let value = value.map(|operand| {
                         consume(&mut self.locals, base, &call.function.strings, operand)
                     });
                     if self.calls.len() == 1
-                        && let Some(Value::Str(s)) = &value
+                        && let Some(value) = &value
                     {
-                        text::charge(&mut self.env.fuel, s.len())?;
+                        text::charge(&mut self.env.fuel, longest_text(value))?;
                     }
                     let value = self.leave(value);
                     if self.calls.is_empty() {
@@ -756,6 +1141,149 @@ impl<'a> Interp<'a, '_> {
                 }
             }
         }
+    }
+
+    /// Forgets what a block that was left had provided.
+    #[inline]
+    fn end_provided(&mut self) {
+        while self
+            .provided
+            .last()
+            .is_some_and(|p| p.blocks > self.control.len())
+        {
+            self.provided.pop();
+        }
+    }
+
+    fn read_line(&mut self, span: Span) -> Result<Option<Text>, Trap> {
+        let mut provided = self.provided.iter_mut().rev();
+        let line = if let Some(provided) = provided.find_map(|p| p.input.as_mut()) {
+            provided.line()
+        } else {
+            let input = self.env.input.as_mut();
+            let input = input.expect("the caller checked what the function needs");
+            let most = text::longest(&self.remaining);
+            let line = input.line(most, || self.env.out.flush());
+            line.map_err(|error| match error {
+                ReadError::Unwritten(error) => Trap::Output(error),
+                ReadError::Failed => panic(PANIC_INPUT, span),
+                ReadError::TooLong => panic(PANIC_MEMORY, span),
+            })?
+        };
+        line.map(|line| text::received(line, span, &mut self.env.fuel, &self.remaining))
+            .transpose()
+    }
+
+    fn read_file(&mut self, name: &Text, span: Span) -> Result<Result<Text, FileError>, Trap> {
+        let provided = self.provided.iter().rev();
+        if let Some(files) = provided.filter_map(|p| p.files.as_ref()).next() {
+            let Value::Map(map) = self.locals[files.root].project(&files.path) else {
+                unreachable!("validated map")
+            };
+            if let Some(folder) = name.strip_suffix('/') {
+                let listed = listing(list_provided(map, folder, &mut self.env.fuel)?);
+                let (fuel, room) = (&mut self.env.fuel, &self.remaining);
+                return match listed {
+                    Ok(text) => text::received(text, span, fuel, room).map(Ok),
+                    Err(error) => Ok(Err(error)),
+                };
+            }
+            let key = Value::Str(name.clone());
+            let Some(at) = map.find(&key, &mut self.env.fuel)? else {
+                return Ok(Err(FileError::Missing));
+            };
+            let Value::Str(text) = map.value(at) else {
+                unreachable!("validated map")
+            };
+            return Ok(match text.len() > LARGEST_FILE {
+                true => Err(FileError::TooLarge),
+                false => Ok(text.clone()),
+            });
+        }
+        let files = self.env.files.as_mut();
+        let files = files.expect("the caller checked what the function needs");
+        match files(name) {
+            Ok(text) if too_large(name, &text) => Ok(Err(FileError::TooLarge)),
+            Ok(text) => text::received(text, span, &mut self.env.fuel, &self.remaining).map(Ok),
+            Err(error) => Ok(Err(error)),
+        }
+    }
+
+    fn run_program(
+        &mut self,
+        name: &Text,
+        args: &[Text],
+        span: Span,
+    ) -> Result<Result<Ran, RunError>, Trap> {
+        for arg in args {
+            text::charge(&mut self.env.fuel, arg.len())?;
+        }
+        if args.iter().any(|arg| arg.contains('\0')) {
+            return Ok(Err(RunError::BadArgument));
+        }
+        if name.contains('\0') {
+            return Ok(Err(RunError::NotAllowed));
+        }
+        let mut provided = self.provided.iter_mut().rev();
+        if let Some(expected) = provided.find_map(|p| p.calls.as_mut()) {
+            let Some(call) = expected.calls.get(expected.started) else {
+                let given = shown(name, args);
+                let message = format!("no more programs were expected, got {given}");
+                return Err(unexpected(message, span));
+            };
+            if (&call.name, &call.args[..]) != (name, args) {
+                let (wanted, given) = (shown(&call.name, &call.args), shown(name, args));
+                let message = format!("expected the program {wanted}, got {given}");
+                return Err(unexpected(message, span));
+            }
+            expected.started += 1;
+            return Ok(match &call.result {
+                Ok((status, [stdout, stderr])) => Ok(Ran {
+                    status: *status,
+                    stdout: stdout.to_string(),
+                    stderr: stderr.to_string(),
+                }),
+                Err(error) => Err(*error),
+            });
+        }
+        // Whoever watches sees what was printed before the program does anything.
+        self.env.out.flush().map_err(Trap::Output)?;
+        if let Some(err) = &mut self.env.err {
+            err.flush().map_err(Trap::Output)?;
+        }
+        let args: Vec<&str> = args.iter().map(|arg| &**arg).collect();
+        let programs = self.env.programs.as_mut();
+        let programs = programs.expect("the caller checked what the function needs");
+        Ok(programs(name, &args))
+    }
+
+    fn write_file(
+        &mut self,
+        name: Text,
+        text: Text,
+        mode: WriteMode,
+        span: Span,
+    ) -> Result<Result<(), WriteError>, Trap> {
+        text::charge(&mut self.env.fuel, text.len())?;
+        if text.len() > LARGEST_FILE {
+            return Ok(Err(WriteError::TooLarge));
+        }
+        let provided = self.provided.iter().rev();
+        if let Some(files) = provided.filter_map(|p| p.written.as_ref()).next() {
+            let Value::Map(map) = self.locals[files.root].project_mut(&files.path) else {
+                unreachable!("validated map")
+            };
+            let key = Value::Str(name);
+            let exists = map.find(&key, &mut self.env.fuel)?.is_some();
+            if exists && mode == WriteMode::Create {
+                return Ok(Err(WriteError::AlreadyExists));
+            }
+            map.insert(key, Value::Str(text), &mut self.env.fuel, span)?;
+            return Ok(Ok(()));
+        }
+        let writer = self.env.writer.as_mut();
+        let writer = writer.expect("the caller checked what the function needs");
+        Ok(writer(&name, &text, mode))
     }
 
     fn invoke(
@@ -814,26 +1342,42 @@ impl<'a> Interp<'a, '_> {
                             consume(&mut self.locals, caller_base, strings, *value)
                         }
                         Argument::Borrow { place, .. } => {
-                            let slot = caller_base + place.root;
-                            let (root, prefix) = match &caller.locals[slot] {
-                                Value::Ref(owner) => (owner.root, owner.path.as_slice()),
-                                _ => (slot, &[][..]),
-                            };
-                            let indices = caller.indices(place, caller_origin)?;
-                            let path = [prefix, indices.as_ref()].concat();
-                            Value::Ref(Place { root, path })
+                            Value::Ref(caller.absolute(place, caller_origin)?)
                         }
                     };
                 }
             }
             Callee::Host(host) => {
-                let caller = Slots {
-                    locals: &self.locals,
-                    base: caller_base,
-                    strings,
-                };
-                let args = args.iter().map(|arg| read(caller, arg.value())).collect();
-                let result = self.env.send(*host, args, span)?;
+                // What the host may have changed, or gives to the script.
+                let mut held = Vec::new();
+                let mut values = Vec::with_capacity(args.len());
+                for arg in args {
+                    values.push(match arg {
+                        Argument::Value(value) => {
+                            consume(&mut self.locals, caller_base, strings, *value)
+                        }
+                        Argument::Borrow { place, mutable } => {
+                            let caller = Slots {
+                                locals: &self.locals,
+                                base: caller_base,
+                                strings,
+                            };
+                            let owner = caller.absolute(place, caller_origin)?;
+                            let value = self.locals[owner.root].project(&owner.path).clone();
+                            if *mutable {
+                                held::collect(&value, &mut held);
+                            }
+                            value
+                        }
+                    });
+                }
+                let result = self.env.send(*host, values, span)?;
+                if let Some(result) = &result {
+                    held::collect(result, &mut held);
+                }
+                if !held::settle(&self.remaining, &held) {
+                    return Err(panic(PANIC_MEMORY, span));
+                }
                 if let Some(dst) = dst {
                     *slot_mut(&mut self.locals, dst) =
                         result.expect("the host returns its declared type");
@@ -848,6 +1392,124 @@ impl<'a> Interp<'a, '_> {
 fn spend(fuel: &mut Option<u64>, cost: u64) -> Result<(), Trap> {
     if let Some(left) = fuel {
         *left = left.checked_sub(cost).ok_or(Trap::OutOfFuel)?;
+    }
+    Ok(())
+}
+
+/// What a test's map of files has in a folder. A name in the map is a file, and what stands
+/// before a `/` in one is a folder.
+fn list_provided(
+    files: &Map,
+    folder: &str,
+    fuel: &mut Option<u64>,
+) -> Result<Result<Vec<Entry>, ListError>, Trap> {
+    let mut found = BTreeMap::new();
+    let (mut exists, mut is_file) = (folder == ".", false);
+    let mut at = files.next(None);
+    while let Some(slot) = at {
+        let Value::Str(name) = files.key(slot) else {
+            unreachable!("validated map")
+        };
+        text::charge(fuel, name.len())?;
+        at = files.next(Some(slot));
+        if !files::allowed(name) {
+            continue;
+        }
+        is_file |= **name == *folder;
+        let below = match folder {
+            "." => Some(&**name),
+            _ => name
+                .strip_prefix(folder)
+                .and_then(|rest| rest.strip_prefix('/')),
+        };
+        let Some(below) = below else { continue };
+        exists = true;
+        match below.split_once('/') {
+            None => {
+                found.insert(below, EntryKind::File);
+            }
+            Some((part, _)) => {
+                found.entry(part).or_insert(EntryKind::Folder);
+            }
+        }
+    }
+    let entries = found.into_iter().map(|(name, kind)| Entry {
+        name: name.into(),
+        kind,
+    });
+    Ok(match (is_file, exists) {
+        (true, _) => Err(ListError::NotAFolder),
+        (_, true) => Ok(entries.collect()),
+        _ => Err(ListError::Missing),
+    })
+}
+
+/// A call as a test would write it.
+fn shown(name: &Text, args: &[Text]) -> String {
+    let written = |text: &Text| crate::testing::written(&Value::Str(text.clone()));
+    let args: Vec<String> = args.iter().map(written).collect();
+    format!("{} [{}]", written(name), args.join(", "))
+}
+
+/// What a `process::Call` expects, and what it gives. The library declares its fields.
+fn expected_call(call: &Value) -> ExpectedCall {
+    let Value::Struct(fields) = call else {
+        unreachable!("validated call")
+    };
+    let [
+        Value::Str(name),
+        Value::Array(args),
+        Value::Variant { value: result, .. },
+    ] = &**fields
+    else {
+        unreachable!("declared in `std::process`")
+    };
+    let result = match result.as_deref() {
+        Some(Value::Struct(output)) => {
+            let [Value::Int(status), Value::Str(stdout), Value::Str(stderr)] = &**output else {
+                unreachable!("declared in `std::process`")
+            };
+            Ok((*status, [stdout.clone(), stderr.clone()]))
+        }
+        Some(Value::Variant { tag, .. }) => Err(match tag {
+            0 => RunError::NotAllowed,
+            1 => RunError::BadArgument,
+            2 => RunError::TooLarge,
+            _ => RunError::Failed,
+        }),
+        _ => unreachable!("declared in `std::process`"),
+    };
+    let args = args.items.iter().map(|arg| match arg {
+        Value::Str(text) => text.clone(),
+        _ => unreachable!("declared in `std::process`"),
+    });
+    ExpectedCall {
+        name: name.clone(),
+        args: args.collect(),
+        result,
+    }
+}
+
+/// Fails a test like an `expect` does.
+fn unexpected(message: String, span: Span) -> Trap {
+    Trap::Host {
+        host: 0,
+        message,
+        span,
+    }
+}
+
+/// Fails if a `provide` block that ends expected programs which never started. `left` is
+/// how many blocks stay open.
+#[inline]
+fn all_started(provided: &[Provided], left: usize) -> Result<(), Trap> {
+    let ending = provided.iter().rev().take_while(|p| p.blocks > left);
+    for expected in ending.filter_map(|p| p.calls.as_ref()) {
+        if let Some(call) = expected.calls.get(expected.started) {
+            let wanted = shown(&call.name, &call.args);
+            let message = format!("the program {wanted} never started");
+            return Err(unexpected(message, expected.span));
+        }
     }
     Ok(())
 }
@@ -915,6 +1577,12 @@ fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
             unreachable!("assignments consume their inputs")
         }
         Rvalue::Text(..)
+        | Rvalue::ReadLine(_)
+        | Rvalue::ReadFloat(..)
+        | Rvalue::ReadFile(..)
+        | Rvalue::WriteFile { .. }
+        | Rvalue::RunProgram { .. }
+        | Rvalue::ProgramText { .. }
         | Rvalue::EmptyArray(..)
         | Rvalue::EmptyMap(..)
         | Rvalue::Map { .. }
@@ -936,6 +1604,28 @@ fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
             &read(locals, *rhs),
             span.at(origin),
         )?,
+        Rvalue::Float(op, value, span) => {
+            let whole = |value: f64| {
+                let fits = value >= f64::from(i32::MIN) && value <= f64::from(i32::MAX);
+                let overflow = || panic(PANIC_OVERFLOW, span.at(origin));
+                fits.then_some(Value::Int(value as i32))
+                    .ok_or_else(overflow)
+            };
+            match (op, read(locals, *value)) {
+                (FloatOp::FromInt, value) => finite(f64::from(int(&value)), span.at(origin))?,
+                (FloatOp::Round, Value::Float(n)) => whole(n.0.round())?,
+                (FloatOp::Floor, Value::Float(n)) => whole(n.0.floor())?,
+                (FloatOp::Ceil, Value::Float(n)) => whole(n.0.ceil())?,
+                (FloatOp::Sqrt, Value::Float(n)) if n.0 < 0.0 => {
+                    return Err(panic(PANIC_ROOT, span.at(origin)));
+                }
+                (FloatOp::Sqrt, Value::Float(n)) => finite(n.0.sqrt(), span.at(origin))?,
+                _ => unreachable!("the validator checks operand types"),
+            }
+        }
+        Rvalue::Neg { operand, .. } if let Value::Float(n) = read(locals, *operand) => {
+            Value::Float(Finite(0.0 - n.0))
+        }
         Rvalue::Neg { operand, span } => {
             let n = int(&read(locals, *operand));
             Value::Int(
@@ -948,7 +1638,33 @@ fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
     })
 }
 
+fn finite(value: f64, span: Span) -> Result<Value, Trap> {
+    let value = Finite::new(value).ok_or_else(|| panic(PANIC_FLOAT, span))?;
+    Ok(Value::Float(value))
+}
+
+fn float(op: BinOp, a: f64, b: f64, span: Span) -> Result<Value, Trap> {
+    let result = match op {
+        BinOp::Add => a + b,
+        BinOp::Sub => a - b,
+        BinOp::Mul => a * b,
+        BinOp::Div | BinOp::Rem if b == 0.0 => return Err(panic(PANIC_DIVIDE_BY_ZERO, span)),
+        BinOp::Div => a / b,
+        BinOp::Rem => a % b,
+        BinOp::Lt => return Ok(Value::Bool(a < b)),
+        BinOp::Le => return Ok(Value::Bool(a <= b)),
+        BinOp::Gt => return Ok(Value::Bool(a > b)),
+        BinOp::Ge => return Ok(Value::Bool(a >= b)),
+        BinOp::Eq => return Ok(Value::Bool(a == b)),
+        BinOp::Ne => return Ok(Value::Bool(a != b)),
+    };
+    finite(result, span)
+}
+
 fn binary(op: BinOp, lhs: &Value, rhs: &Value, span: Span) -> Result<Value, Trap> {
+    if let (Value::Float(a), Value::Float(b)) = (lhs, rhs) {
+        return float(op, a.0, b.0, span);
+    }
     let overflow = || panic(PANIC_OVERFLOW, span);
     let divide_by_zero = || panic(PANIC_DIVIDE_BY_ZERO, span);
     Ok(match op {
@@ -984,6 +1700,13 @@ impl Value {
         let mut value = self;
         for &step in path {
             value = match (value, step) {
+                (
+                    Value::Variant {
+                        tag,
+                        value: Some(value),
+                    },
+                    Step::Payload(i),
+                ) if *tag == i => value,
                 (Value::Struct(fields), Step::Field(i)) => &fields[i],
                 (Value::Array(a), Step::Index(Operand::Int(i), _)) => &a.items[i as usize],
                 (Value::Map(m), Step::Index(Operand::Int(i), _)) => m.value(i as u32),
@@ -1040,6 +1763,18 @@ impl Slots<'_> {
         Ok(path)
     }
 
+    /// The same place, starting from its owner among the locals of all calls.
+    fn absolute(&self, place: &Place, origin: Span) -> Result<Place, Trap> {
+        let slot = self.base + place.root;
+        let (root, prefix) = match &self.locals[slot] {
+            Value::Ref(owner) => (owner.root, owner.path.as_slice()),
+            _ => (slot, &[][..]),
+        };
+        let indices = self.indices(place, origin)?;
+        let path = [prefix, indices.as_ref()].concat();
+        Ok(Place { root, path })
+    }
+
     fn get(&self, id: LocalId) -> &Value {
         match &self.locals[self.base + id] {
             Value::Ref(owner) => self.locals[owner.root].project(&owner.path),
@@ -1082,6 +1817,7 @@ fn read(slots: Slots, operand: Operand) -> Value {
         Operand::Take(_) => unreachable!("move in a read-only operation"),
         Operand::Local(id) => slots.get(id).clone(),
         Operand::Int(n) => Value::Int(n),
+        Operand::Float(bits) => Value::Float(Finite::new(f64::from_bits(bits)).expect("validated")),
         Operand::Bool(b) => Value::Bool(b),
         Operand::Str(id) => Value::Str(Text::Shared(Rc::clone(&slots.strings[id]))),
     }
@@ -1090,12 +1826,14 @@ fn read(slots: Slots, operand: Operand) -> Value {
 fn int(value: &Value) -> i32 {
     match value {
         Value::Int(n) => *n,
-        Value::Bool(_)
+        Value::Float(_)
+        | Value::Bool(_)
         | Value::Str(_)
         | Value::Struct(_)
         | Value::Variant { .. }
         | Value::Array(_)
         | Value::Map(_)
+        | Value::Held(_)
         | Value::Ref(_)
         | Value::Moved => {
             unreachable!("the validator checks operand types")
@@ -1133,12 +1871,15 @@ fn compare(
             }
         }
         (
-            Value::Variant { ok: left, value: a },
             Value::Variant {
-                ok: right,
+                tag: left,
+                value: a,
+            },
+            Value::Variant {
+                tag: right,
                 value: b,
             },
-            Ty::Variant(types),
+            ty,
         ) => {
             if left == right
                 && let (Some(a), Some(b)) = (a, b)
@@ -1146,8 +1887,8 @@ fn compare(
                 compare(
                     a,
                     b,
-                    types.payload(*left).expect("validated payload"),
-                    &field(types.tag(*left)),
+                    ty.case(*left).1.expect("validated payload"),
+                    &field(ty.case(*left).0),
                     env,
                     span,
                 )?;
@@ -1156,16 +1897,16 @@ fn compare(
                 env.send(
                     2,
                     vec![
-                        Value::Str(types.tag(*left).into()),
-                        Value::Str(types.tag(*right).into()),
+                        Value::Str(ty.case(*left).0.into()),
+                        Value::Str(ty.case(*right).0.into()),
                         Value::Str(path.into()),
                     ],
                     span,
                 )?;
             }
         }
-        (Value::Struct(a), Value::Struct(b), Ty::Struct(def)) => {
-            for ((a, b), (name, ty)) in a.iter().zip(b).zip(&def.fields) {
+        (Value::Struct(a), Value::Struct(b), Ty::Named(def)) => {
+            for ((a, b), (name, ty)) in a.iter().zip(b).zip(def.members.fields()) {
                 compare(a, b, ty, &field(name), env, span)?;
             }
         }
@@ -1173,6 +1914,7 @@ fn compare(
             let id = match ty {
                 Ty::Int => 0,
                 Ty::Bool => 1,
+                Ty::Float => 4,
                 Ty::String => 2,
                 _ => unreachable!(),
             };

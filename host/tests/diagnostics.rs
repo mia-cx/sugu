@@ -47,6 +47,51 @@ fn check_json_with(name: &str, files: Files, options: &[&str]) -> (Option<i32>, 
 }
 
 #[test]
+fn enum_cases_require_the_declared_payload_and_complete_coverage() {
+    use Code::*;
+    let tokens = "enum Token {\n    End\n    Word(String)\n}";
+    for (body, code) in [
+        ("let x = Token#Word", MissingArgument),
+        ("let x = Token#Word(3)", TypeMismatch),
+        ("let x = Token#End(3)", TooManyArguments),
+        ("let x = Token#Gone", TypeMismatch),
+        ("let x = Token#End == Token#End", TypeMismatch),
+        ("match t { End => {}\nEnd => {} }", UnexpectedToken),
+        ("match t { Word => {}\nEnd => {} }", UnexpectedToken),
+        ("match t { else => {} }", UnexpectedToken),
+        (
+            "match t { End => {}\nelse => {}\nWord(s) => {} }",
+            UnexpectedToken,
+        ),
+        (
+            "match t { End => {}\nWord(s) => {}\nelse => {} }",
+            UnexpectedToken,
+        ),
+        (
+            "let x: Option<Int> = None\nmatch &x { Some(n) => {}\nelse => {} }",
+            UnexpectedToken,
+        ),
+        (
+            "let x: Result<Int, Int> = Ok(1)\nmatch x { Ok(n) => {}\nelse => {} }",
+            UnexpectedToken,
+        ),
+    ] {
+        let source = format!("{tokens}\nfn main() {{ let t = Token#End\n{body} }}");
+        assert_eq!(
+            errors(&source).first().map(|d| d.code),
+            Some(code),
+            "{body}"
+        );
+    }
+    let cycle = errors("move enum Node { Children(Array<Node>) }\nfn main() {}");
+    assert_eq!(cycle[0].code, RecursiveStruct);
+    assert!(cycle[0].message.contains("index"));
+    let owner = errors("enum Item { Numbers(Array<Int>) }\nfn main() {}");
+    assert_eq!(owner[0].code, MoveRequired);
+    assert!(owner[0].message.contains("move enum Item"));
+}
+
+#[test]
 fn results_require_a_known_type_and_exhaustive_handling() {
     use Code::*;
     for (body, code) in [
@@ -123,22 +168,149 @@ fn option_patterns_and_constructors_must_match_their_context() {
 
 #[test]
 fn try_explains_how_to_convert_between_an_option_and_a_result() {
-    for (input, output, arm) in [
+    for (input, output, instead) in [
         (
             "Option<Int>",
             "Result<Int, String>",
-            "None => return Err(...)",
+            "try f() else Err(...)",
         ),
-        (
-            "Result<Int, String>",
-            "Option<Int>",
-            "Err(reason) => return None",
-        ),
+        ("Result<Int, String>", "Option<Int>", "try f() else None"),
     ] {
         let source =
             format!("fn read(x: {input}) -> {output} {{ try x\nreturn read(x) }}\nfn main() {{}}");
         let found = errors(&source);
-        assert!(found[0].message.contains(arm), "{}", found[0].message);
+        assert!(found[0].message.contains(instead), "{}", found[0].message);
+    }
+}
+
+#[test]
+fn a_decimal_number_says_how_to_write_it() {
+    let shape = "is too small to differ from zero";
+    for (literal, wanted) in [
+        ("1E5", "invalid decimal number `1E5`. Write it like"),
+        ("1e+5", "invalid decimal number `1e+5`"),
+        ("1e05", "invalid decimal number `1e05`"),
+        ("01.5", "invalid decimal number `01.5`"),
+        ("1.5f", "invalid decimal number `1.5f`"),
+        ("1e", "invalid decimal number `1e`"),
+        ("1_0.5", "invalid integer literal `1_0.5`"),
+        ("1e309", "`1e309` is out of range for Float"),
+        ("1e-400", shape),
+        ("0x1p3", "invalid integer literal `0x1p3`"),
+    ] {
+        let found = errors(&format!("fn main() {{ print({literal}) }}"));
+        assert!(found[0].message.contains(wanted), "{literal}: {found:?}");
+    }
+    for literal in [
+        "1.7976931348623158e308",
+        "5e-324",
+        "0e5",
+        "0.0e-400",
+        "1e0",
+        "-1.5e-7",
+    ] {
+        let source = format!("fn main() {{\nlet x = {literal}\nprint(x) }}");
+        assert_eq!(errors(&source), [], "{literal}");
+    }
+    for (body, wanted) in [
+        ("print(x * 2)", "`*` never mixes Int and Float. Write `2.0`"),
+        (
+            "print(-3 < x)",
+            "`<` never mixes Int and Float. Write `-3.0`",
+        ),
+        (
+            "print(n == x)",
+            "`==` never mixes Int and Float. Turn the Int into a Float with `Float#fromInt`",
+        ),
+        (
+            "print(\"a\" + x)",
+            "use `String#fromFloat` to turn the Float into a String",
+        ),
+        (
+            "x = 2",
+            "cannot assign Int to `x`, which is Float. Write `2.0`",
+        ),
+        (
+            "let y: Float = n",
+            "is declared as Float, but its value is Int. Turn the Int",
+        ),
+        (
+            "take(7)",
+            "argument `a` of `take` expects Float, found Int. Write `7.0`",
+        ),
+        (
+            "let xs = [1.5, 2]",
+            "array element expects Float, found Int. Write `2.0`",
+        ),
+        (
+            "let m: Map<Float, Int> = Map()",
+            "a map key must be Int or String, found Float",
+        ),
+        ("print(Float#abs(x))", "no float function named `abs`"),
+        ("print(-true)", "unary `-` expects Int or Float, found Bool"),
+        ("for i in 0.0..3.0 { }", "a range expects Int, found Float"),
+        (
+            "print(Floats#read(\"1\"))",
+            "no import names a module `Floats`",
+        ),
+    ] {
+        let source =
+            format!("fn take(a: Float) {{}}\nfn main() {{\nlet x = 1.5\nlet n = 1\n{body}\n}}");
+        let found = errors(&source);
+        assert!(
+            found.iter().any(|e| e.message.contains(wanted)),
+            "{body}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_result_without_a_value_says_what_to_write() {
+    let nothing = "`Nothing` stands only for the success of a Result";
+    for (body, message) in [
+        ("fn main() { save() }", "can fail. Use `try`"),
+        (
+            "fn f() -> Result<Int, Int> { return Ok(try save()) }",
+            "this `try` gives no value",
+        ),
+        (
+            "fn f() -> Result<Nothing, Int> { return try save() }",
+            "Write it as a statement",
+        ),
+        (
+            "fn f() -> Result<Nothing, Int> { return Ok(1) }",
+            "write `Ok()`",
+        ),
+        (
+            "fn f() -> Result<Nothing, Int> { try save() }",
+            "Write `return Ok()`",
+        ),
+        (
+            "fn f() -> Result<Int, Int> { return Ok() }",
+            "`Ok` takes one value",
+        ),
+        (
+            "fn f() { match save() {\nOk(x) => {}\nErr(e) => {}\n} }",
+            "Write `Ok => …`",
+        ),
+        ("fn f() { match save() { Err(e) => {} } }", "missing cases"),
+        ("fn f(n: Nothing) {}", nothing),
+        ("fn f() -> Nothing {}", nothing),
+        ("fn f() -> Option<Nothing> { return None }", nothing),
+        ("fn f() -> Result<Int, Nothing> { return Ok(1) }", nothing),
+        ("fn f() -> Array<Nothing> { return [] }", nothing),
+        ("struct S { n: Nothing }", nothing),
+        ("struct Nothing { n: Int }", "already taken"),
+    ] {
+        let source = format!("fn save() -> Result<Nothing, Int> {{ return Ok() }}\n{body}\n");
+        let Err(sugu::CompileError::Source(found)) = sugu::compile(&source, &[], false) else {
+            panic!("accepted: {body}")
+        };
+        assert!(
+            found[0].message.contains(message),
+            "{body}\n{}",
+            found[0].message
+        );
     }
 }
 
@@ -201,7 +373,11 @@ fn every_code_names_the_mistake_it_describes() {
         ),
         (Code::UnexpectedCharacter, "fn main() { print(1 ? 2) }"),
         (Code::UnexpectedToken, "fn main( { }"),
-        (Code::UnsupportedFeature, "enum Pixel"),
+        (
+            Code::MissingCase,
+            "enum Token { End }\nfn main() { match Token#End {} }",
+        ),
+        (Code::UnsupportedFeature, "trait Pixel"),
         (Code::EmptyStruct, "struct Pixel {}\nfn main() {}"),
         (
             Code::MoveRequired,
@@ -244,6 +420,8 @@ fn every_code_names_the_mistake_it_describes() {
         (Code::StrayDocs, "/// Nothing below."),
         (Code::InvalidInteger, "fn main() { print(007) }"),
         (Code::IntegerRange, "fn main() { print(2147483648) }"),
+        (Code::InvalidFloat, "fn main() { print(1E5) }"),
+        (Code::FloatRange, "fn main() { print(1e309) }"),
         (Code::UnterminatedString, "fn main() { print(\"open) }"),
         (Code::InvalidString, "fn main() { print(\"\\q\") }"),
         (Code::LateImport, "fn main() { }\nimport lib"),
@@ -251,6 +429,15 @@ fn every_code_names_the_mistake_it_describes() {
         (Code::NeedsPackage, "import lib\nfn main() { }"),
         (Code::MissingMain, "fn other() { }"),
         (Code::InvalidMain, "fn main(n: Int) { }"),
+        (Code::InvalidMain, "fn main(args: &Array<String>) { }"),
+        (Code::InvalidMain, "fn main() -> Bool { return true }"),
+        (Code::UnknownService, "fn main() needs {Network} { }"),
+        (Code::DuplicateName, "fn main() needs {Input, Input} { }"),
+        (Code::UnusedNeeds, "fn main() needs {Input} { }"),
+        (
+            Code::ProvideOutsideTest,
+            "fn main() { provide {Input = \"\"} { print(1) } }",
+        ),
         (Code::DuplicateName, "fn main() { }\nfn print() { }"),
         (Code::DuplicateName, "fn main() {\nlet a = 1\nlet a = 2\n}"),
         (Code::UnknownVariable, "fn main() { print(a) }"),
@@ -283,7 +470,10 @@ fn every_code_names_the_mistake_it_describes() {
             Code::ArgumentMode,
             "struct P { x: Int }\nfn main() { let n = 1\nlet p = P(x: &n) }",
         ),
-        (Code::InvalidBorrow, "fn f(n: &Int) {}\nfn main() { f(&1) }"),
+        (
+            Code::InvalidBorrow,
+            "fn f(n: &mut Int) {}\nfn main() { f(&mut 1) }",
+        ),
         (
             Code::InvalidBorrow,
             "fn f(n: &Int) -> &Int { return n }\nfn main() {}",
@@ -361,6 +551,13 @@ fn every_code_names_the_mistake_it_describes() {
             Code::UselessTest,
             &[("main.sg", b"fn main() { }\ntest \"t\" { }")],
         ),
+        (
+            Code::MissingNeeds,
+            &[
+                ("main.sg", b"fn main() { }"),
+                ("a.sg", b"import std::input\nexport fn f() { input#line() }"),
+            ],
+        ),
         (Code::UnknownModule, &[main]),
         (Code::NotExported, &[main, ("lib.sg", b"fn go() { }")]),
         (
@@ -410,16 +607,17 @@ fn confused_import_separators_show_the_correct_call_with_the_local_alias() {
         &[
             (
                 "main.sg",
-                b"import color as c\nfn main() { c::invert() }\nfn other() { c#Pixel(r: 1) }",
+                b"import color as c\nfn main() { c::invert() }\nfn other() { c#Pixel(r: 1) }\nfn shade() { c#Tone() }",
             ),
             (
                 "color.sg",
-                b"export struct Pixel { r: Int }\nexport fn invert() {}",
+                b"export struct Pixel { r: Int }\nexport fn invert() {}\nexport enum Tone { Gray(Int) }",
             ),
         ],
     );
     assert!(json.contains("`c#invert(...)`"), "{json}");
     assert!(json.contains("`c::Pixel(...)`"), "{json}");
+    assert!(json.contains("`c::Tone#Gray(value)`"), "{json}");
 }
 
 #[test]

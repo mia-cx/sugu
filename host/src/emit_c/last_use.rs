@@ -28,6 +28,20 @@ impl Transfers {
     fn block(&mut self, f: &Function, body: &[Stmt], state: &mut [Use]) {
         for stmt in body.iter().rev() {
             match stmt {
+                Stmt::Match { source, arms, .. } => {
+                    let after = state.to_vec();
+                    state.fill(Use::Dead);
+                    for arm in arms {
+                        let mut path = after.clone();
+                        self.block(f, &arm.body, &mut path);
+                        for (here, there) in state.iter_mut().zip(path) {
+                            if there == Use::Live {
+                                *here = Use::Live;
+                            }
+                        }
+                    }
+                    state[source.root] = Use::Live;
+                }
                 Stmt::If {
                     then_body,
                     else_body,
@@ -76,6 +90,17 @@ impl Transfers {
                         Rvalue::Struct { fields, .. } => self.values(f, stmt, state, fields),
                         Rvalue::Call { args, .. } => self.call(f, stmt, state, args),
                         Rvalue::Field(place) => state[place.root] = Use::Live,
+                        Rvalue::ReadFile(name, _) | Rvalue::ReadFloat(name, _) => {
+                            read(state, name);
+                        }
+                        Rvalue::RunProgram { name, args, .. } => {
+                            read(state, name);
+                            state[args.root] = Use::Live;
+                        }
+                        Rvalue::WriteFile { name, text, .. } => {
+                            read(state, name);
+                            read(state, text);
+                        }
                         Rvalue::Map { place, op, .. } => {
                             state[place.root] = Use::Live;
                             match op {
@@ -95,14 +120,22 @@ impl Transfers {
                             | TextOp::ByteAt(s, _)
                             | TextOp::Slice(s, ..)
                             | TextOp::Join(_, s) => read(state, s),
-                            TextOp::Concat(a, b) | TextOp::Equal(a, b, _) => {
+                            TextOp::Concat(a, b)
+                            | TextOp::Equal(a, b, _)
+                            | TextOp::Less(a, b, _) => {
                                 read(state, a);
                                 read(state, b);
                             }
-                            TextOp::FromInt(_) => {}
+                            TextOp::FromInt(_)
+                            | TextOp::Encode(_)
+                            | TextOp::FromFloat(_)
+                            | TextOp::Fixed(..) => {}
                         },
                         // Numbers, indices and array owners cannot be text copies.
                         Rvalue::Variant { value: None, .. }
+                        | Rvalue::ReadLine(_)
+                        | Rvalue::ProgramText { .. }
+                        | Rvalue::Float(..)
                         | Rvalue::EmptyArray(..)
                         | Rvalue::EmptyMap(..)
                         | Rvalue::Len(_)
@@ -128,9 +161,12 @@ impl Transfers {
                     state[place.root] = Use::Live;
                     self.values(f, stmt, state, [value]);
                 }
-                Stmt::CheckBorrow(place) => state[place.root] = Use::Live,
+                Stmt::Swap { place, .. } | Stmt::CheckBorrow(place) => {
+                    state[place.root] = Use::Live;
+                }
                 Stmt::CompareOwned { .. } => unreachable!("tests are interpreted"),
-                Stmt::Print(values) => {
+                Stmt::Provide { .. } => unreachable!("tests are interpreted"),
+                Stmt::Print { values, .. } => {
                     for op in values {
                         read(state, op);
                     }

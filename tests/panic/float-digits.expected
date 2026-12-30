@@ -1,0 +1,6 @@
+status 101
+--- stdout
+before
+--- stderr
+panic: digits out of range
+  at {program}:6:11

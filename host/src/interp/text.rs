@@ -7,7 +7,10 @@ use std::rc::Rc;
 
 use super::{Slots, Trap, Value, int, panic, read, spend};
 use crate::diag::Span;
-use crate::ir::{Operand, PANIC_BOUNDARY, PANIC_INDEX, PANIC_MEMORY, PANIC_SLICE, TextOp};
+use crate::float;
+use crate::ir::{
+    Operand, PANIC_BOUNDARY, PANIC_DIGITS, PANIC_INDEX, PANIC_MEMORY, PANIC_SLICE, TextOp,
+};
 
 #[derive(Clone)]
 pub enum Text {
@@ -24,6 +27,28 @@ pub struct Buffer {
 // Account for the reference counts, the buffer descriptor and allocator
 // overhead. These dominate the cost of a list of short strings.
 pub(super) const BUFFER_OVERHEAD: usize = 96;
+
+/// The length of the text in a value that crosses to or from the host. There is at most one.
+pub fn longest_text(value: &Value) -> usize {
+    match value {
+        Value::Str(text) => text.len(),
+        Value::Variant {
+            value: Some(value), ..
+        } => longest_text(value),
+        _ => 0,
+    }
+}
+
+/// What the text that leaves with `value` still takes of the memory.
+pub(super) fn charged(value: &Value) -> usize {
+    match value {
+        Value::Str(text @ Text::Computed(_)) => text.len() + BUFFER_OVERHEAD,
+        Value::Variant {
+            value: Some(value), ..
+        } => charged(value),
+        _ => 0,
+    }
+}
 
 impl Drop for Buffer {
     fn drop(&mut self) {
@@ -95,8 +120,12 @@ pub(super) fn evaluate(
         _ => unreachable!("validated text"),
     };
     let number = |v| int(&read(locals, v));
+    let decimal = |v| match read(locals, v) {
+        Value::Float(n) => n.get(),
+        _ => unreachable!("the validator checks operand types"),
+    };
     let allocate = |len: usize, fuel: &mut Option<u64>| {
-        if len > i32::MAX as usize || len > remaining.get().saturating_sub(BUFFER_OVERHEAD) {
+        if len > longest(remaining) {
             return Err(panic(PANIC_MEMORY, at));
         }
         charge(fuel, len)?;
@@ -121,6 +150,11 @@ pub(super) fn evaluate(
                 charge(fuel, a.len())?;
             }
             return Ok(Value::Bool((a == b) == equal));
+        }
+        TextOp::Less(a, b, less) => {
+            let (a, b) = (string(a), string(b));
+            charge(fuel, a.len().min(b.len()))?;
+            return Ok(Value::Bool((a.as_bytes() < b.as_bytes()) == less));
         }
         TextOp::Slice(s, start, end) => {
             let (s, a, b) = (string(s), number(start) as usize, number(end) as usize);
@@ -163,6 +197,12 @@ pub(super) fn evaluate(
             }
             out
         }
+        TextOp::Encode(n) => {
+            let character = encode(number(n));
+            let mut out = allocate(character.len_utf8(), fuel)?;
+            out.push(character);
+            out
+        }
         TextOp::FromInt(n) => {
             let n = number(n);
             let digits = n.unsigned_abs().checked_ilog10().unwrap_or(0) as usize + 1;
@@ -170,13 +210,61 @@ pub(super) fn evaluate(
             write!(out, "{n}").unwrap();
             out
         }
+        TextOp::FromFloat(n) => {
+            let spelled = float::text(decimal(n));
+            let mut out = allocate(spelled.len(), fuel)?;
+            out.push_str(&spelled);
+            out
+        }
+        TextOp::Fixed(n, digits) => {
+            let digits = number(digits);
+            if !(0..=float::MOST_DIGITS).contains(&digits) {
+                return Err(panic(PANIC_DIGITS, at));
+            }
+            let spelled = float::fixed(decimal(n), digits as usize);
+            let mut out = allocate(spelled.len(), fuel)?;
+            out.push_str(&spelled);
+            out
+        }
     };
+    Ok(Value::Str(owned(data, remaining)))
+}
+
+/// Text that counts toward the memory limit until its last copy is gone. The caller
+/// has checked that it fits.
+fn owned(data: String, remaining: &Rc<Cell<usize>>) -> Text {
     if data.is_empty() {
-        return Ok(Value::Str(Text::Empty));
+        return Text::Empty;
     }
     remaining.set(remaining.get() - data.len() - BUFFER_OVERHEAD);
-    Ok(Value::Str(Text::Computed(Rc::new(Buffer {
+    Text::Computed(Rc::new(Buffer {
         data,
         remaining: remaining.clone(),
-    }))))
+    }))
+}
+
+/// Text that came from outside.
+pub(super) fn received(
+    data: String,
+    span: Span,
+    fuel: &mut Option<u64>,
+    remaining: &Rc<Cell<usize>>,
+) -> Result<Text, Trap> {
+    if data.len() > longest(remaining) {
+        return Err(panic(PANIC_MEMORY, span));
+    }
+    charge(fuel, data.len())?;
+    Ok(owned(data, remaining))
+}
+
+/// The character with this number, or `�` for a number without one.
+pub fn encode(number: i32) -> char {
+    let character = u32::try_from(number).ok().and_then(char::from_u32);
+    character.unwrap_or(char::REPLACEMENT_CHARACTER)
+}
+
+/// How long a new text may be now.
+pub(super) fn longest(remaining: &Cell<usize>) -> usize {
+    let free = remaining.get().saturating_sub(BUFFER_OVERHEAD);
+    free.min(i32::MAX as usize)
 }

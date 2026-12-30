@@ -23,7 +23,7 @@ struct Lane {
 const LANES: &[Lane] = &[
     Lane {
         name: "interpreter",
-        run: |case, _| sugu(&["run", &case.program]),
+        run: |case, _| sugu(&["run", "--interpret", &case.program]),
     },
     Lane {
         name: "native",
@@ -249,6 +249,25 @@ fn check_all<T: Sync>(items: &[T], check: impl Fn(&T) -> Result<(), String> + Sy
 }
 
 #[test]
+#[cfg(generator)]
+fn direct_matches_every_run_and_panic() {
+    let cases: Vec<_> = cases()
+        .into_iter()
+        .filter(|case| case.program.starts_with("run/") || case.program.starts_with("panic/"))
+        .collect();
+    check_all(&cases, |case| {
+        let actual = sugu(&["direct", &case.program]);
+        if case.accepts(&actual) {
+            return Ok(());
+        }
+        Err(format!(
+            "{}\n=== expected\n{}=== got\n{actual}",
+            case.program, case.expected
+        ))
+    });
+}
+
+#[test]
 fn every_program_gives_its_expected_result_in_every_lane() {
     // Proves a program behaves as documented however it is run.
     let scratch = Scratch::new("lanes");
@@ -268,6 +287,44 @@ fn every_program_gives_its_expected_result_in_every_lane() {
             case.program, lane.name, case.expected
         ))
     });
+}
+
+/// A leak changes nothing that a program prints, so the lanes above can't see one.
+#[cfg(target_os = "linux")]
+#[test]
+fn native_programs_release_everything_they_own() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("leaks-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let compiler = dir.join("cc");
+    let script = "#!/bin/sh\nexec ${CHECKED_CC:-cc} \"$@\" -fsanitize=address\n";
+    fs::write(&compiler, script).unwrap();
+    fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut finished = cases();
+    // A panic ends the program without cleaning up.
+    finished.retain(|case| case.expected.status == Some(0));
+    check_all(&finished, |case| {
+        let executable = dir.join(case.program.replace('/', "-"));
+        let mut build = Command::new(env!("CARGO_BIN_EXE_sugu"));
+        build
+            .current_dir(tests_directory())
+            .args(["build", "--no-cache", &case.program, "-o"])
+            .arg(&executable)
+            .env("CC", &compiler);
+        if let Some(chosen) = std::env::var_os("CC") {
+            build.env("CHECKED_CC", chosen);
+        }
+        let build = outcome(build.output().unwrap());
+        if build.status != Some(0) {
+            return Err(format!("{}: {build}", case.program));
+        }
+        let actual = outcome(Command::new(&executable).output().unwrap());
+        if actual.status == Some(0) {
+            return Ok(());
+        }
+        Err(format!("{}: {actual}", case.program))
+    });
+    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -364,8 +421,8 @@ const MUTANTS: &[Mutant] = &[
     },
     Mutant {
         mistake: "strings lose their last byte",
-        original: "value.len, stdout",
-        replacement: "value.len - (value.len > 0), stdout",
+        original: "value.len, to",
+        replacement: "value.len - (value.len > 0), to",
         noticed_by: "run/strings.sg",
     },
 ];

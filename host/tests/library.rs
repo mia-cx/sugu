@@ -50,11 +50,10 @@ fn every_module_passes_its_tests_and_ships() {
     let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
     let dir = Folder::new("own", &[("a.sg", "")]);
     let path = std.to_str().unwrap();
-    let (status, text) = dir.answer(&["test", path]);
-    assert!(
-        status == Some(0) && text.ends_with(", 0 failed\n"),
-        "{text}"
-    );
+    let (passed, failures) = sugu::testing::run(sugu::library_tests().unwrap());
+    assert!(passed > 0);
+    let failed: Vec<_> = failures.iter().map(|f| (&f.test, &f.message)).collect();
+    assert!(failed.is_empty(), "{failed:?}");
     assert_eq!(dir.sugu(&["fmt", "--check", path]).status.code(), Some(0));
     let (_, shipped) = dir.answer(&["interface", "std"]);
     for file in fs::read_dir(std).unwrap() {
@@ -65,6 +64,46 @@ fn every_module_passes_its_tests_and_ships() {
             "{name}: {shipped}"
         );
     }
+}
+
+#[cfg(generator)]
+#[test]
+fn heavily_escaped_json_fits_the_default_heap() {
+    let source = r#"
+import std::json
+
+fn repeat(part: String) -> String {
+    let block: Array<String> = []
+    for i in 0..1000 { Array#push(&mut block, part) }
+    let thousand = String#join(&block, "")
+    let all: Array<String> = []
+    for i in 0..700 { Array#push(&mut all, thousand) }
+    return String#join(&all, "")
+}
+
+// Many escapes, then one run that fits three times but not four.
+fn tail() -> String {
+    let run = repeat("01234567")
+    return repeat("\t") + run + run + run
+}
+
+fn main() {
+    print(json#quote(repeat("a\t")) == "\"" + repeat("a\\t") + "\"")
+    match json#parse("\"" + repeat("\\u96ea") + "\"") {
+        Ok(doc) => match doc.root {
+            Text(s) => print(s == repeat("雪"))
+            else => print("wrong kind")
+        }
+        Err(e) => print(e.reason)
+    }
+    print(String#len(json#quote(tail())))
+}
+"#;
+    let dir = Folder::new("json", &[("large.sg", source)]);
+    assert_eq!(
+        dir.answer(&["direct", "large.sg"]),
+        (Some(0), "true\ntrue\n18200002\n".into())
+    );
 }
 
 const PROGRAM: &str = "import std::math as m\n\nfn main() {\n    print(m#clamp(300, low: 0, high: 255))\n    print(m#abs(-2147483648))\n}\n\ntest \"t\" {\n    expect(m#max(1, 2), 2)\n}\n";
@@ -201,4 +240,51 @@ fn a_package_that_is_only_tested_needs_no_entry() {
     let (status, text) = dir.answer(&["check", "pkg"]);
     assert_eq!(status, Some(1));
     assert!(text.contains("the program has no `fn main()`"), "{text}");
+}
+
+#[test]
+fn a_map_of_files_has_the_folders_that_its_names_say() {
+    let source = r#"import std::files
+
+fn main() {}
+
+// The names, with a `/` after each folder.
+fn shown(folder: String) -> Result<String, files::ListError> {
+    let all = ""
+    let found = try files#list(folder)
+    for entry in &found {
+        all += entry.name
+        if entry.kind == files::Kind#Folder {
+            all += "/"
+        }
+        all += " "
+    }
+    return Ok(all)
+}
+
+test "a folder in a map is what its names say" {
+    let given: Map<String, String> = Map()
+    provide {FileRead = &given} {
+        expect(shown("."), Ok(""))
+        expect(shown("a"), Err(files::ListError#Missing))
+    }
+    let names = ["b/deep/c", "b/a.txt", "b.txt", "é", "Z", "both", "both/x", "not//shown"]
+    for name in &names {
+        given[name] = ""
+    }
+    provide {FileRead = &given} {
+        expect(shown("."), Ok("Z b/ b.txt both é "))
+        expect(shown("b"), Ok("a.txt deep/ "))
+        expect(shown("both"), Err(files::ListError#NotAFolder))
+        expect(shown("b/none"), Err(files::ListError#Missing))
+        let wrong = ["", "/", "./b", "b/", "..", "b/.."]
+        for name in &wrong {
+            expect(shown(name), Err(files::ListError#Disallowed))
+        }
+    }
+}
+"#;
+    let dir = Folder::new("folders", &[("a.sg", source)]);
+    let (status, text) = dir.answer(&["test", "a.sg"]);
+    assert_eq!((status, text.as_str()), (Some(0), "1 passed, 0 failed\n"));
 }

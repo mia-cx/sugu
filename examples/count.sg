@@ -1,0 +1,31 @@
+import std::files
+import std::path
+
+fn main() -> Result<Nothing, String> {
+    let files = try count(".") else Err("cannot look into every folder")
+    print(files, "files")
+    return Ok()
+}
+
+fn count(folder: String) -> Result<Int, files::ListError> {
+    let total = 0
+    for entry in &(try files#list(folder)) {
+        match entry.kind {
+            File => total += 1
+            Folder => total += try count(path#join(folder, entry.name))
+            else => {}
+        }
+    }
+    return Ok(total)
+}
+
+test "counts files in folders, too" {
+    let files: Map<String, String> = Map()
+    files["a.txt"] = ""
+    files["notes/b.txt"] = ""
+    files["notes/old/c.txt"] = ""
+    provide {FileRead = &files} {
+        expect(count("."), Ok(3))
+        expect(count("notes"), Ok(2))
+    }
+}

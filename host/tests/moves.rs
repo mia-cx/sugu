@@ -18,6 +18,25 @@ fn check(body: &str) -> Vec<sugu::Diagnostic> {
 }
 
 #[test]
+fn a_borrowed_match_protects_the_selected_owner_until_the_arm_ends() {
+    use Code::*;
+    for (body, code) in [
+        ("let copy = move value", InvalidMove),
+        ("Array#push(&mut value, 2)", ReadOnly),
+        ("rows[0] = None", BorrowConflict),
+        ("rows[1] = None", BorrowConflict),
+        ("Array#remove(&mut rows, 0)", BorrowConflict),
+        ("let moved = move rows", BorrowConflict),
+    ] {
+        let source = format!(
+            "let rows: Array<Option<Array<Int>>> = [Some([1]), None]\nmatch &rows[0] {{\nSome(value) => {{ {body} }}\nNone => {{}}\n}}"
+        );
+        assert_eq!(check(&source).first().map(|d| d.code), Some(code), "{body}");
+    }
+    assert!(check("let slot: Option<T> = Some(move t)\nmatch &slot { Some(v) => print(v.x)\nNone => {} }\nslot = None").is_empty());
+}
+
+#[test]
 fn print_does_not_suggest_a_move_that_it_still_cannot_print() {
     let errors = check("let xs = [1]\nprint(xs)");
     assert_eq!(errors[0].code, Code::UnsupportedFeature);
@@ -33,7 +52,7 @@ fn array_owners_cannot_be_copied_or_left_with_a_hole() {
         ("let empty: Array<T> = []\nArray#copy(&empty)", InvalidMove),
         ("let row = xs[0]", InvalidMove),
         ("let row = move xs[0]", InvalidMove),
-        ("Array#len(&[1])", InvalidBorrow),
+        ("Array#push(&mut [1], 2)", InvalidBorrow),
         (
             "replace(&mut xs[0], Array#remove(&mut xs, 0))",
             BorrowConflict,

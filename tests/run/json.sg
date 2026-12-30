@@ -1,0 +1,33 @@
+import std::json
+
+fn show(doc: &json::Document) -> Option<String> {
+    let rows = try json#arrayField(&doc, doc.root, "issues")
+    let count = try json#intField(&doc, doc.root, "count")
+    if count != Array#len(&rows) {
+        return None
+    }
+    let lines: Array<String> = []
+    for row in &rows {
+        let title = try json#stringField(&doc, row, "title")
+        let id = try json#number(try json#field(&doc, row, "id"))
+        Array#push(&mut lines, id + " " + json#quote(title))
+    }
+    return Some(String#join(&lines, "\n"))
+}
+
+fn main() {
+    let samples = [
+        "{\"count\":2,\"issues\":[{\"id\":9007199254740993,\"title\":\"hi\\n\\uD83C\\uDF4B\"},{\"id\":2,\"title\":\"a\\\"b\"}]}",
+        "{\"count\":1,\"issues\":[{\"title\":\"missing id\"}]}",
+        "[1,]",
+    ]
+    for sample in &samples {
+        match json#parse(sample) {
+            Ok(doc) => match show(&doc) {
+                Some(lines) => print(lines)
+                None => print("expected titles and ids")
+            }
+            Err(error) => print(error.at, error.reason)
+        }
+    }
+}

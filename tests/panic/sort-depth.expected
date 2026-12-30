@@ -1,0 +1,4 @@
+status 101
+--- stderr
+panic: call depth limit exceeded
+  at {program}:26:5

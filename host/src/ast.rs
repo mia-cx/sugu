@@ -6,7 +6,7 @@ use crate::ir::Mode;
 /// One source file, which is one module.
 pub struct File {
     pub imports: Vec<Import>,
-    pub structs: Vec<StructDecl>,
+    pub types: Vec<TypeDecl>,
     pub functions: Vec<FnDecl>,
     /// Each `test "name" { ... }`, as a function without parameters.
     pub tests: Vec<FnDecl>,
@@ -22,14 +22,24 @@ pub struct Import {
     pub name_span: Span,
 }
 
-pub struct StructDecl {
+pub struct TypeDecl {
     pub move_only: bool,
     pub keyword_byte: usize,
     pub export: Option<Span>,
     pub docs: Option<String>,
     pub name: String,
     pub span: Span,
-    pub fields: Vec<Param>,
+    pub is_enum: bool,
+    /// Only the interface of a host module can leave it out.
+    pub has_body: bool,
+    pub members: Vec<Member>,
+}
+
+pub struct Member {
+    pub name: String,
+    pub span: Span,
+    /// Only an enum case can omit the type.
+    pub ty: Option<TypeName>,
 }
 
 pub struct FnDecl {
@@ -42,6 +52,8 @@ pub struct FnDecl {
     pub span: Span,
     pub params: Vec<Param>,
     pub ret: Option<TypeName>,
+    /// The services after `needs`, if the function names them.
+    pub needs: Option<Vec<(String, Span)>>,
     pub body: Vec<Stmt>,
 }
 
@@ -80,7 +92,8 @@ impl TypeName {
 }
 
 pub struct Arm {
-    /// Only the None arm has no binding.
+    pub name: String,
+    pub span: Span,
     pub binding: Option<(String, Span)>,
     pub body: Vec<Stmt>,
 }
@@ -94,12 +107,13 @@ pub enum Stmt {
     },
     Assign {
         target: Box<Expr>,
+        /// For `x += 1`, which operator and where it stands.
+        update: Option<(BinOp, Span)>,
         value: Expr,
     },
     Match {
-        value: Expr,
-        /// Success first, regardless of source order.
-        arms: Box<[Arm; 2]>,
+        input: Arg,
+        arms: Vec<Arm>,
     },
     If {
         cond: Expr,
@@ -115,6 +129,11 @@ pub enum Stmt {
         name: String,
         span: Span,
         over: Over,
+        body: Vec<Stmt>,
+    },
+    /// `provide {Input = value, FileRead = &files} { ... }`, only in tests.
+    Provide {
+        services: Vec<((String, Span), Arg)>,
         body: Vec<Stmt>,
     },
     /// Leaves the innermost loop.
@@ -155,6 +174,12 @@ impl Expr {
     }
 }
 
+/// `else reason => Err(…)` after a `try`: what the function returns if it fails.
+pub struct Instead {
+    pub reason: Option<(String, Span)>,
+    pub value: Expr,
+}
+
 /// What a `for` loop runs over.
 pub enum Over {
     /// `from..to`, without `to` itself.
@@ -165,6 +190,8 @@ pub enum Over {
 
 pub enum ExprKind {
     Int(i32),
+    /// The bits of a decimal number.
+    Float(u64),
     Bool(bool),
     None,
     Str(String),
@@ -173,7 +200,14 @@ pub enum ExprKind {
     Array(Vec<Expr>),
     Index(Box<Expr>, Box<Expr>),
     Field(Box<Expr>, String),
-    Try(Box<Expr>),
+    /// `.age` or `.person.age` as an argument: a field of each element.
+    Selector(Vec<(String, Span)>),
+    Try(Box<Expr>, Option<Box<Instead>>),
+    Case {
+        ty: Box<Callee>,
+        case: Box<(String, Span)>,
+        value: Option<Box<Expr>>,
+    },
     Neg(Box<Expr>),
     Not(Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),

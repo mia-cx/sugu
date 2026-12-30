@@ -11,7 +11,7 @@ use std::rc::Rc;
 use crate::ast::{File, Import};
 use crate::cache::{Digest, sha256};
 use crate::diag::{Code, Diagnostic, Span};
-use crate::ir::{Mode, Struct, Ty};
+use crate::ir::{Definition, Mode, Services, Ty};
 use crate::{lexer, lower, parser};
 
 /// Everything a call is checked against. Parameter names and their order are
@@ -21,6 +21,8 @@ pub struct Signature {
     pub params: Vec<(String, Ty)>,
     pub modes: Vec<Mode>,
     pub ret: Option<Ty>,
+    /// What the declaration names. The checker works out the rest.
+    pub needs: Services,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,8 +41,8 @@ pub struct Export {
 pub type Fingerprint = Digest;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct StructExport {
-    pub def: Rc<Struct>,
+pub struct TypeExport {
+    pub def: Rc<Definition>,
     pub docs: Option<String>,
     pub fingerprint: Fingerprint,
 }
@@ -54,7 +56,7 @@ pub struct Interface {
     pub imports: BTreeMap<String, String>,
     /// In source order.
     pub exports: Vec<Export>,
-    pub structs: Vec<StructExport>,
+    pub types: Vec<TypeExport>,
 }
 
 /// Imports a reader needs even when no function bodies are present.
@@ -66,10 +68,10 @@ pub(crate) fn public_imports(file: &File) -> impl Iterator<Item = &Import> {
         .filter(|f| f.export.is_some())
         .flat_map(|f| f.params.iter().map(|p| &p.ty).chain(&f.ret))
         .chain(
-            file.structs
+            file.types
                 .iter()
                 .filter(|s| s.export.is_some())
-                .flat_map(|s| s.fields.iter().map(|f| &f.ty)),
+                .flat_map(|s| s.members.iter().filter_map(|f| f.ty.as_ref())),
         );
     for ty in types {
         ty.visit(&mut |name| {
@@ -114,14 +116,14 @@ impl Interface {
         file: &File,
         local: &crate::structs::Definitions,
     ) -> Self {
-        let mut structs = Vec::new();
-        for decl in &file.structs {
+        let mut types = Vec::new();
+        for decl in &file.types {
             if decl.export.is_none() {
                 continue;
             }
             let def = local[&decl.name].clone();
             let fingerprint = def.fingerprint;
-            structs.push(StructExport {
+            types.push(TypeExport {
                 fingerprint,
                 docs: decl.docs.clone(),
                 def,
@@ -129,7 +131,7 @@ impl Interface {
         }
         Self {
             path: path.into(),
-            structs,
+            types,
             exports: Vec::new(),
             imports: BTreeMap::new(),
         }
@@ -186,7 +188,7 @@ impl Interface {
                     let mut key = format!("{path}#{}{signature}", function.name).into_bytes();
                     let params = signature.params.iter().map(|(_, ty)| ty);
                     for ty in params.chain(&signature.ret) {
-                        ty.visit_structs(&mut |def| key.extend_from_slice(&def.fingerprint));
+                        ty.visit_named(&mut |def| key.extend_from_slice(&def.fingerprint));
                     }
                     result.exports.push(Export {
                         fingerprint: sha256(&[&key]),
@@ -229,21 +231,39 @@ impl Signature {
             )?;
         }
         f.write_str(")")?;
-        match &self.ret {
-            Some(ty) => write!(f, " -> {}", name_of(ty)),
-            None => Ok(()),
+        if let Some(ty) = &self.ret {
+            write!(f, " -> {}", name_of(ty))?;
         }
+        if !self.needs.is_empty() {
+            write!(f, " needs {{{}}}", self.needs)?;
+        }
+        Ok(())
     }
 }
 
-impl Struct {
+impl Definition {
     fn write(&self, f: &mut fmt::Formatter, name_of: impl Fn(&Ty) -> String) -> fmt::Result {
         if self.move_only {
             f.write_str("move ")?;
         }
-        writeln!(f, "struct {} {{", self.name)?;
-        for (name, ty) in &self.fields {
+        let kind = if self.members.cases().is_empty() {
+            "struct"
+        } else {
+            "enum"
+        };
+        if self.is_foreign() {
+            return writeln!(f, "{kind} {}", self.name);
+        }
+        writeln!(f, "{kind} {} {{", self.name)?;
+        for (name, ty) in self.members.fields() {
             writeln!(f, "    {name}: {}", name_of(ty))?;
+        }
+        for (name, payload) in self.members.cases() {
+            write!(f, "    {name}")?;
+            if let Some(ty) = payload {
+                write!(f, "({})", name_of(ty))?;
+            }
+            writeln!(f)?;
         }
         writeln!(f, "}}")
     }
@@ -266,14 +286,8 @@ impl fmt::Display for Interface {
             match ty {
                 Ty::Array(inner) => format!("Array<{}>", spell(inner, interface)),
                 Ty::Map(types) => format!("Map<{}, {}>", types.key, spell(&types.value, interface)),
-                Ty::Variant(types) => {
-                    let value = spell(&types.value, interface);
-                    match &types.error {
-                        Some(error) => format!("Result<{value}, {}>", spell(error, interface)),
-                        None => format!("Option<{value}>"),
-                    }
-                }
-                Ty::Struct(def) if def.module.as_ref() != interface.path => {
+                Ty::Variant(types) => types.spelled(|ty| spell(ty, interface)),
+                Ty::Named(def) if def.module.as_ref() != interface.path => {
                     format!("{}::{}", interface.imports[def.module.as_ref()], def.name)
                 }
                 _ => ty.name().into(),
@@ -289,7 +303,7 @@ impl fmt::Display for Interface {
             writeln!(f)?;
             gap = "\n";
         }
-        for export in &self.structs {
+        for export in &self.types {
             f.write_str(gap)?;
             docs(f, &export.docs)?;
             export.def.write(f, name_of)?;

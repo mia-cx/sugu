@@ -5,8 +5,8 @@
 //! they do not show that lowering preserved the source program's meaning.
 
 use crate::ir::{
-    Argument, BinOp, Callee, Function, MapOp, Mode, Module, Operand, Place, Program, Rvalue, Step,
-    Stmt, Symbol, TextOp, Ty, Variants,
+    Argument, BinOp, Callee, Function, MapOp, MatchMode, Mode, Module, Operand, Place, Program,
+    Rvalue, Step, Stmt, Symbol, TextOp, Ty, Variants,
 };
 use crate::lower::Interfaces;
 
@@ -26,8 +26,15 @@ pub fn validate(program: &Program) -> Result<(), String> {
 pub fn partial(program: &Program, interfaces: &Interfaces) -> Result<(), String> {
     if let Some(main) = &program.main {
         let main = resolve(program, main)?;
-        if !main.param_modes.is_empty() || main.ret.is_some() {
-            return Err("`main` must take no parameters and return no value".into());
+        let arguments = Ty::Array(Ty::String.into());
+        let params = main.locals.iter().zip(&main.param_modes);
+        if main.param_modes.len() > 1
+            || !params
+                .into_iter()
+                .all(|(p, mode)| p.ty == arguments && *mode == Mode::Value)
+            || !matches!(main.ret, None | Some(Ty::Int))
+        {
+            return Err("`main` has a wrong signature".into());
         }
     }
     for (path, module) in &program.modules {
@@ -83,6 +90,52 @@ impl Checker<'_> {
 
     fn stmt(&self, stmt: &Stmt, loop_depth: u32) -> Result<(), String> {
         match stmt {
+            Stmt::Match { source, mode, arms } => {
+                let ty = self.place(source)?;
+                let count = ty.case_count();
+                if count == 0
+                    || (*mode == MatchMode::Copy && ty.move_only())
+                    || (*mode == MatchMode::Take
+                        && (!source.path.is_empty()
+                            || source.root < self.function.param_modes.len()))
+                {
+                    return Err("invalid match source".into());
+                }
+                let mut seen = std::collections::BTreeSet::new();
+                for (i, arm) in arms.iter().enumerate() {
+                    let payload = if let Some(tag) = arm.tag {
+                        if tag >= count || !seen.insert(tag) {
+                            return Err("invalid or duplicate case".into());
+                        }
+                        ty.case(tag).1
+                    } else {
+                        if i == 0
+                            || i + 1 != arms.len()
+                            || seen.len() == count
+                            || matches!(ty, Ty::Variant(_))
+                        {
+                            return Err("invalid fallback arm".into());
+                        }
+                        None
+                    };
+                    match (arm.binding, payload) {
+                        (Some(dst), Some(payload))
+                            if *mode != MatchMode::Borrow
+                                && dst != source.root
+                                && dst >= self.function.param_modes.len() =>
+                        {
+                            expect(payload.clone(), self.local(dst)?, "match binding")?
+                        }
+                        (None, _) if *mode == MatchMode::Borrow || payload.is_none() => {}
+                        _ => return Err("invalid match binding".into()),
+                    }
+                    self.block(&arm.body, loop_depth)?;
+                }
+                if seen.len() != count && !arms.last().is_some_and(|arm| arm.tag.is_none()) {
+                    return Err("incomplete match".into());
+                }
+                Ok(())
+            }
             Stmt::Unpack {
                 value,
                 tag,
@@ -91,9 +144,9 @@ impl Checker<'_> {
                 let Ty::Variant(types) = self.operand(*value)? else {
                     return Err("unpacking a value without variants".into());
                 };
-                if payloads[0].is_none()
+                if payloads[0].is_some() != types.value.is_some()
                     || payloads[1].is_some() != types.error.is_some()
-                    || payloads[0] == payloads[1]
+                    || (payloads[0].is_some() && payloads[0] == payloads[1])
                     || payloads.contains(&Some(*tag))
                     || std::iter::once(tag)
                         .chain(payloads.iter().flatten())
@@ -121,7 +174,7 @@ impl Checker<'_> {
                 expect(types.value.clone(), self.operand(*value)?, "map value")
             }
             Stmt::CompareOwned { values, ty, .. } => {
-                if !matches!(ty, Ty::Array(_) | Ty::Variant(_))
+                if (!matches!(ty, Ty::Array(_)) && ty.case_count() == 0)
                     || self.program.hosts.len() <= crate::lower::EXPECT_LENGTH
                 {
                     return Err("invalid aggregate expectation".into());
@@ -130,6 +183,12 @@ impl Checker<'_> {
                     expect(ty.clone(), self.place(place)?, "aggregate expectation")?;
                 }
                 Ok(())
+            }
+            Stmt::Swap { place, a, b, .. } => {
+                self.writable(place.root)?;
+                self.item(place)?;
+                expect(Ty::Int, self.operand(*a)?, "swapped index")?;
+                expect(Ty::Int, self.operand(*b)?, "swapped index")
             }
             Stmt::Push { place, value, .. } => {
                 self.writable(place.root)?;
@@ -171,11 +230,37 @@ impl Checker<'_> {
                 )
             }
             Stmt::Call { callee, args, .. } => self.call(callee, args).map(|_| ()),
-            Stmt::Print(values) => {
+            Stmt::Provide {
+                text,
+                files,
+                written,
+                calls,
+                body,
+                ..
+            } => {
+                if let Some(text) = text {
+                    expect(Ty::String, self.operand(*text)?, "provided input")?;
+                }
+                for files in files.iter().chain(written) {
+                    if !self.place(files)?.maps_text() {
+                        return Err("provided files must be a map of text".into());
+                    }
+                }
+                if let Some(calls) = calls
+                    && !self.place(calls)?.lists_calls()
+                {
+                    return Err("provided programs must be a list of calls".into());
+                }
+                if let Some(written) = written {
+                    self.writable(written.root)?;
+                }
+                self.block(body, loop_depth)
+            }
+            Stmt::Print { values, .. } => {
                 for value in values {
                     if matches!(
                         self.operand(*value)?,
-                        Ty::Struct(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_)
+                        Ty::Named(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_)
                     ) {
                         return Err("printing an entire struct".into());
                     }
@@ -219,8 +304,12 @@ impl Checker<'_> {
                     expect(Ty::Int, self.operand(index)?, "array index")?;
                     (*item).clone()
                 }
-                (Step::Field(index), Ty::Struct(def)) => def
-                    .fields
+                (Step::Payload(tag), ty) if tag < ty.case_count() => {
+                    ty.case(tag).1.cloned().ok_or("case has no payload")?
+                }
+                (Step::Field(index), Ty::Named(def)) => def
+                    .members
+                    .fields()
                     .get(index)
                     .map(|(_, ty)| ty.clone())
                     .ok_or_else(|| format!("unknown field {index} of {}", def.name))?,
@@ -253,18 +342,52 @@ impl Checker<'_> {
                         int(a)?;
                         int(b)?;
                     }
-                    TextOp::FromInt(n) => int(n)?,
+                    TextOp::FromInt(n) | TextOp::Encode(n) => int(n)?,
+                    TextOp::FromFloat(n) => expect(Ty::Float, self.operand(n)?, "number")?,
+                    TextOp::Fixed(n, digits) => {
+                        expect(Ty::Float, self.operand(n)?, "number")?;
+                        int(digits)?;
+                    }
                     TextOp::Join(ref place, sep) => {
                         expect(Ty::String, self.item(place)?, "joined element")?;
                         string(sep)?;
                     }
-                    TextOp::Concat(a, b) | TextOp::Equal(a, b, _) => {
+                    TextOp::Concat(a, b) | TextOp::Equal(a, b, _) | TextOp::Less(a, b, _) => {
                         string(a)?;
                         string(b)?;
                     }
                 }
                 Ok(op.result())
             }
+            Rvalue::Float(op, value, _) => {
+                let (takes, gives) = op.types();
+                expect(takes, self.operand(*value)?, "number")?;
+                Ok(gives)
+            }
+            Rvalue::ReadFloat(text, _) => {
+                expect(Ty::String, self.operand(*text)?, "number")?;
+                Ok(Ty::Variant(
+                    Variants::result(Some(Ty::Float), Ty::Int).into(),
+                ))
+            }
+            Rvalue::WriteFile { name, text, .. } => {
+                expect(Ty::String, self.operand(*name)?, "file name")?;
+                expect(Ty::String, self.operand(*text)?, "file text")?;
+                Ok(Ty::Variant(Variants::result(None, Ty::Int).into()))
+            }
+            Rvalue::ReadFile(name, _) => {
+                expect(Ty::String, self.operand(*name)?, "file name")?;
+                Ok(Ty::Variant(
+                    Variants::result(Some(Ty::String), Ty::Int).into(),
+                ))
+            }
+            Rvalue::RunProgram { name, args, .. } => {
+                expect(Ty::String, self.operand(*name)?, "program name")?;
+                expect(Ty::String, self.item(args)?, "program argument")?;
+                Ok(Ty::Variant(Variants::result(Some(Ty::Int), Ty::Int).into()))
+            }
+            Rvalue::ProgramText { .. } => Ok(Ty::String),
+            Rvalue::ReadLine(_) => Ok(Ty::Variant(Variants::option(Ty::String).into())),
             Rvalue::EmptyArray(item, _) => Ok(Ty::Array(item.clone().into())),
             Rvalue::Len(place) => match self.place(place)? {
                 Ty::Array(_) | Ty::Map(_) => Ok(Ty::Int),
@@ -306,13 +429,9 @@ impl Checker<'_> {
                         expect(types.value.clone(), self.operand(fallback)?, "map fallback")?;
                         types.value.clone()
                     }
-                    MapOp::Get(_) | MapOp::Remove(_) => Ty::Variant(
-                        Variants {
-                            value: types.value.clone(),
-                            error: None,
-                        }
-                        .into(),
-                    ),
+                    MapOp::Get(_) | MapOp::Remove(_) => {
+                        Ty::Variant(Variants::option(types.value.clone()).into())
+                    }
                     _ => unreachable!(),
                 })
             }
@@ -336,51 +455,57 @@ impl Checker<'_> {
                 }
                 Ok(ty)
             }
-            Rvalue::Variant { types, ok, value } => {
-                match (types.payload(*ok), value) {
+            Rvalue::Variant { ty, tag, value } => {
+                if *tag >= ty.case_count() {
+                    return Err("unknown variant tag".into());
+                }
+                match (ty.case(*tag).1, value) {
                     (Some(ty), Some(op)) => {
                         expect(ty.clone(), self.operand(*op)?, "variant payload")?
                     }
                     (None, None) => {}
                     _ => return Err("wrong number of variant payloads".into()),
                 }
-                Ok(Ty::Variant(types.clone()))
+                Ok(ty.clone())
             }
             Rvalue::Struct { def, fields } => {
-                if fields.len() != def.fields.len() {
+                if !def.members.cases().is_empty() || fields.len() != def.members.fields().len() {
                     return Err(format!("wrong field count for {}", def.name));
                 }
-                for (field, (_, ty)) in fields.iter().zip(&def.fields) {
+                for (field, (_, ty)) in fields.iter().zip(def.members.fields()) {
                     expect(ty.clone(), self.operand(*field)?, "struct field")?;
                 }
-                Ok(Ty::Struct(def.clone()))
+                Ok(Ty::Named(def.clone()))
             }
             Rvalue::Binary { op, lhs, rhs, .. } => {
                 let lhs = self.operand(*lhs)?;
                 let rhs = self.operand(*rhs)?;
                 match op {
-                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
-                        expect(Ty::Int, lhs, "arithmetic operand")?;
-                        expect(Ty::Int, rhs, "arithmetic operand")?;
-                        Ok(Ty::Int)
-                    }
-                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                        expect(Ty::Int, lhs, "ordering operand")?;
-                        expect(Ty::Int, rhs, "ordering operand")?;
-                        Ok(Ty::Bool)
-                    }
                     BinOp::Eq | BinOp::Ne => {
-                        if !matches!(lhs, Ty::Int | Ty::Bool) {
+                        if !matches!(lhs, Ty::Int | Ty::Float | Ty::Bool) && !lhs.plain_enum() {
                             return Err(format!("equality on {lhs}"));
                         }
                         expect(lhs, rhs, "equality operand")?;
                         Ok(Ty::Bool)
                     }
+                    _ => {
+                        if !matches!(lhs, Ty::Int | Ty::Float) {
+                            return Err(format!("arithmetic on {lhs}"));
+                        }
+                        expect(lhs.clone(), rhs, "arithmetic operand")?;
+                        Ok(match op {
+                            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => Ty::Bool,
+                            _ => lhs,
+                        })
+                    }
                 }
             }
             Rvalue::Neg { operand, .. } => {
-                expect(Ty::Int, self.operand(*operand)?, "negation operand")?;
-                Ok(Ty::Int)
+                let ty = self.operand(*operand)?;
+                if !matches!(ty, Ty::Int | Ty::Float) {
+                    return Err(format!("negation of {ty}"));
+                }
+                Ok(ty)
             }
             Rvalue::Not(operand) => {
                 expect(Ty::Bool, self.operand(*operand)?, "`not` operand")?;
@@ -437,12 +562,7 @@ impl Checker<'_> {
                     .hosts
                     .get(*id)
                     .ok_or("call to an unknown host function index")?;
-                let params = host
-                    .params
-                    .iter()
-                    .map(|ty| (ty.clone(), Mode::Value))
-                    .collect();
-                (&host.name, params, host.ret.clone())
+                (&host.name, host.params.clone(), host.ret.clone())
             }
         };
         if args.len() != params.len() {
@@ -499,6 +619,8 @@ impl Checker<'_> {
                 Ok(ty)
             }
             Operand::Int(_) => Ok(Ty::Int),
+            Operand::Float(bits) if f64::from_bits(bits).is_finite() => Ok(Ty::Float),
+            Operand::Float(_) => Err("a number that isn't finite".into()),
             Operand::Bool(_) => Ok(Ty::Bool),
             Operand::Str(id) if id < self.module.strings.len() => Ok(Ty::String),
             Operand::Str(id) => Err(format!("string {id} is out of range")),
@@ -530,6 +652,8 @@ fn expect(expected: Ty, found: Ty, what: &str) -> Result<(), String> {
 fn returns(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|stmt| match stmt {
         Stmt::Return(_) => true,
+        Stmt::Match { arms, .. } => arms.iter().all(|arm| returns(&arm.body)),
+        Stmt::Provide { body, .. } => returns(body),
         Stmt::If {
             then_body,
             else_body,
@@ -539,13 +663,14 @@ fn returns(stmts: &[Stmt]) -> bool {
         | Stmt::Unpack { .. }
         | Stmt::CompareOwned { .. }
         | Stmt::Push { .. }
+        | Stmt::Swap { .. }
         | Stmt::Insert { .. }
         | Stmt::Drop(_)
         | Stmt::Assign { .. }
         | Stmt::Replace { .. }
         | Stmt::SetField { .. }
         | Stmt::Call { .. }
-        | Stmt::Print(_)
+        | Stmt::Print { .. }
         | Stmt::Loop(_)
         | Stmt::Break
         | Stmt::Continue => false,

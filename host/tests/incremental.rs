@@ -44,7 +44,7 @@ impl Project {
     }
 
     fn entries(&self) -> Vec<PathBuf> {
-        let Ok(entries) = fs::read_dir(self.0.join("cache/sugu/check")) else {
+        let Ok(entries) = fs::read_dir(self.0.join("cache/sugu/check-2")) else {
             return vec![];
         };
         entries.map(|e| e.unwrap().path()).collect()
@@ -103,6 +103,27 @@ fn a_cached_map_signature_tracks_the_module_that_defines_its_values() {
     project.write("point.sg", "export struct P { x: Bool }");
     project.compare("the field selected through the map changed");
     assert_eq!(project.check(COMPILER, true).status.code(), Some(1));
+}
+
+#[test]
+fn adding_a_public_case_invalidates_a_cached_match() {
+    let project = Project::new("enum");
+    let source = "export enum Token {\n    End\n    Word(String)\n}";
+    project.write("lib.sg", source);
+    project.write("main.sg", "import lib as scan\nfn main() { match scan::Token#Word(\"red\") {\n    End => {}\n    Word(text) => print(text)\n} }");
+    assert!(project.check(COMPILER, true).status.success());
+    project.write(
+        "lib.sg",
+        &source.replace("End", "End\n    Space\n    Number(Int)"),
+    );
+    project.compare("new cases make the caller incomplete");
+    let result = project.check(COMPILER, true);
+    assert_eq!(result.status.code(), Some(1));
+    let message = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        message.contains("\"missing-case\"") && message.contains("Space => …, Number(value) => …"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -225,7 +246,7 @@ fn no_alloc_sees_private_cleanup_in_a_cached_module_and_accepts_borrowed_reads()
     project.write("main.sg", "import lib\nfn main() { let s = lib#echo(\"é\")\nprint(String#len(s), String#byteAt(s, 1), s == \"é\") }");
     project.write(
         "lib.sg",
-        "export fn echo(s: String) -> String { return s }\nfn first(xs: &Array<Int>) -> Int { return xs[0] + Array#len(&xs) }\ntest \"works\" { let xs = [1]\nexpect(first(&xs), 2) }",
+        "export fn echo(s: String) -> String { return s }\nfn first(xs: &Array<Int>) -> Int { return xs[0] + Array#len(&xs) }\nfn order(xs: &mut Array<Int>) { Array#sort(&mut xs) }\ntest \"works\" { let xs = [1]\nexpect(first(&xs), 2)\nlet m: Map<Int, Int> = Map()\nlet keys = Map#keys(&m)\nexpect(Array#len(&keys), 0) }",
     );
     for mode in ["check", "build"] {
         let result = run(&[mode, "--no-alloc"]);
@@ -380,4 +401,21 @@ fn damaged_entries_are_repaired_and_another_compiler_uses_its_own_entries() {
     assert!(copied.unwrap().success());
     assert!(project.check(&other, true).status.success());
     assert_eq!(project.entries().len(), 6);
+}
+
+#[test]
+fn a_list_function_that_allocates_is_reported_once_at_its_call() {
+    let project = Project::new("allocator-lists");
+    project.write(
+        "main.sg",
+        "fn f(m: &Map<Int, Int>) {\n    Map#keys(&m)\n}\nfn g(xs: &mut Array<Int>) { Array#sort(&mut xs) }\nfn main() {}",
+    );
+    let check = Command::new(COMPILER)
+        .args(["check", "--no-alloc"])
+        .arg(project.0.join("src"))
+        .output()
+        .unwrap();
+    let message = String::from_utf8(check.stderr).unwrap();
+    assert_eq!(message.lines().count(), 1, "{message}");
+    assert!(message.contains("main.sg:2:5: error:"), "{message}");
 }

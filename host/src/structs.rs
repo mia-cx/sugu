@@ -1,10 +1,11 @@
-//! Resolve struct fields before function signatures. Module imports may cycle,
+//! Resolve fields and enum cases before function signatures. Module imports may cycle,
 //! but a by-value field must always have a finite layout.
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use crate::ast::{Callee, File, StructDecl, TypeName};
-use crate::ir::{HostSig, MapTypes, Struct, Ty, Variants};
+use crate::ast::{Callee, File, TypeDecl, TypeName};
+use crate::ir::{Definition, HostSig, MapTypes, Members, Ty, Variants};
+use crate::library;
 use crate::lower::{Interfaces, PRELUDE, scalar};
 use crate::{Code, Diagnostic};
 
@@ -29,6 +30,10 @@ pub fn container(ty: Ty, span: crate::Span) -> Result<Ty, Diagnostic> {
     Ok(ty)
 }
 
+fn is_nothing(name: &Callee) -> bool {
+    name.qualifier.is_none() && name.name == "Nothing"
+}
+
 /// Fields and signatures resolve names in different scopes but share container rules.
 pub fn resolve_type(
     ty: &TypeName,
@@ -40,6 +45,13 @@ pub fn resolve_type(
         return Err(Some(Box::new(too_deep(ty.span()))));
     }
     let resolved = match ty {
+        TypeName::Named(name) if is_nothing(name) => {
+            return Err(Some(Box::new(Diagnostic::new(
+                Code::UnknownType,
+                name.span,
+                "`Nothing` stands only for the success of a Result, as in `Result<Nothing, String>`",
+            ))));
+        }
         TypeName::Named(name) => return named(name, depth),
         TypeName::Array(item) => Ty::Array(Rc::new(resolve_type(item, depth + 1, named)?)),
         TypeName::Map(pair, _) => {
@@ -56,19 +68,23 @@ pub fn resolve_type(
                 value: resolve_type(&pair[1], depth + 1, named)?,
             }))
         }
-        TypeName::Result(pair, _) => Ty::Variant(Rc::new(Variants {
-            value: resolve_type(&pair[0], depth + 1, named)?,
-            error: Some(resolve_type(&pair[1], depth + 1, named)?),
-        })),
-        TypeName::Option(inner, _) => Ty::Variant(Rc::new(Variants {
-            value: resolve_type(inner, depth + 1, named)?,
-            error: None,
-        })),
+        TypeName::Result(pair, _) => {
+            let value = match &pair[0] {
+                TypeName::Named(name) if is_nothing(name) => None,
+                value => Some(resolve_type(value, depth + 1, named)?),
+            };
+            let error = resolve_type(&pair[1], depth + 1, named)?;
+            Ty::Variant(Rc::new(Variants::result(value, error)))
+        }
+        TypeName::Option(inner, _) => {
+            let value = resolve_type(inner, depth + 1, named)?;
+            Ty::Variant(Rc::new(Variants::option(value)))
+        }
     };
     container(resolved, ty.span()).map_err(|d| Some(Box::new(d)))
 }
 
-pub type Definitions = BTreeMap<String, Rc<Struct>>;
+pub type Definitions = BTreeMap<String, Rc<Definition>>;
 type Name = (Rc<str>, String);
 type ResultMap = BTreeMap<Rc<str>, Result<Definitions, Vec<Diagnostic>>>;
 
@@ -89,19 +105,21 @@ pub fn resolve<'a>(
     };
     for (path, file) in files {
         group.results.insert(path.clone(), Ok(Definitions::new()));
-        for decl in &file.structs {
+        for decl in &file.types {
             if public && decl.export.is_none() {
                 continue;
             }
             let name = &decl.name;
             let key = (path.clone(), name.clone());
-            if matches!(name.as_str(), "Array" | "Map" | "Result" | "Option")
-                || scalar(name).is_some()
+            if matches!(
+                name.as_str(),
+                "Array" | "Map" | "Result" | "Option" | "Nothing"
+            ) || scalar(name).is_some()
                 || PRELUDE.contains(&name.as_str())
                 || group.declarations.contains_key(&key)
                 || (public
                     && file
-                        .structs
+                        .types
                         .iter()
                         .any(|d| d.export.is_none() && d.name == *name))
                 || file.functions.iter().any(|f| f.name == *name)
@@ -132,9 +150,9 @@ pub fn resolve<'a>(
 
 struct Group<'a> {
     imports: &'a Interfaces,
-    declarations: BTreeMap<Name, (&'a File, &'a StructDecl)>,
+    declarations: BTreeMap<Name, (&'a File, &'a TypeDecl)>,
     active: BTreeSet<Name>,
-    resolved: BTreeMap<Name, Option<Rc<Struct>>>,
+    resolved: BTreeMap<Name, Option<Rc<Definition>>>,
     results: ResultMap,
 }
 
@@ -149,7 +167,7 @@ impl Group<'_> {
         }
     }
 
-    fn get(&mut self, key: &Name, depth: usize) -> Option<Rc<Struct>> {
+    fn get(&mut self, key: &Name, depth: usize) -> Option<Rc<Definition>> {
         if let Some(done) = self.resolved.get(key) {
             return done.clone();
         }
@@ -171,28 +189,52 @@ impl Group<'_> {
         &mut self,
         path: &Rc<str>,
         file: &File,
-        decl: &StructDecl,
+        decl: &TypeDecl,
         depth: usize,
-    ) -> Result<Struct, Option<Diagnostic>> {
-        if decl.fields.is_empty() {
+    ) -> Result<Definition, Option<Diagnostic>> {
+        let (kind, member) = if decl.is_enum {
+            ("enum", "case")
+        } else {
+            ("struct", "field")
+        };
+        if !decl.has_body && !path.starts_with(library::HOST) {
             return Err(Some(Diagnostic::new(
                 Code::EmptyStruct,
                 decl.span,
-                "a struct needs at least one field",
+                "only the interface of a host module can leave out the fields",
+            )));
+        }
+        if decl.members.is_empty() && decl.has_body {
+            return Err(Some(Diagnostic::new(
+                if decl.is_enum {
+                    Code::UnexpectedToken
+                } else {
+                    Code::EmptyStruct
+                },
+                decl.span,
+                if decl.is_enum {
+                    "an enum needs at least one case"
+                } else {
+                    "a struct needs at least one field"
+                },
             )));
         }
         let mut fields = Vec::new();
-
+        let mut cases = Vec::new();
         let mut names = BTreeSet::new();
-        for field in &decl.fields {
+        for field in &decl.members {
             if !names.insert(&field.name) {
                 return Err(Some(Diagnostic::new(
                     Code::DuplicateName,
                     field.span,
-                    format!("field `{}` is declared twice", field.name),
+                    format!("{member} `{}` is declared twice", field.name),
                 )));
             }
-            let ty = resolve_type(&field.ty, depth, &mut |name, depth| {
+            let Some(name) = &field.ty else {
+                cases.push((field.name.clone(), None));
+                continue;
+            };
+            let ty = resolve_type(name, depth, &mut |name, depth| {
                 self.field(path, file, name, depth)
                     .map_err(|e| e.map(Box::new))
             })
@@ -202,21 +244,30 @@ impl Group<'_> {
                     decl.span,
                     decl.keyword_byte,
                     format!(
-                        "field `{}` owns a {ty}, so declare `move struct {}`",
+                        "{member} `{}` owns a {ty}, so declare `move {kind} {}`",
                         field.name, decl.name
                     ),
                 )));
             }
-            fields.push((field.name.clone(), ty));
+            if decl.is_enum {
+                cases.push((field.name.clone(), Some(ty)));
+            } else {
+                fields.push((field.name.clone(), ty));
+            }
         }
-        let def = Struct::new(path.clone(), decl.name.clone(), fields, decl.move_only);
+        let members = if decl.is_enum {
+            Members::Cases(cases)
+        } else {
+            Members::Fields(fields)
+        };
+        let def = Definition::new(path.clone(), decl.name.clone(), members, decl.move_only);
         if def.depth > MAX_DEPTH {
             return Err(Some(too_deep(decl.span)));
         }
         let size = def.layout().size();
         if size > crate::ir::MAX_STRUCT {
             let message = format!(
-                "`{}` takes {size} bytes, and a struct at most {}",
+                "`{}` takes {size} bytes, and the limit is {}",
                 def.name,
                 crate::ir::MAX_STRUCT
             );
@@ -258,32 +309,35 @@ impl Group<'_> {
             return Err(Some(Diagnostic::new(
                 Code::NotExported,
                 ty.span,
-                format!("module `{module}` does not export a struct named `{name}`"),
+                format!("module `{module}` does not export a type named `{name}`"),
             )));
         }
         if self.active.contains(&key) {
             return Err(Some(Diagnostic::new(
                 Code::RecursiveStruct,
                 ty.span,
-                format!("a field would make `{name}` contain itself"),
+                format!(
+                    "`{name}` would contain itself. Store nodes in an array and refer to children by index"
+                ),
             )));
         }
         if self.declarations.contains_key(&key) {
             if depth == MAX_DEPTH {
                 return Err(Some(too_deep(ty.span)));
             }
-            return self.get(&key, depth + 1).map(Ty::Struct).ok_or(None);
+            return self.get(&key, depth + 1).map(Ty::Named).ok_or(None);
         }
         if ty.qualifier.is_none() {
-            if file
-                .structs
+            if let Some(decl) = file
+                .types
                 .iter()
-                .any(|d| d.name == *name && d.export.is_none())
+                .find(|d| d.name == *name && d.export.is_none())
             {
+                let kind = if decl.is_enum { "enum" } else { "struct" };
                 return Err(Some(Diagnostic::new(
                     Code::PrivateType,
                     ty.span,
-                    format!("export the struct `{name}` before using it in a public field"),
+                    format!("export the {kind} `{name}` before using it in a public declaration"),
                 )));
             }
             return Err(Some(Diagnostic::new(
@@ -298,14 +352,14 @@ impl Group<'_> {
                 .get(&module)
                 .and_then(Option::as_ref)
                 .ok_or(None)?;
-            if let Some(item) = interface.structs.iter().find(|s| s.def.name == *name) {
-                return Ok(Ty::Struct(item.def.clone()));
+            if let Some(item) = interface.types.iter().find(|s| s.def.name == *name) {
+                return Ok(Ty::Named(item.def.clone()));
             }
         }
         Err(Some(Diagnostic::new(
             Code::NotExported,
             ty.span,
-            format!("module `{module}` does not export a struct named `{name}`"),
+            format!("module `{module}` does not export a type named `{name}`"),
         )))
     }
 }
@@ -315,7 +369,7 @@ fn too_deep(span: crate::Span) -> Diagnostic {
         Code::StructDepth,
         span,
         format!(
-            "structs, results, options, arrays and maps can nest at most {MAX_DEPTH} levels deep"
+            "structs, enums, results, options, arrays and maps can nest at most {MAX_DEPTH} levels deep"
         ),
     )
 }

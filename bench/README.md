@@ -28,3 +28,70 @@ a half on Linux amd64, and needs Python, Cargo, GCC and curl.
   with that cache empty. Before timing an edit, the benchmark also measures
   a check or build with no changes. Release builds use Clang when available.
 - It doesn't run in CI, where timings vary too much.
+
+## Direct development builds
+
+On Linux amd64 and Apple silicon, `sugu run` generates machine code in memory. `sugu direct`
+does the same, but reports what it refuses instead of using the interpreter, and
+`--interpret` always uses the interpreter. The primes program of this folder takes 18 ms
+instead of 878. Try the two-module program from
+[issue 161](https://github.com/mia-cx/sugu/issues/161).
+
+```sh
+cargo run -- direct host/tests/direct
+cargo run -- direct tests/run/bayer.sg
+cargo run -- direct tests/run/text-calls
+cargo run -- direct tests/run/row.sg
+cargo test --bin sugu --test direct
+cargo test --test conformance direct_matches_every_run_and_panic
+```
+
+The first command prints `36 37` twice. The second prints all 64 ranks of
+Ditherette's Bayer matrix. The third passes the same text twice, replaces
+a label and prints the new and old values. The fourth dithers four pixels in place
+and prints `black white black white`. The tests also try the first program with its
+final argument set to `true`. That run prints one line, then panics at
+`edit.sg:23:23`. The tests check both runs against written results and record
+when each of the three text buffers loses its last owner.
+
+`main` can take arguments and return an integer exit status.
+Functions can pass and return `Int`, `Float`, `Bool`, `String`, structs, lists, maps,
+enums, `Option` and `Result`. These can nest. Try
+`cargo run -- direct tests/run/variant-lists.sg` to
+borrow the contents of an enum with `match` and pass failures on with `try`.
+Run
+`cargo run -- direct tests/run/for-array-fields.sg` to
+edit one field of a tile while reading another. Active calls share the
+interpreter's limits of 10,000 calls and 64 MiB, including the paths of
+borrowed fields and elements. Each procedure gets a stack frame sized
+for its arguments, locals and temporaries. Once a statement finishes,
+the next one can reuse space for temporary values with the same layout.
+The generator refuses a program before it starts if any frame needs
+more than 4,080 bytes. Generated code
+is limited to 512 KiB per function and 128 MiB for the whole program.
+
+Try a range or `while` loop with `break`, `continue`, `if`/`else` and early
+`return`. The generator supports checked arithmetic, comparisons,
+boolean logic and printing numbers, booleans and text, also with `printError`.
+Run `cargo run -- direct tests/run/float.sg` to see decimal
+arithmetic, rounding and parsing.
+Programs read their input and use files as with `sugu run`. Try
+`cargo run -- direct --write reports examples/keep.sg today.txt`
+with the errors of a build as its input.
+Strings support literals, `+`, `==`, `!=`, `String#fromInt`, `String#fromFloat`,
+`String#fixed`, `String#len`, `String#byteAt`, `String#slice` and `String#join`.
+Lists support indexing,
+iteration, moves, element borrows, `replace`, `Array#len`, `Array#push`,
+`Array#remove` and `Array#copy`. Maps support integer and text keys,
+entry borrows, insertion, replacement, removal and lookup. Run
+`cargo run -- direct tests/run/maps.sg` to count words
+and visit them in insertion order. Lists, maps and computed strings share
+the interpreter's 64 MiB heap limit. Each nonempty computed string counts once
+until its last owner lets go. Literals are free.
+Only functions reachable from `main` are generated. An unsupported operation
+in any of them stops the build before execution. Use only trusted inputs.
+`--no-default-features` builds a compiler without it.
+
+On Linux amd64, `sh bench/direct-size.sh` builds the same revision twice.
+The compiler must fit in 2 MiB. The build without the generator proves that it still works,
+and the difference shows what the generator adds.

@@ -1,0 +1,126 @@
+struct Inner {
+    price: Float
+    name: String
+}
+
+move struct Row {
+    id: Int
+    tags: Array<String>
+    inner: Inner
+}
+
+enum Color {
+    Red
+    Green
+}
+
+// The names that the list functions use for themselves are free.
+struct insert {
+    merge: Int
+}
+
+fn flip(n: Int) -> Int {
+    return n
+}
+
+fn price(row: &Row) -> Float {
+    return row.inner.price
+}
+
+fn makeRows(count: Int) -> Array<Row> {
+    let rows: Array<Row> = []
+    for i in 0..count {
+        let inner = Inner(price: Float#fromInt(i * 7 % 10), name: String#fromInt(i * 13 % 17))
+        Array#push(&mut rows, Row(id: i, tags: [String#fromInt(i)], inner: inner))
+    }
+    return move rows
+}
+
+// Whether the rows are in order, equal ones as they came, and each still has its own tags.
+fn sorted(rows: &Array<Row>) -> Bool {
+    for i in 1..Array#len(&rows) {
+        let before = price(&rows[i - 1])
+        let same = before == rows[i].inner.price
+        if before > rows[i].inner.price or same and rows[i - 1].id > rows[i].id {
+            return false
+        }
+        if rows[i].tags[0] != String#fromInt(rows[i].id) {
+            return false
+        }
+    }
+    return true
+}
+
+fn main() {
+    let xs = [5, -3, 9, 5, 0]
+    Array#sort(&mut xs)
+    print(xs[0], xs[1], xs[2], xs[3], xs[4], Array#sum(&xs))
+    Array#reverse(&mut xs)
+    print(xs[0], xs[4], Array#contains(&xs, 7), Array#contains(&xs, value: 9))
+
+    let words = ["pear", "Zoo", "apple", "app", "10", "9", "é", ""]
+    Array#sort(&mut words)
+    print(String#join(&words, ","))
+    match Array#max(&words) {
+        Some(word) => print(word)
+        None => print("none")
+    }
+    print("a" < "b", "b" <= "a", "a" <= "a", "ab" > "a", "a" >= "ab", "" < "a")
+
+    let numbers = [0.5, -2.0, 1.25]
+    print(Array#sum(&numbers))
+    match Array#min(&numbers) {
+        Some(n) => print(n)
+        None => print("none")
+    }
+    let empty: Array<Float> = []
+    Array#sort(&mut empty)
+    Array#reverse(&mut empty)
+    print(Array#sum(&empty))
+    match Array#max(&empty) {
+        Some(n) => print(n)
+        None => print("none")
+    }
+
+    let colors = [Color#Red, Color#Green, Color#Green]
+    match Array#find(&colors, Color#Green) {
+        Some(i) => print("green at", i)
+        None => print("none")
+    }
+
+    // Around the size of the runs that are sorted before the first merge.
+    for count in 0..70 {
+        let rows = makeRows(count)
+        Array#sortBy(&mut rows, by: .inner.price)
+        if not sorted(&rows) {
+            print("wrong", count)
+        }
+    }
+    let rows = makeRows(500)
+    Array#sortBy(&mut rows, by: .id)
+    print(rows[499].id)
+    Array#sortBy(&mut rows, by: .inner.price)
+    print(sorted(&rows), rows[0].id, rows[499].id)
+    // By two fields: the less important one first.
+    Array#sortBy(&mut rows, by: .inner.name)
+    print(rows[0].inner.name, rows[0].inner.price, rows[499].inner.name, rows[499].inner.price)
+
+    let own: Array<insert> = []
+    for i in 0..20 {
+        Array#push(&mut own, insert(merge: flip(20 - i)))
+    }
+    Array#sortBy(&mut own, by: .merge)
+    print(own[0].merge, own[19].merge)
+
+    let groups = [[3, 1, 2], [9, 8]]
+    Array#sort(&mut groups[0])
+    print(groups[0][0], groups[0][2], Array#sum(&groups[1]))
+
+    let stock: Map<String, Int> = Map()
+    stock["pear"] = 2
+    stock["apple"] = 5
+    let names = Map#keys(&stock)
+    print(names[0])
+    Array#sort(&mut names)
+    print(names[0], Array#len(&names))
+}

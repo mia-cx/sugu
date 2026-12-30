@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use sugu::{CallError, CompileError, RegisterError, Runtime, Span, Value};
+use sugu::{CallError, CompileError, FileError, RegisterError, Runtime, Span, Value};
 
 fn int(n: i32) -> Option<Value> {
     Some(Value::Int(n))
@@ -386,8 +386,8 @@ fn invalid_calls_are_rejected_before_anything_runs() {
             "`go` takes 2 argument(s), but 1 were given",
             "argument `label` of `go` expects String, found Int",
             "argument `n` of `go` expects Int, found String",
-            "`read` returns a Result, but the host accepts only scalar results",
-            "`search` returns an Option, but the host accepts only scalar results",
+            "`read` returns a Result, but `call` accepts only scalar results",
+            "`search` returns an Option, but `call` accepts only scalar results",
             "the script has no function `touch`",
             "the script has no function `missing`",
             "the script was compiled by another runtime",
@@ -679,6 +679,14 @@ fn excessive_compiler_nesting_returns_diagnostics_without_aborting_the_host() {
                 );
                 let script = runtime.compile(&source).unwrap();
                 assert_eq!(runtime.call(&script, "deep", &[]).unwrap(), int(7));
+                // A single-statement arm may contain another match.
+                let arms = "match &flag { On => ".repeat(196);
+                let ends = " }".repeat(196);
+                let source = format!(
+                    "enum Flag {{ On }}\nfn nested() -> Int {{ let flag = Flag#On\n{arms}return 7{ends} }}"
+                );
+                let script = runtime.compile(&source).unwrap();
+                assert_eq!(runtime.call(&script, "nested", &[]).unwrap(), int(7));
             })
             .unwrap()
             .join()
@@ -899,4 +907,325 @@ fn maps_count_toward_the_heap_limit_and_reuse_removed_entries() {
         runtime.call(&script, "churn", &[10_000.into()]).unwrap(),
         int(0)
     );
+}
+
+#[test]
+fn a_host_decides_whether_a_script_gets_input() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            "import std::input\nfn pure() -> Int { return 7 }\n\
+             fn next() -> String {\nmatch input#line() {\nSome(line) => return line\nNone => return \"end\"\n}\n}\n\
+             fn show() { print(\"before\")\nprintError(next()) }",
+        )
+        .unwrap();
+    // Only the function that is called counts, and nothing of it runs.
+    assert_eq!(runtime.call(&script, "pure", &[]).unwrap(), int(7));
+    let refused = runtime.call(&script, "show", &[]).unwrap_err();
+    assert!(
+        matches!(&refused, CallError::MissingService { function, service }
+        if function == "show" && service == "Input")
+    );
+    assert_eq!(runtime.take_output(), "");
+
+    runtime.set_input(&b"a\nb\nc"[..]);
+    runtime.call(&script, "show", &[]).unwrap();
+    assert_eq!(runtime.take_output(), "before\n");
+    assert_eq!(runtime.take_errors(), "a\n");
+    // The next call goes on after the line that was read.
+    for line in ["b", "c", "end", "end"] {
+        let next = runtime.call(&script, "next", &[]).unwrap();
+        assert_eq!(next, Some(Value::from(line)));
+    }
+}
+
+#[test]
+fn a_line_end_takes_no_memory() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile("import std::input\nfn go() { input#line() }")
+        .unwrap();
+    // One text of a byte, and the same bytes with either line end.
+    let part = "x".repeat(65_535);
+    let boundary = format!("{part}\r\n");
+    for (limit, input) in [
+        (97, "a\n"),
+        (97, "a\r\n"),
+        (0, "\n"),
+        (0, "\r\n"),
+        (65_535 + 96, &boundary),
+    ] {
+        runtime.set_heap_limit(limit);
+        runtime.set_input(std::io::Cursor::new(input.to_string()));
+        runtime.call(&script, "go", &[]).unwrap();
+    }
+    runtime.set_heap_limit(97);
+    for input in ["ab\n", "a\r", "a\r\r\n"] {
+        runtime.set_input(input.as_bytes());
+        let error = runtime.call(&script, "go", &[]).unwrap_err();
+        assert!(error.to_string().contains("out of memory"), "{input:?}");
+    }
+}
+
+#[test]
+fn a_long_line_stops_at_the_heap_limit() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile("import std::input\nfn go() { input#line() }")
+        .unwrap();
+    runtime.set_heap_limit(10_000);
+    // Without the limit, this line would never end.
+    runtime.set_input(std::io::repeat(b'x'));
+    let error = runtime.call(&script, "go", &[]).unwrap_err();
+    assert!(error.to_string().contains("out of memory"), "{error}");
+}
+
+#[test]
+fn a_host_gives_files_after_the_rules_for_names() {
+    use std::{cell::RefCell, rc::Rc};
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            "import std::files\nfn go(name: String) -> String {\nmatch files#read(name) {\nOk(text) => return text\nErr(reason) => match reason {\nDisallowed => return \"disallowed\"\nMissing => return \"missing\"\nTooLarge => return \"too large\"\nelse => return \"else\"\n}\n}\n}",
+        )
+        .unwrap();
+    let refused = runtime.call(&script, "go", &["a".into()]).unwrap_err();
+    assert!(matches!(&refused, CallError::MissingService { service, .. } if service == "FileRead"));
+
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = asked.clone();
+    runtime.set_files(move |name| {
+        log.borrow_mut().push(name.to_string());
+        match name {
+            "a/b" => Ok("text".into()),
+            "large" => Ok("x".repeat((64 << 20) + 1)),
+            _ => Err(FileError::Missing),
+        }
+    });
+    for (name, answer) in [
+        ("a/b", "text"),
+        ("large", "too large"),
+        ("none", "missing"),
+        ("../a", "disallowed"),
+        ("a\0", "disallowed"),
+        ("", "disallowed"),
+    ] {
+        let found = runtime.call(&script, "go", &[name.into()]).unwrap();
+        assert_eq!(found, Some(answer.into()), "{name:?}");
+    }
+    // The host never hears of a name that isn't allowed.
+    assert_eq!(*asked.borrow(), ["a/b", "large", "none"]);
+
+    // The text counts like a line of input.
+    runtime.set_heap_limit(4 + 95);
+    let error = runtime.call(&script, "go", &["a/b".into()]).unwrap_err();
+    assert!(error.to_string().contains("out of memory"), "{error}");
+}
+
+#[test]
+fn a_host_writes_files_after_the_rules_for_names() {
+    use std::{cell::RefCell, rc::Rc};
+    use sugu::WriteError;
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            "import std::files\nfn go(name: String) -> Result<Nothing, Int> {\n\
+             match files#create(name, \"new\") {\nOk => {}\nErr(reason) => match reason {\n\
+             AlreadyExists => return Err(1)\nDisallowed => return Err(2)\nelse => return Err(3)\n}\n}\n\
+             match files#overwrite(\"log\", name) {\nOk => return Ok()\nErr(reason) => return Err(4)\n}\n}",
+        )
+        .unwrap();
+    let go = |runtime: &mut Runtime, name: &str| -> Result<Result<(), i32>, CallError> {
+        runtime.call_as(&script, "go", (name.to_string(),))
+    };
+    runtime.set_files(|_| Err(FileError::Missing));
+    let refused = go(&mut runtime, "a").unwrap_err();
+    assert!(
+        matches!(&refused, CallError::MissingService { service, .. } if service == "FileWrite")
+    );
+
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = asked.clone();
+    runtime.set_writer(move |name, text, mode| {
+        log.borrow_mut().push(format!("{mode:?} {name} {text}"));
+        match name {
+            "taken" => Err(WriteError::AlreadyExists),
+            "broken" => Err(WriteError::Failed),
+            _ => Ok(()),
+        }
+    });
+    for (name, wanted) in [
+        ("a/b", Ok(())),
+        ("taken", Err(1)),
+        ("../a", Err(2)),
+        ("a\0", Err(2)),
+        ("broken", Err(3)),
+    ] {
+        assert_eq!(go(&mut runtime, name).unwrap(), wanted, "{name:?}");
+    }
+    let asked = asked.take();
+    assert_eq!(
+        asked,
+        [
+            "Create a/b new",
+            "Overwrite log a/b",
+            "Create taken new",
+            "Create broken new"
+        ]
+    );
+}
+
+#[test]
+fn a_folder_on_disk_can_be_the_writer() {
+    let folder = std::env::temp_dir().join(format!("sugu-writer-{}", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    let mut runtime = Runtime::new();
+    let disk = sugu::Folder::open(&folder).unwrap();
+    runtime.set_writer(move |name, text, mode| disk.write(name, text, mode));
+    let script = runtime
+        .compile("import std::files\nfn go() -> Bool {\nmatch files#create(\"a\", \"text\") {\nOk => return true\nErr(e) => return false\n}\n}")
+        .unwrap();
+    let done: Vec<bool> = [(); 2]
+        .map(|()| runtime.call_as(&script, "go", ()).unwrap())
+        .into();
+    assert_eq!(done, [true, false]);
+    assert_eq!(std::fs::read_to_string(folder.join("a")).unwrap(), "text");
+
+    // Names that the hidden files could have themselves.
+    let disk = sugu::Folder::open(&folder).unwrap();
+    for n in 0..20 {
+        let name = format!(".sugu-{}-{n}", std::process::id());
+        assert_eq!(disk.write(&name, "text", sugu::WriteMode::Create), Ok(()));
+        assert_eq!(std::fs::read_to_string(folder.join(name)).unwrap(), "text");
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn decimal_numbers_cross_and_stay_finite() {
+    let mut runtime = Runtime::new();
+    runtime
+        .register("odd", |n: i32| -> Result<f64, String> {
+            Ok([f64::INFINITY, f64::NAN, -0.0, 0.1][n as usize])
+        })
+        .unwrap();
+    let script = runtime
+        .compile(
+            "fn half(x: Float) -> Float { return x / 2.0 }\n\
+             fn shown(x: Float) -> String { return String#fromFloat(x) }\n\
+             fn inside(x: Option<Float>) -> Result<Float, Float> {\n\
+             match x {\nSome(n) => return Ok(n * -0.0)\nNone => return Err(1.5)\n}\n}\n\
+             fn from(n: Int) -> Float { return odd(n) }",
+        )
+        .unwrap();
+    assert_eq!(
+        runtime.call(&script, "half", &[3.0.into()]).unwrap(),
+        Some(Value::Float(1.5))
+    );
+    let half: f64 = runtime.call_as(&script, "half", (1e-3,)).unwrap();
+    assert_eq!(half, 0.0005);
+    for odd in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        let wanted = "argument `x` of `half` has a number that isn't finite";
+        let error = runtime.call(&script, "half", &[odd.into()]).unwrap_err();
+        assert!(matches!(error, CallError::Arguments(message) if message == wanted));
+        let error = runtime.call_as::<Result<f64, f64>>(&script, "inside", (Some(odd),));
+        assert!(matches!(error, Err(CallError::Arguments(_))));
+    }
+    // No side sees the sign of a zero.
+    let shown = runtime.call(&script, "shown", &[(-0.0).into()]).unwrap();
+    assert_eq!(shown, Some(Value::String("0.0".into())));
+    let zero = runtime.call_as::<Result<f64, f64>>(&script, "inside", (Some(2.0),));
+    assert!(zero.unwrap().unwrap().is_sign_positive());
+    assert_eq!(
+        runtime
+            .call_as::<Result<f64, f64>>(&script, "inside", (None::<f64>,))
+            .unwrap(),
+        Err(1.5)
+    );
+    for (n, wanted) in [(2, Ok(0.0)), (3, Ok(0.1)), (0, Err(())), (1, Err(()))] {
+        let result = runtime.call_as::<f64>(&script, "from", (n,));
+        if let Err(CallError::Host { message, .. }) = &result {
+            assert_eq!(message, "gave a number that isn't finite");
+        }
+        assert_eq!(result.map_err(|_| ()), wanted);
+    }
+}
+
+#[test]
+fn a_host_decides_what_a_program_is() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            "import std::process\nfn go(name: String, arg: String) -> Result<String, Int> {\n\
+             match process#run(name, [arg, \"\"]) {\nOk(ran) => return Ok(ran.stdout + ran.stderr + String#fromInt(ran.status))\n\
+             Err(reason) => match reason {\nNotAllowed => return Err(1)\nBadArgument => return Err(2)\nelse => return Err(3)\n}\n}\n}",
+        )
+        .unwrap();
+    let go =
+        |runtime: &mut Runtime, name: &str, arg: &str| -> Result<Result<String, i32>, CallError> {
+            runtime.call_as(&script, "go", (name.to_string(), arg.to_string()))
+        };
+    let refused = go(&mut runtime, "a", "").unwrap_err();
+    assert!(matches!(&refused, CallError::MissingService { service, .. } if service == "Programs"));
+    runtime.set_programs(|name, args| match name {
+        name if name.starts_with("echo") => Ok(sugu::Ran {
+            status: -9,
+            stdout: args.join("|"),
+            stderr: "!".into(),
+        }),
+        "broken" => Err(sugu::RunError::Failed),
+        _ => Err(sugu::RunError::NotAllowed),
+    });
+    for (name, arg, wanted) in [
+        ("echo", "a b", Ok("a b|!-9".to_string())),
+        ("broken", "", Err(3)),
+        ("sh", "", Err(1)),
+        // The host never sees a NUL.
+        ("echo", "a\0b", Err(2)),
+        ("echo\0", "", Err(1)),
+    ] {
+        assert_eq!(
+            go(&mut runtime, name, arg).unwrap(),
+            wanted,
+            "{name} {arg:?}"
+        );
+    }
+}
+
+#[test]
+fn a_host_lists_folders_with_a_function_of_its_own() {
+    use sugu::{Entry, EntryKind, ListError};
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            "import std::files\nfn go(folder: String) -> Result<String, String> {\n\
+             match files#list(folder) {\nOk(entries) => {\nlet all = \"\"\n\
+             for entry in &entries { all += entry.name + \";\" }\nreturn Ok(all)\n}\n\
+             Err(reason) => match reason {\nNotAFolder => return Err(\"no folder\")\n\
+             BadName => return Err(\"bad name\")\nFailed => return Err(\"failed\")\n\
+             else => return Err(\"other\")\n}\n}\n}",
+        )
+        .unwrap();
+    let go = |runtime: &mut Runtime, folder: &str| -> Result<String, String> {
+        runtime
+            .call_as(&script, "go", (folder.to_string(),))
+            .unwrap()
+    };
+    runtime.set_files(|name| Ok(name.into()));
+    assert_eq!(go(&mut runtime, "."), Err("failed".into()));
+    let entry = |name: &str| Entry {
+        name: name.into(),
+        kind: EntryKind::File,
+    };
+    runtime.set_lister(move |name| match name {
+        "." => Ok(vec![entry("b"), entry("B"), entry("a")]),
+        "a" => Err(ListError::NotAFolder),
+        // A host can't smuggle a path in.
+        "wrong" => Ok(vec![entry("x"), entry("../y")]),
+        _ => panic!("asked for {name}"),
+    });
+    assert_eq!(go(&mut runtime, "."), Ok("B;a;b;".into()));
+    assert_eq!(go(&mut runtime, "a"), Err("no folder".into()));
+    assert_eq!(go(&mut runtime, "wrong"), Err("bad name".into()));
+    assert_eq!(go(&mut runtime, "../a"), Err("other".into()));
 }

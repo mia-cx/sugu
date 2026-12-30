@@ -15,11 +15,24 @@ use sugu::package::{self, Problem};
 use sugu::testing::{self, Failure};
 use sugu::{emit_c, ir, native};
 
+#[cfg(generator)]
+mod direct;
+#[cfg(not(generator))]
+#[path = "no_direct.rs"]
+mod direct;
+mod world;
+
+use world::{Refused, World};
+
 const USAGE: &str = "\
 Usage:
   sugu check [--json] PATH    check a program
-  sugu run PATH               check, then interpret a program
-  sugu PATH                   the same, when PATH ends in .sg or has a slash
+  sugu run PATH [ARGUMENT]... check, then run a program
+  sugu PATH [ARGUMENT]...     the same, when PATH ends in .sg or has a slash
+  sugu --read FOLDER PATH ... the same, and let it read the files in FOLDER
+  sugu --write FOLDER PATH ... the same, and let it write files there
+  sugu --run NAME PATH ...    the same, and let it start this program, once for each
+  sugu --interpret PATH ...   the same, without generating machine code
   sugu test [--json] PATH     run the tests in a file or package
   sugu test --faults PATH     plant faults and list those that no test notices
   sugu fmt [--check] PATH     lay out a file or package, or list what isn't
@@ -37,16 +50,36 @@ modules it compiled before. Pass `--no-cache` to `check` or `build` for a fresh 
 Pass `--no-alloc` to either command to reject code that needs an allocator.
 
 Exit status: 0 success, 1 program or build error, 2 usage error,
-70 internal compiler error, 101 runtime panic.";
+70 internal compiler error, 101 runtime panic. A program can choose its own.";
 
 const PROGRAM_ERROR: u8 = 1;
 const USAGE_ERROR: u8 = 2;
 const INTERNAL_ERROR: u8 = 70;
 const PANIC_STATUS: u8 = 101;
+/// What a shell reports for a program whose output nobody reads any more.
+const CLOSED_PIPE: u8 = 141;
 
 /// Generous room for the recursive compile passes, which the 200-level
 /// nesting limit bounds. The interpreter keeps Sugu calls on the heap.
 const STACK_BYTES: usize = 512 << 20;
+
+/// What runs a program.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lane {
+    /// The direct generator, or the interpreter for a program that it refuses.
+    Fastest,
+    /// Only the direct generator, which then also reports its own mistakes.
+    Direct,
+    Interpreter,
+}
+
+/// The folders and programs that a script may use.
+#[derive(Default)]
+struct Grants {
+    read: Option<PathBuf>,
+    write: Option<PathBuf>,
+    run: interp::Programs,
+}
 
 enum Cli {
     Check {
@@ -55,7 +88,13 @@ enum Cli {
         reuse: bool,
         no_alloc: bool,
     },
-    Run(PathBuf),
+    Run {
+        source: PathBuf,
+        grants: Grants,
+        lane: Lane,
+        /// Everything after the path belongs to the program.
+        arguments: Vec<OsString>,
+    },
     Test {
         source: PathBuf,
         json: bool,
@@ -81,14 +120,19 @@ enum Cli {
 }
 
 fn main() -> ExitCode {
+    // A mistake in Sugu itself prints its message and then ends everything, on any thread.
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        report(panic);
+        std::process::exit(INTERNAL_ERROR.into());
+    }));
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let worker = thread::Builder::new()
         .name("sugu".into())
         .stack_size(STACK_BYTES)
         .spawn(move || execute(&args))
         .expect("spawn the compiler thread");
-    // A host panic has already printed its message.
-    worker.join().unwrap_or(ExitCode::from(INTERNAL_ERROR))
+    worker.join().expect("a crash has ended the process")
 }
 
 fn execute(args: &[OsString]) -> ExitCode {
@@ -113,8 +157,13 @@ fn execute(args: &[OsString]) -> ExitCode {
             (Err(error), false) => report(error),
             (Err(error), true) => report_json(error, "", ""),
         },
-        Cli::Run(path) => match package::compile(&path) {
-            Ok(program) => run(program, &path),
+        Cli::Run {
+            source,
+            grants,
+            arguments,
+            lane,
+        } => match package::plan(&source, lane != Lane::Interpreter) {
+            Ok(plan) => run(plan, arguments, &source, &grants, lane),
             Err(error) => report(error),
         },
         Cli::Test {
@@ -168,6 +217,8 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
     };
     let rest: Vec<&OsString> = rest.iter().collect();
     match command.to_str() {
+        // For tests and comparisons, so the usage doesn't mention it.
+        Some("direct") => parse_run(&rest, Lane::Direct),
         Some("help" | "-h" | "--help") if rest.is_empty() => Ok(Cli::Help),
         Some("--version" | "-V") if rest.is_empty() => Ok(Cli::Version),
         Some("help" | "-h" | "--help" | "--version" | "-V") => Err(format!(
@@ -187,7 +238,10 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
                 no_alloc: !no_alloc.is_empty(),
             })
         }
-        Some("run") => Ok(Cli::Run(single_path("run", &rest)?)),
+        Some("run") => parse_run(&rest, Lane::Fastest),
+        Some("--read" | "--write" | "--run" | "--interpret") => {
+            parse_run(&args.iter().collect::<Vec<_>>(), Lane::Fastest)
+        }
         Some("test") => {
             let (faults, args): (Vec<_>, Vec<_>) =
                 rest.into_iter().partition(|arg| *arg == "--faults");
@@ -225,14 +279,98 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
         Some("build") => parse_build(&rest),
         // No command looks like this. A script that starts itself comes with a
         // slash, whatever its extension.
-        _ if is_program(command) => {
-            if !rest.is_empty() {
-                return Err("programs cannot take arguments yet".into());
-            }
-            Ok(Cli::Run(command.into()))
-        }
+        _ if is_program(command) => Ok(Cli::Run {
+            source: command.into(),
+            grants: Grants::default(),
+            lane: Lane::Fastest,
+            arguments: rest.into_iter().cloned().collect(),
+        }),
         _ => Err(format!("unknown command `{}`", command.to_string_lossy())),
     }
+}
+
+/// Accepts `[--read FOLDER] [--write FOLDER] [--run NAME]... [--interpret] PATH
+/// [ARGUMENT]...`, with the options in any order.
+fn parse_run(mut rest: &[&OsString], mut lane: Lane) -> Result<Cli, String> {
+    let mut grants = Grants::default();
+    while let [option, after @ ..] = rest {
+        let (name, folder) = match option.to_str() {
+            Some("--read") => ("--read", &mut grants.read),
+            Some("--write") => ("--write", &mut grants.write),
+            Some("--run") => {
+                let [given, after @ ..] = after else {
+                    return Err("`--run` needs the NAME of a program".into());
+                };
+                allow(&mut grants.run, given)?;
+                rest = after;
+                continue;
+            }
+            Some("--interpret") if lane == Lane::Direct => {
+                return Err("`--interpret` doesn't go with `direct`".into());
+            }
+            Some("--interpret") => {
+                lane = Lane::Interpreter;
+                rest = after;
+                continue;
+            }
+            _ => break,
+        };
+        let [given, after @ ..] = after else {
+            return Err(format!("`{name}` needs a FOLDER"));
+        };
+        if folder.replace(PathBuf::from(given)).is_some() {
+            return Err(format!("`{name}` is given more than once"));
+        }
+        rest = after;
+    }
+    let (path, arguments) = rest.split_at(rest.len().min(1));
+    Ok(Cli::Run {
+        source: single_path("run", path)?,
+        grants,
+        lane,
+        arguments: arguments.iter().copied().cloned().collect(),
+    })
+}
+
+/// Finds the program for `--run NAME` or `--run NAME=/PATH`, before the script can do
+/// anything.
+fn allow(programs: &mut interp::Programs, given: &OsString) -> Result<(), String> {
+    let Some(text) = given.to_str() else {
+        return Err("the NAME after `--run` must be UTF-8".into());
+    };
+    let (name, path) = match text.split_once('=') {
+        None => (text, None),
+        Some((name, path)) => (name, Some(Path::new(path))),
+    };
+    if name.is_empty() || name.contains('/') {
+        return Err(format!(
+            "`--run {text}` needs a name, as in `--run git` or `--run tool=/full/path/to/tool`"
+        ));
+    }
+    if programs.has(name) {
+        return Err(format!("`--run` names `{name}` more than once"));
+    }
+    let found = match path {
+        None => {
+            let folders = std::env::var_os("PATH").unwrap_or_default();
+            interp::find_program(name, &folders)
+                .ok_or_else(|| format!("no folder in your PATH has a program `{name}`"))?
+        }
+        Some(path) if !path.is_absolute() => {
+            return Err(format!(
+                "`--run {text}` needs a full path, one that begins with `/`"
+            ));
+        }
+        Some(path) if !interp::is_program(path) => {
+            return Err(format!(
+                "`{}` is not a program that you can run",
+                path.display()
+            ));
+        }
+        Some(path) => path.into(),
+    };
+    programs.allow(name, found);
+    Ok(())
 }
 
 fn single_path(command: &str, rest: &[&OsString]) -> Result<PathBuf, String> {
@@ -537,40 +675,169 @@ fn format_result(changed: &[PathBuf], problems: Vec<Problem>, write: bool) -> Ex
     }
 }
 
-fn run(program: ir::Program, path: &Path) -> ExitCode {
+fn run(
+    plan: package::Plan,
+    arguments: Vec<OsString>,
+    path: &Path,
+    grants: &Grants,
+    lane: Lane,
+) -> ExitCode {
+    let open = |folder: &Option<PathBuf>, verb: &str| {
+        let folder = folder.as_ref()?;
+        Some(interp::Folder::open(folder).map_err(|error| {
+            complain(&format!("cannot {verb} in `{}`: {error}", folder.display()));
+            ExitCode::from(USAGE_ERROR)
+        }))
+    };
+    let read = open(&grants.read, "read").transpose();
+    let write = open(&grants.write, "write").transpose();
+    let (read, write) = match (read, write) {
+        (Ok(read), Ok(write)) => (read, write),
+        (Err(status), _) | (_, Err(status)) => return status,
+    };
+    let path_text = path.display();
+    for (service, folder, message) in [
+        (
+            ir::Services::FILE_READ,
+            &read,
+            "reads files. To allow it the files in one folder, put `--read FOLDER`",
+        ),
+        (
+            ir::Services::FILE_WRITE,
+            &write,
+            "writes files. To let it write in one folder, put `--write FOLDER`",
+        ),
+    ] {
+        if plan.needs().has(service) && folder.is_none() {
+            complain(&format!("{path_text} {message} before its path"));
+            return ExitCode::from(USAGE_ERROR);
+        }
+    }
+    interp::remember_endings();
+    let programs = &grants.run;
+    if plan.needs().has(ir::Services::PROGRAMS) && programs.iter().next().is_none() {
+        complain(&format!(
+            "{path_text} starts other programs. To allow one, put `--run NAME` before its path"
+        ));
+        return ExitCode::from(USAGE_ERROR);
+    }
+    // The script could replace such a program with another one.
+    let inside = grants.write.as_ref().and_then(|folder| {
+        let mut programs = programs.iter();
+        programs.find(|(_, program)| interp::lies_in(program, folder))
+    });
+    if let Some((name, _)) = inside {
+        complain(&format!(
+            "`--write` would let {path_text} replace the program `{name}`. Allow another folder"
+        ));
+        return ExitCode::from(USAGE_ERROR);
+    }
+    if !plan.takes_arguments() && !arguments.is_empty() {
+        complain("this program takes no arguments");
+        return ExitCode::from(USAGE_ERROR);
+    }
+    let arguments = arguments.into_iter();
+    let arguments = arguments.map(|a| interp::valid_text(a.into_encoded_bytes()).into());
+    let arguments: Vec<std::rc::Rc<str>> = arguments.collect();
     let mut out = BufWriter::new(io::stdout().lock());
-    let result = interp::run(program, &mut out);
+    let mut err = io::LineWriter::new(io::stderr().lock());
+    let mut input = interp::Input::new(io::stdin());
+    let mut files = read.map(|folder| {
+        move |name: &str| match name.strip_suffix('/') {
+            Some(name) => interp::listing(folder.list(name)),
+            None => folder.read(name),
+        }
+    });
+    let mut writer =
+        write.map(|folder| move |name: &str, text: &str, mode| folder.write(name, text, mode));
+    let mut run = |name: &str, args: &[&str]| programs.run(name, args);
+    // Each way of running borrows all of it, one after the other.
+    macro_rules! world {
+        () => {
+            World {
+                arguments: &arguments,
+                input: &mut input,
+                files: files.as_mut().map(|files| files as _),
+                writer: writer.as_mut().map(|writer| writer as _),
+                programs: Some(&mut run),
+                out: &mut out,
+                err: &mut err,
+            }
+        };
+    }
+    if lane != Lane::Interpreter {
+        match direct::run(&plan, world!()) {
+            Ok(outcome) if outcome.leaked && lane == Lane::Direct => {
+                return fail("the direct generator left owned storage alive");
+            }
+            Ok(outcome) => return finish_run(path, outcome.result, &mut out),
+            Err(Refused(reason)) if lane == Lane::Direct => return fail(&reason),
+            // Nothing has run or read anything yet.
+            Err(Refused(_)) => {}
+        }
+    }
+    let program = match plan.program() {
+        Ok(program) => program,
+        Err(error) => return report(error),
+    };
+    let result = interp::run(program, world!());
+    drop(err);
+    finish_run(path, result, &mut out)
+}
+
+fn finish_run(
+    path: &Path,
+    result: Result<u8, (std::rc::Rc<str>, Trap)>,
+    out: &mut impl Write,
+) -> ExitCode {
     // Flush before reporting a panic so stdout output precedes it.
     let flushed = out.flush();
     match (result, flushed) {
-        (Err((module, Trap::Panic { message, span })), _) => {
-            eprintln!(
-                "panic: {message}\n  at {}:{}:{}",
-                package::source_path(path, &module).to_string_lossy(),
-                span.line,
-                span.col
-            );
-            ExitCode::from(PANIC_STATUS)
-        }
-        (Err((_, Trap::Output(error))), _) | (Ok(()), Err(error)) => {
-            fail(&format!("cannot write output: {error}"))
-        }
+        (Err((module, Trap::Panic { message, span })), _) => panic_at(path, &module, span, message),
+        (Err((_, Trap::Output(error))), _) | (Ok(_), Err(error)) => program_output_error(error),
         (Err((_, Trap::OutOfFuel | Trap::Host { .. })), _) => {
             unreachable!("the CLI runs with unlimited fuel and no host functions")
         }
-        (Ok(()), Ok(())) => ExitCode::SUCCESS,
+        (Ok(status), Ok(())) => ExitCode::from(status),
     }
 }
 
-fn write_stdout(bytes: &[u8]) -> ExitCode {
+fn panic_at(path: &Path, module: &str, span: Span, message: &str) -> ExitCode {
+    complain(&format!(
+        "panic: {message}\n  at {}:{}:{}",
+        package::source_path(path, module).to_string_lossy(),
+        span.line,
+        span.col
+    ));
+    ExitCode::from(PANIC_STATUS)
+}
+
+fn program_output_error(error: io::Error) -> ExitCode {
+    if error.kind() == io::ErrorKind::BrokenPipe {
+        return ExitCode::from(CLOSED_PIPE);
+    }
+    fail(&format!("cannot write output: {error}"))
+}
+
+fn flush_stdout(bytes: &[u8]) -> io::Result<()> {
     let mut stdout = io::stdout().lock();
-    match stdout.write_all(bytes).and_then(|()| stdout.flush()) {
+    stdout.write_all(bytes)?;
+    stdout.flush()
+}
+
+fn write_stdout(bytes: &[u8]) -> ExitCode {
+    match flush_stdout(bytes) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => fail(&format!("cannot write output: {error}")),
     }
 }
 
+/// Writes to stderr. When even that fails, only the exit status can tell.
+fn complain(message: &str) {
+    let _ = writeln!(io::stderr(), "{message}");
+}
+
 fn fail(message: &str) -> ExitCode {
-    eprintln!("sugu: error: {message}");
+    complain(&format!("sugu: error: {message}"));
     ExitCode::from(PROGRAM_ERROR)
 }

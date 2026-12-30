@@ -5,7 +5,8 @@
 //! it. `docs/alpha.md` specifies the language and the CLI.
 
 mod ast;
-mod cache;
+#[doc(hidden)]
+pub mod cache;
 mod embed;
 mod incremental;
 mod lexer;
@@ -23,6 +24,8 @@ pub mod emit_c;
 #[doc(hidden)]
 pub mod faults;
 #[doc(hidden)]
+pub mod float;
+#[doc(hidden)]
 pub mod fmt;
 #[doc(hidden)]
 pub mod interface;
@@ -39,8 +42,12 @@ pub mod testing;
 
 pub use diag::{Code, Diagnostic, Fix, Span};
 pub use embed::{
-    CallError, CompileError, HostFn, HostReturn, RegisterError, Runtime, Script, ScriptType, Value,
+    Arguments, Binds, CallError, CompileError, Crosses, HostFn, HostKind, HostReturn, HostType,
+    Module, Receives, RegisterError, Returns, Runtime, Script, ScriptType, Stop, Value,
 };
+pub use interp::{Entry, EntryKind, FileError, ListError, Ran, RunError, WriteError, WriteMode};
+#[cfg(unix)]
+pub use interp::{Folder, Programs};
 
 /// Checks and lowers source text. `hosts` are the host functions it may call;
 /// `require_main` applies the CLI's program contract.
@@ -50,7 +57,17 @@ pub fn compile(
     hosts: &[ir::HostSig],
     require_main: bool,
 ) -> Result<ir::Program, CompileError> {
-    lowered(source, hosts, require_main, false).map(|(program, _)| program)
+    let modules = Default::default();
+    lowered(source, hosts, &modules, require_main, false).map(|(program, _)| program)
+}
+
+/// Like `compile`, for a script that may import `modules` of the app that runs it.
+pub(crate) fn compile_embedded(
+    source: &str,
+    hosts: &[ir::HostSig],
+    modules: &lower::Interfaces,
+) -> Result<ir::Program, CompileError> {
+    lowered(source, hosts, modules, false, false).map(|(program, _)| program)
 }
 
 /// Like `compile`, with the tests in the source and what `expect` calls. Also
@@ -59,12 +76,14 @@ pub(crate) fn compile_tests(
     source: &str,
     require_main: bool,
 ) -> Result<(ir::Program, lower::Interfaces), CompileError> {
-    lowered(source, &lower::expectations(), require_main, true)
+    let modules = Default::default();
+    lowered(source, &lower::expectations(), &modules, require_main, true)
 }
 
 fn lowered(
     source: &str,
     hosts: &[ir::HostSig],
+    host_modules: &lower::Interfaces,
     require_main: bool,
     tests: bool,
 ) -> Result<(ir::Program, lower::Interfaces), CompileError> {
@@ -80,7 +99,8 @@ fn lowered(
     }
     let path: std::rc::Rc<str> = "".into();
     let files = library::imported(&file);
-    let interfaces = library::publish(&files);
+    let mut interfaces = library::publish(&files);
+    interfaces.extend(host_modules.clone());
     let module = lower::module(&path, &file, &interfaces, hosts, require_main, tests)
         .map_err(CompileError::Source)?;
     let mut modules = std::collections::BTreeMap::from([(path.clone(), module)]);
@@ -89,10 +109,11 @@ fn lowered(
         let module = module.unwrap_or_else(|_| panic!("`{name}` is tested"));
         modules.insert(name, module);
     }
+    let entry = lower::entry(&modules[&path].functions);
     let program = ir::Program {
         main: require_main.then(|| ir::Symbol {
             module: path,
-            name: "main".into(),
+            name: entry.into(),
         }),
         modules,
         hosts: hosts.to_vec(),
@@ -100,6 +121,25 @@ fn lowered(
     validate::validate(&program)
         .map_err(|error| CompileError::Internal(format!("invalid IR {error}")))?;
     Ok((program, interfaces))
+}
+
+/// The standard library with its own tests, as one program.
+#[doc(hidden)]
+pub fn library_tests() -> Result<ir::Program, CompileError> {
+    let files = library::files();
+    let interfaces = library::publish(&files);
+    let hosts = lower::expectations();
+    let mut modules = std::collections::BTreeMap::new();
+    for (name, file) in files {
+        let module = lower::module(&name, &file, &interfaces, &hosts, false, true)
+            .map_err(CompileError::Source)?;
+        modules.insert(name, module);
+    }
+    Ok(ir::Program {
+        main: None,
+        modules,
+        hosts,
+    })
 }
 
 /// What a self-contained module at `path`, such as `net::http`, publishes.
@@ -121,6 +161,6 @@ fn module_syntax(file: &ast::File) -> Option<Span> {
         .find(elsewhere)
         .map(|import| import.span);
     import
-        .or_else(|| file.structs.iter().find_map(|decl| decl.export))
+        .or_else(|| file.types.iter().find_map(|decl| decl.export))
         .or_else(|| file.functions.iter().find_map(|function| function.export))
 }

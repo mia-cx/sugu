@@ -71,6 +71,37 @@ test "payload" { expect(read(), Ok([1, 9])) }
 }
 
 #[test]
+fn enum_expectations_report_the_case_and_nested_payload_without_taking_it() {
+    let source = r#"
+move enum Batch {
+    Done
+    Items(Array<Int>)
+}
+fn make() -> Batch { return Batch#Items([2, 4]) }
+test "keep" {
+    let batch = make()
+    expect(batch, Batch#Items([2, 4]))
+    match &batch {
+        Items(xs) => expect(xs[1], 4)
+        Done => expect(batch, Batch#Items([2, 4]))
+    }
+}
+test "case" { expect(make(), Batch#Done) }
+test "payload" { expect(make(), Batch#Items([2, 6])) }
+"#;
+    let dir = Folder::new("enums", &[("a.sg", source)]);
+    let (status, report) = dir.stdout(&["test", "a.sg"]);
+    assert_eq!(status, Some(1), "{report}");
+    for wanted in [
+        "1 passed",
+        "expected \"Done\", got \"Items\"",
+        "field `Items[1]`: expected 6, got 4",
+    ] {
+        assert!(report.contains(wanted), "{report}");
+    }
+}
+
+#[test]
 fn empty_options_count_as_assertions_and_nested_differences_name_the_payload() {
     let source = r#"
 fn choose(show: Bool) -> Option<Result<Int, String>> {

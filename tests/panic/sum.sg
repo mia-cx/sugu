@@ -1,0 +1,7 @@
+fn main() {
+    let xs = [2147483647, 1, -5]
+    let first = [1, 2]
+    print(Array#sum(&first))
+    // Also when a later element would bring it back.
+    print(Array#sum(&xs))
+}

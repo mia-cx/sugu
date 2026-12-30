@@ -1,0 +1,142 @@
+enum Fault {
+    Low
+    Named(String)
+}
+
+struct Report {
+    where: String
+    line: Int
+    column: Int
+    tries: Int
+}
+
+move struct Pile {
+    parts: Array<String>
+}
+
+fn low(n: Int) -> Result<Nothing, Fault> {
+    if n < 0 {
+        return Err(Fault#Low)
+    }
+    if n > 9 {
+        return Err(Fault#Named("over " + String#fromInt(n)))
+    }
+    return Ok()
+}
+
+// The error is larger than two registers.
+fn wide(n: Int) -> Result<Nothing, Report> {
+    if n == 0 {
+        return Err(Report(where: "at " + String#fromInt(n), line: 1, column: 2, tries: 3))
+    }
+    return Ok()
+}
+
+// Hands on a stored result, which has nothing to copy when it succeeded.
+fn later(n: Int) -> Result<Nothing, Report> {
+    let kept = wide(n)
+    print("kept")
+    return kept
+}
+
+fn owned(n: Int) -> Result<Nothing, Pile> {
+    let parts = ["a" + String#fromInt(n), "b"]
+    if n == 0 {
+        return Err(Pile(parts: move parts))
+    }
+    return Ok()
+}
+
+fn count(n: Int) -> Result<Int, Fault> {
+    let text = "kept " + String#fromInt(n)
+    let all = [text, text]
+    for i in 0..n {
+        try low(i * 3)
+        if true {
+            try low(i)
+        }
+    }
+    try low(0)
+    return Ok(Array#len(&all))
+}
+
+fn say(result: Result<Nothing, Fault>) {
+    match result {
+        Ok => print("ok")
+        Err(fault) => match fault {
+            Low => print("low")
+            Named(text) => print(text)
+        }
+    }
+}
+
+fn nested(n: Int) -> Result<Result<Nothing, Int>, Fault> {
+    try low(n)
+    if n == 1 {
+        return Ok(Err(41))
+    }
+    let inner: Result<Nothing, Int> = Ok()
+    return Ok(inner)
+}
+
+fn maybe(n: Int) -> Option<Result<Nothing, String>> {
+    if n == 0 {
+        return None
+    }
+    return Some(Err("some " + String#fromInt(n)))
+}
+
+fn main() {
+    say(low(3))
+    say(low(-1))
+    say(low(10))
+    for n in 0..2 {
+        match later(n) {
+            Err(report) => print(report.where, report.line, report.column, report.tries)
+            Ok => {}
+        }
+        match owned(n) {
+            Ok => print("nothing owned")
+            Err(pile) => print(pile.parts[0], Array#len(&pile.parts))
+        }
+    }
+    match count(3) {
+        Ok(n) => print("counted", n)
+        Err(fault) => print("no")
+    }
+    match count(9) {
+        Ok(n) => print("counted", n)
+        Err(fault) => say(Err(fault))
+    }
+    for n in -1..3 {
+        match nested(n) {
+            Ok(inner) => match inner {
+                Ok => print("both")
+                Err(code) => print("inner", code)
+            }
+            Err(fault) => print("outer")
+        }
+        match maybe(n) {
+            None => print("none")
+            Some(result) => match result {
+                Ok => print("never")
+                Err(text) => print(text)
+            }
+        }
+    }
+
+    let kept: Array<Result<Nothing, Fault>> = [Ok(), Err(Fault#Named("in " + "a list"))]
+    let last = Array#remove(&mut kept, 1)
+    say(kept[0])
+    say(last)
+    last = Ok()
+    say(last)
+    let named: Map<String, Result<Nothing, Fault>> = Map()
+    named["x"] = low(12)
+    named["y"] = low(1)
+    match &named["x"] {
+        Ok => print("no")
+        Err(fault) => say(named["x"])
+    }
+    say(named["y"])
+}

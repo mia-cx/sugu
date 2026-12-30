@@ -1,0 +1,36 @@
+struct Label {
+    name: String
+    rank: Int
+}
+
+fn labels() -> Map<String, Label> {
+    let names: Map<String, Label> = Map()
+    names["a" + "b"] = Label(name: "first", rank: 1)
+    names["ba"] = Label(name: "second", rank: 2)
+    names["ab"] = Label(name: "re" + "placed", rank: 3)
+    return move names
+}
+
+fn main() {
+    let groups: Map<Int, Map<String, Label>> = Map()
+    groups[-1] = labels()
+    let fallback = Label(name: "miss" + "ing", rank: 0)
+    for key in &groups[-1] {
+        let label = Map#getOr(&groups[-1], key, fallback)
+        print(key, label.name, label.rank)
+    }
+    let saved = Map#get(&groups[-1], "ab")
+    match Map#remove(&mut groups, -1) {
+        Some(names) => {
+            groups[0] = move names
+            Map#remove(&mut groups[0], "ab")
+            let label = Map#getOr(&groups[0], "ab", fallback)
+            print(label.name, label.rank)
+        }
+        None => print("missing group")
+    }
+    match saved {
+        Some(label) => print(label.name, label.rank)
+        None => print("lost copy")
+    }
+}

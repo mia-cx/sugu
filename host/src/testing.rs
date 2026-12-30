@@ -153,6 +153,11 @@ fn run_one(
     };
     let env = Env {
         out: output,
+        err: None,
+        input: None,
+        files: None,
+        writer: None,
+        programs: None,
         host: &mut expect,
         fuel: Some(limit),
         heap_limit: interp::DEFAULT_HEAP_LIMIT,
@@ -189,9 +194,10 @@ fn run_one(
 }
 
 /// A value as it would stand in Sugu source.
-fn written(value: &Value) -> String {
+pub(crate) fn written(value: &Value) -> String {
     match value {
         Value::Int(n) => n.to_string(),
+        Value::Float(n) => crate::float::text(n.get()),
         Value::Bool(b) => b.to_string(),
         Value::Str(text) => {
             let mut out = String::from("\"");
@@ -209,6 +215,7 @@ fn written(value: &Value) -> String {
         Value::Moved
         | Value::Array(_)
         | Value::Map(_)
+        | Value::Held(_)
         | Value::Struct(_)
         | Value::Variant { .. }
         | Value::Ref(_) => {

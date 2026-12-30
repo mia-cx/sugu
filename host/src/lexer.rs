@@ -1,5 +1,6 @@
 //! Turns source text into tokens, inserting statement-ending newlines.
 
+use crate::ast::BinOp;
 use crate::diag::{Code, Diagnostic, Fix, Span};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -7,10 +8,13 @@ pub enum Tok {
     Ident(String),
     /// Magnitude of a decimal literal, at most 2^31 so that `-2147483648` fits.
     Int(u32),
+    /// The bits of a decimal literal.
+    Float(u64),
     Str(String),
     Import,
     Export,
     Struct,
+    Enum,
     Move,
     Fn,
     Let,
@@ -49,6 +53,8 @@ pub enum Tok {
     Hash,
     Arrow,
     Assign,
+    /// `+=` and its like.
+    Update(BinOp),
     Plus,
     Minus,
     Star,
@@ -86,7 +92,7 @@ pub const MAX_LITERAL_MAGNITUDE: u32 = 1 << 31;
 /// tested with alternatives, so nothing else spells it out.
 pub const EXPORT: &str = "export";
 
-const RESERVED: [&str; 6] = ["enum", "async", "await", "region", "trait", "mut"];
+const RESERVED: [&str; 5] = ["async", "await", "region", "trait", "mut"];
 
 /// A single identifier, including no whitespace, comments or reserved words.
 pub fn is_identifier(name: &str) -> bool {
@@ -131,6 +137,7 @@ struct Lexer {
     paren_depth: u32,
     type_depth: u32,
     brace_depth: u32,
+    in_enum: bool,
     tokens: Vec<Token>,
     pieces: Option<Vec<Piece>>,
 }
@@ -146,6 +153,7 @@ impl Lexer {
             paren_depth: 0,
             type_depth: 0,
             brace_depth: 0,
+            in_enum: false,
             tokens: Vec::new(),
             pieces,
         }
@@ -231,6 +239,13 @@ impl Lexer {
         Some(text.trim_end().into())
     }
 
+    /// Whether nothing but blanks stands on this line from there on.
+    fn ends_line(&self, ahead: usize) -> bool {
+        let rest = self.chars.get(self.pos + ahead..).unwrap_or_default();
+        let mut rest = rest.iter().skip_while(|c| matches!(c, ' ' | '\t' | '\r'));
+        matches!(rest.next(), None | Some('\n'))
+    }
+
     fn punct(&mut self, c: char, span: Span) -> Tok {
         let next = self.peek(1);
         let (tok, len) = match (c, next) {
@@ -251,6 +266,25 @@ impl Lexer {
             ('}', _) => (Tok::RBrace, 1),
             (',', _) => (Tok::Comma, 1),
             (':', _) => (Tok::Colon, 1),
+            ('+', Some('+')) => {
+                return invalid(
+                    Code::UnexpectedToken,
+                    span,
+                    "write `x += 1` instead of `x++`",
+                );
+            }
+            ('-', Some('-')) if self.ends_line(2) => {
+                return invalid(
+                    Code::UnexpectedToken,
+                    span,
+                    "write `x -= 1` instead of `x--`",
+                );
+            }
+            ('+', Some('=')) => (Tok::Update(BinOp::Add), 2),
+            ('-', Some('=')) => (Tok::Update(BinOp::Sub), 2),
+            ('*', Some('=')) => (Tok::Update(BinOp::Mul), 2),
+            ('/', Some('=')) => (Tok::Update(BinOp::Div), 2),
+            ('%', Some('=')) => (Tok::Update(BinOp::Rem), 2),
             ('=', _) => (Tok::Assign, 1),
             ('+', _) => (Tok::Plus, 1),
             ('-', _) => (Tok::Minus, 1),
@@ -290,7 +324,10 @@ impl Lexer {
             Tok::LParen | Tok::LBracket => self.paren_depth += 1,
             Tok::RParen | Tok::RBracket => self.paren_depth = self.paren_depth.saturating_sub(1),
             Tok::LBrace => self.brace_depth += 1,
-            Tok::RBrace => self.brace_depth = self.brace_depth.saturating_sub(1),
+            Tok::RBrace => {
+                self.brace_depth = self.brace_depth.saturating_sub(1);
+                self.in_enum = false;
+            }
             _ => {}
         }
         for _ in 0..len {
@@ -303,8 +340,9 @@ impl Lexer {
     fn opens_type(&self) -> bool {
         matches!(&self.tokens[..], [.., before, name]
             if matches!(&name.tok, Tok::Ident(s) if matches!(s.as_str(), "Array" | "Map" | "Result" | "Option"))
-                && (self.brace_depth == 0 || self.paren_depth == 0)
+                && (self.in_enum || self.brace_depth == 0 || self.paren_depth == 0)
                 && (matches!(before.tok, Tok::Colon | Tok::Arrow | Tok::Amp | Tok::Mut | Tok::TypeOpen)
+                    || self.in_enum && before.tok == Tok::LParen
                     || self.type_depth > 0 && before.tok == Tok::Comma))
     }
 
@@ -321,6 +359,10 @@ impl Lexer {
             "import" => Tok::Import,
             EXPORT => Tok::Export,
             "struct" => Tok::Struct,
+            "enum" => {
+                self.in_enum = true;
+                Tok::Enum
+            }
             "move" => Tok::Move,
             "fn" => Tok::Fn,
             "let" => Tok::Let,
@@ -346,8 +388,8 @@ impl Lexer {
         }
     }
 
-    fn number(&mut self, span: Span) -> Tok {
-        let mut text = String::new();
+    /// Letters and digits, as far as they go.
+    fn run_of_letters(&mut self, text: &mut String) {
         while let Some(c) = self
             .peek(0)
             .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
@@ -355,8 +397,31 @@ impl Lexer {
             text.push(c);
             self.bump();
         }
+    }
+
+    fn number(&mut self, span: Span) -> Tok {
+        let mut text = String::new();
+        self.run_of_letters(&mut text);
         if self.peek(0) == Some('.') && self.peek(1).is_some_and(|c| c.is_ascii_digit()) {
-            return unsupported("floating-point numbers", span);
+            text.push('.');
+            self.bump();
+            self.run_of_letters(&mut text);
+        }
+        // Only a sign after the last `e` belongs to the number.
+        if text.ends_with(['e', 'E'])
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b".eE".contains(&b))
+            && let Some(sign @ ('+' | '-')) = self.peek(0)
+            && self.peek(1).is_some_and(|c| c.is_ascii_digit())
+        {
+            text.push(sign);
+            self.bump();
+            self.run_of_letters(&mut text);
+        }
+        let start = text.trim_start_matches(|c: char| c.is_ascii_digit());
+        if start.starts_with(['.', 'e', 'E']) {
+            return decimal(&text, span);
         }
         if !text.bytes().all(|b| b.is_ascii_digit()) {
             return invalid(
@@ -530,6 +595,35 @@ fn unsupported(what: &str, span: Span) -> Tok {
     invalid(Code::UnsupportedFeature, span, message)
 }
 
+/// A literal with a point or an exponent.
+fn decimal(text: &str, span: Span) -> Tok {
+    let plain = |digits: &str| digits == "0" || !digits.starts_with('0');
+    let (number, exponent) = text.split_once('e').unwrap_or((text, "0"));
+    let whole = number.split('.').next().unwrap_or(number);
+    // Everything else that isn't a number is no JSON number either.
+    let valid = plain(whole)
+        && plain(exponent.strip_prefix('-').unwrap_or(exponent))
+        && !text.contains(['E', '+']);
+    match crate::float::read(text) {
+        Ok(value) if valid => {
+            if value == 0.0 && number.bytes().any(|b| b.is_ascii_digit() && b != b'0') {
+                let message = format!("`{text}` is too small to differ from zero");
+                return invalid(Code::FloatRange, span, message);
+            }
+            Tok::Float(value.to_bits())
+        }
+        Err(crate::float::ReadError::TooLarge) if valid => {
+            let message = format!("`{text}` is out of range for Float");
+            invalid(Code::FloatRange, span, message)
+        }
+        _ => {
+            let message =
+                format!("invalid decimal number `{text}`. Write it like `1.5`, `2e10` or `1.5e-7`");
+            invalid(Code::InvalidFloat, span, message)
+        }
+    }
+}
+
 /// Whether a newline after this token ends a statement, outside parentheses.
 pub fn ends_statement(tok: &Tok) -> bool {
     ends_operand(tok)
@@ -544,6 +638,7 @@ pub fn ends_operand(tok: &Tok) -> bool {
         tok,
         Tok::Ident(_)
             | Tok::Int(_)
+            | Tok::Float(_)
             | Tok::Str(_)
             | Tok::True
             | Tok::False

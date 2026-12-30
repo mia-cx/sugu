@@ -196,9 +196,16 @@ def attack(random, sugu, failure):
         counts = {"edits": 1}
         if fresh.returncode == 0:
             counts["correct"] = 1
+            direct = sugu("direct", "package")
+            interpreted = sugu("--interpret", "package")
+            # Another system has no generator, and says so.
+            missing = direct and b"has no direct generator" in direct.stderr
+            ends = lambda ran: ran and (ran.returncode, ran.stdout, ran.stderr)
+            if not missing and ends(interpreted) != ends(direct):
+                raise failure(f"step {step}: interpreted: {interpreted}\ndirect: {direct}\n{shown()}")
             if random.random() < 0.15:
                 counts["built"] = 1
-                interpreted, native = sugu("run", "package"), sugu.native("package")
+                native = sugu.native("package")
                 if interpreted is None or interpreted.returncode or interpreted.stdout != native:
                     raise failure(f"step {step}: interpreted: {interpreted}\nnative: {native!r}\n{shown()}")
         yield counts

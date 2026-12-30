@@ -1,0 +1,10 @@
+status 1
+--- stderr
+{program}:4:7: error: `+=` never mixes Int and Float. Turn the Int into a Float with `Float#fromInt`
+{program}:9:7: error: use `String#fromInt` to turn the Int into a String before adding
+{program}:14:7: error: `-=` changes an Int or a Float, found String
+{program}:19:7: error: `*=` changes an Int or a Float, found Bool
+{program}:23:7: error: `xs` is a read-only parameter
+{program}:28:8: error: `+=` changes an Int, a Float or a String, found Array<Int>. Add an element with `Array#push`
+{program}:33:9: error: `x` is read-only, because its loop runs over an array with `&`
+{program}:38:5: error: unknown variable `y`

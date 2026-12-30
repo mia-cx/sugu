@@ -1,0 +1,6 @@
+status 101
+--- stdout
+before
+--- stderr
+panic: float overflow
+  at {program}:6:17

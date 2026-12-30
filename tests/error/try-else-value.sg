@@ -1,0 +1,6 @@
+fn half(n: Option<Int>) -> Option<Int> {
+    let whole = try n else 0
+    return Some(whole / 2)
+}
+
+fn main() {}

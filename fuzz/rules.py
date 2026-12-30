@@ -1,4 +1,4 @@
-"""Random programs with text, structs, arrays, results, options, maps, borrows and moves, against a model of docs/alpha.md.
+"""Random programs with text, structs, arrays, results, options, enums, maps, borrows and moves, against a model of docs/alpha.md.
 
 The model was written from that document alone. It decides which programs break a rule
 and what the others print. Nothing here may be copied from the compiler, or both could
@@ -14,7 +14,8 @@ An expression is a tuple that starts with its kind:
     ("math", left, right, operator)
     ("plus", left, right)            two strings joined
     ("minus", expression, n)
-    ("wrap", "Ok", "Err" or "Some", type, expression), or ("wrap", "None", type, None)
+    ("wrap", case, type, expression) with None instead of an expression for a case without a
+                                     value. Results, options and enums share this form.
     ("try", expression)
     ("call", function, [(parameter, mode, expression or place)], named)
     ("move", name)
@@ -42,21 +43,32 @@ STRUCTS = {
     "Label": [("text", "String"), ("n", "Int")],
     # Large enough that a copy too many shows on the stack.
     "Wide": [("one", "Label"), ("line", "Line"), ("two", "Label"), ("three", "Label")],
-    "Tried": [("n", "Int"), ("last", "Result<Int, String>"), ("maybe", "Option<Label>")],
+    "Tried": [("n", "Int"), ("last", "Result<Int, String>"), ("maybe", "Option<Label>"), ("done", "Result<Nothing, String>")],
     "Page": [("title", "String"), ("lines", "Array<String>"), ("label", "Label")],
     "Book": [("n", "Int"), ("counts", "Map<String, Int>")],
+    "Step": [("token", "Token"), ("level", "Level"), ("n", "Int")],
+    "Crate": [("batch", "Batch"), ("n", "Int")],
 }
 # Most have the same error type, so `try` can pass a failure from one to another.
-RESULTS = ["Result<Int, String>", "Result<Label, String>", "Result<Tile, String>", "Result<Array<Int>, String>",
-           "Result<String, Label>", "Result<Int, Tile>"]
-OPTIONS = ["Option<Int>", "Option<Label>", "Option<String>", "Option<Tile>", "Option<Array<Int>>",
+ENUMS = {
+    "Token": [("Word", "String"), ("Number", "Int"), ("End", None)],
+    # The only one with `==`, because no case has a value.
+    "Level": [("Info", None), ("Warning", None), ("Error", None)],
+    "Shape": [("Dot", "Point"), ("Stroke", "Line"), ("Named", "Label")],
+    "Big": [("Full", "Wide"), ("End", None)],
+    "Batch": [("Items", "Array<Int>"), ("One", "Tile"), ("Done", None)],
+    "Nest": [("Inner", "Batch"), ("Table", "Map<Int, String>"), ("Maybe", "Option<Token>"), ("End", None)],
+}
+RESULTS = ["Result<Token, String>", "Result<Int, String>", "Result<Label, String>", "Result<Tile, String>", "Result<Array<Int>, String>",
+           "Result<String, Label>", "Result<Int, Tile>", "Result<Nothing, String>", "Result<Nothing, Label>", "Result<Nothing, Tile>"]
+OPTIONS = ["Option<Token>", "Option<Int>", "Option<Label>", "Option<String>", "Option<Tile>", "Option<Array<Int>>",
            "Option<Map<Int, String>>"]
-SUMS = RESULTS + OPTIONS
-ARRAYS = ["Array<Option<Int>>", "Array<Result<Label, String>>", "Array<Wide>", "Array<String>", "Array<Label>", "Array<Page>", "Array<Int>", "Array<Point>", "Array<Tile>", "Array<Bag>", "Array<Array<Int>>"]
-MAPS = ["Map<String, Int>", "Map<Int, String>", "Map<String, Label>", "Map<Int, Tile>", "Map<String, Array<Int>>",
+SUMS = [*RESULTS, *OPTIONS, *ENUMS]
+ARRAYS = ["Array<Token>", "Array<Result<Nothing, String>>", "Array<Batch>", "Array<Option<Int>>", "Array<Result<Label, String>>", "Array<Wide>", "Array<String>", "Array<Label>", "Array<Page>", "Array<Int>", "Array<Point>", "Array<Tile>", "Array<Bag>", "Array<Array<Int>>"]
+MAPS = ["Map<Int, Token>", "Map<String, Batch>", "Map<String, Int>", "Map<Int, String>", "Map<String, Label>", "Map<Int, Tile>", "Map<String, Array<Int>>",
         "Map<String, Map<Int, String>>", "Map<Int, Wide>"]
-MOVE_ONLY = {"Tile", "Board", "Bag", "Page", "Book", "Option<Map<Int, String>>", *MAPS, "Result<Tile, String>", "Result<Array<Int>, String>", "Result<Int, Tile>",
-             "Option<Tile>", "Option<Array<Int>>", *ARRAYS}
+MOVE_ONLY = {"Tile", "Board", "Bag", "Page", "Book", "Crate", "Batch", "Nest", "Option<Map<Int, String>>", *MAPS, "Result<Tile, String>", "Result<Array<Int>, String>", "Result<Int, Tile>",
+             "Result<Nothing, Tile>", "Option<Tile>", "Option<Array<Int>>", *ARRAYS}
 TYPES = ["Int", "Int", "String", "String", "String", *STRUCTS, "Tile", *ARRAYS, *MAPS, *SUMS]
 # Characters of one to four bytes.
 CHARACTERS = ["a", "b", " ", "é", "€", "😀"]
@@ -76,13 +88,19 @@ def key_of(ty):
 
 
 def payloads(ty):
-    """What `Ok` and `Err` of a result hold, or `Some` and `None` of an option."""
+    """What each case holds, in the order of `sides`."""
+    if ty in ENUMS:
+        return [payload for _, payload in ENUMS[ty]]
     if ty in OPTIONS:
         return ty.removeprefix("Option<").removesuffix(">"), None
-    return ty.removeprefix("Result<").removesuffix(">").split(", ")
+    value, error = ty.removeprefix("Result<").removesuffix(">").split(", ")
+    return None if value == "Nothing" else value, error
 
 
 def sides(ty):
+    """The names of all cases."""
+    if ty in ENUMS:
+        return [name for name, _ in ENUMS[ty]]
     return ("Some", "None") if ty in OPTIONS else ("Ok", "Err")
 
 
@@ -259,7 +277,7 @@ class Writer:
         return place and ("place", place)
 
     def wrapped(self, ty, make):
-        which = 0 if self.random.random() < 0.65 else 1
+        which = 0 if self.random.random() < 0.65 else self.random.randrange(1, len(sides(ty)))
         payload = payloads(ty)[which]
         return "wrap", sides(ty)[which], ty, payload and make(payload)
 
@@ -384,7 +402,8 @@ class Writer:
             else:
                 writes = mode == "&mut "
                 # Two borrows of one variable are fine when they don't overlap.
-                near = (written | read if writes else written) if random.random() < 0.8 else set()
+                careless = random.random() < 0.3 / len(self.functions[name]["parameters"])
+                near = set() if careless else written | read if writes else written
                 careful = random.random() < 0.98
                 self.held = outside | written | read
                 value = self.borrowed(scope, ty, lambda mode: not writes or mode != "&" or not careful,
@@ -410,6 +429,11 @@ class Writer:
         def test():
             if self.random.random() < 0.3:
                 sides = [self.expression(scope, "String", 1) for _ in range(2)]
+                return "same", *sides, self.random.choice(["==", "!="])
+            if self.random.random() < 0.2:
+                # Now and then an enum whose cases hold values, which has no `==`.
+                ty = "Level" if self.random.random() < 0.98 else "Token"
+                sides = [self.expression(scope, ty, 0) for _ in range(2)]
                 return "same", *sides, self.random.choice(["==", "!="])
             map = self.random.choice(MAPS)
             if self.random.random() < 0.3 and (place := self.borrowed(scope, map)):
@@ -439,21 +463,41 @@ class Writer:
         self.inside -= 1
         return body
 
+    def arms(self, scope, ty, returns, depth, mode):
+        """The arms of a match, now and then with a case missing or an `else` that can't be."""
+        random, chance = self.random, self.random.random()
+        cases, rest = list(zip(sides(ty), payloads(ty))), False
+        random.shuffle(cases)
+        if chance < 0.35 and ty in ENUMS:
+            cases, rest = cases[:random.randrange(1, len(cases))], True
+        elif chance > 0.99:
+            rest = random.random() < 0.7
+            cases = cases[:random.randrange(len(cases) + 1)]
+        arms, before, after = [], set(self.gone), set()
+        for which, payload in [*cases, *[("else", None)] * rest]:
+            self.gone, inner = set(before), dict(scope)
+            name = payload and self.new_name(inner, payload)
+            if name:
+                inner[name] = payload, mode
+            arms.append((which, name, self.block(inner, returns, depth)))
+            after |= self.gone
+        self.gone = after
+        return arms
+
     def statement(self, scope, returns=None, depth=2):
         """`returns` is the type of the function around it, if it returns something."""
         random, chance = self.random, self.random.random()
         if depth > 0 and random.random() < 0.12:
-            ty = random.choice(SUMS)
-            if subject := self.attempted(scope, ty, 1):
-                arms, before, after = [], set(self.gone), set()
-                for which, payload in zip(sides(ty), payloads(ty)):
-                    self.gone, inner = set(before), dict(scope)
-                    name = payload and self.new_name(inner, payload)
-                    arms.append((which, name, self.block(inner, returns, depth)))
-                    after |= self.gone
-                self.gone = after
-                random.shuffle(arms)
-                return "match", subject, ty, arms
+            ty = random.choice([*SUMS, *ENUMS])
+            if random.random() < 0.4:
+                if place := self.borrowed(scope, ty):
+                    looped = self.looped
+                    self.looped = looped | {tuple(takewhile(lambda step: isinstance(step, str), place))}
+                    arms = self.arms(scope, ty, returns, depth, "&")
+                    self.looped = looped
+                    return "look", place, ty, arms
+            elif subject := self.attempted(scope, ty, 1):
+                return "match", subject, ty, self.arms(scope, ty, returns, depth, "")
         if depth > 0 and chance < 0.12:
             condition, before = self.condition(scope), set(self.gone)
             yes = self.block(scope, returns, depth)
@@ -567,7 +611,10 @@ class Writer:
             if call := self.call(scope, name, 2):
                 ty = self.functions[name]["returns"]
                 if ty in SUMS and random.random() < (0.95 if ty in RESULTS else 0.5):
-                    if failure(ty) == self.fails:
+                    if failure(ty) == self.fails and (ty not in ENUMS or random.random() < 0.01):
+                        if payloads(ty)[0] is None and random.random() < 0.05:
+                            # There is nothing to keep.
+                            return "let", self.new_name(scope, "Int"), ("try", call), "Int"
                         return "call", ("try", call)
                     return "let", self.new_name(scope, ty), call, ty
                 return "call", call
@@ -590,7 +637,7 @@ class Writer:
         callers don't look at the stack, so it must not need much for its copies."""
         random = self.random
         parameters = {"p0": ("Wide", "&mut "), "p1": ("Wide", "&"), "p2": ("Array<Wide>", "&mut "),
-                      "p3": ("Map<Int, Wide>", "&mut ")}
+                      "p3": ("Map<Int, Wide>", "&mut "), "p4": ("Big", "&mut ")}
         read = lambda *path: ("place", ("p1", *path))
         labels, key = ["one", "two", "three"], self.common("Int")
         choices = [
@@ -601,6 +648,9 @@ class Writer:
             ("call", ("call", "Array#push", [("array", "&mut ", ("p2",)), ("value", "", read())], False)),
             ("store", ("p2",), ("last", ("p2",)), (), read()),
             ("store", ("p3",), key, (), read()),
+            ("assign", ("p4",), ("wrap", "Full", "Big", read())),
+            ("look", ("p4",), "Big", [("Full", "e0", [("assign", ("p0",), ("place", ("e0",)))]), ("End", None, [
+                ("assign", ("p0",), read())])]),
             ("assign", ("p0",), ("call", "Map#getOr", [("map", "&", ("p3",)), ("key", "", key), ("fallback", "", read())], False)),
             ("call", ("call", "Map#remove", [("map", "&mut ", ("p3",)), ("key", "", key)], False)),
         ]
@@ -637,7 +687,7 @@ class Writer:
                                   ("p2", "", tile)], False
             got = payloads(ty)[0]
             chance = random.random()
-            if chance < 0.15:
+            if chance < 0.15 or got is None:
                 body.append(("call", ("try", call)))
             elif chance < 0.35 and "p2" in scope and got == "Int":
                 # The tile was already handed over when `try` leaves the function.
@@ -649,7 +699,7 @@ class Writer:
             body.append(note(self.literal()))
         self.gone, self.fails = set(), "String"
         owner = next((name for name, (ty, _) in scope.items() if ty == success), None)
-        value = self.fresh(success) if not owner else ("move", owner) if success in MOVE_ONLY else ("place", (owner,))
+        value = None if success is None else self.fresh(success) if not owner else ("move", owner) if success in MOVE_ONLY else ("place", (owner,))
         self.functions[f"f{len(self.functions)}"] = {"parameters": parameters, "returns": returns, "body": body,
                                                      "result": ("wrap", "Ok", returns, value), "chain": True}
 
@@ -792,10 +842,10 @@ def shown(name, ty, level=0):
             lines += [f"print(Map#len(&{place}))", f"for e{level} in &{place} {{", f"print(e{level})",
                       *shown(f"{place}[e{level}]", element(found), level + 1), "}"]
         if found in SUMS:
-            lines.append(f"match {'move ' * (found in MOVE_ONLY)}{place} {{")
+            lines.append(f"match {'&' * (found in MOVE_ONLY)}{place} {{")
             for which, payload in zip(sides(found), payloads(found)):
                 inner = shown(f"e{level}", payload, level + 1) if payload else []
-                lines += [f"{which}(e{level}) => {{" if payload else "None => {", f'print("{which}")', *inner, "}"]
+                lines += [f"{which}(e{level}) => {{" if payload else f"{which} => {{", f'print("{which}")', *inner, "}"]
             lines.append("}")
     return lines
 
@@ -806,8 +856,9 @@ def written(e):
             return str(n)
         case "text", characters:
             return f'"{characters}"'
-        case "wrap", which, _, value:
-            return f"{which}({written(value)})" if value else which
+        case "wrap", which, ty, value:
+            which = f"{ty}#{which}" if ty in ENUMS else which
+            return f"{which}({written(value)})" if value else which + "()" * (which == "Ok")
         case "try", value:
             return f"(try {written(value)})"
         case "plus", left, right:
@@ -856,12 +907,12 @@ def line(statement):
             return f"{written(('index', array, index, path))} = {written(value)}"
         case "show", name, ty:
             return "\n".join(shown(name, ty))
-        case "match", subject, _, arms:
-            lines = [f"match {written(subject)} {{"]
+        case ("match" | "look") as kind, subject, _, arms:
+            lines = [f"match {written(subject) if kind == 'match' else '&' + text_of(subject)} {{"]
             for which, name, body in arms:
-                short = len(body) == 1 and body[0][0] in ("print", "assign", "call", "return", "match", "if", "break", "continue")
+                short = len(body) == 1 and body[0][0] in ("print", "assign", "call", "return", "match", "look", "if", "break", "continue")
                 inner = "\n".join(map(line, body))
-                lines.append((f"{which}({name}) => " if name else "None => ") + (inner if short else f"{{\n{inner}\n}}"))
+                lines.append((f"{which}({name}) => " if name else f"{which} => ") + (inner if short else f"{{\n{inner}\n}}"))
             return "\n".join([*lines, "}"])
         case "assign", place, value:
             return f"{'.'.join(place)} = {written(value)}"
@@ -889,6 +940,8 @@ def line(statement):
 def program(functions, main):
     parts = [("move " if name in MOVE_ONLY else "") + f"struct {name} {{\n" + "".join(f"{field}: {ty}\n" for field, ty in fields) + "}"
              for name, fields in STRUCTS.items()]
+    parts += [("move " if name in MOVE_ONLY else "") + f"enum {name} {{\n" + "".join(
+        f"{case}({payload})\n" if payload else f"{case}\n" for case, payload in cases) + "}" for name, cases in ENUMS.items()]
     for name, f in functions.items():
         parameters = ", ".join(f"{p}: {mode}{ty}" for p, (ty, mode) in f["parameters"].items())
         body = "\n".join([*map(line, f["body"]), f"return {written(f['result'])}"])
@@ -977,9 +1030,10 @@ class Rules:
                     self.value(value, reserved)
                 return ty
             case "try", value:
-                ty = self.value(value, reserved)
-                self.need(failure(ty) == self.fails)
-                return payloads(ty)[0]
+                got = self.attempt(value, reserved)
+                # `Nothing` can't be used, only a statement of its own can stand here.
+                self.need(got is not None)
+                return got
             case "plus", left, right:
                 self.need(self.value(left, reserved) == "String")
                 self.need(self.value(right, reserved) == "String")
@@ -987,8 +1041,9 @@ class Rules:
             case "minus", value, _:
                 return self.value(value, reserved)
             case "same", left, right, _:
-                self.value(left, reserved)
-                self.value(right, reserved)
+                ty = self.value(left, reserved)
+                self.need(ty == self.value(right, reserved))
+                self.need(ty == "String" or ty in ENUMS and not any(payloads(ty)))
             case "place", place:
                 self.need(place[0] not in self.moved)
                 ty = self.type_of(place)
@@ -1094,26 +1149,49 @@ class Rules:
             self.moved.pop(name, None)
         return ends
 
+    def attempt(self, value, reserved):
+        """What `try` gives, which is None for `Nothing`."""
+        ty = self.value(value, reserved)
+        self.need(ty not in ENUMS and failure(ty) == self.fails)
+        return payloads(ty)[0]
+
     def statement(self, statement):
         match statement:
             case "print", values:
                 for value in values:
                     self.value(value)
+            case "call", ("try", call):
+                self.need(self.attempt(call, ()) not in RESULTS)
             case "call", call:
                 self.need(self.value(call) not in RESULTS)
-            case "match", subject, ty, arms:
-                self.value(subject)
+            case ("match" | "look") as kind, subject, ty, arms:
+                names = [which for which, _, _ in arms]
+                if names and names[-1] == "else":
+                    self.need(ty in ENUMS and 0 < len(names) - 1 < len(sides(ty)))
+                else:
+                    self.need(set(names) == set(sides(ty)))
+                if kind == "match":
+                    self.value(subject)
+                else:
+                    self.reach(subject, ())
+                    full = self.full(subject)
+                    lent = self.stands_for.get(subject[0], ((), ()))[1]
+                    self.loops.append(full)
                 before, after, ends = dict(self.moved), {}, []
                 for which, name, body in arms:
                     self.moved = dict(before)
                     if name:
                         self.types[name] = payloads(ty)[sides(ty).index(which)]
+                        if kind == "look":
+                            self.modes[name], self.stands_for[name] = "&", ((*full, which), lent)
                     ends.append(self.block(body))
-                    self.types.pop(name, None)
-                    self.moved.pop(name, None)
+                    for known in self.types, self.moved, self.modes, self.stands_for:
+                        known.pop(name, None)
                     # Only an arm that goes on decides what is left.
                     if not ends[-1]:
                         after |= self.moved
+                if kind == "look":
+                    self.loops.pop()
                 self.moved = after
                 return all(ends)
             case "let", name, value, _:
@@ -1383,8 +1461,8 @@ class Machine:
             elif found in SUMS:
                 (which, payload), = part.items()
                 rest.append((None, which))
-                if which != "None":
-                    rest.append((payloads(found)[sides(found).index(which)], payload))
+                if inner := payloads(found)[sides(found).index(which)]:
+                    rest.append((inner, payload))
         self.printed += [" ".join(numbers)] * bool(numbers)
         for ty, part in rest:
             if ty:
@@ -1425,8 +1503,14 @@ class Machine:
                     self.show(container[key], ty)
                 case "match", subject, _, arms:
                     (which, payload), = self.value(subject, scope).items()
-                    name, body = next(arm[1:] for arm in arms if arm[0] == which)
+                    name, body = next(arm[1:] for arm in arms if arm[0] in (which, "else"))
                     returned = self.run(body, scope | {name: ([payload], 0)})
+                case "look", place, _, arms:
+                    container, key = self.find(scope, place)
+                    which, = container[key]
+                    name, body = next(arm[1:] for arm in arms if arm[0] in (which, "else"))
+                    # The name stands for the payload where it is.
+                    returned = self.run(body, scope | {name: (container[key], which)})
                 case "assign", place, value:
                     new = self.value(value, scope)
                     container, key = self.find(scope, place)
@@ -1483,7 +1567,7 @@ def attack(random, sugu, failure):
         (sugu.folder / "a.sg").write_text(text)
 
         refuse = breaks_a_rule(writer.functions, main)
-        ran = sugu("run", "a.sg")
+        ran = sugu("--interpret", "a.sg")
         if refuse:
             if ran is None or ran.returncode != 1:
                 raise failure(f"the model says refuse: {ran}\n{text}")

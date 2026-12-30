@@ -1,0 +1,10 @@
+status 0
+--- stdout
+red true
+end
+index
+key
+two 2
+3
+fallback
+loop 1

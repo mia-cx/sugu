@@ -114,24 +114,42 @@ owned data, is under way.
 - **Language.** Programs span several modules and use numbers, text, booleans, nested
   structs, borrows for the length of a call, structs with a single owner, and lists that free
   their own memory, text that programs can build, loops with `break` and `continue`, failures
-  with `Result` and `try`, values that may be missing with `Option`, and maps that look up
-  values by key. Decimals and a program's own enums don't exist yet. The
+  with `Result` and `try`, values that may be missing with `Option`, a program's own enums, and
+  maps that look up values by key. Decimals are always finite and give the same digits on
+  every system. The
   [alpha contract](docs/alpha.md) says exactly what works.
-- **Library.** Modules under `std::` ship inside the compiler: `std::math` and `std::text`.
+- **Library.** Modules under `std::` ship inside the compiler: `std::files`, `std::input`,
+  `std::math`, `std::path`, `std::process` and `std::text`.
+- **Scripts.** A program takes arguments, reads its input line by line and chooses its exit
+  status, so [one](examples/errors.sg) can count the errors of a build in a pipe. Functions
+  say that they read with `needs {Input}`. A script lists and reads files only in one
+  folder that it was allowed to use, with `sugu --read FOLDER`, and writes them with
+  `--write FOLDER`. [This one](examples/keep.sg) keeps a report. It starts the programs
+  that it was allowed to use, with `--run NAME`. These are the first
+  [permissions](docs/research/permissions.md).
 - **Tools.** One program checks, runs, builds, formats and tests, and gives agents errors
   and interfaces as data. `sugu test --faults` shows what tests miss.
-- **Running.** An interpreter is the reference. Release builds go through C. Both must
-  agree, and a [fuzzer](fuzz/README.md) compares them with a separate model of the rules.
+- **Running.** An interpreter is the reference. `sugu run` generates machine code itself,
+  without a C compiler, on Linux amd64 and Apple silicon. Release builds go through C. All
+  must agree, and [fuzzers](fuzz/README.md) compare them with each other, with a separate
+  model of the rules and with Python.
   Modules that only calculate run without the C library.
-- **Embedding.** Rust programs can run Sugu functions with limits on work and memory. It
+- **Embedding.** Rust programs can run Sugu functions with limits on work and memory, and
+  give them modules with types of their own. [One](examples/photo) lets a script decide how
+  the Ditherette engine dithers a photo. It
   is a [prototype](docs/embedding.md) and not a sandbox.
-- **Not started:** Sugu's own code generator, JIT, permissions, plugins, web, Windows, and
-  Sugu written in Sugu.
+- **Not started:** JIT, plugins, web, Windows, and Sugu
+  written in Sugu.
 
 ## Immediate priority
 
 Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29.
-Lists, maps, loops, text and failures work. The standard library grows alongside.
+The language has what it needs for that, and an edited program of 50,000 lines runs within
+25 ms, as planned. The standard library comes next, because most of the tokens that Sugu
+costs more than Rust come from what it lacks there. Lists can be sorted, added up and
+searched, and scripts can list a folder, take paths apart and read JSON. HTTP belongs into a
+package. What comes next is decided by [real scripts](docs/research/real-scripts.md) that get
+in our way, not by what other languages have.
 Measure again whether Sugu saves tokens, with changes to existing code.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.

@@ -1,0 +1,49 @@
+// A fallback that fails as well releases everything that was made before it.
+move struct Row {
+    names: Array<String>
+}
+
+fn fail(n: Int) -> Result<String, String> {
+    if n > 0 {
+        return Err("inner" + String#fromInt(n))
+    }
+    return Ok("fine")
+}
+
+fn row(name: String) -> Row {
+    return Row(names: [name + "!"])
+}
+
+fn joined(a: Row, b: String, c: Row) -> String {
+    return a.names[0] + b + c.names[0]
+}
+
+fn nested(s: String, n: Int) -> Result<String, String> {
+    return Ok((s + s) + (try fail(n) else Err(try fail(n - 1))))
+}
+
+fn twice(s: String, n: Int) -> Result<String, String> {
+    return Ok(
+        joined(
+            row(s),
+            try fail(n) else e => Err(
+                e + joined(row(s), try fail(n - 1) else Err(try fail(n - 2)), row("z")),
+            ),
+            row("c"),
+        ),
+    )
+}
+
+fn show(result: Result<String, String>) {
+    match result {
+        Ok(text) => print("ok", text)
+        Err(text) => print("error", text)
+    }
+}
+
+fn main() {
+    for n in 0..4 {
+        show(nested("a", n))
+        show(twice("b", n))
+    }
+}

@@ -1,0 +1,646 @@
+import std::text
+
+/// A JSON value. List and Object indexes belong to the document they came from.
+export enum Value {
+    Null
+    Boolean(Bool)
+    Number(String)
+    Text(String)
+    List(Int)
+    Object(Int)
+}
+
+/// A parsed value and the containers it refers to. Start at root.
+export move struct Document {
+    root: Value
+    lists: Array<Array<Value>>
+    objects: Array<Map<String, Value>>
+}
+
+/// Why parsing stopped, and the zero-based byte offset where it stopped.
+export struct Error {
+    at: Int
+    reason: String
+}
+
+/// The named field of an object. A present null gives Some(Value#Null).
+export fn field(doc: &Document, value: Value, name: String) -> Option<Value> {
+    let i = try objectIndex(&doc, value)
+    if Map#has(&doc.objects[i], name) {
+        return Some(doc.objects[i][name])
+    }
+    return None
+}
+
+/// The decoded string in a named field, or None if absent or of another kind.
+export fn stringField(doc: &Document, value: Value, name: String) -> Option<String> {
+    return string(try field(&doc, value, name))
+}
+
+/// A named field that fits in Int and has no fraction or exponent.
+export fn intField(doc: &Document, value: Value, name: String) -> Option<Int> {
+    return int(try field(&doc, value, name))
+}
+
+/// An independent copy of the list in a named field, in order.
+export fn arrayField(doc: &Document, value: Value, name: String) -> Option<Array<Value>> {
+    return items(&doc, try field(&doc, value, name))
+}
+
+/// The keys of an object in order of first appearance.
+export fn keys(doc: &Document, value: Value) -> Option<Array<String>> {
+    let i = try objectIndex(&doc, value)
+    return Some(Map#keys(&doc.objects[i]))
+}
+
+fn objectIndex(doc: &Document, value: Value) -> Option<Int> {
+    match value {
+        Object(i) => {
+            if i >= 0 and i < Array#len(&doc.objects) {
+                return Some(i)
+            }
+        }
+        else => {}
+    }
+    return None
+}
+
+/// One element of a list, counting from zero.
+export fn at(doc: &Document, value: Value, index: Int) -> Option<Value> {
+    let i = try listIndex(&doc, value)
+    if index >= 0 and index < Array#len(&doc.lists[i]) {
+        return Some(doc.lists[i][index])
+    }
+    return None
+}
+
+/// All elements of a list, in order, as an independent array.
+export fn items(doc: &Document, value: Value) -> Option<Array<Value>> {
+    let i = try listIndex(&doc, value)
+    return Some(Array#copy(&doc.lists[i]))
+}
+
+fn listIndex(doc: &Document, value: Value) -> Option<Int> {
+    match value {
+        List(i) => {
+            if i >= 0 and i < Array#len(&doc.lists) {
+                return Some(i)
+            }
+        }
+        else => {}
+    }
+    return None
+}
+
+/// A string with its escapes decoded, or None for any other kind.
+export fn string(value: Value) -> Option<String> {
+    match value {
+        Text(s) => return Some(s)
+        else => return None
+    }
+}
+
+/// A boolean, or None for any other kind.
+export fn boolean(value: Value) -> Option<Bool> {
+    match value {
+        Boolean(b) => return Some(b)
+        else => return None
+    }
+}
+
+/// The exact spelling of a number, including any exponent.
+export fn number(value: Value) -> Option<String> {
+    match value {
+        Number(s) => return Some(s)
+        else => return None
+    }
+}
+
+/// A number written without a fraction or exponent that fits in Int.
+export fn int(value: Value) -> Option<Int> {
+    match text#parseInt(try number(value)) {
+        Ok(n) => return Some(n)
+        Err(reason) => return None
+    }
+}
+
+/// A number rounded to Float, or None for overflow or another kind.
+export fn float(value: Value) -> Option<Float> {
+    match text#parseFloat(try number(value)) {
+        Ok(n) => return Some(n)
+        Err(reason) => return None
+    }
+}
+
+struct Cursor {
+    source: String
+    at: Int
+}
+
+/// Reads one complete JSON value with at most 128 nested lists and objects.
+/// A repeated key keeps its first place and its last value.
+export fn parse(source: String) -> Result<Document, Error> {
+    let cursor = Cursor(source: source, at: 0)
+    let doc = Document(root: Value#Null, lists: [], objects: [])
+    let root = try read(&mut cursor, &mut doc, 0)
+    space(&mut cursor)
+    if cursor.at != String#len(source) {
+        return Err(Error(at: cursor.at, reason: "unexpected text after the value"))
+    }
+    doc.root = root
+    return Ok(move doc)
+}
+
+// All syntax is ASCII. Other bytes can occur only in a quoted string.
+fn peek(c: &Cursor) -> Int {
+    if c.at == String#len(c.source) {
+        return -1
+    }
+    return String#byteAt(c.source, c.at)
+}
+
+// Consume one ASCII character when it is next.
+fn take(c: &mut Cursor, character: String) -> Bool {
+    if peek(&c) != String#byteAt(character, 0) {
+        return false
+    }
+    c.at += 1
+    return true
+}
+
+fn space(c: &mut Cursor) {
+    while true {
+        let b = peek(&c)
+        if b != 32 and b != 9 and b != 10 and b != 13 {
+            break
+        }
+        c.at += 1
+    }
+}
+
+fn read(c: &mut Cursor, doc: &mut Document, depth: Int) -> Result<Value, Error> {
+    space(&mut c)
+    let b = peek(&c)
+    let doubleQuote = 34
+    let minus = 45
+    if b == doubleQuote {
+        return Ok(Value#Text(try quoted(&mut c)))
+    }
+    if b == minus or digit(b) {
+        return Ok(Value#Number(try numeric(&mut c)))
+    }
+    if b == String#byteAt("null", 0) {
+        return literal(&mut c, "null", Value#Null)
+    }
+    if b == String#byteAt("true", 0) {
+        return literal(&mut c, "true", Value#Boolean(true))
+    }
+    if b == String#byteAt("false", 0) {
+        return literal(&mut c, "false", Value#Boolean(false))
+    }
+    let openList = 91
+    let openObject = 123
+    if b != openList and b != openObject {
+        return Err(Error(at: c.at, reason: "expected a value"))
+    }
+    let maxDepth = 128
+    if depth == maxDepth {
+        return Err(Error(at: c.at, reason: "more than 128 nested lists and objects"))
+    }
+    c.at += 1
+    space(&mut c)
+    if b == openList {
+        return list(&mut c, &mut doc, depth + 1)
+    }
+    return object(&mut c, &mut doc, depth + 1)
+}
+
+fn literal(c: &mut Cursor, word: String, value: Value) -> Result<Value, Error> {
+    c.at += 1
+    for i in 1..String#len(word) {
+        if peek(&c) != String#byteAt(word, i) {
+            return Err(Error(at: c.at, reason: "expected " + word))
+        }
+        c.at += 1
+    }
+    return Ok(value)
+}
+
+fn list(c: &mut Cursor, doc: &mut Document, depth: Int) -> Result<Value, Error> {
+    let values: Array<Value> = []
+    if not take(&mut c, "]") {
+        while true {
+            Array#push(&mut values, try read(&mut c, &mut doc, depth))
+            space(&mut c)
+            if take(&mut c, "]") {
+                break
+            }
+            if not take(&mut c, ",") {
+                return Err(Error(at: c.at, reason: "expected , or ]"))
+            }
+        }
+    }
+    let i = Array#len(&doc.lists)
+    Array#push(&mut doc.lists, move values)
+    return Ok(Value#List(i))
+}
+
+fn object(c: &mut Cursor, doc: &mut Document, depth: Int) -> Result<Value, Error> {
+    let fields: Map<String, Value> = Map()
+    let doubleQuote = 34
+    if not take(&mut c, "}") {
+        while true {
+            if peek(&c) != doubleQuote {
+                return Err(Error(at: c.at, reason: "expected a quoted key"))
+            }
+            let key = try quoted(&mut c)
+            space(&mut c)
+            if not take(&mut c, ":") {
+                return Err(Error(at: c.at, reason: "expected : after the key"))
+            }
+            fields[key] = try read(&mut c, &mut doc, depth)
+            space(&mut c)
+            if take(&mut c, "}") {
+                break
+            }
+            if not take(&mut c, ",") {
+                return Err(Error(at: c.at, reason: "expected , or }"))
+            }
+            space(&mut c)
+        }
+    }
+    let i = Array#len(&doc.objects)
+    Array#push(&mut doc.objects, move fields)
+    return Ok(Value#Object(i))
+}
+
+fn digit(b: Int) -> Bool {
+    return b >= 48 and b <= 57
+}
+
+fn digits(c: &mut Cursor) -> Result<Nothing, Error> {
+    if not digit(peek(&c)) {
+        return Err(Error(at: c.at, reason: "expected a digit"))
+    }
+    while digit(peek(&c)) {
+        c.at += 1
+    }
+    return Ok()
+}
+
+// Check the spelling independently of how large a number the machine can hold.
+fn numeric(c: &mut Cursor) -> Result<String, Error> {
+    let start = c.at
+    take(&mut c, "-")
+    if not take(&mut c, "0") {
+        try digits(&mut c)
+    }
+    if take(&mut c, ".") {
+        try digits(&mut c)
+    }
+    if take(&mut c, "e") or take(&mut c, "E") {
+        if not take(&mut c, "-") {
+            take(&mut c, "+")
+        }
+        try digits(&mut c)
+    }
+    return Ok(String#slice(c.source, start, c.at))
+}
+
+// One allocation per escape can fill the heap long before the text itself would.
+// Join short runs in batches so each byte is copied at most twice by join.
+move struct Fragments {
+    parts: Array<String>
+    chunks: Array<String>
+}
+
+fn append(out: &mut Fragments, part: String) {
+    let batch = 1024
+    if Array#len(&out.parts) == batch {
+        Array#push(&mut out.chunks, String#join(&out.parts, ""))
+        out.parts = []
+    }
+    Array#push(&mut out.parts, part)
+}
+
+fn finish(out: &mut Fragments) -> String {
+    let last = String#join(&out.parts, "")
+    if Array#len(&out.chunks) == 0 {
+        return last
+    }
+    // A long run in there would otherwise be in memory twice while the whole is made.
+    out.parts = []
+    Array#push(&mut out.chunks, last)
+    return String#join(&out.chunks, "")
+}
+
+// Copy a whole run of UTF-8 at once. Only an ASCII quote or backslash ends a run.
+fn quoted(c: &mut Cursor) -> Result<String, Error> {
+    let doubleQuote = 34
+    let backslash = 92
+    c.at += 1
+    let first = c.at
+    let start = first
+    let out = Fragments(parts: [], chunks: [])
+    while c.at < String#len(c.source) {
+        let b = String#byteAt(c.source, c.at)
+        if b < 32 {
+            return Err(Error(at: c.at, reason: "unescaped control character"))
+        }
+        if b == doubleQuote or b == backslash {
+            let part = String#slice(c.source, start, c.at)
+            c.at += 1
+            if b == doubleQuote and start == first {
+                return Ok(part)
+            }
+            if part != "" {
+                append(&mut out, part)
+            }
+            if b == doubleQuote {
+                return Ok(finish(&mut out))
+            }
+            append(&mut out, try escape(&mut c))
+            start = c.at
+        } else {
+            c.at += 1
+        }
+    }
+    return Err(Error(at: c.at, reason: "missing closing quote"))
+}
+
+fn escape(c: &mut Cursor) -> Result<String, Error> {
+    let b = peek(&c)
+    // Double quote, slash and backslash represent themselves.
+    if b == 34 or b == 47 or b == 92 {
+        c.at += 1
+        return Ok(String#slice(c.source, c.at - 1, c.at))
+    }
+    if take(&mut c, "n") {
+        return Ok("\n")
+    }
+    if take(&mut c, "r") {
+        return Ok("\r")
+    }
+    if take(&mut c, "t") {
+        return Ok("\t")
+    }
+    // Backspace, form feed and Unicode escapes have no Sugu literal.
+    let scalar = 0
+    if take(&mut c, "b") {
+        scalar = 8
+    } else if take(&mut c, "f") {
+        scalar = 12
+    } else if take(&mut c, "u") {
+        scalar = try unicode(&mut c)
+    } else {
+        return Err(Error(at: c.at, reason: "invalid escape"))
+    }
+    match String#fromCodePoint(scalar) {
+        Some(s) => return Ok(s)
+        None => return Err(Error(at: c.at - 4, reason: "unexpected low surrogate"))
+    }
+}
+
+// A high surrogate starts a pair. The two ten-bit offsets count from U+10000.
+fn unicode(c: &mut Cursor) -> Result<Int, Error> {
+    let highStart = 55296
+    let lowStart = 56320
+    let lowEnd = 57343
+    let high = try hexQuad(&mut c)
+    if high < highStart or high >= lowStart {
+        return Ok(high)
+    }
+    if not take(&mut c, "\\") or not take(&mut c, "u") {
+        return Err(Error(at: c.at, reason: "expected a low surrogate"))
+    }
+    let low = try hexQuad(&mut c)
+    if low < lowStart or low > lowEnd {
+        return Err(Error(at: c.at - 4, reason: "expected a low surrogate"))
+    }
+    return Ok(65536 + (high - highStart) * 1024 + (low - lowStart))
+}
+
+fn hexQuad(c: &mut Cursor) -> Result<Int, Error> {
+    let n = 0
+    for i in 0..4 {
+        let b = peek(&c)
+        n = n * 16
+        if digit(b) {
+            n += b - 48
+        } else if b >= 65 and b <= 70 {
+            n += b - 65 + 10
+        } else if b >= 97 and b <= 102 {
+            n += b - 97 + 10
+        } else {
+            return Err(Error(at: c.at, reason: "expected a hexadecimal digit"))
+        }
+        c.at += 1
+    }
+    return Ok(n)
+}
+
+/// A JSON string, including the surrounding double quotes.
+export fn quote(text: String) -> String {
+    let out = Fragments(parts: ["\""], chunks: [])
+    let start = 0
+    for i in 0..String#len(text) {
+        let b = String#byteAt(text, i)
+        if b < 32 or b == 34 or b == 92 {
+            if start < i {
+                append(&mut out, String#slice(text, start, i))
+            }
+            append(&mut out, escaped(b))
+            start = i + 1
+        }
+    }
+    if start < String#len(text) {
+        append(&mut out, String#slice(text, start, String#len(text)))
+    }
+    append(&mut out, "\"")
+    return finish(&mut out)
+}
+
+fn escaped(b: Int) -> String {
+    if b == 34 {
+        return "\\\""
+    }
+    if b == 92 {
+        return "\\\\"
+    }
+    if b == 10 {
+        return "\\n"
+    }
+    if b == 13 {
+        return "\\r"
+    }
+    if b == 9 {
+        return "\\t"
+    }
+    let hex = "0123456789abcdef"
+    let hi = b / 16
+    let lo = b % 16
+    return "\\u00" + String#slice(hex, hi, hi + 1) + String#slice(hex, lo, lo + 1)
+}
+
+test "a repeated key keeps its place, null is present and empty containers exist" {
+    match parse(" {\"z\":1, \"a\":[], \"\\u007a\":null,\"b\":{},\"yes\":true} \r\n") {
+        Ok(doc) => {
+            expect(keys(&doc, doc.root), Some(["z", "a", "b", "yes"]))
+            expect(field(&doc, doc.root, "z"), Some(Value#Null))
+            expect(field(&doc, doc.root, "missing"), None)
+            expect(arrayField(&doc, doc.root, "a"), Some([]))
+            expect(stringField(&doc, doc.root, "z"), None)
+            expect(stringField(&doc, doc.root, "missing"), None)
+            let emptyObject: Option<Array<String>> = None
+            match field(&doc, doc.root, "b") {
+                Some(obj) => emptyObject = keys(&doc, obj)
+                None => {}
+            }
+            expect(emptyObject, Some([]))
+            expect(field(&doc, doc.root, "yes"), Some(Value#Boolean(true)))
+            expect(items(&doc, doc.root), None)
+        }
+        Err(e) => expect(e.reason, "")
+    }
+}
+
+test "typed fields keep the original kinds and leave the document alone" {
+    match parse("{\"ids\":[1,2],\"n\":2147483648,\"price\":1.0,\"label\":\"3\"}") {
+        Ok(doc) => {
+            expect(intField(&doc, doc.root, "n"), None)
+            expect(intField(&doc, doc.root, "price"), None)
+            expect(intField(&doc, doc.root, "label"), None)
+            expect(arrayField(&doc, doc.root, "label"), None)
+            expect(stringField(&doc, Value#Null, "label"), None)
+            match arrayField(&doc, doc.root, "ids") {
+                Some(ids) => ids[0] = Value#Null
+                None => {}
+            }
+            expect(arrayField(&doc, doc.root, "ids"), Some([Value#Number("1"), Value#Number("2")]))
+        }
+        Err(e) => expect(e.reason, "")
+    }
+}
+
+test "number spellings survive even when the number does not fit" {
+    match parse("[-0,-2147483648,2147483648,1.25E+2,1e999,false]") {
+        Ok(doc) => {
+            expect(at(&doc, doc.root, -1), None)
+            expect(at(&doc, doc.root, 6), None)
+            expect(at(&doc, doc.root, 0), Some(Value#Number("-0")))
+            expect(at(&doc, doc.root, 3), Some(Value#Number("1.25E+2")))
+            let count = 0
+            match items(&doc, doc.root) {
+                Some(xs) => {
+                    count = Array#len(&xs)
+                    expect(int(xs[1]), Some(-2147483648))
+                    expect(int(xs[2]), None)
+                    expect(int(xs[3]), None)
+                    expect(float(xs[3]), Some(125.0))
+                    expect(float(xs[4]), None)
+                    expect(number(xs[4]), Some("1e999"))
+                    expect(boolean(xs[5]), Some(false))
+                    expect(string(xs[5]), None)
+                }
+                None => {}
+            }
+            expect(count, 6)
+        }
+        Err(e) => expect(e.reason, "")
+    }
+}
+
+test "quote and parse preserve every control character and both forms of Unicode" {
+    let written = ""
+    match parse("\"\\u0000\\b\\f\\n\\r\\t\\/\\\\\\\"\\u00e9雪\\ud83c\\uDF4B\"") {
+        Ok(doc) => match string(doc.root) {
+            Some(s) => written = quote(s)
+            None => {}
+        }
+        Err(e) => expect(e.reason, "")
+    }
+    expect(written, "\"\\u0000\\u0008\\u000c\\n\\r\\t/\\\\\\\"é雪🍋\"")
+    let controls = ""
+    for i in 0..32 {
+        match String#fromCodePoint(i) {
+            Some(control) => controls += control
+            None => {}
+        }
+    }
+    let decoded = ""
+    match parse(quote(controls)) {
+        Ok(doc) => match string(doc.root) {
+            Some(s) => decoded = s
+            None => {}
+        }
+        Err(e) => expect(e.reason, "")
+    }
+    expect(String#len(decoded), 32)
+    expect(decoded == controls, true)
+}
+
+test "invalid JSON reports a byte offset even after non-ASCII text" {
+    let bad = [
+        "",
+        "true false",
+        "nul",
+        "01",
+        "-",
+        "+1",
+        "1.",
+        "1e+",
+        "[1,]",
+        "[1 2]",
+        "{\"é\":}",
+        "{\"a\":1,}",
+        "{\"a\" 1}",
+        "\"\\q\"",
+        "\"\\u12x4\"",
+        "\"\\ud800\"",
+        "\"\\ud800\\u0000\"",
+        "\"\\udfff\"",
+        "\"a\n\"",
+        "\"a",
+    ]
+    let offsets = [0, 5, 3, 1, 1, 0, 2, 3, 3, 3, 6, 7, 5, 2, 5, 7, 9, 3, 2, 2]
+    for i in 0..Array#len(&bad) {
+        let offset = -1
+        match parse(bad[i]) {
+            Ok(doc) => {}
+            Err(e) => {
+                offset = e.at
+                expect(e.reason != "", true)
+            }
+        }
+        expect(offset == offsets[i], true)
+    }
+}
+
+test "the 129th nested container gives an ordinary error" {
+    let s = "null"
+    for i in 0..128 {
+        s = "[" + s + "]"
+    }
+    let depth = 0
+    match parse(s) {
+        Ok(doc) => {
+            let v = doc.root
+            for i in 0..128 {
+                match at(&doc, v, 0) {
+                    Some(child) => v = child
+                    None => break
+                }
+                depth += 1
+            }
+            expect(v, Value#Null)
+        }
+        Err(e) => expect(e.reason, "")
+    }
+    expect(depth, 128)
+    let offset = -1
+    match parse("[" + s + "]") {
+        Ok(doc) => {}
+        Err(e) => offset = e.at
+    }
+    expect(offset, 128)
+}

@@ -1,7 +1,7 @@
 # Sugu alpha
 
 > **Status:** `0.1.0-alpha.1`, an early alpha of the stage-zero host in `host/`.
-> It implements scalars, structs, arrays, maps, results and options.
+> It implements scalars, structs, enums, arrays, maps, results and options.
 > It cannot compile itself and has no regions or resources.
 
 This document is the contract for what the alpha accepts and how programs behave.
@@ -12,8 +12,13 @@ Anything it does not list is rejected with a diagnostic.
 ```text
 sugu check [--json] PATH        check a program; print nothing on success
                                 (--no-cache checks every module again)
-sugu run PATH                   check, then interpret the program
-sugu PATH                       the same, when PATH ends in .sg or has a slash
+sugu run PATH [ARGUMENT]...     check, then run the program
+sugu PATH [ARGUMENT]...         the same, when PATH ends in .sg or has a slash
+sugu --read FOLDER PATH ...     the same, and let it read the files in FOLDER
+sugu --write FOLDER PATH ...    the same, and let it write files there
+sugu --run NAME PATH ...        the same, and let it start this program, once for each
+sugu --interpret PATH ...       the same, without generating machine code
+                                (also after `run`)
 sugu test [--json] PATH         run the tests in a file or package
 sugu test --faults [--json] PATH
                                 plant faults and list those that no test notices
@@ -35,16 +40,23 @@ modules. `check` includes unused modules and still type-checks tests, which
 may allocate even when the target has no allocator. `build` checks only
 the modules it compiles and leaves tests out. Creating or growing an array or
 map, or freeing its storage, requires an allocator. Borrowed reads work without
-one. For text, only `+`, `String#slice`, `String#join` and
-`String#fromInt` require an allocator, even when the result would be empty.
+one. For text, only `+`, `String#slice`, `String#join`,
+`String#fromInt`, `String#fromFloat` and `String#fixed` require an allocator, even when the result would be empty.
 This checks Sugu operations, not the C library or the OS.
 
 For a package, `check` reads each file and reuses a successful check when
 the source text is unchanged, its imports still exist and the declarations
 it used still match. An edit to a private function only rechecks its file.
-Results live in `check` beside the object cache described below, up to 64 MiB.
+Results live in `check-2` beside the object cache described below, up to 64 MiB.
 You can delete them at any time. `--no-cache` skips both reading and writing
 the cache and works with `--json`.
+
+On Linux amd64 and Apple silicon, `run` reuses machine code for unchanged
+modules of a package. It checks that the declarations they use still match
+and that the program needs the same functions and stack checks. The code
+and function summaries live in `code-1` beside `check-2`, up to 256 MiB.
+You can delete them at any time. Running a single file or passing
+`--interpret` skips this cache.
 
 `fmt` gives every program one layout, whatever its line breaks and spacing were. A
 statement or signature stays on one line if it fits in 100 columns. Otherwise it breaks
@@ -54,10 +66,13 @@ stand beside or above, and at most one blank line is kept between statements. A 
 a syntax error is reported and left as it is. `fmt --check` changes nothing, prints the
 files that would change and exits with 1 if there are any.
 
-`interface` prints exported structs followed by exported function signatures,
+`interface` prints exported structs and enums followed by exported function signatures,
 with each module under a `// PATH` comment. `--no-docs` leaves out the
-documentation. It reports syntax errors and mistakes in exported declarations,
-and leaves the rest to `check`.
+documentation. For a single file, `interface` looks for the nearest enclosing
+directory with a `main.sg`. It follows imports needed by public declarations
+from that root and prints only the requested file. Without a `main.sg`, pass
+the directory to resolve local imports. It reports syntax errors and mistakes
+in exported declarations, and leaves the rest to `check`.
 
 Each module becomes one C file. `build` compiles them in parallel and links
 them. The C goes to the compiler on standard input, and object files live in a
@@ -69,8 +84,8 @@ because the generated code uses `__builtin_*_overflow`. `build` refuses an
 `OUTPUT` that is a source file of the program or any other existing `.sg` file,
 including through a symlink.
 
-`build` keeps object files in `$XDG_CACHE_HOME/sugu/objects`, or `~/.cache/sugu/objects`
-(`~/Library/Caches/sugu/objects` on macOS), and reuses those of modules that haven't
+`build` keeps object files in `$XDG_CACHE_HOME/sugu/objects-2`, or `~/.cache/sugu/objects-2`
+(`~/Library/Caches/sugu/objects-2` on macOS), and reuses those of modules that haven't
 changed. A new compiler, option or system header compiles everything again. The folder
 holds up to 256 MB, drops what was unused for longest, and can be deleted at any time.
 On a package build, Sugu follows imports from `main.sg`. When a module's check
@@ -78,6 +93,24 @@ is current and its object is intact, Sugu links the object without checking the
 module or generating its C again. A missing object triggers an ordinary build
 that generates all the C and still reuses any intact objects.
 `build --no-cache` bypasses both caches.
+
+Sugu links what lies in its cache, so it uses one only if nobody else can change it: the
+folder, its entries and every folder above must belong to you or the system, and not be
+writable by others or a group. Folders like `/tmp`, where only the owner of something can
+replace it, are fine, and so is everything below a folder that is closed to others. Without
+a safe cache, Sugu works as with `--no-cache` and doesn't say so. The usual reason is a
+`~/.cache` that a group can write to, in a home that others can enter. `chmod g-w ~/.cache`
+helps. On macOS, Sugu doesn't look at access lists, so give no other user access to your
+caches with one.
+
+The unfinished parts of a build lie in the cache as well, also with `--no-cache`, or in the
+temporary folder if the cache can't be used. A build that was stopped can leave some, and a
+build on a later day removes them.
+
+With `CPATH`, `C_INCLUDE_PATH`, `COMPILER_PATH`, `GCC_EXEC_PREFIX`, `CCC_OVERRIDE_OPTIONS` or
+`SDKROOT` set, no object is reused or kept, because what they lead to can change at any
+moment. Sugu can't protect a build from what these variables and `LIBRARY_PATH` name, so
+point none of them at a folder that a script may write to.
 
 A `CC` that is a script gets no cache. If yours is another kind of wrapper that changes
 its own options, pass `--no-cache`.
@@ -95,6 +128,10 @@ is for reading and doesn't compile as one file.
 | 2 | invalid command line |
 | 70 | internal compiler error: the IR validator rejected the compiler's own output |
 | 101 | the program panicked (`run`, and native executables) |
+| 141 | nobody reads the output any more (`run`, and native executables) |
+
+A program that runs can choose any status from 0 to 255 for itself, as described under
+[arguments and input](#arguments-and-input).
 
 ### Diagnostics
 
@@ -135,21 +172,21 @@ also reports at most one body error per function, in source order.
 - A first line that starts with `#!` is skipped, so an executable file with
   `#!/usr/bin/env sugu` on top runs by itself.
 - `//` starts a comment that runs to the end of the line. There are no block
-  comments. Lines starting with `///` document the struct or function below
+  comments. Lines starting with `///` document the struct, enum or function below
   them. Inside braces they are ordinary comments, and
   so is a line with four or more slashes anywhere.
 - Spaces, tabs, and carriage returns separate tokens. Newlines end statements
   (see [Statement ends](#statement-ends)).
 - Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. Identifiers are ASCII only;
   non-ASCII text may appear only in strings and comments.
-- Keywords: `import export struct move fn let if else while for in return break continue true false and or not try match None`.
+- Keywords: `import export struct enum move fn let if else while for in return break continue true false and or not try match None`.
 - Reserved words, rejected wherever they appear with "this alpha does not
-  support": `enum async await region trait`. The word `mut` is reserved for use after `&`.
+  support": `async await region trait`. The word `mut` is reserved for use after `&`.
 
 ### Statement ends
 
 A newline ends a statement when it follows a token that can end one: an
-identifier, an integer or string literal, `true`, `false`, `None`, `return`, `break`,
+identifier, a number or string literal, `true`, `false`, `None`, `return`, `break`,
 `continue`, `)`, `]` or `}`.
 Newlines inside parentheses or square brackets never end a statement, so argument and parameter
 lists may span lines. Other newlines are ignored, so a line ending in `+`, `,`,
@@ -157,7 +194,8 @@ lists may span lines. Other newlines are ignored, so a line ending in `+`, `,`,
 
 Consequences:
 
-- `else` must be on the same line as the `}` before it.
+- After an `if`, `else` must be on the same line as the `}` before it.
+  A `match` arm starting with `else` goes on its own line.
 - A line that starts with a binary operator does not continue the line above.
 - Semicolons are not used and are rejected.
 
@@ -178,12 +216,14 @@ Consequences:
 | Type | Values |
 | --- | --- |
 | `Int` | signed 32-bit integers, -2147483648 to 2147483647 |
+| [`Float`](#decimal-numbers) | finite 64-bit decimal numbers, such as `1.5` |
 | `Bool` | `true`, `false` |
 | [`String`](#strings) | immutable UTF-8 text |
 | [`Array<T>`](#arrays) | an ordered, growable list of values of one type |
 | [`Map<K, V>`](#maps) | values looked up by integer or text keys, visited in insertion order |
 | [`Result<T, E>`](#recoverable-failures) | either a success `Ok(T)` or a failure `Err(E)` |
 | [`Option<T>`](#optional-values) | either a value `Some(T)` or `None` |
+| [Named enum](#enums) | one of the declared cases, with or without a value |
 | [Named struct](#structs) | one or more fields of any of these types, including structs |
 
 There are no implicit conversions. A function without `-> Type` returns no value;
@@ -224,7 +264,8 @@ fn main() {
   The compiler cannot infer the other type from `let r = Ok(3)`.
 - `try e` evaluates `e` once. For `Ok(value)` it gives the value. For
   `Err(error)` it immediately returns `Err(error)` from the enclosing function.
-  Both result types must have exactly the same error type. Their success types
+  Both result types must have exactly the same error type, unless an
+  [`else`](#another-error-for-try) says what to return. Their success types
   may differ. Write `(try read()).field` to select a field of the success value.
 - A failed `try` skips the rest of the expression and function. Earlier writes
   stand. Earlier arguments and other live owners are released as on return.
@@ -235,15 +276,89 @@ fn main() {
   one statement or a block. There are no wildcard or nested patterns.
 - A result is move-only if either payload type is move-only. For a stored
   owner write `try move r` or `match move r`. The chosen payload becomes
-  yours. The usual rules for borrowing, moving and copying apply inside
+  yours. To inspect it in place, use [`match &r`](#copying-moving-and-borrowing).
+  The usual rules for borrowing, moving and copying apply inside
   constructors and arms. Both arms that continue must leave a variable
   initialized for it to be used after the match.
 - An expression statement cannot discard a `Result`. Handle it, return it,
   store it or pass it on. Write `try require(&mut p, "(")` when only failure
   matters. The success value can be discarded unless it too is a result.
-- Arrays, maps, results, options and structs may nest up to 32 levels in total.
+- Arrays, maps, results, options, structs and enums may nest up to 32 levels in total.
   A result or option holds a tag and space for its largest payload, with
   the same 4,096-byte limit as a struct.
+
+### Another error for `try`
+
+A function often calls others that fail in different ways. `else` after a `try` says what
+this function returns instead.
+
+```sugu
+import std::json
+import std::text
+
+fn port(config: String) -> Result<Int, String> {
+    let doc = try json#parse(config) else e => Err("not JSON at byte " + String#fromInt(e.at))
+    let word = try json#stringField(&doc, doc.root, "port") else Err("no port")
+    return Ok(try text#parseInt(word) else Err("the port is no number"))
+}
+
+test "says what is wrong" {
+    expect(port("{\"port\":\"80\"}"), Ok(80))
+    expect(port("{\"port\":\"x\"}"), Err("the port is no number"))
+    expect(port("{}"), Err("no port"))
+    expect(port("{"), Err("not JSON at byte 1"))
+}
+```
+
+- After `else` stands `Err(...)` or `None`, whichever the function returns. It is evaluated
+  only if the `try` fails, and the function returns it at once.
+- `else e => Err(...)` names the error of the failed `Result` first. `e` is a variable of its
+  own, by the same rules as in an arm of `match`. Without a name, the error is released.
+  A failed `Option` has nothing to name.
+- It isn't a value to go on with, so `else 0` is an error. Use `match` for that.
+- `else` stands on the line where the `try` ends, except inside parentheses, where line
+  breaks don't count. Inside a larger expression, put both in parentheses, as in
+  `1 + (try f() else None)`. An argument doesn't need them.
+- The value after `else` can fail as well, as in `Err(try reason())`. The function then
+  returns that failure.
+- What moves after `else` is only gone if the `try` failed, and then the function has ended.
+
+### Success without a value
+
+Some functions can fail but have nothing to give back. They return `Result<Nothing, E>`.
+
+```sugu
+fn check(age: Int) -> Result<Nothing, String> {
+    if age < 0 {
+        return Err("an age can't be negative")
+    }
+    return Ok()
+}
+
+fn both(a: Int, b: Int) -> Result<Nothing, String> {
+    try check(a)
+    try check(b)
+    return Ok()
+}
+
+fn main() {
+    match both(3, -1) {
+        Ok => print("fine")
+        Err(reason) => print(reason)
+    }
+}
+```
+
+- `Nothing` stands only in the first place of a `Result`. There is no value of it, and no
+  variable, field, parameter or list can have it as its type.
+- `Ok()` is the success. The end of the function doesn't stand for it, so a forgotten
+  `return Ok()` is an error like any missing return.
+- The arm is `Ok =>`, without a name. `Ok(value) =>` is an error here, and `Ok =>` is one
+  where there is a value.
+- `try f()` stands alone as a statement. It gives nothing that could be used.
+- Everything else is as for other results: it can't be ignored, and it can be stored,
+  passed on and compared, as in `expect(check(3), Ok())`.
+- A host writes `Result<(), E>` in Rust.
 
 ### Optional values
 
@@ -279,16 +394,14 @@ fn main() {
 - In a function returning `Option<U>`, `try` on an `Option<T>` gives the
   value of `Some` or immediately returns `None`. The two payload types may
   differ. Evaluation order, short-circuiting and cleanup follow the result
-  rules. To switch between an option and a result, use `match` and choose
-  the other outcome explicitly, for example `None => return Err("missing")`.
+  rules. To switch between an option and a result, say what to return
+  [after `else`](#another-error-for-try).
 - An option is move-only exactly when its payload type is, even when empty.
   Use `match move x` or `try move x` for a stored move-only option.
-  An expression statement may discard an option.
+  Use [`match &x`](#copying-moving-and-borrowing) to keep it. An expression
+  statement may discard an option.
 
-### Enums (planned)
-
-The compiler still rejects `enum` and `match &`. These rules describe the next
-addition to the alpha.
+### Enums
 
 An enum lists the cases a value can have. Here a word carries its spelling
 and the end of input has no spelling. An empty word is still a word.
@@ -326,13 +439,11 @@ fn main() {
   parameter or return type. It counts as one of the 32 nesting levels.
   The tag, largest payload and padding must fit in 4,096 bytes. An enum
   cannot contain itself, even indirectly through an array or another type.
-  The diagnostic suggests storing nodes in an array and referring to
-  children by index.
+  To represent a tree, store the nodes in an array and refer to children by index.
 - Use `==` and `!=` on two values of the same copyable enum only when
   **every** case has no payload. Equal values have the same case.
   Enums cannot be map keys. Only results and options support `try`.
-  In a test, `expect` compares the case first,
-  then any payload by the usual rules.
+  In a test, `expect` compares the case first, then any payload.
 
 #### Matching cases
 
@@ -412,6 +523,88 @@ fn main() {
   of the same struct are free. Elements of one array or map overlap even
   at different indices or keys. `match &mut` is reserved for later.
 
+### Decimal numbers
+
+```sugu
+fn average(xs: &Array<Float>) -> Option<Float> {
+    if Array#len(&xs) == 0 {
+        return None
+    }
+    let total = 0.0
+    for x in &xs {
+        total = total + x
+    }
+    return Some(total / Float#fromInt(Array#len(&xs)))
+}
+
+test "the average of nothing is missing" {
+    let prices = [1.5, 2.0, 4.0]
+    expect(average(&prices), Some(2.5))
+    expect(String#fixed(7.0 / 3.0, digits: 2), "2.33")
+    prices = []
+    expect(average(&prices), None)
+}
+```
+
+A `Float` is a 64-bit number as in most other languages (IEEE 754 binary64). It holds about
+16 decimal digits, so most results are rounded: `0.1 + 0.2` is `0.30000000000000004`. For
+money, count cents in an `Int`.
+
+- **Literals** have a point with digits on both sides, an exponent or both: `1.5`, `0.25`,
+  `6.02e23`, `1e-9`. The part before the point has no leading zeros. The exponent is a small
+  `e`, then perhaps a `-`, then digits without leading zeros. So `1e0` is fine, and `1E5`,
+  `1e+5` and `1e05` are errors. A literal is rounded to the closest `Float`. It is an error if
+  that is beyond the largest one, or zero although the literal isn't.
+- **`Int` and `Float` never mix.** `x * 2` is an error that suggests `2.0`, and `x * n` one
+  that suggests `Float#fromInt(n)`.
+- **Operators** are `+ - * / %`, unary `-`, `== !=` and `< <= > >=`. Each result is the
+  closest `Float` to the exact one, and the even one of two that are equally close. `a % b`
+  is what remains after cutting `a / b` to a whole number, as for `Int`. It is always exact
+  and has the sign of `a`.
+- **Every `Float` is a finite number.** There is no infinity and no "not a number". A result
+  that is still beyond the largest one, about `1.8e308`, after rounding panics with
+  `float overflow`. Adding `1.0` to the largest one gives the largest one. Dividing by zero, also
+  with `%`, panics with `division by zero`. So the first step that goes wrong is the one that
+  shows, and `x == x` always holds.
+- **There is one zero.** Nothing in a program, and no host, can see the `-0.0` of other
+  languages. It always shows as `0.0`. A result too small to differ from zero is zero, without
+  a panic.
+- A program gives the same results on every system, interpreted and native. A compiler may not
+  join two operations into one that rounds differently.
+- A `Float` can't be a map key.
+
+| Function | Result |
+| --- | --- |
+| `Float#fromInt(value: Int)` | the same number as a `Float`, always exact |
+| `Float#round(value: Float)` | the nearest `Int`. A half goes away from zero, so `2.5` gives 3 and `-2.5` gives -3 |
+| `Float#floor(value: Float)`, `Float#ceil(value: Float)` | the nearest `Int` that isn't larger, or isn't smaller |
+| `Float#sqrt(value: Float)` | the square root as a `Float`, rounded like an operator. A negative number panics with `square root of a negative number` |
+| `String#fromFloat(value: Float)` | the text that `print` shows |
+| `String#fixed(value: Float, digits: Int)` | the number with exactly this many digits after the point, from 0 to 100. Anything else panics with `digits out of range` |
+
+`round`, `floor` and `ceil` panic with `integer overflow` if the result doesn't fit in an `Int`.
+
+**Text.** `print` and `String#fromFloat` round the exact value of the number to as few digits
+as possible, so that they still read back as the same number. A half goes to the even digit.
+
+- From `0.0001` up to but not including `1e16`, without looking at the sign, they are written
+  out, always with a point: `3.0`, `-2.0`, `1234567.25`. Zero is `0.0`.
+- Outside of that they have an exponent: `1e16`, `1.5e-7`. So the text is always a literal, or
+  one with a minus sign.
+- `String#fixed` rounds the exact value of the number, a half to the even digit. `2.675` gives
+  `2.67`, because the closest `Float` lies a little below it. A result that rounds to zero has
+  no minus sign.
+
+`text#parseFloat(text: String) -> Result<Float, String>` reads such a text, whole numbers such
+as `3`, and all that JSON allows, such as `1E+5`. Like `parseInt`, it fails with a message for
+anything else, also for spaces around it, and for a number that is beyond the largest one
+after rounding. One too small gives `0.0`.
+
+A host in Rust uses `f64` and never gets a `-0.0` from a script. If it gives a script an infinity
+or "not a number", the call fails with an error. In generated C a `Float` is a `double`, where
+a zero can have a sign. Compile that C with `-ffp-contract=off` and link it with `-lm`, as
+`sugu build` does.
+
 ### Strings
 
 ```sugu
@@ -436,6 +629,7 @@ name, as in `import String as labels`. Arguments can be named as shown.
 | `String#slice(text: String, start: Int, end: Int)` | New `String` containing the bytes from `start` up to but excluding `end`. |
 | `String#join(parts: &Array<String>, separator: String)` | One `String` with the separator between successive parts. No parts gives `""`. |
 | `String#fromInt(value: Int)` | Decimal `String`, with a minus sign only for negative values and no leading zeros. |
+| `String#fromCodePoint(value: Int)` | `Some` with the character that has this number in Unicode, such as `"é"` for 233, or `None` if there is none. That is a negative number, one above 1,114,111, and 55,296 to 57,343, which only UTF-16 uses. 0 gives a NUL character. |
 
 `String#len("é")` is 2. Its bytes are 195 and 169. Use `String#byteAt`
 to read either byte. Brackets like `name[0]` work on arrays and maps.
@@ -448,6 +642,7 @@ line without keeping the rest of the line.
 `+` concatenates two strings. Each addition copies both sides. For many parts,
 use `String#join`, which allocates the result once. `==` and `!=` compare
 the exact bytes, without case folding or Unicode normalization.
+`<`, `<=`, `>` and `>=` go by the bytes as well, so `"Z" < "a"` and `"10" < "9"` are true.
 
 ### Structs
 
@@ -473,7 +668,7 @@ fn invert(p: &mut Pixel) {
   any type, including a struct declared later or imported from
   another module. Only public types can appear in an exported struct.
   Struct names cannot reuse a scalar or function name.
-- A struct cannot contain itself, even through other structs. A path through
+- A struct cannot contain itself, even through other types. A path through
   a value can cross up to 32 structs, including the outermost one. The whole
   value, including any padding between fields or at the end, must fit in 4,096 bytes.
 - Construct a value with `Pixel(r: 12, g: 34, b: 56, a: 128)`. Give every field
@@ -603,6 +798,67 @@ sugu build examples/undo.sg -o undo
 ./undo
 ```
 
+#### Sorting, adding up and searching
+
+```sugu
+struct Person {
+    name: String
+    age: Int
+}
+
+test "sort people by age, then add them up" {
+    let people = [Person(name: "Bo", age: 41), Person(name: "Al", age: 7)]
+    Array#sortBy(&mut people, by: .age)
+    expect(people[0].name, "Al")
+
+    let ages: Array<Int> = []
+    for person in &people {
+        Array#push(&mut ages, person.age)
+    }
+    expect(Array#sum(&ages), 48)
+    expect(Array#max(&ages), Some(41))
+    expect(Array#find(&ages, 41), Some(1))
+}
+
+test "print the keys of a map in order" {
+    let stock: Map<String, Int> = Map()
+    stock["pear"] = 2
+    stock["apple"] = 5
+    let names = Map#keys(&stock)
+    Array#sort(&mut names)
+    expect(names, ["apple", "pear"])
+}
+```
+
+| Function | What it does | Elements |
+| --- | --- | --- |
+| `Array#sort(&mut xs)` | Puts the elements in order, smallest first | `Int`, `Float`, `String` |
+| `Array#sortBy(&mut rows, by: .field)` | Puts structs in order by one field | structs, also `move struct` |
+| `Array#reverse(&mut xs)` | Turns the order around | any |
+| `Array#sum(&xs)` | Adds them up from the left, starting with 0 | `Int`, `Float` |
+| `Array#min(&xs)`, `Array#max(&xs)` | `Some` with the smallest or largest, or `None` for an empty array | `Int`, `Float`, `String` |
+| `Array#contains(&xs, value)` | Whether an element equals the value, as a `Bool` | whatever `==` compares |
+| `Array#find(&xs, value)` | `Some` with the index of the first such element, or `None` | whatever `==` compares |
+| `Map#keys(&map)` | A new array with the keys, in the order of the map | |
+
+- **Order.** Numbers go by value. Text goes by its bytes, so `"Z"` comes before `"a"`, and
+  `"10"` before `"9"`. `min` and `max` use the same order.
+- **`descending: true`** turns the order of `sort` and `sortBy` around, as in
+  `Array#sortBy(&mut rows, by: .count, descending: true)`. It can be any `Bool`, and always
+  has its name.
+- **Equal elements keep their order** in `sortBy`, in both directions. To sort by two fields,
+  sort by the less important one first.
+- **`by:` takes a field** of the struct, or one inside it, such as `.person.age`. The dot
+  stands for each element. The field must be an `Int`, `Float` or `String` that this module
+  may read. The path can't lead through an array, a map or a payload. It is no value, so it
+  can't be stored or given to a function of your own.
+- `sum` checks each step. It panics with `integer overflow` or `float overflow`, even if later elements would bring it back.
+- Sorting and reversing happen in place. They move elements and copy none, need no
+  allocator and can't run out of memory. Only `Map#keys` makes storage.
+- These functions are written in Sugu, and each call gets its own copy for its types. So
+  whatever goes wrong inside names the place of the call. A call counts as one level of the [call depth](#runtime-behavior), and
+  `sortBy` takes a few more for many rows.
+
 ### Maps
 
 A `Map<K, V>` holds one value per key. This word count prints each word once,
@@ -718,6 +974,10 @@ fn brighten(tiles: &mut Array<Tile>) -> Int {
 
 - The array can be a variable, a field or an element, as in any borrow. Its indices and
   its length are evaluated once, before the first round. An empty array runs zero times.
+- With `&`, it can also be a value without a name, as in `for word in &text#split(line, " ")`,
+  `for x in &(try f())` or `for n in &[1, 2, 3]`, or a part of one, as in
+  `for row in &load().rows`. It is evaluated once and belongs to the loop,
+  which releases it at the end, also after `break` or `return`. A map works in the same way.
 - In the body, `x` is another name for the current element. With `&`, it can only be read,
   like a `&` parameter. With `&mut`, the body may assign to it, change its fields, lend it
   with `&mut x` and replace it. Used as a value, a copyable `x` gives a copy. It can't be
@@ -735,12 +995,15 @@ fn brighten(tiles: &mut Array<Tile>) -> Int {
 ### Grammar
 
 ```ebnf
-file      = { import FN_END } { ( fn_decl | struct_decl | test ) FN_END } ;  (* FN_END: newline or end of file *)
+file      = { import FN_END } { ( fn_decl | struct_decl | enum_decl | test ) FN_END } ;  (* FN_END: newline or end of file *)
 import    = "import" IDENT { "::" IDENT } [ "as" IDENT ] ;
 struct_decl = [ "export" ] [ "move" ] "struct" IDENT "{" field { field } "}" ;
 field     = IDENT ":" type END ;
+enum_decl = [ "export" ] [ "move" ] "enum" IDENT "{" case { case } "}" ;
+case      = IDENT [ "(" type [ "," ] ")" ] END ;
 test      = "test" STRING block ;
-fn_decl   = [ "export" ] "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
+fn_decl   = [ "export" ] "fn" IDENT "(" [ params ] ")" [ "->" type ] [ needs ] block ;
+needs     = "needs" "{" IDENT { "," IDENT } [ "," ] "}" ;
 params    = param { "," param } [ "," ] ;
 param     = IDENT ":" [ mode ] type ;
 mode      = "&" [ "mut" ] ;
@@ -748,18 +1011,20 @@ type      = [ IDENT "::" ] IDENT | "Array" "<" type ">" | "Result" "<" type "," 
           | "Option" "<" type ">" | "Map" "<" type "," type ">" ;
 
 block     = "{" { stmt END } "}" ;          (* END: a statement-ending newline, or before "}" *)
-stmt      = let | assign | if | while | for | match | return | "break" | "continue" | expr ;
-match     = "match" expr "{" arm END arm END "}" ;
-arm       = ( ( "Ok" | "Err" | "Some" ) "(" IDENT ")" | "None" ) "=>" ( stmt | block ) ;
+stmt      = let | assign | if | while | for | match | provide | return | "break" | "continue" | expr ;
+provide   = "provide" "{" given { "," given } [ "," ] "}" block ;  (* only in tests *)
+given     = IDENT "=" [ "&" ] expr ;
+match     = "match" [ "&" ] expr "{" arm END { arm END } "}" ;
+arm       = ( IDENT [ "(" IDENT ")" ] | "None" | "else" ) "=>" ( stmt | block ) ;
 let       = "let" IDENT [ ":" type ] "=" expr ;
-assign    = IDENT { selector } "=" expr ;
+assign    = IDENT { selector } ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) expr ;
 selector  = "." IDENT | "[" expr "]" ;
 if        = "if" expr block [ "else" ( block | if ) ] ;
 while     = "while" expr block ;
 for       = "for" IDENT "in" ( expr ".." expr | mode expr ) block ;
 return    = "return" [ expr ] ;
 
-expr      = or ;
+expr      = or [ "else" [ IDENT "=>" ] expr ] ;   (* `else` only after a "try" *)
 or        = and { "or" and } ;
 and       = not { "and" not } ;
 not       = "not" not | compare ;
@@ -767,11 +1032,12 @@ compare   = sum [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) sum ] ;
 sum       = product { ( "+" | "-" ) product } ;
 product   = unary { ( "*" | "/" | "%" ) unary } ;
 unary     = ( "-" | "try" ) unary | "move" IDENT | primary { selector } ;
-primary   = INT | STRING | "true" | "false" | "None" | IDENT | call | array | "(" expr ")" ;
+primary   = INT | FLOAT | STRING | "true" | "false" | "None" | IDENT | call | construct | array | "(" expr ")" ;
+construct = [ IDENT "::" ] IDENT "#" IDENT [ "(" expr [ "," ] ")" ] ;
 array     = "[" [ expr { "," expr } [ "," ] ] "]" ;
 call      = [ IDENT ( "#" | "::" ) ] IDENT "(" [ args ] ")" ;
 args      = arg { "," arg } [ "," ] ;
-arg       = [ IDENT ":" ] [ mode ] expr ;
+arg       = [ IDENT ":" ] ( [ mode ] expr | "." IDENT { "." IDENT } ) ;
 ```
 
 Precedence runs from loosest to tightest: `or`, `and`, `not`, comparisons,
@@ -805,10 +1071,11 @@ package that is only tested needs no `main`.
 - `expect(actual, expected)` compares two values of one type. It compares a struct
   field by field and an array by length, then element by element. For a result
   it checks `Ok` or `Err` first, then the payload, as in `expect(first(""), Err("empty input"))`.
-  For an option it checks presence first, then the value of `Some`.
+  For an option it checks presence first, then the value of `Some`. An enum
+  compares by case, then by payload.
   The test ends at the first difference and names the full field path, such as `to.x`.
   Checking a variable or field this way leaves its owner in place.
-- The expected value must be written out: a number, text, `true`, `false`, `None`, or a struct, result, option or array made
+- The expected value must be written out: a number, text, `true`, `false`, `None`, or a struct, enum, result, option or array made
   of those. To check something that has no single answer, compare it yourself, as in
   `expect(sum == total, true)`.
 - A test without an `expect` is an error. One that finishes without reaching an `expect`
@@ -819,7 +1086,7 @@ package that is only tested needs no `main`.
 - `check` also checks tests. `run`, `build`, `emit c`, `interface` and embedded scripts
   leave them out.
 - `test` is special only at the top level, before a string. The names of the tests in a
-  file must differ. No function or struct can be called `expect`.
+  file must differ. No function, struct or enum can be called `expect`.
 
 `test --json` prints one object: `errors` is the list `check --json` gives, `passed` is a
 number, and `failed` lists the failures with `test`, `test_file`, `test_line`, `file`,
@@ -866,7 +1133,7 @@ fn main() {
 
 - Imports precede all declarations. Here `net::http` means `net/http.sg` under
   the package root. Without `as client`, the call would be `http#listen(8080)`.
-- Each import binds one name in its file. No other import, struct or function in that
+- Each import binds one name in its file. No other import, struct, enum or function in that
   file may have the same name. A parameter or variable may, as in
   `fn clean(text: String) -> String { return text#trim(text) }`, because `text#` and
   `text::` always mean the module.
@@ -894,18 +1161,652 @@ fn main() {
 - `sugu interface std` prints everything the library offers, and `sugu interface std::math`
   one module of it.
 - `std::math` has `min`, `max`, `clamp` and `abs`.
+- `std::input` has [`line`](#reading-lines), and `std::files` has [`read`](#reading-a-file),
+  [`list`](#listing-a-folder), and [`create` and `overwrite`](#writing-a-file).
+- `std::process` has [`run`](#starting-programs).
+- `std::path` has [`join`, `name`, `parent` and `extension`](#working-with-paths).
+- `std::json` [reads JSON and quotes strings](#reading-json).
 - `std::text` has `startsWith`, `endsWith`, `contains`, `find`, `findFrom`, `split`,
-  `lines`, `trim`, `replaceAll` and `parseInt`. They compare exact bytes, like `==`.
+  `splitOnce`, `lines`, `trim`, `replaceAll`, `parseInt` and `parseFloat`. They compare exact bytes, like `==`.
 - No package can have a module called `std`, or a folder of that name with `.sg` files.
 - A panic inside the library names its module as the place, as in `at std::math:45:16`.
 
+#### Working with paths
+
+To read a line like `file=photos/été.png`, split it at the first `=`. Any later
+`=` stays in the file name.
+
+```sugu
+import std::path
+import std::text
+
+fn main() {
+    match text#splitOnce("file=photos/été.png", separator: "=") {
+        Some(parts) => print(parts.before, path#name(parts.after))  // file été.png
+        None => print("missing separator")
+    }
+}
+```
+
+`text#splitOnce` gives `Some(Parts)` with the strings `before` and `after`. Either can be
+empty. An empty separator or one that doesn't occur gives `None`.
+
+| Call | Result |
+| --- | --- |
+| `path#join("photos", "été.png")` | `"photos/été.png"` |
+| `path#join(".", "été.png")` | `"été.png"` |
+| `path#join("", "été.png")` | `"été.png"` |
+| `path#name("photos/été.png")` | `"été.png"` |
+| `path#parent("photos/été.png")` | `Some("photos")` |
+| `path#parent("été.png")` | `None` |
+| `path#extension("backup.tar.gz")` | `Some("gz")` |
+
+The last `/` separates the parent and name. The last dot in the name starts the
+extension. A name without a dot, or with its last dot at either end, has no extension.
+
+For `"."` (the [root of the allowed folder](#listing-a-folder)) or `""`, `join` returns the
+name unchanged. Otherwise it puts one `/` between the parts as written. Only
+[file operations](#reading-a-file) check the path. For example, `path#join("photos", "/a")`
+gives `"photos//a"`, which `files#read` refuses.
+
+#### Reading JSON
+
+This program reads the titles from a list of issues. It handles invalid JSON separately
+from a missing title.
+
+```sugu
+import std::json
+
+fn titles(doc: &json::Document) -> Option<Array<String>> {
+    let rows = try json#items(&doc, doc.root)
+    let found: Array<String> = []
+    for row in &rows {
+        Array#push(&mut found, try json#stringField(&doc, row, "title"))
+    }
+    return Some(move found)
+}
+
+fn main() {
+    match json#parse("[{\"title\":\"First\"},{\"title\":\"Second\"}]") {
+        Ok(doc) => match titles(&doc) {
+            Some(names) => print(String#join(&names, ", ")) // First, Second
+            None => print("expected a list of issues with titles")
+        }
+        Err(e) => print("invalid JSON at byte", e.at, e.reason)
+    }
+}
+```
+
+`json#parse(source: String) -> Result<Document, Error>` reads one complete JSON value.
+An error gives the zero-based byte offset `at` and a short `reason`. Parsing accepts
+up to 128 nested arrays and objects. It rejects comments, trailing commas, extra input,
+unescaped control characters and unpaired UTF-16 surrogates in `\u` escapes.
+
+Start at `doc.root`. A `json::Value` is copyable and has six cases. You can `match`
+on `Null`, `Boolean(b)`, `Number(spelling)`, `Text(s)`, `List(i)` or `Object(i)`.
+The last two hold indexes into the document that owns the containers. Pass those
+values back to the same document. The document itself is move-only.
+
+Each lookup below returns `Some` of the result, or `None` for the wrong kind,
+a missing field, an index out of range or a number that doesn't fit. A field
+whose value is `null` gives `Some(json::Value#Null)`.
+
+| Call | Result inside `Some` |
+| --- | --- |
+| `json#field(&doc, v, "title")` | the field as a `Value`. The last occurrence of a key wins. |
+| `json#stringField(&doc, v, "title")` | the decoded `String` in the field |
+| `json#intField(&doc, v, "count")` | the field as an `Int`, with the same rules as `int` |
+| `json#arrayField(&doc, v, "labels")` | an independent `Array<Value>` of the field's elements in order |
+| `json#keys(&doc, v)` | an `Array<String>` of distinct keys in order of first appearance |
+| `json#at(&doc, v, 0)` | the first element as a `Value` |
+| `json#items(&doc, v)` | an independent `Array<Value>` of the elements in order |
+| `json#string(v)` | the decoded `String` |
+| `json#boolean(v)` | the `Bool` |
+| `json#number(v)` | the exact number as a `String`, useful for large IDs |
+| `json#int(v)` | an `Int` for a number written without a fraction or exponent |
+| `json#float(v)` | the number rounded to a `Float` |
+
+Empty arrays and objects give `Some([])` for `items` and `keys` respectively.
+To write a JSON string, use `json#quote(text)`. It includes the surrounding quotes
+and escapes double quotes, backslashes and control characters.
+
+### Arguments and input
+
+This script counts what stands before the first space of each input line. Blank and
+indented lines count under `""`. It fails when a line starts with the word `error`.
+
+```sugu
+import std::input
+import std::text
+
+fn main(args: Array<String>) -> Int {
+    let counts: Map<String, Int> = Map()
+    while true {
+        match input#line() {
+            Some(line) => count(&mut counts, line)
+            None => break
+        }
+    }
+    for word in &counts {
+        print(word, counts[word])
+    }
+    if Map#has(&counts, "error") {
+        printError("found errors")
+        return 1
+    }
+    return 0
+}
+
+fn count(counts: &mut Map<String, Int>, line: String) {
+    let words = text#split(line, " ")
+    counts[words[0]] = Map#getOr(&counts, words[0], 0) + 1
+}
+
+test "counts errors" {
+    provide {Input = "error a\nok b\nerror c\n"} {
+        expect(main([]), 1)
+    }
+}
+```
+
+```sh
+make 2>&1 | sugu errors.sg
+```
+
+#### Starting and ending
+
+- `main` takes nothing, or one `Array<String>` by value. It gets every argument after
+  `PATH`, or after the name of a native program, in order and unchanged. Arguments that
+  start with `-` belong to the program too, so options for `sugu` come before `PATH`. The
+  name of the program isn't among them.
+- If `main` takes nothing, any argument stops the program before it starts, with a message
+  on stderr and status 2.
+- `main` returns nothing, which exits with 0, or an `Int` from 0 to 255 as the exit status.
+  Any other number panics with `exit status out of range`.
+- `main` can also return `Result<Nothing, String>`. `Ok()` exits with 0. `Err(message)` writes
+  the message and a line end to stderr, like `printError`, and exits with 1. With
+  [`else`](#another-error-for-try), a script needs just one line for each step that can fail.
+  Only the start of the program does this. A call to `main` gives the result.
+- A test can call `main` like any other function. Its result is then an ordinary number,
+  which may be out of that range.
+- `printError(…)` takes the same values as `print` and writes them to stderr. Everything
+  printed before appears first.
+- When the reader of the output has closed it, as `head` does, the next write ends the
+  program without a message, with status 141. Any other failure to write ends it with a
+  message on stderr and status 1. Neither is a panic.
+
+#### Reading lines
+
+`input#line()` gives the next line of the standard input, or `None` at its end. After the
+end, every further call gives `None`.
+
+- A line ends with `\n` or `\r\n`, which isn't part of the result. A lone `\r` is an
+  ordinary character. The last line counts even without a line end. These are the lines
+  that `text#lines` gives for the same text.
+- An empty line is `Some("")`. Empty input gives `None` at once.
+- Bytes that aren't valid UTF-8 become `\u{FFFD}` (�), one for each longest invalid part, as
+  browsers do. The same holds for arguments. A line with a zero byte keeps it.
+- What was printed before is visible before the program waits for input.
+- A line longer than a `String` can hold, or than the memory limit allows, panics with
+  `out of memory`. A failure to read panics with `cannot read input`.
+
+#### What a function needs
+
+A service is something outside the program that a function uses. There are four so far:
+`Input`, `FileRead` and `FileWrite` for [files](#files), and `Programs` for
+[starting programs](#starting-programs).
+
+- `needs {Input}` after the result says that a function uses it, also through the functions
+  it calls. `input#line` is declared as `fn line() -> Option<String> needs {Input}`.
+- An `export fn` that needs a service must say so. Another function may, and the checker works it
+  out if it doesn't. Naming a service that the function doesn't need is an error, as is an
+  unknown name or the same name twice.
+- `sugu interface` prints it. Adding it to an exported function is a change that callers
+  have to answer for in their own signature.
+- `needs` and `provide` are ordinary names everywhere else.
+
+#### Who provides it
+
+- `sugu run`, `sugu PATH` and native programs provide the standard input to `main`, because
+  whoever starts them chose what it is.
+- A [host that embeds Sugu](embedding.md) offers input or doesn't. A call to a function that
+  needs it is refused before any of its code runs if the host doesn't. Only the called
+  function counts, so a script that also contains a function that reads can still be used.
+- In a test, `provide {Input = text} { … }` gives `text` to everything called inside the
+  block, as if it were the whole standard input. The text is evaluated once, before the
+  block. What isn't read is dropped at the end, and an inner `provide` replaces an outer one
+  until its own end. `provide` can only stand in a test.
+- A test that uses a service outside `provide` is an error, so no test waits for a terminal
+  or depends on files.
+- Under `--no-alloc`, `input#line()` and a `main` with arguments are refused, because the
+  line and the array need storage.
+
+### Files
+
+A program can read files in one folder that it was allowed to use. This one lists the
+errors that are in the second log and not in the first.
+
+```sugu
+import std::files
+import std::text
+
+fn main(args: Array<String>) -> Int {
+    if Array#len(&args) != 2 {
+        printError("give the names of two logs")
+        return 2
+    }
+    match compare(args[0], args[1]) {
+        Ok(new) => return new
+        Err(reason) => match reason {
+            Missing => printError("there is no such file")
+            Disallowed => printError("that file name or link isn't allowed")
+            else => printError("cannot read it")
+        }
+    }
+    return 2
+}
+
+/// Prints every new error once. Gives 1 if there is one.
+fn compare(before: String, after: String) -> Result<Int, files::ReadError> {
+    let known: Map<String, Bool> = Map()
+    let old = text#lines(try files#read(before))
+    for line in &old {
+        known[line] = true
+    }
+    let found = 0
+    let new = text#lines(try files#read(after))
+    for line in &new {
+        if text#contains(line, part: "error") and not Map#has(&known, line) {
+            print(line)
+            known[line] = true
+            found = 1
+        }
+    }
+    return Ok(found)
+}
+
+test "only new errors count" {
+    let files: Map<String, String> = Map()
+    files["old"] = "error a\n"
+    files["new"] = "error a\nerror b\n"
+    provide {FileRead = &files} {
+        expect(compare("old", "new"), Ok(1))
+        expect(compare("old", "old"), Ok(0))
+        expect(compare("old", "none"), Err(files::ReadError#Missing))
+    }
+}
+```
+
+```sh
+sugu --read logs compare.sg monday.log tuesday.log
+```
+
+#### Reading a file
+
+`files#read(name)` gives the whole file as text. It is declared as
+`fn read(name: String) -> Result<String, ReadError> needs {FileRead}`.
+
+| `ReadError` | When |
+| --- | --- |
+| `Disallowed` | the name breaks a rule below, or leads through a symbolic link |
+| `Missing` | there is nothing with this name, also when a part before the last isn't a folder |
+| `NotAFile` | the last part is a folder, or something else that isn't a regular file |
+| `TooLarge` | it has more than 67,108,864 bytes |
+| `NotText` | it isn't valid UTF-8 |
+| `Failed` | anything else, such as a file that this user can't open |
+
+- A name is relative to the allowed folder and has one or more parts between `/`. A part
+  that is empty, `.`, `..` or longer than 255 bytes is disallowed, and so is a zero byte. So `/etc/hosts`, `a//b`,
+  `a/` and `../a` all give `Disallowed`, before anything is looked up.
+- The text has exactly the bytes of the file, with its line ends and zero bytes.
+- Every call reads again. A file that changes at the same time can give parts of both
+  versions. Bytes are counted as they arrive, so one that grows can still give `TooLarge`.
+- The size comes first. A file that is too large gives `TooLarge` even if it isn't UTF-8,
+  and `NotText` means that the whole file was read.
+- The text counts toward the [memory limit](embedding.md#execution-limits) like a line of
+  input, whether it comes from a folder or from a host. A script has 64 MiB for everything
+  it holds at once, and panics with `out of memory` beyond that. So a script that also
+  splits a file into lines can work with a few megabytes at a time. A native program is only
+  limited by the machine. In a test, the text is the one in the map and takes nothing extra.
+- Arguments are always UTF-8, so a program can't be given a file name that isn't. The `�`
+  that stands for wrong bytes only finds a file that has `�` in its name.
+
+#### Writing a file
+
+This script keeps the errors of a build in a new report.
+
+```sugu
+import std::files
+import std::input
+import std::text
+
+fn main(args: Array<String>) -> Int {
+    if Array#len(&args) != 1 {
+        printError("give the name of the report")
+        return 2
+    }
+    match save(args[0]) {
+        Ok => return 0
+        Err(reason) => match reason {
+            AlreadyExists => printError("there is a report with this name already")
+            else => printError("cannot write it")
+        }
+    }
+    return 1
+}
+
+fn save(name: String) -> Result<Nothing, files::WriteError> {
+    let errors: Array<String> = []
+    while true {
+        match input#line() {
+            Some(line) => {
+                if text#contains(line, part: "error") {
+                    Array#push(&mut errors, line + "\n")
+                }
+            }
+            None => break
+        }
+    }
+    return files#create(name, String#join(&errors, ""))
+}
+
+test "keeps errors and never replaces a report" {
+    let files: Map<String, String> = Map()
+    provide {Input = "ok\nerror a\n", FileWrite = &mut files} {
+        expect(save("today"), Ok())
+        expect(save("today"), Err(files::WriteError#AlreadyExists))
+    }
+    expect(files["today"], "error a\n")
+}
+```
+
+```sh
+make 2>&1 | sugu --write reports keep.sg today.txt
+```
+
+There are two functions, so a script always says whether an old file may be lost.
+
+| | There is no such file | There is one |
+| --- | --- | --- |
+| `files#create(name, text)` | makes it | `AlreadyExists`, and the file stays as it is |
+| `files#overwrite(name, text)` | makes it | has the new text afterwards |
+
+Both are declared with `(name: String, text: String) -> Result<Nothing, WriteError> needs
+{FileWrite}`.
+
+| `WriteError` | When |
+| --- | --- |
+| `Disallowed` | the name breaks a [rule for names](#reading-a-file), or a folder in it is a symbolic link. For `overwrite` also if the file itself is one. Also if it would land in the cache of Sugu |
+| `Missing` | a folder in the name doesn't exist. No folder is made |
+| `AlreadyExists` | only for `create`: something has this name, also a folder or a link |
+| `NotAFile` | only for `overwrite`: it is a folder, or something else that isn't a regular file |
+| `TooLarge` | the text has more than 67,108,864 bytes. A script runs out of memory before that, so only an app with a higher limit sees this |
+| `Failed` | anything else, such as a full disk or a file that this user can't change |
+
+- Anyone who opens the file sees all of the old text or all of the new one, also when the
+  write fails or the program is stopped. The new text first goes into a hidden file beside
+  it, which then takes the name in one step.
+- This is no promise about a power failure. The system may write to the disk later.
+- A program that is stopped in the middle, also with Ctrl-C, can leave the hidden file
+  behind. Its name starts with `.sugu-`. A write that fails removes it.
+- `overwrite` keeps the owner, group, permissions and access list of the old file. If it
+  can't, such as for a file of another user, it gives `Failed` and the file stays. The
+  same goes for a file with special bits, such as those of `sudo` that let it run as its
+  owner. A file that is read-only stays too, even if the folder would allow replacing it. Other hard links
+  to the old file keep the old text.
+- If two programs overwrite a file at the same time, the last one wins.
+- A disk without hard links, such as many USB sticks, gives `Failed` for `create`.
+- Nothing can delete, rename or append yet.
+- Sugu's own [cache](#commands) is closed to scripts, also if it lies in the folder of
+  `--write`, because Sugu runs what is in there. A write into it gives `Disallowed`. This
+  covers the default place and the one that `XDG_CACHE_HOME` names when the script starts,
+  but not one that only another start uses.
+- Writing needs a folder whose folders above can all be searched. Otherwise each write gives
+  `Failed`.
+
+#### Listing a folder
+
+This script counts the files in the allowed folder and everything below it.
+
+```sugu
+import std::files
+import std::path
+
+fn main() -> Result<Nothing, String> {
+    let files = try count(".") else Err("cannot look into every folder")
+    print(files, "files")
+    return Ok()
+}
+
+fn count(folder: String) -> Result<Int, files::ListError> {
+    let total = 0
+    for entry in &(try files#list(folder)) {
+        match entry.kind {
+            File => total += 1
+            Folder => total += try count(path#join(folder, entry.name))
+            else => {}
+        }
+    }
+    return Ok(total)
+}
+
+test "counts files in folders, too" {
+    let files: Map<String, String> = Map()
+    files["a.txt"] = ""
+    files["notes/b.txt"] = ""
+    files["notes/old/c.txt"] = ""
+    provide {FileRead = &files} {
+        expect(count("."), Ok(3))
+        expect(count("notes"), Ok(2))
+    }
+}
+```
+
+`files#list(folder: String) -> Result<Array<Entry>, ListError> needs {FileRead}` gives what
+lies directly in a folder. An `Entry` has a `name: String`, which is only the last part, and a
+`kind: Kind`:
+
+| `Kind` | What it is |
+| --- | --- |
+| `File` | a regular file, so `read` may open it |
+| `Folder` | a folder, so `list` may look into it |
+| `Link` | a symbolic link, wherever it leads. Neither `read` nor `list` follows it |
+| `Other` | anything else, such as a named pipe |
+
+| `ListError` | When |
+| --- | --- |
+| `Disallowed` | the name breaks a [rule for names](#reading-a-file), or leads through a symbolic link |
+| `Missing` | there is nothing with this name, also when a part before the last isn't a folder |
+| `NotAFolder` | the last part is a file or something else |
+| `BadName` | something in the folder has a name that isn't UTF-8 or has more than 255 bytes, so no other function here could take it |
+| `Failed` | anything else, such as a folder that this user can't look into |
+
+- **`"."` stands for the allowed folder itself,** and only as the whole argument of `list`. For
+  `read`, `create` and `overwrite` it stays disallowed, and so does `./a` everywhere.
+- The entries are in the order of the bytes of their names, on every system. Names that
+  begin with a dot are among them, but never `.` and `..`.
+- `BadName` hides nothing: a script that got a list has seen everything. Rename the file, or
+  move it out of the folder.
+- Something that comes, goes or changes while the folder is read may be in the list or not.
+  Each kind is what it was at that moment, and `read` checks again.
+- `list` looks at one folder and follows no links. Going deeper is up to the script, as above.
+- `--read FOLDER` allows it. Whoever may read every file by its name may know the names, too.
+- A list that is too large for the memory of the script panics with `out of memory`.
+- In a test, the names in the map make the folders: `notes/old/c.txt` gives a folder `notes`
+  with a folder `old` in it. A name that is in the map itself is a file. An empty map still
+  has the allowed folder, so `list(".")` gives `Ok([])`. There are no other empty
+  folders, no links and no other kinds, and names that `read` would refuse don't show up.
+- An app offers it with a function of its own beside the one for [reading](embedding.md).
+  Without one, `list` gives `Failed`.
+
+#### Staying inside the folder
+
+- The folder is opened once, before the program starts. The way to it may lead through
+  links, because whoever starts the program chose it. This user must be allowed to list it,
+  and the folders inside, also for writing.
+- Each part of a name is opened from the folder that the part before it opened. A symbolic
+  link is never followed, not even one that stays inside.
+- A folder that was reached this way stays readable and writable for that call, also when
+  someone moves it elsewhere in the meantime. The file is then where the folder went. Hard
+  links and mounted folders inside count as part of the
+  allowed folder.
+- A named pipe or a device is refused without waiting for it. It is opened for a moment to
+  see what it is, which a program at the other end of a pipe can notice.
+
+#### Who allows it
+
+- `sugu --read FOLDER PATH` and `sugu run --read FOLDER PATH` allow one folder. The option
+  comes before `PATH` and stands at most once. A folder that can't be opened stops the
+  program before it starts, with status 2.
+- Nothing in a program can choose the folder, except its first line. `#!/usr/bin/env -S sugu
+  --read /` works when the file is started by its name, like any other command there. Look
+  at that line before you start a script from somebody else that way.
+- Without the option, a program whose `main` needs `FileRead` doesn't start. The message on
+  stderr says how to allow it, and the status is 2.
+- A native program reads from the folder it was started in. All its arguments are its own,
+  also `--read`. The rules above hold for `files#read`, but they don't confine a native
+  program. Run one only if you trust it.
+- A [host](embedding.md) offers files or doesn't, as for input. It gets a name only after
+  the rules for names, and what it returns has the same size limit.
+- In a test, `provide {FileRead = &files} { … }` gives a `Map<String, String>` from names to
+  texts. The same rules for names and size hold, and a name that isn't in the map is
+  `Missing`. With `FileRead` alone, nothing can change the map inside the block. `provide {Input = text, FileRead =
+  &files} { … }` gives both, and each service stands at most once.
+- Writing works the same way with `--write FOLDER` and the service `FileWrite`. It is a
+  permission of its own. `--write` doesn't allow reading, both can name the same folder or
+  two different ones, and each stands at most once, in any order.
+- A folder is a real limit only if nothing in it is trusted by others. A script that may
+  write where programs, settings or a `.git` folder are can change what they do. Give it a
+  folder for its results.
+- Native programs write to the folder they were started in, and a host offers writing or
+  doesn't.
+- In a test, `provide {FileWrite = &mut files} { … }` writes into the map, and the test can
+  look at it after the block. Inside the block, the test itself can't use the map. If
+  `FileRead = &files` in the same `provide` names the same variable, the block reads what it
+  wrote. Two different maps stand for two folders. A map has no
+  folders of its own, so `a/b` needs no `a`.
+
+### Starting programs
+
+This script says how many files changed since the last commit.
+
+```sugu
+import std::process
+import std::text
+
+fn main() -> Result<Nothing, String> {
+    print(try changed(), "changed")
+    return Ok()
+}
+
+fn changed() -> Result<Int, String> {
+    let args = ["status", "--short", "--untracked-files=all"]
+    let result = try process#run("git", move args) else Err("cannot start git")
+    if result.status != 0 {
+        return Err(result.stderr)
+    }
+    let lines = text#lines(result.stdout)
+    return Ok(Array#len(&lines))
+}
+
+test "counts the lines that git prints" {
+    let clean = process::Output(status: 0, stdout: "", stderr: "")
+    let two = process::Output(status: 0, stdout: " M a.sg\n?? b.sg\n", stderr: "")
+    let calls = [
+        process::Call(
+            name: "git",
+            args: ["status", "--short", "--untracked-files=all"],
+            result: Ok(clean),
+        ),
+        process::Call(
+            name: "git",
+            args: ["status", "--short", "--untracked-files=all"],
+            result: Ok(two),
+        ),
+    ]
+    provide {Programs = &calls} {
+        expect(changed(), Ok(0))
+        expect(changed(), Ok(2))
+    }
+}
+```
+
+```sh
+sugu --run git changed.sg
+```
+
+`process#run(name: String, args: Array<String>) -> Result<Output, RunError> needs {Programs}`
+starts a program, waits until it has ended and gives an `Output`:
+
+| Field | Value |
+| --- | --- |
+| `status: Int` | 0 to 255 as the program chose it, mostly 0 for success. If a signal ended it, the signal's number with a minus, such as -9 |
+| `stdout: String`, `stderr: String` | everything that it wrote to each. Bytes that aren't UTF-8 become `�`, as in [lines of input](#reading-lines) |
+
+A status other than 0 is no `RunError`, because the program did run. These are:
+
+| `RunError` | When |
+| --- | --- |
+| `NotAllowed` | the script wasn't started with this name |
+| `BadArgument` | an argument contains a NUL character, which no program can receive |
+| `TooLarge` | both outputs together went past 16,777,216 bytes. The program was killed |
+| `Failed` | the system couldn't start it, such as with more arguments than it allows, or a text file without a first line like `#!/bin/sh`. macOS runs such a file with `/bin/sh` |
+
+- **There is no shell.** Each text in `args` arrives as one argument, exactly as it is, also with
+  spaces, quotes or `*`, and also when it is empty. So a file name never becomes a command.
+- The program gets the folder that the script was started in, the whole environment of whoever
+  started it, and an empty input. The environment can include secrets, such as access tokens.
+  The script can't ask for it directly, but it sees whatever a program prints, and programs
+  such as `env` print all of it.
+- The input is empty, but a program can still ask you something in your terminal, as `ssh` does
+  for a password.
+- What the script printed before is written out before the program starts. The outputs of the
+  program go only to the script.
+- `run` waits until the program has ended and both its outputs are closed. If it leaves
+  something in the background that still holds them, `run` waits for that too. There is no
+  time limit. Ctrl-C reaches both the script and the program.
+- Too much output is the exception. Then `run` stops reading, kills the program and gives
+  `TooLarge` as soon as the program itself has ended. What it started may go on, and nothing
+  waits for that. The limit counts the bytes as the program wrote them.
+- Text that is within the limit but doesn't fit into the memory of the script panics with
+  `out of memory`, as for a line of input.
+
+#### What the permission gives away
+
+**A program that you allow can do everything that you can.** `--read` and `--write` limit only
+the script. `sugu --run git --read docs script.sg` can still reach any file through `git`, and
+the network too, because the script chooses the arguments. Many programs start others, so one
+name can stand for all of them. Allow a program only if you would also let the script's author
+use it at your keyboard.
+
+- `--run NAME` looks the program up in the folders of your `PATH`, once, before the script starts.
+  Folders in it that don't begin with `/` are ignored. `--run NAME=/PATH/TO/PROGRAM` names one
+  directly, by its full path. From then on the script knows only the name.
+- The option stands once for each program, before the path of the script. A program that isn't
+  there or that you can't run is a mistake in the command, with status 2.
+- If the program lies in the folder of `--write`, by whatever way, the script doesn't start.
+  It could replace the program with another one. This is about the program itself and not
+  about what it loads or reads, such as the interpreter behind its `#!` or a `Makefile`. If
+  you mounted its folder a second time below the folder of `--write`, that isn't noticed.
+- A script whose `main` needs `Programs` doesn't start without the option, and says so.
+- A native program has no such options. It looks a name without `/` up in the `PATH` of its own
+  environment, at each call, and anything else is `NotAllowed`. It can do everything that its user can anyway.
+- An app offers programs with a function, as for [files](#who-allows-it), and decides itself what a
+  name means. Without one, calls that need them are refused. The editor on the website has none.
+- **In a test, no program ever starts.** `provide {Programs = &calls} { … }` gives an
+  `Array<process::Call>`. A `Call` is a `move struct` with the fields `name`, `args` and
+  `result`, as in the example. Each `run` must match the next call in name and every argument, and
+  gets its `result`. Another call, one more than expected, or one that is left at the end of the block
+  fails the test and is named in the message.
+
 ### Declarations and names
 
-- The entry file needs `fn main()` with no parameters and no return type.
-- Function names are unique within each module. Functions and structs cannot
-  redefine `print`, `replace`, `expect`, `Ok`, `Err`, `Some` or `Map`.
+- The entry file needs `fn main()`. It can take the arguments and return the
+  [exit status](#starting-and-ending).
+- Function names are unique within each module. Functions, structs and enums cannot
+  redefine `print`, `printError`, `replace`, `expect`, `Ok`, `Err`, `Some` or `Map`.
 - Functions may call each other in any order, including recursively.
-- A call names a function or constructs a struct. Variables have a separate namespace.
+- A call names a function, a struct or an enum case with a payload. Variables have a separate namespace.
 - Parameters and `let` bindings are mutable except for read-only parameters (`&T`).
   A `let` is visible from the next statement to the end of its block.
 - A variable name cannot be declared while another variable with that name is
@@ -917,6 +1818,13 @@ fn main() {
 - `let name = value` and `let name: Type = value` declare and initialize a
   variable.
 - `name = value` assigns a variable of the same type.
+- `name += value` is `name = name + value`, and the same goes for `-=`, `*=`, `/=` and `%=`.
+  The left side can also be a field, an element or a map entry, as in `counts[word] += 1`.
+  Its indices and keys are evaluated once, then the old value is read, then the right side
+  is evaluated, and the result is written like in an ordinary assignment. So the entry must
+  exist, and a missing key panics with `key not found`. If the right side changes the same
+  list or map, the write finds the place again: a list that became too short panics, and an
+  entry that was removed comes back. There is no `++`.
 - An expression statement evaluates its expression and discards the value,
   except that a [result](#recoverable-failures) must be handled.
 - `if` and `while` conditions must be `Bool`. Each `if` and `while` body is its own
@@ -945,15 +1853,15 @@ fn main() {
 
 | Operators | Operands | Result |
 | --- | --- | --- |
-| `+ - * / %` | `Int`, `Int` | `Int` |
+| `+ - * / %` | two `Int` or two `Float` | the same type |
 | `+` | `String`, `String` | `String` |
-| unary `-` | `Int` | `Int` |
-| `< <= > >=` | `Int`, `Int` | `Bool` |
-| `== !=` | two `Int`, two `Bool` or two `String` | `Bool` |
+| unary `-` | `Int` or `Float` | the same type |
+| `< <= > >=` | two `Int`, two `Float` or two `String` | `Bool` |
+| `== !=` | two `Int`, two `Float`, two `Bool`, two `String` or two values of the same copyable [enum](#enums) without payloads | `Bool` |
 | `and or` | `Bool`, `Bool` | `Bool` |
 | `not` | `Bool` | `Bool` |
 
-Arithmetic is checked. `+`, `-`, `*`, and unary `-` panic with `integer overflow`
+Arithmetic is checked. For `Float`, see [decimal numbers](#decimal-numbers). For `Int`, `+`, `-`, `*`, and unary `-` panic with `integer overflow`
 when the true result does not fit in `Int`. `/` and `%` truncate toward zero; a
 zero divisor panics with `division by zero`. `-2147483648 / -1` panics with
 `integer overflow`, and `-2147483648 % -1` is `0`. Arithmetic on literals is not
@@ -977,7 +1885,12 @@ The parameter and argument must agree on how to pass a value.
 | `p: &mut Pixel` | `&mut pixel` | Read, change or replace the caller's pixel. |
 
 Borrow a variable, field or indexed element, as in `invert(&mut pixels[i])` or
-`swap(&mut pixel.r, &mut pixel.b)`. A borrow lasts for one call. The function can
+`swap(&mut pixel.r, &mut pixel.b)`. With `&`, an argument can also be a value without a name, as
+in `String#join(&["a", "b"], "-")` or `Array#len(&text#split(line, ","))`, or a part of one, as in
+`Array#len(&load().rows)`. It is evaluated in its
+turn, and released when the statement ends, also if a later argument fails with `try`.
+For a function of `Array` or `Map`, such an array or map stands first.
+A borrow lasts for one call. The function can
 pass it on with the same or less access. Reading a borrowed parameter of
 copyable type as a value makes a copy. A borrow itself cannot be stored or returned.
 
@@ -1035,15 +1948,20 @@ the panic is written to stdout first.
 
 | Panic message | Cause |
 | --- | --- |
-| `integer overflow` | `+ - *`, unary `-`, or `/` produced a result outside `Int` |
+| `integer overflow` | `+ - *`, unary `-`, `/` or rounding a `Float` produced a result outside `Int` |
+| `float overflow` | `+ - *` or `/` produced a result beyond the largest `Float` |
+| `square root of a negative number` | `Float#sqrt` of a number below zero |
+| `digits out of range` | `String#fixed` was asked for fewer than 0 or more than 100 digits |
 | `division by zero` | `/` or `%` with a zero divisor |
 | `index out of range` | an array index or byte index was negative or at least the length |
 | `key not found` | a read, borrow or update through a map entry required an existing key |
 | `slice out of range` | the start was negative, the end was past the byte length or the start exceeded the end |
 | `slice splits a character` | either end of a slice fell inside a UTF-8 character |
-| `call depth limit exceeded` | a call would make more than 10000 calls active at once, counting `main` |
+| `call depth limit exceeded` | a call would make more than 10000 calls active at once, counting `main`, which counts twice if it returns a `Result` |
 | `out of stack space` | active calls with large variables would use more memory than there is for calls |
 | `out of memory` | an array, map or string exceeded its length or storage limit |
+| `cannot read input` | reading the standard input failed |
+| `exit status out of range` | `main` returned a number below 0 or above 255 |
 
 Arithmetic and index errors happen at the same point in both backends.
 The call depth limit agrees unless the stack is smaller than usual.
@@ -1058,14 +1976,13 @@ Memory limits depend on how each backend stores values.
   Live arrays, maps and computed text share a separate 64 MiB limit, which a host can change with
   [`set_heap_limit`](embedding.md#execution-limits).
 
-A struct takes at most 4,096 bytes, and the variables, intermediate values and passed
-arguments of one function at most 65,536. Tests have no such limit. On 64-bit targets, an `Int` takes 4 bytes, a `Bool` 1,
+A struct, enum, result or option takes at most 4,096 bytes, and the variables, intermediate values and passed
+arguments of one function at most 65,536. Tests have no such limit. On 64-bit targets, an `Int` takes 4 bytes, a `Float` 8, a `Bool` 1,
 a `String` or `Array<T>` 16 and a `Map<K, V>` 32, excluding their backing storage.
 Pass a large struct with `&` to avoid the copy.
 
-A program that returns from `main` exits with status 0. Write errors on stdout
-are not part of the portable contract: the interpreter reports one as an error
-with status 1, while native executables ignore them.
+A program ends with the status that `main` returns, or 0. See
+[starting and ending](#starting-and-ending) for output that cannot be written.
 
 ## Implementation
 
@@ -1073,7 +1990,8 @@ with status 1, while native executables ignore them.
 
 ```text
 source → lexer → parser → checker + lowering → typed IR → IR validator
-                                                            ├── interpreter (run, embedding)
+                                                            ├── direct generator → machine code (run)
+                                                            ├── interpreter (run, test, embedding)
                                                             └── C emitter → cc (emit c, build)
 ```
 
@@ -1081,7 +1999,7 @@ The crate is also a library: Rust applications can compile source and call
 its functions through the interpreter. [Embedding](embedding.md) describes that
 API.
 
-- The IR is structured: blocks, `if`, `loop`, `break`, and `return`. Every
+- The IR uses blocks, `if`, `match`, `loop`, `break`, and `return`. Every
   operand is a variable or a constant, and every operation stores into a
   variable, so evaluation order is fixed in the IR rather than left to C.
 - The validator independently rechecks types, variable and string indices,
@@ -1091,7 +2009,12 @@ API.
   [call depth limit](#runtime-behavior) counts across modules without shared
   state.
 - The interpreter is the reference lane. Within the stated host resource and
-  output limits, the C backend must match its stdout, stderr, and exit status.
+  output limits, the C backend and the direct generator must match its stdout,
+  stderr, and exit status.
+- On Linux amd64 and Apple silicon, `sugu run` generates machine code in memory. It
+  refuses a program before anything runs if it can't, such as one with a function of more
+  than 16 parameters. Then the interpreter runs it, as it does on every other system and
+  with `--interpret`. A program that has started never starts again.
 - Generated C uses `__builtin_*_overflow` for checked arithmetic and never uses
   program text as a format string. String literals and the source path are
   emitted with octal escapes for every byte outside printable ASCII and for
@@ -1099,7 +2022,7 @@ API.
 
 ## Not in this alpha
 
-User-defined enums, explicit `panic`, default arguments, `I64`, `U8`,
-floats, barrel modules, inline paths such as `net::http#listen()`, regions, resources,
+Explicit `panic`, default arguments, `I64`, `U8`,
+barrel modules, inline paths such as `net::http#listen()`, regions, resources,
 closures, generics, async, the JavaScript backend, and token, AST, or IR dumps.
 Each is rejected with a diagnostic where the lexer or parser can recognize it.

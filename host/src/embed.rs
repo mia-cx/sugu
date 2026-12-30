@@ -1,23 +1,33 @@
 //! Embedding API: compile Sugu source in memory, register host functions,
 //! and call Sugu functions from Rust. `docs/embedding.md` is the guide.
 
+use std::any::TypeId;
+use std::collections::HashMap;
 use std::fmt;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::diag::{Diagnostic, Span};
-use crate::interp::{self, Env, Trap};
-use crate::ir::{HostSig, Mode, Ty};
+use crate::interp::{
+    self, Entry, Env, FileError, Finite, ListError, Ran, RunError, Trap, WriteError, WriteMode,
+};
+use crate::ir::{HostSig, Mode, Services, Ty};
 use crate::lexer::is_identifier;
+
+mod module;
+pub use module::{Arguments, Binds, Crosses, HostKind, HostType, Module, Receives, Returns, Stop};
 
 /// Fuel for each call unless the host sets a budget.
 const DEFAULT_FUEL: u64 = 1_000_000;
 
 static NEXT_RUNTIME: AtomicU64 = AtomicU64::new(0);
 
-/// A scalar crossing between Rust and Sugu: `Int`, `Bool`, or `String`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A scalar crossing between Rust and Sugu: `Int`, `Float`, `Bool`, or `String`.
+#[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Int(i32),
+    /// Always finite in a value from a script.
+    Float(f64),
     Bool(bool),
     String(String),
 }
@@ -26,6 +36,7 @@ impl Value {
     fn ty(&self) -> Ty {
         match self {
             Value::Int(_) => Ty::Int,
+            Value::Float(_) => Ty::Float,
             Value::Bool(_) => Ty::Bool,
             Value::String(_) => Ty::String,
         }
@@ -34,6 +45,7 @@ impl Value {
     fn into_interp(self) -> interp::Value {
         match self {
             Value::Int(n) => interp::Value::Int(n),
+            Value::Float(n) => interp::Value::Float(Finite::unchecked(n)),
             Value::Bool(b) => interp::Value::Bool(b),
             Value::String(text) => interp::Value::Str(text.into()),
         }
@@ -46,10 +58,12 @@ impl Value {
             | interp::Value::Variant { .. }
             | interp::Value::Array(_)
             | interp::Value::Map(_)
+            | interp::Value::Held(_)
             | interp::Value::Ref(_) => {
                 unreachable!("the embedding boundary accepts only scalars")
             }
             interp::Value::Int(n) => Value::Int(n),
+            interp::Value::Float(n) => Value::Float(n.get()),
             interp::Value::Bool(b) => Value::Bool(b),
             interp::Value::Str(text) => Value::String(text.to_string()),
         }
@@ -59,6 +73,12 @@ impl Value {
 impl From<i32> for Value {
     fn from(n: i32) -> Self {
         Value::Int(n)
+    }
+}
+
+impl From<f64> for Value {
+    fn from(n: f64) -> Self {
+        Value::Float(n)
     }
 }
 
@@ -80,6 +100,8 @@ impl From<&str> for Value {
     }
 }
 
+type ListFolder = dyn FnMut(&str) -> Result<Vec<Entry>, ListError>;
+
 /// Compiles Sugu source and calls its functions, with the host functions
 /// registered on it.
 ///
@@ -92,7 +114,16 @@ pub struct Runtime {
     id: u64,
     /// Append-only, so a compiled script's host indices stay valid.
     hosts: Vec<Host>,
+    modules: crate::lower::Interfaces,
+    /// The module in which a Rust type has its name.
+    types: HashMap<TypeId, Rc<str>>,
     output: Vec<u8>,
+    errors: Vec<u8>,
+    input: Option<interp::Input>,
+    files: Option<Box<interp::ReadFile<'static>>>,
+    lister: Option<Box<ListFolder>>,
+    writer: Option<Box<interp::WriteFile<'static>>>,
+    programs: Option<Box<interp::RunProgram<'static>>>,
     fuel: u64,
     heap_limit: usize,
 }
@@ -116,7 +147,15 @@ impl Default for Runtime {
         Runtime {
             id: NEXT_RUNTIME.fetch_add(1, Ordering::Relaxed),
             hosts: Vec::new(),
+            modules: Default::default(),
+            types: HashMap::new(),
             output: Vec::new(),
+            errors: Vec::new(),
+            input: None,
+            files: None,
+            lister: None,
+            writer: None,
+            programs: None,
             fuel: DEFAULT_FUEL,
             heap_limit: interp::DEFAULT_HEAP_LIMIT,
         }
@@ -141,6 +180,84 @@ impl Runtime {
     /// one per key compared, plus the text cost for equal-length strings.
     pub fn set_fuel(&mut self, fuel: u64) {
         self.fuel = fuel;
+    }
+
+    /// Offers `input` to later calls, which read it with `input#line()`. Without it, a
+    /// call to a function that needs input fails before it runs. Every call goes on
+    /// where the last one stopped reading.
+    pub fn set_input(&mut self, input: impl std::io::Read + 'static) {
+        self.input = Some(interp::Input::new(input));
+    }
+
+    /// Offers files to later calls, which read them with `files#read(name)`. `read` gets
+    /// names with parts between `/`, none of them empty, `.`, `..` or longer than 255 bytes. `Folder::read` is
+    /// one for a folder on disk that it never leaves:
+    ///
+    /// ```no_run
+    /// let mut runtime = sugu::Runtime::new();
+    /// let folder = sugu::Folder::open("logs")?;
+    /// runtime.set_files(move |name| folder.read(name));
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn set_files(&mut self, read: impl FnMut(&str) -> Result<String, FileError> + 'static) {
+        self.files = Some(Box::new(read));
+    }
+
+    /// Lets later calls list folders with `files#list(name)`, beside [`Runtime::set_files`].
+    /// `list` gets `"."` or a name as there, and gives the entries in any order. Without it,
+    /// `files#list` gives `Failed`.
+    ///
+    /// ```no_run
+    /// let mut runtime = sugu::Runtime::new();
+    /// let folder = std::rc::Rc::new(sugu::Folder::open("logs")?);
+    /// let same = folder.clone();
+    /// runtime.set_files(move |name| folder.read(name));
+    /// runtime.set_lister(move |name| same.list(name));
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn set_lister(
+        &mut self,
+        list: impl FnMut(&str) -> Result<Vec<Entry>, ListError> + 'static,
+    ) {
+        self.lister = Some(Box::new(list));
+    }
+
+    /// Lets later calls write files, with `files#create` and `files#overwrite`. `write` gets
+    /// a name as [`Runtime::set_files`] does, a text of at most 67,108,864 bytes, and what to
+    /// do with a file that is there. `Folder::write` is one for a folder on disk:
+    ///
+    /// ```no_run
+    /// let mut runtime = sugu::Runtime::new();
+    /// let folder = sugu::Folder::open("reports")?;
+    /// runtime.set_writer(move |name, text, mode| folder.write(name, text, mode));
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn set_writer(
+        &mut self,
+        write: impl FnMut(&str, &str, WriteMode) -> Result<(), WriteError> + 'static,
+    ) {
+        self.writer = Some(Box::new(write));
+    }
+
+    /// Lets later calls start programs with `process#run`. `run` gets a name and the
+    /// arguments, and decides itself what they mean. None of them contains a NUL character.
+    /// **A real program can do everything that your app can**, so offer one only to scripts
+    /// that you trust as much as the app itself.
+    ///
+    /// `Programs` waits for each program. If your app ignores the signal `SIGCHLD`, the
+    /// system forgets how a program ended, and one that ran gives `RunError::Failed`.
+    ///
+    /// ```no_run
+    /// let mut runtime = sugu::Runtime::new();
+    /// let mut programs = sugu::Programs::default();
+    /// programs.allow("git", "/usr/bin/git".into());
+    /// runtime.set_programs(move |name, args| programs.run(name, args));
+    /// ```
+    pub fn set_programs(
+        &mut self,
+        run: impl FnMut(&str, &[&str]) -> Result<Ran, RunError> + 'static,
+    ) {
+        self.programs = Some(Box::new(run));
     }
 
     /// Bounds live arrays, maps and computed text in each subsequent call.
@@ -177,7 +294,7 @@ impl Runtime {
         self.hosts.push(Host {
             sig: HostSig {
                 name: name.into(),
-                params,
+                params: params.into_iter().map(|ty| (ty, Mode::Value)).collect(),
                 ret,
             },
             callback: Box::new(move |args| {
@@ -192,10 +309,10 @@ impl Runtime {
     }
 
     /// Checks `source` as a library: a list of functions, with no `main`
-    /// required. It may call the host functions registered so far.
+    /// required. It may call the host functions and import the modules registered so far.
     pub fn compile(&self, source: &str) -> Result<Script, CompileError> {
         let hosts: Vec<HostSig> = self.hosts.iter().map(|host| host.sig.clone()).collect();
-        let program = crate::compile(source, &hosts, false)?;
+        let program = crate::compile_embedded(source, &hosts, &self.modules)?;
         Ok(Script {
             runtime: self.id,
             program: interp::Executable::link(program),
@@ -211,24 +328,20 @@ impl Runtime {
         name: &str,
         args: &[Value],
     ) -> Result<Option<Value>, CallError> {
-        if script.runtime != self.id {
-            return Err(CallError::ForeignScript);
-        }
-        let program = &script.program;
-        let Some(func) = program.function("", name) else {
-            return Err(CallError::UnknownFunction(name.into()));
-        };
+        let func = self.find(script, name)?;
         let aggregate = match &func.code.ret {
             Some(Ty::Array(_)) => Some("an array"),
             Some(Ty::Map(_)) => Some("a map"),
-            Some(Ty::Struct(_)) => Some("a struct"),
+            Some(Ty::Named(def)) if !def.members.cases().is_empty() => Some("an enum"),
+            Some(Ty::Named(def)) if def.is_foreign() => Some("a type of the host"),
+            Some(Ty::Named(_)) => Some("a struct"),
             Some(Ty::Variant(types)) if types.error.is_some() => Some("a Result"),
             Some(Ty::Variant(_)) => Some("an Option"),
             _ => None,
         };
         if let Some(kind) = aggregate {
             return Err(CallError::Arguments(format!(
-                "`{name}` returns {kind}, but the host accepts only scalar results"
+                "`{name}` returns {kind}, but `call` accepts only scalar results"
             )));
         }
         if func
@@ -250,12 +363,6 @@ impl Runtime {
             )));
         }
         for (arg, param) in args.iter().zip(params) {
-            if matches!(arg, Value::String(s) if s.len() > i32::MAX as usize) {
-                return Err(CallError::Arguments(format!(
-                    "argument `{}` of `{name}` exceeds 2147483647 bytes",
-                    param.name
-                )));
-            }
             if arg.ty() != param.ty {
                 return Err(CallError::Arguments(format!(
                     "argument `{}` of `{name}` expects {}, found {}",
@@ -267,16 +374,134 @@ impl Runtime {
         }
 
         let args = args.iter().cloned().map(Value::into_interp).collect();
+        let result = self.run(script, func, name, args)?;
+        Ok(result.map(Value::from_interp))
+    }
+
+    /// Like [`Runtime::call`], with Rust types on both sides. They can include a
+    /// [`HostType`], an `Option` or a `Result`, and `()` stands for no result. A type that doesn't match the script's
+    /// function gives [`CallError::Arguments`], and nothing runs.
+    pub fn call_as<R: Receives>(
+        &mut self,
+        script: &Script,
+        name: &str,
+        args: impl Arguments,
+    ) -> Result<R, CallError> {
+        let func = self.find(script, name)?;
+        self.compare(func, name, args.shapes(), R::shape())?;
+        let result = self.run(script, func, name, args.into_values())?;
+        Ok(R::receive(result))
+    }
+
+    fn find<'s>(
+        &self,
+        script: &'s Script,
+        name: &str,
+    ) -> Result<&'s interp::LinkedFunction, CallError> {
+        if script.runtime != self.id {
+            return Err(CallError::ForeignScript);
+        }
+        let found = script.program.function("", name);
+        found.ok_or_else(|| CallError::UnknownFunction(name.into()))
+    }
+
+    fn compare(
+        &self,
+        func: &interp::LinkedFunction,
+        name: &str,
+        args: Vec<module::Shape>,
+        result: Option<module::Shape>,
+    ) -> Result<(), CallError> {
+        let modes = &func.code.param_modes;
+        let params = func.code.locals.iter().zip(modes);
+        let same = args.len() == modes.len()
+            && params.zip(&args).all(|((param, mode), arg)| {
+                *mode == Mode::Value && self.stands_for(arg, &param.ty)
+            });
+        let returns = match (&func.code.ret, &result) {
+            (None, None) => true,
+            (Some(ty), Some(shape)) => self.stands_for(shape, ty),
+            _ => false,
+        };
+        if same && returns {
+            return Ok(());
+        }
+        let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+        let result = result.map_or(String::new(), |result| format!(" -> {result}"));
+        Err(CallError::Arguments(format!(
+            "the script's `{name}` isn't a `{name}({}){result}`",
+            args.join(", ")
+        )))
+    }
+
+    /// Runs a function whose arguments and result were compared.
+    fn run(
+        &mut self,
+        script: &Script,
+        func: &interp::LinkedFunction,
+        name: &str,
+        args: Vec<interp::Value>,
+    ) -> Result<Option<interp::Value>, CallError> {
+        for (arg, param) in args.iter().zip(&func.code.locals) {
+            if interp::longest_text(arg) > i32::MAX as usize {
+                return Err(CallError::Arguments(format!(
+                    "argument `{}` of `{name}` exceeds 2147483647 bytes",
+                    param.name
+                )));
+            }
+            if !arg.finite() {
+                return Err(CallError::Arguments(format!(
+                    "argument `{}` of `{name}` has a number that isn't finite",
+                    param.name
+                )));
+            }
+        }
+        let program = &script.program;
+        let mut missing = func.code.needs;
+        if self.input.is_some() {
+            missing = missing.without(Services::INPUT);
+        }
+        if self.files.is_some() {
+            missing = missing.without(Services::FILE_READ);
+        }
+        if self.writer.is_some() {
+            missing = missing.without(Services::FILE_WRITE);
+        }
+        if self.programs.is_some() {
+            missing = missing.without(Services::PROGRAMS);
+        }
+        if !missing.is_empty() {
+            return Err(CallError::MissingService {
+                function: name.into(),
+                service: missing.to_string(),
+            });
+        }
+
         let hosts = &mut self.hosts;
         let mut host = |id: usize, args| (hosts[id].callback)(args);
+        let mut lister = self.lister.as_deref_mut();
+        let mut read = self.files.as_deref_mut().map(|read| {
+            move |name: &str| match name.strip_suffix('/') {
+                Some(name) => interp::listing(match &mut lister {
+                    Some(list) => list(name),
+                    None => Err(ListError::Failed),
+                }),
+                None => read(name),
+            }
+        });
         let env = Env {
             out: &mut self.output,
+            err: Some(&mut self.errors),
+            input: self.input.as_mut(),
+            files: read.as_mut().map(|read| read as _),
+            writer: self.writer.as_deref_mut().map(|writer| writer as _),
+            programs: self.programs.as_deref_mut().map(|programs| programs as _),
             host: &mut host,
             fuel: Some(self.fuel),
             heap_limit: self.heap_limit,
         };
         let (module, trap) = match interp::call(program, func, args, env) {
-            Ok(value) => return Ok(value.map(Value::from_interp)),
+            Ok(value) => return Ok(value),
             Err(trap) => trap,
         };
         Err(match trap {
@@ -304,19 +529,25 @@ impl Runtime {
     pub fn take_output(&mut self) -> String {
         String::from_utf8(std::mem::take(&mut self.output)).expect("`print` writes UTF-8 text")
     }
+
+    /// Like [`Runtime::take_output`], for what `printError` has written.
+    pub fn take_errors(&mut self) -> String {
+        String::from_utf8(std::mem::take(&mut self.errors)).expect("`printError` writes UTF-8 text")
+    }
 }
 
 mod sealed {
     pub trait Sealed {}
     pub trait Callable<Args> {}
     impl Sealed for i32 {}
+    impl Sealed for f64 {}
     impl Sealed for bool {}
     impl Sealed for String {}
     impl Sealed for () {}
 }
 
 /// A Rust type that stands for a Sugu type in a host function signature:
-/// `i32` is Int, `bool` is Bool, `String` is String.
+/// `i32` is Int, `f64` is Float, `bool` is Bool, `String` is String.
 pub trait ScriptType: sealed::Sealed + Sized {
     #[doc(hidden)]
     const TY: Ty;
@@ -336,6 +567,19 @@ impl ScriptType for i32 {
     }
     fn into_value(self) -> interp::Value {
         interp::Value::Int(self)
+    }
+}
+
+impl ScriptType for f64 {
+    const TY: Ty = Ty::Float;
+    fn from_value(value: interp::Value) -> Self {
+        match value {
+            interp::Value::Float(n) => n.get(),
+            _ => unreachable!("the checker matched the argument types"),
+        }
+    }
+    fn into_value(self) -> interp::Value {
+        interp::Value::Float(Finite::unchecked(self))
     }
 }
 
@@ -456,6 +700,9 @@ pub enum CallError {
     Arguments(String),
     /// The script was compiled by a different runtime. Nothing ran.
     ForeignScript,
+    /// The function needs a service that the host doesn't offer, such as
+    /// [`Runtime::set_input`], [`Runtime::set_files`], [`Runtime::set_writer`] or [`Runtime::set_programs`]. Nothing ran.
+    MissingService { function: String, service: String },
     /// A Sugu panic at the operation or call that caused it, including
     /// an index out of range or a request beyond the heap limit.
     Panic {
@@ -475,7 +722,7 @@ pub enum CallError {
     },
 }
 
-/// A host function name that [`Runtime::register`] refused.
+/// A name or module that [`Runtime::register`] or [`Module::register`] refused.
 #[derive(Debug, PartialEq, Eq)]
 pub enum RegisterError {
     /// Scripts cannot call this name: it is not an identifier, or it is a
@@ -483,6 +730,12 @@ pub enum RegisterError {
     InvalidName(String),
     /// `print` or an already registered host function has this name.
     Taken(String),
+    /// The interface of a host module has mistakes, or what was bound doesn't match it.
+    /// Each problem names the function or type.
+    Module {
+        module: String,
+        problems: Vec<String>,
+    },
 }
 
 impl fmt::Display for CompileError {
@@ -505,6 +758,12 @@ impl fmt::Display for CallError {
             CallError::UnknownFunction(name) => write!(f, "the script has no function `{name}`"),
             CallError::Arguments(message) => f.write_str(message),
             CallError::ForeignScript => f.write_str("the script was compiled by another runtime"),
+            CallError::MissingService { function, service } => {
+                write!(
+                    f,
+                    "`{function}` needs {service}, which the host doesn't offer"
+                )
+            }
             CallError::Panic {
                 message,
                 span,
@@ -534,7 +793,13 @@ impl fmt::Display for RegisterError {
             RegisterError::InvalidName(name) => {
                 write!(f, "`{name}` is not a name scripts can call")
             }
-            RegisterError::Taken(name) => write!(f, "a function named `{name}` already exists"),
+            RegisterError::Taken(name) => write!(f, "`{name}` already exists"),
+            RegisterError::Module { module, problems } => {
+                write!(f, "`{module}` can't be registered")?;
+                problems
+                    .iter()
+                    .try_for_each(|problem| write!(f, "\n  {problem}"))
+            }
         }
     }
 }
