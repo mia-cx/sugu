@@ -180,7 +180,10 @@ match {read}(&mut c, depth + 1, &mut out[k]) {{
             Map#remove(&mut errors, k)
         }}
     }}
-    Err(e) => errors[k] = e
+    Err(e) => {{
+        out[k] = {blank}
+        errors[k] = e
+    }}
 }}
 "#
                 );

@@ -897,6 +897,31 @@ fn looking_up_a_key_costs_no_more_than_promised() {
 }
 
 #[test]
+fn rejected_json_values_release_their_storage_before_the_next_key() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            r#"import std::json
+fn count(text: String) -> Int {
+    let data: Result<Map<String, Array<Int>>, json::Error> = json#decode(text)
+    match move data {
+        Ok(rows) => return Array#len(&rows["ok"]) + Array#len(&rows["bad"])
+        Err(e) => return -1
+    }
+}"#,
+        )
+        .unwrap();
+    // Either array fits along with the map and its keys. Both together don't.
+    let items = "1,".repeat(511);
+    let text = format!(r#"{{"bad":[{items}1,false],"ok":[{items}1],"bad":[]}}"#);
+    runtime.set_heap_limit(768 * size_of::<sugu::interp::Value>());
+    assert_eq!(
+        runtime.call(&script, "count", &[text.into()]).unwrap(),
+        int(512)
+    );
+}
+
+#[test]
 fn maps_count_toward_the_heap_limit_and_reuse_removed_entries() {
     let mut runtime = Runtime::new();
     let script = runtime
