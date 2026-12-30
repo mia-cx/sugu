@@ -10,11 +10,13 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use crate::ir::{
-    Argument, BinOp, Callee, Function, MAX_CALL_DEPTH, MAX_FRAME, Mode, Module, Offset, Operand,
-    PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, PANIC_STACK, Program, Rvalue,
+    Argument, BinOp, Callee, Function, LocalId, MAX_CALL_DEPTH, MAX_FRAME, Mode, Module, Offset,
+    Operand, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, PANIC_STACK, Program, Rvalue,
     SMALL_CALL, SMALL_FRAME, Step, Stmt, TextOp, Ty,
 };
 use crate::lower::Interfaces;
+
+mod last_use;
 
 /// Every unit includes these. GCC would silently use a
 /// precompiled copy of the first header, which may be out of date, unless a
@@ -558,9 +560,15 @@ fn emit_function(c: &mut String, prefix: &str, name: &str, function: &Function, 
         let _ = writeln!(c, "    (void)l{id};");
     }
     c.push_str("    (void)depth;\n");
+    let transfers = last_use::Transfers::find(function);
     let mut emitter = Emitter {
         c,
         function,
+        transfers: &transfers,
+        moved: &[],
+        written: (0..function.locals.len())
+            .map(|i| i < function.param_modes.len())
+            .collect(),
         counted,
         large: function.frame() > SMALL_FRAME,
     };
@@ -571,6 +579,9 @@ fn emit_function(c: &mut String, prefix: &str, name: &str, function: &Function, 
 struct Emitter<'a> {
     c: &'a mut String,
     function: &'a Function,
+    transfers: &'a last_use::Transfers,
+    moved: &'a [LocalId],
+    written: Vec<bool>,
     counted: bool,
     /// Whether its calls compare the real stack.
     large: bool,
@@ -578,8 +589,21 @@ struct Emitter<'a> {
 
 impl Emitter<'_> {
     fn block(&mut self, stmts: &[Stmt], depth: usize) {
+        let mut cleared = &[][..];
         for stmt in stmts {
-            self.stmt(stmt, depth);
+            let moved = self.transfers.at(stmt);
+            self.moved = moved;
+            self.stmt(stmt, depth, cleared);
+            cleared = moved;
+            // Clear after the expression, unless it already refilled the slot.
+            for &id in moved {
+                if matches!(stmt, Stmt::Assign { dst, .. } if *dst == id) {
+                    cleared = &[];
+                    continue;
+                }
+                let name = c_type(&self.function.locals[id].ty);
+                self.line(depth, &format!("l{id} = ({name}){{0}};"));
+            }
         }
     }
 
@@ -592,7 +616,16 @@ impl Emitter<'_> {
     }
 
     fn store(&mut self, depth: usize, slot: &str, ty: &Ty, value: &Rvalue) {
-        if self.counted && matches!(ty, Ty::Struct(_)) && ty.has_text() && !ty.move_only() {
+        if self.counted
+            && let Rvalue::Use(Operand::Local(id)) = value
+            && self.moved.contains(id)
+        {
+            let name = c_type(ty);
+            self.line(depth, &format!("drop_{name}(&{slot});"));
+            self.line(depth, &format!("{slot} = l{id};"));
+            return;
+        }
+        if self.counted && ty.has_text() && !ty.move_only() {
             let source = match value {
                 Rvalue::Use(Operand::Local(id)) => Some(self.local(*id)),
                 Rvalue::Field(place) => Some(self.place(place)),
@@ -611,7 +644,7 @@ impl Emitter<'_> {
         }
     }
 
-    fn stmt(&mut self, stmt: &Stmt, depth: usize) {
+    fn stmt(&mut self, stmt: &Stmt, depth: usize, cleared: &[LocalId]) {
         match stmt {
             Stmt::CheckBorrow(place) => self.line(depth, &format!("(void)&{};", self.place(place))),
             Stmt::CompareArray { .. } => unreachable!("tests are interpreted"),
@@ -637,6 +670,17 @@ impl Emitter<'_> {
                 );
             }
             Stmt::Assign { dst, value } => {
+                // Lowering gives each binding and temporary its own slot,
+                // dropped before a loop runs its initializer again. A nested
+                // call can also refill a slot the previous call just cleared.
+                let first = !std::mem::replace(&mut self.written[*dst], true);
+                if self.moved.contains(dst)
+                    || cleared.contains(dst)
+                    || (first && !self.moved.is_empty())
+                {
+                    self.line(depth, &format!("l{dst} = {};", self.rvalue(value)));
+                    return;
+                }
                 self.store(
                     depth,
                     &self.local(*dst),
@@ -645,6 +689,7 @@ impl Emitter<'_> {
                 );
             }
             Stmt::Replace { dst, place, next } => {
+                self.written[*dst] = true;
                 let slot = self.place(place);
                 self.line(depth, &format!("{} = {slot};", self.local(*dst)));
                 self.line(depth, &format!("{slot} = {};", self.owned(*next)));
@@ -877,7 +922,9 @@ impl Emitter<'_> {
     /// A transfer, including returning a saved result, keeps the one it has.
     fn owned(&self, operand: Operand) -> String {
         let s = self.operand(operand);
-        if let Operand::Local(id) = operand {
+        if let Operand::Local(id) = operand
+            && !self.moved.contains(&id)
+        {
             return self.retain(s, &self.function.locals[id].ty);
         }
         s

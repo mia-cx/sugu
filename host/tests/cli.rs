@@ -273,6 +273,60 @@ fn shared_text_survives_its_first_owner_and_frees_its_last_buffer() {
 
 #[test]
 #[cfg(target_os = "linux")]
+fn last_text_owner_can_free_the_bytes_before_its_caller_returns() {
+    let fixture = Fixture::new(
+        r#"struct Label { text: String }
+struct Row { label: Label }
+
+fn consume(row: Row) {
+    let copy = row
+    copy.label.text = ""
+    print("released")
+}
+
+fn choose(a: Row, b: Row, original: &Row, early: Bool) -> Row {
+    a.label.text = ""
+    if early { return original }
+    return b
+}
+
+fn copies() {
+    let row = Row(label: Label(text: String#fromInt(7)))
+    for i in 0..3 {
+        let saved = row
+        if i == 1 { row = choose(row, row, &row, true) }
+        print(saved.label.text, row.label.text)
+    }
+    row = choose(row, row, &row, false)
+    print(row.label.text)
+}
+
+fn main() {
+    let first = Row(label: Label(text: String#fromInt(42)))
+    consume(first)
+    copies()
+}"#,
+    );
+    let program = track_storage(
+        &fixture,
+        &["-O1", "-fsanitize=address,undefined", "-no-pie"],
+    );
+    let native = Command::new(program).output().unwrap();
+    let interpreted = Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .arg("run")
+        .arg(&fixture.source)
+        .output()
+        .unwrap();
+    for result in [&native, &interpreted] {
+        success(result);
+        assert_eq!(result.stdout, b"released\n7 7\n7 7\n7 7\n7\n");
+    }
+    let [_, after_replacement, ..] = storage(&native);
+    assert_eq!(after_replacement, 0);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn undo_storage_stays_bounded_before_teardown() {
     let fixture = Fixture::new(UNDO);
     let program = track_storage(&fixture, &["-O2"]);
