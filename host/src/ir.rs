@@ -48,7 +48,8 @@ pub struct Struct {
     layout: Layout,
     pub depth: usize,
     pub move_only: bool,
-    pub needs_drop: bool,
+    owns_array: bool,
+    has_text: bool,
     pub fingerprint: crate::interface::Fingerprint,
 }
 
@@ -73,7 +74,8 @@ impl Struct {
         Struct {
             module,
             name,
-            needs_drop: fields.iter().any(|(_, ty)| ty.needs_drop()),
+            owns_array: fields.iter().any(|(_, ty)| ty.owns_array()),
+            has_text: fields.iter().any(|(_, ty)| ty.has_text()),
             fields,
             layout,
             depth,
@@ -103,7 +105,20 @@ impl Ty {
     }
 
     pub fn needs_drop(&self) -> bool {
-        matches!(self, Ty::Array(_)) || matches!(self, Ty::Struct(def) if def.needs_drop)
+        self.owns_array() || self.has_text()
+    }
+
+    pub fn owns_array(&self) -> bool {
+        matches!(self, Ty::Array(_)) || matches!(self, Ty::Struct(def) if def.owns_array)
+    }
+
+    pub fn has_text(&self) -> bool {
+        match self {
+            Ty::String => true,
+            Ty::Struct(def) => def.has_text,
+            Ty::Array(item) => item.has_text(),
+            _ => false,
+        }
     }
 
     pub fn depth(&self) -> usize {
@@ -165,6 +180,31 @@ pub struct Program {
     pub hosts: Vec<HostSig>,
     /// `fn main()`, when compiled as a program rather than a library.
     pub main: Option<Symbol>,
+}
+
+impl Program {
+    /// With every module available, a build that only uses literals can omit
+    /// all reference counting, including in functions that take text.
+    pub(crate) fn computes_text(&self) -> bool {
+        fn creates(stmts: &[Stmt]) -> bool {
+            stmts.iter().any(|stmt| match stmt {
+                Stmt::Assign {
+                    value: Rvalue::Text(op, _),
+                    ..
+                } => op.result() == Ty::String,
+                Stmt::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => creates(then_body) || creates(else_body),
+                Stmt::Loop(body) => creates(body),
+                _ => false,
+            })
+        }
+        self.modules
+            .values()
+            .any(|m| m.functions.values().any(|f| creates(&f.body)))
+    }
 }
 
 /// A checked file with its own function definitions and literal pool.
@@ -302,9 +342,33 @@ impl Argument {
     }
 }
 
+/// Text operations read their inputs in place. Only those returning a string
+/// create storage, even when the input itself was computed.
+#[derive(Debug, PartialEq, Eq)]
+pub enum TextOp {
+    Len(Operand),
+    ByteAt(Operand, Operand),
+    Slice(Operand, Operand, Operand),
+    Join(Place, Operand),
+    FromInt(Operand),
+    Concat(Operand, Operand),
+    Equal(Operand, Operand, bool),
+}
+
+impl TextOp {
+    pub fn result(&self) -> Ty {
+        match self {
+            Self::Len(_) | Self::ByteAt(..) => Ty::Int,
+            Self::Equal(..) => Ty::Bool,
+            Self::Slice(..) | Self::Join(..) | Self::FromInt(_) | Self::Concat(..) => Ty::String,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Rvalue {
     Use(Operand),
+    Text(TextOp, Offset),
     EmptyArray(Ty, Offset),
     Len(Place),
     CopyArray {
@@ -417,10 +481,14 @@ impl Function {
     fn allocation_in(&self, stmts: &[Stmt]) -> Option<Span> {
         stmts.iter().find_map(|stmt| match stmt {
             Stmt::Push { span, .. } => Some(span.at(self.origin)),
-            Stmt::Drop(_) => Some(self.origin),
+            Stmt::Drop(id) if self.locals[*id].ty.owns_array() => Some(self.origin),
+            Stmt::Assign {
+                value: Rvalue::Text(op, span),
+                ..
+            } if op.result() == Ty::String => Some(span.at(self.origin)),
             // Storing through a borrow releases the caller's old value even
             // when the callee never owns a local array.
-            Stmt::Assign { dst, value } if self.locals[*dst].ty.needs_drop() => Some(match value {
+            Stmt::Assign { dst, value } if self.locals[*dst].ty.owns_array() => Some(match value {
                 Rvalue::EmptyArray(_, span)
                 | Rvalue::CopyArray { span, .. }
                 | Rvalue::Call { span, .. }
@@ -428,10 +496,10 @@ impl Function {
                 _ => self.origin,
             }),
             // The validator checks that the stored value has the selected type.
-            Stmt::SetField { value, .. } if self.operand_ty(*value).needs_drop() => {
+            Stmt::SetField { value, .. } if self.operand_ty(*value).owns_array() => {
                 Some(self.origin)
             }
-            Stmt::Replace { dst, .. } if self.locals[*dst].ty.needs_drop() => Some(self.origin),
+            Stmt::Replace { dst, .. } if self.locals[*dst].ty.owns_array() => Some(self.origin),
             Stmt::If {
                 then_body,
                 else_body,
@@ -495,6 +563,8 @@ pub const PANIC_CALL_DEPTH: &str = "call depth limit exceeded";
 pub const PANIC_STACK: &str = "out of stack space";
 pub const PANIC_INDEX: &str = "index out of range";
 pub const PANIC_MEMORY: &str = "out of memory";
+pub const PANIC_SLICE: &str = "slice out of range";
+pub const PANIC_BOUNDARY: &str = "slice splits a character";
 
 /// The most bytes one struct may take.
 pub const MAX_STRUCT: usize = 4 << 10;

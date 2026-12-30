@@ -10,6 +10,74 @@ fn int(n: i32) -> Option<Value> {
 }
 
 #[test]
+fn a_short_slice_keeps_only_its_bytes_and_copies_share_the_budget() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            r#"
+fn title() -> String {
+    let line = "abcd" + "efgh"
+    let copy = line
+    let word = String#slice(copy, 1, 3)
+    line = ""
+    copy = ""
+    return word + "12345678"
+}
+"#,
+        )
+        .unwrap();
+    runtime.set_heap_limit(9);
+    assert!(matches!(
+        runtime.call(&script, "title", &[]),
+        Err(CallError::Panic {
+            message: "out of memory",
+            span: Span { line: 5, .. },
+            ..
+        })
+    ));
+    runtime.set_heap_limit(12);
+    assert_eq!(
+        runtime.call(&script, "title", &[]).unwrap(),
+        Some("bc12345678".into())
+    );
+}
+
+#[test]
+fn fuel_is_spent_before_copying_comparing_printing_or_sending_long_text() {
+    let mut runtime = Runtime::new();
+    runtime
+        .register("send", |_: String| -> Result<(), String> {
+            panic!("host saw text before the charge")
+        })
+        .unwrap();
+    let script = runtime
+        .compile(
+            r#"
+fn copy(s: String) { s + s }
+fn compare(s: String) { print(s == s) }
+fn show(s: String) { print(1, s) }
+fn pass(s: String) { send(s) }
+fn echo(s: String) -> String { return s }
+fn count(s: String) -> Int { return String#len(s) }
+"#,
+        )
+        .unwrap();
+    runtime.set_fuel(20);
+    let args = ["a".repeat(4096).into()];
+    assert_eq!(runtime.call(&script, "count", &args).unwrap(), int(4096));
+    for name in ["copy", "compare", "show", "pass", "echo"] {
+        assert!(
+            matches!(
+                runtime.call(&script, name, &args),
+                Err(CallError::OutOfFuel)
+            ),
+            "{name}"
+        );
+    }
+    assert!(runtime.take_output().is_empty());
+}
+
+#[test]
 fn removing_from_the_front_costs_fuel_for_the_elements_shifted() {
     let mut runtime = Runtime::new();
     let script = runtime

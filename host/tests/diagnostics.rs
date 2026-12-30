@@ -137,8 +137,8 @@ fn every_code_names_the_mistake_it_describes() {
             "struct Pixel { r: Int }\nfn main() { Pixel(1) }",
         ),
         (
-            Code::UnsupportedFeature,
-            "fn main() { print(\"a\" == \"b\") }",
+            Code::TypeMismatch,
+            "fn main() { let s = \"abc\"\nprint(s[0]) }",
         ),
         (Code::WordOperator, "fn main() { print(!true) }"),
         (Code::Semicolon, "fn main() { print(1); print(2) }"),
@@ -337,7 +337,7 @@ fn json_lists_every_error_with_its_place_and_fix() {
         json,
         r#"[{"code":"word-operator","file":"DIR/main.sg","line":1,"column":28,"message":"use `and` instead of `&&`","fix":{"start":28,"end":30,"replacement":" and "}},
 {"code":"unknown-variable","file":"DIR/types.sg","line":1,"column":16,"message":"unknown variable `b`","fix":null},
-{"code":"type-mismatch","file":"DIR/types.sg","line":2,"column":22,"message":"`+` expects Int operands, found String and Int","fix":null}]
+{"code":"type-mismatch","file":"DIR/types.sg","line":2,"column":22,"message":"use `String#fromInt` to turn the Int into a String before adding","fix":null}]
 "#
     );
     assert_eq!(

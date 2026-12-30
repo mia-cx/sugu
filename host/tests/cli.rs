@@ -234,6 +234,27 @@ Undo tile 11 pixel 0 red 11 -> 244
 
 #[test]
 #[cfg(target_os = "linux")]
+fn shared_text_survives_its_first_owner_and_frees_its_last_buffer() {
+    let fixture = Fixture::new(include_str!("../../tests/run/text-owners.sg"));
+    let program = track_storage(
+        &fixture,
+        &["-O1", "-fsanitize=address,undefined", "-no-pie"],
+    );
+    let result = Command::new(program)
+        .env("ASAN_OPTIONS", "detect_leaks=1")
+        .output()
+        .unwrap();
+    success(&result);
+    assert_eq!(
+        result.stdout,
+        b"label 2 label 2 label 2 label 2! row 1\nlabel 2. / label 2!.\n"
+    );
+    let [buffers, ..] = storage(&result);
+    assert!(buffers > 0);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn undo_storage_stays_bounded_before_teardown() {
     let fixture = Fixture::new(UNDO);
     let program = track_storage(&fixture, &["-O2"]);
