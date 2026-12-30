@@ -373,13 +373,19 @@ impl Runtime {
             }
         }
 
-        let args = args.iter().cloned().map(Value::into_interp).collect();
+        let args = args
+            .iter()
+            .cloned()
+            .map(Value::into_interp)
+            .map(interp::Incoming::Value)
+            .collect();
         let result = self.run(script, func, name, args)?;
         Ok(result.map(Value::from_interp))
     }
 
     /// Like [`Runtime::call`], with Rust types on both sides. They can include a
-    /// [`HostType`], an `Option` or a `Result`, and `()` stands for no result. A type that doesn't match the script's
+    /// [`HostType`], an `Option` or a `Result`, and `()` stands for no result. A whole
+    /// argument or result can also be a `Vec<i32>` for `Array<Int>`. A type that doesn't match the script's
     /// function gives [`CallError::Arguments`], and nothing runs.
     pub fn call_as<R: Receives>(
         &mut self,
@@ -440,9 +446,21 @@ impl Runtime {
         script: &Script,
         func: &interp::LinkedFunction,
         name: &str,
-        args: Vec<interp::Value>,
+        args: Vec<interp::Incoming>,
     ) -> Result<Option<interp::Value>, CallError> {
         for (arg, param) in args.iter().zip(&func.code.locals) {
+            let arg = match arg {
+                interp::Incoming::Value(arg) => arg,
+                interp::Incoming::Integers(items) => {
+                    if items.len() > i32::MAX as usize {
+                        return Err(CallError::Arguments(format!(
+                            "argument `{}` of `{name}` exceeds 2147483647 items",
+                            param.name
+                        )));
+                    }
+                    continue;
+                }
+            };
             if interp::longest_text(arg) > i32::MAX as usize {
                 return Err(CallError::Arguments(format!(
                     "argument `{}` of `{name}` exceeds 2147483647 bytes",

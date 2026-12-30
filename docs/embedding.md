@@ -41,7 +41,7 @@ successful call afterwards. Run it from `host/` with
 | `runtime.register(name, f)` | Lets scripts compiled afterwards call `f` as `name`. |
 | `runtime.compile(source)` | Checks source into a `Script`, or returns `CompileError`. |
 | `runtime.call(&script, name, &args)` | Calls a script function; returns `Option<Value>` or `CallError`. |
-| `runtime.call_as::<R>(&script, name, args)` | The same with Rust types: a tuple of arguments, and `R` for the result. They can be a host's own types, an `Option` or a `Result`. `()` stands for no result. |
+| `runtime.call_as::<R>(&script, name, args)` | The same with Rust types, including `Vec<i32>` for `Array<Int>`. The arguments form a tuple and `R` gives the result type. `()` stands for no result. |
 | `runtime.module(path, interface)` | Starts a [module of the host](#host-modules). `bind` adds a function, and `register` checks everything and adds the module. |
 | `runtime.set_fuel(n)` | Sets the fuel each later call starts with. |
 | `runtime.set_heap_limit(bytes)` | Sets the shared budget for arrays, maps and computed text for each later call. |
@@ -60,10 +60,32 @@ return type returns `None`. Returned strings are owned by the caller.
 
 `compile` accepts a library of structs and functions with no required `main`.
 Scripts can use structs, arrays, maps and borrows internally. `call` passes and
-receives scalar values, and `call_as` also [types of the host](#host-modules). A call
+receives scalar values. `call_as` also accepts [types of the host](#host-modules),
+`Option`, `Result` and whole integer arrays. A call
 taking a borrow, or with a type that the host can't pass or receive, fails with `CallError::Arguments` before the body runs.
 `main` is an ordinary function name there. The CLI still requires
 `fn main()`.
+
+### Integer arrays
+
+Pass a Rust `Vec<i32>` by value for an `Array<Int>` parameter of a script, or get
+one back as the result. The script owns each list it receives and chooses how
+many items to return. For example, it can combine two rows into one shorter row.
+
+```rust
+let script = runtime.compile("fn reverse(xs: Array<Int>) -> Array<Int> {
+    Array#reverse(&mut xs)
+    return move xs
+}")?;
+let row: Vec<i32> = runtime.call_as(&script, "reverse", (vec![1, 2, 3],))?;
+assert_eq!(row, [3, 2, 1]);
+```
+
+Each direction costs one unit of fuel per item. The interpreter checks the heap
+budget before it allocates its own slots for the incoming list. The Rust vectors
+belong to the host and use its memory. This works only for whole arguments and
+results of `call_as`. Host callbacks and values inside an `Option` or `Result`
+still use the types described below.
 
 ### Host functions
 
