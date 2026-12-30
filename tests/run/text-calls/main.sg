@@ -1,0 +1,11 @@
+import edit
+
+fn main() {
+    let name = "猫" + "é"
+    let row = edit::Row(label: name)
+    name = edit#change(&mut row, name, name)
+    print(row.label, name, String#len(name), String#byteAt(name, 3))
+    print(String#slice(name, 3, 5) == "é", String#slice(name, 5, 5) == "")
+    edit#change(&mut row, "", "")
+    print(row.label + "label")
+}
