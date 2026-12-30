@@ -119,6 +119,19 @@ fn a_struct_and_a_function_have_a_largest_size() {
 }
 
 #[test]
+fn matching_a_copyable_place_only_reserves_the_payload() {
+    // Nine 4,088-byte bindings fit. Saving each whole option as well exceeds 64 KiB.
+    let fields: String = (0..1022).map(|i| format!("f{i}: Int\n")).collect();
+    let matches = "match item { Some(p) => {}\nNone => {} }\n".repeat(9);
+    let source = format!(
+        "struct Payload {{\n{fields}}}\nfn read(item: &Option<Payload>) {{\n{matches}}}\nfn main() {{}}\n"
+    );
+    let program = Program::from_source("match-copy", &source);
+    let result = program.sugu(&["check", "a.sg"]);
+    assert!(result.status.success(), "{result:?}");
+}
+
+#[test]
 fn a_borrowed_struct_costs_no_more_than_a_reference() {
     let program = Program::new("borrowed", 1_000, 1);
     let source = fs::read_to_string(program.0.join("a.sg")).unwrap();

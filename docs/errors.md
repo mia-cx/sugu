@@ -29,7 +29,7 @@ meaning between versions; messages can change.
 | `unknown-module` | No file in the package matches the import. `net::http` is `net/http.sg`, with the same capitals. |
 | `unimported-module` | Import the module at the top of the file, then call it by its last name, such as `http#get()`. |
 | `not-exported` | The module has no exported declaration of this kind with this name. |
-| `wrong-export-kind` | The module exports a different kind of declaration. Use `#` for functions and `::` for structs. |
+| `wrong-export-kind` | The module exports a different kind of declaration. Use `#` for functions and `::` for types. Construct an imported enum case with `module::Type#Case`. |
 | `needs-package` | In a single file, only modules of the standard library can be imported, such as `std::math`. For anything else, and for exports, make a folder with `main.sg` and pass that. |
 | `missing-main` | A program needs `fn main()`. |
 | `invalid-main` | `main` takes no parameters and returns no value. |
@@ -38,19 +38,20 @@ meaning between versions; messages can change.
 | `unknown-function` | This file has no function with this name. |
 | `unknown-type` | No type has this name. |
 | `private-type` | A type in an exported signature must itself be exported. |
-| `too-large` | A struct, result or option takes at most 4,096 bytes, and the variables of one function 65,536. A number takes 4 bytes and a text 16. Split it up, or pass large structs with `&`. |
+| `too-large` | A struct, enum, result or option takes at most 4,096 bytes, and the variables of one function 65,536. A number takes 4 bytes and a text 16. Split it up, or pass large structs with `&`. |
 | `empty-struct` | A struct needs at least one field. |
-| `move-required` | A value with one owner needs an explicit transfer. Write `move x` to hand it over, or `move struct` for a type containing it. |
+| `move-required` | A value with one owner needs an explicit transfer. Write `move x` to hand it over, or `move struct` or `move enum` for a type containing it. |
 | `invalid-move` | Only an owned, noncopyable variable can move. To take a field or borrowed value, replace it. |
 | `moved-value` | This variable has already given up its value. Assign a new one before using it again. |
-| `recursive-struct` | A struct cannot contain itself, even through other structs. |
-| `struct-depth` | Structs, results, options, arrays and maps can nest at most 32 levels deep. |
+| `recursive-struct` | A struct or enum cannot contain itself, even indirectly. Store nodes in an array and refer to children by index. |
+| `struct-depth` | Structs, enums, results, options, arrays and maps can nest at most 32 levels deep. |
 | `needs-allocator` | With `--no-alloc`, code cannot create text or own, grow or free an array or map. Reading text and borrowed collections is allowed. |
 | `unknown-field` | This type has no field with that name. |
 | `missing-field` | Give a value for every field when creating a struct. |
 | `duplicate-field` | Give each field a value only once. |
 | `unnamed-field` | Write each field name before its value, as in `Pixel(r: 12)`. |
 | `type-mismatch` | The value has another type than this place needs. |
+| `missing-case` | A match leaves out enum cases. Add the listed arms or handle the remaining cases with a final `else`. |
 | `unhandled-result` | A Result can fail. Use `try`, `match`, return it, or store it. |
 | `no-value` | The function returns nothing, so its result can't be used. |
 | `return-value` | `return` needs a value exactly when the function declares a return type. |

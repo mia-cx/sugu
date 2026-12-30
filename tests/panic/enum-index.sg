@@ -1,0 +1,10 @@
+enum State {
+    Done
+}
+
+fn main() {
+    let xs: Array<State> = []
+    match xs[0] {
+        Done => print("too late")
+    }
+}

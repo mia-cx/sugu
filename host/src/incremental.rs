@@ -113,16 +113,16 @@ impl Checks {
             bytes.push(0);
         }
         // Check for changed declarations without parsing every interface.
-        let count = interface.exports.len() + interface.structs.len();
+        let count = interface.exports.len() + interface.types.len();
         bytes.extend_from_slice(&(count as u32).to_le_bytes());
         bytes.extend(published(interface).flatten());
         // Every imported call survives in the IR. Every constructed or named
-        // struct appears in a parameter, return type, local or temporary.
+        // type appears in a parameter, return type, local or temporary.
         let mut used = BTreeSet::new();
         // A field type must exist even when no function constructs its owner.
-        for def in module.structs.values() {
-            for (_, ty) in &def.fields {
-                ty.visit_structs(&mut |def| {
+        for def in module.types.values() {
+            for ty in def.members.contents() {
+                ty.visit_named(&mut |def| {
                     if def.module.as_ref() != name {
                         used.insert(def.fingerprint);
                     }
@@ -138,7 +138,7 @@ impl Checks {
             }
             let locals = function.locals.iter().map(|local| &local.ty);
             for ty in locals.chain(&function.ret) {
-                ty.visit_structs(&mut |def| {
+                ty.visit_named(&mut |def| {
                     if def.module.as_ref() != name {
                         used.insert(def.fingerprint);
                     }
@@ -159,7 +159,7 @@ pub fn published(interface: &Interface) -> impl Iterator<Item = Digest> {
         .exports
         .iter()
         .map(|f| f.fingerprint)
-        .chain(interface.structs.iter().map(|s| s.fingerprint))
+        .chain(interface.types.iter().map(|s| s.fingerprint))
 }
 
 impl Record {

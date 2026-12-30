@@ -1,0 +1,89 @@
+enum Token {
+    End
+    Word(String)
+}
+
+enum Level {
+    Info
+    Error
+    End
+}
+
+move enum Batch {
+    Done
+    Items(Array<String>)
+    Failed(String)
+}
+
+fn index() -> Int {
+    print("index")
+    return 0
+}
+
+fn key() -> String {
+    print("key")
+    return "a" + "b"
+}
+
+fn size(batch: Batch) -> Int {
+    match move batch {
+        Items(xs) => {
+            Array#push(&mut xs, "three")
+            return Array#len(&xs)
+        }
+        else => return 0
+    }
+}
+
+fn main() {
+    let token = Token#Word("re" + "d")
+    match token {
+        Word(text) => {
+            token = Token#End
+            print(text, Level#End != Level#Info)
+        }
+        End => print("unexpected")
+    }
+    match token {
+        End => print("end")
+        else => print("unexpected")
+    }
+    let rows: Array<Map<String, Option<Result<Batch, String>>>> = [Map()]
+    rows[0]["ab"] = Some(Ok(Batch#Items(["one", "t" + "wo"])))
+    match &rows[index()][key()] {
+        None => print("missing")
+        Some(result) => match &result {
+            Err(message) => print(message)
+            Ok(batch) => match &batch {
+                Items(xs) => print(xs[1], Array#len(&xs))
+                else => print("unexpected")
+            }
+        }
+    }
+    match Map#remove(&mut rows[0], "ab") {
+        Some(group) => match move group {
+            Some(result) => match move result {
+                Ok(batch) => print(size(move batch))
+                Err(message) => print(message)
+            }
+            None => print("empty")
+        }
+        None => print("missing")
+    }
+    for i in 0..3 {
+        let batch = Batch#Failed(String#fromInt(i))
+        if i == 1 {
+            batch = Batch#Done
+        }
+        match move batch {
+            Done => {
+                print("loop", i)
+                break
+            }
+            else => {
+                print("fallback")
+                continue
+            }
+        }
+    }
+}

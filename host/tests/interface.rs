@@ -130,9 +130,9 @@ export fn mirror(p: Point) -> Point { return p }
         "/// A point.\nstruct Point {\n    x: Int\n    y: Int\n}\n\nfn mirror(p: Point) -> Point\n"
     );
     let read = Interface::parse(&published.path, &text).unwrap();
-    assert_eq!(read.structs, published.structs);
+    assert_eq!(read.types, published.types);
     assert_eq!(read.exports[0].signature, published.exports[0].signature);
-    let fingerprint = |s: &str| interface(s).structs[0].fingerprint;
+    let fingerprint = |s: &str| interface(s).types[0].fingerprint;
     assert_eq!(
         fingerprint(source),
         fingerprint(&source.replace("A point", "Coordinates"))
@@ -146,6 +146,29 @@ export fn mirror(p: Point) -> Point { return p }
         fingerprint(&source.replace("x: Int\n    y: Int", "y: Int\n    x: Int"))
     );
     assert!(error(&source.replace("p: Point", "p: Private")).contains("Private"));
+}
+
+#[test]
+fn published_enums_preserve_case_names_order_and_payloads() {
+    let source = "export move enum Event {\n    End\n    Bytes(Array<Int>)\n}\nexport fn last() -> Event { return Event#End }";
+    let published = interface(source);
+    let text = published.to_string();
+    assert_eq!(
+        text,
+        "move enum Event {\n    End\n    Bytes(Array<Int>)\n}\n\nfn last() -> Event\n"
+    );
+    let read = Interface::parse(&published.path, &text).unwrap();
+    assert_eq!(read.exports[0].signature, published.exports[0].signature);
+    for changed in [
+        source.replace("End", "Done"),
+        source.replace("Array<Int>", "Array<Bool>"),
+        source.replace("End\n    Bytes(Array<Int>)", "Bytes(Array<Int>)\n    End"),
+    ] {
+        assert_ne!(
+            interface(&changed).exports[0].fingerprint,
+            published.exports[0].fingerprint
+        );
+    }
 }
 
 #[test]

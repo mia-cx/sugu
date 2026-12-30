@@ -53,7 +53,7 @@ static inline int32_t index_{name}(const {name} *m, {key} key, int line, int col
 }}
 static inline sugu_option_{item} remove_{name}({name} *m, {key} key) {{
     int32_t id = find_{name}(m, key, NULL, NULL);
-    if (!id) return (sugu_option_{item}){{ .failed = true }};
+    if (!id) return (sugu_option_{item}){{ .tag = true }};
     entry_{name} *entry = &entries_{name}(m)[id - 1];
     {}
     sugu_unlink(m, sizeof *entry, id);
@@ -71,7 +71,7 @@ static inline sugu_option_{item} remove_{name}({name} *m, {key} key) {{
             c,
             r#"static inline sugu_option_{item} get_{name}(const {name} *m, {key} key) {{
     int32_t id = find_{name}(m, key, NULL, NULL);
-    if (!id) return (sugu_option_{item}){{ .failed = true }};
+    if (!id) return (sugu_option_{item}){{ .tag = true }};
     const entry_{name} *entry = &entries_{name}(m)[id - 1];
     {retain}
     return (sugu_option_{item}){{ .f0 = entry->value }};

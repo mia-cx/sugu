@@ -121,6 +121,6 @@ fn module_syntax(file: &ast::File) -> Option<Span> {
         .find(elsewhere)
         .map(|import| import.span);
     import
-        .or_else(|| file.structs.iter().find_map(|decl| decl.export))
+        .or_else(|| file.types.iter().find_map(|decl| decl.export))
         .or_else(|| file.functions.iter().find_map(|function| function.export))
 }

@@ -306,6 +306,20 @@ fn joining_many_parts_allocates_just_the_result() {
 
 #[test]
 #[cfg(target_os = "linux")]
+fn enum_payloads_are_freed_on_early_return_break_and_fallback() {
+    let fixture = Fixture::new(include_str!("../../tests/run/enums.sg"));
+    let program = track_storage(
+        &fixture,
+        &["-O1", "-fsanitize=address,undefined", "-no-pie"],
+    );
+    let output = Command::new(program).output().unwrap();
+    success(&output);
+    let [peak_buffers, ..] = storage(&output);
+    assert!(peak_buffers > 0);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn shared_text_survives_its_first_owner_and_frees_its_last_buffer() {
     let fixture = Fixture::new(include_str!("../../tests/run/text-owners.sg"));
     let program = track_storage(

@@ -102,7 +102,7 @@ pub(super) fn evaluate(
     };
     let slot = |at: Option<u32>| Value::Int(at.map_or(-1, |at| at as i32));
     let option = |value: Option<Value>| Value::Variant {
-        ok: value.is_some(),
+        tag: usize::from(value.is_none()),
         value: value.map(Box::new),
     };
     if let MapOp::Remove(key) = op {
@@ -574,11 +574,11 @@ mod tests {
         let [a, b] = [Operand::Str(0), Operand::Str(1)];
         let held = Value::Struct(vec![Value::Int(7); 17].into());
         let some = |value: &Value| Value::Variant {
-            ok: true,
+            tag: 0,
             value: Some(Box::new(value.clone())),
         };
         let none = || Value::Variant {
-            ok: false,
+            tag: 1,
             value: None,
         };
         let mut check = |op, expected: Value| {

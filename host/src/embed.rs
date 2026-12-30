@@ -221,7 +221,8 @@ impl Runtime {
         let aggregate = match &func.code.ret {
             Some(Ty::Array(_)) => Some("an array"),
             Some(Ty::Map(_)) => Some("a map"),
-            Some(Ty::Struct(_)) => Some("a struct"),
+            Some(Ty::Named(def)) if !def.members.cases().is_empty() => Some("an enum"),
+            Some(Ty::Named(_)) => Some("a struct"),
             Some(Ty::Variant(types)) if types.error.is_some() => Some("a Result"),
             Some(Ty::Variant(_)) => Some("an Option"),
             _ => None,

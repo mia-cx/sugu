@@ -106,6 +106,27 @@ fn a_cached_map_signature_tracks_the_module_that_defines_its_values() {
 }
 
 #[test]
+fn adding_a_public_case_invalidates_a_cached_match() {
+    let project = Project::new("enum");
+    let source = "export enum Token {\n    End\n    Word(String)\n}";
+    project.write("lib.sg", source);
+    project.write("main.sg", "import lib as scan\nfn main() { match scan::Token#Word(\"red\") {\n    End => {}\n    Word(text) => print(text)\n} }");
+    assert!(project.check(COMPILER, true).status.success());
+    project.write(
+        "lib.sg",
+        &source.replace("End", "End\n    Space\n    Number(Int)"),
+    );
+    project.compare("new cases make the caller incomplete");
+    let result = project.check(COMPILER, true);
+    assert_eq!(result.status.code(), Some(1));
+    let message = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        message.contains("\"missing-case\"") && message.contains("Space => …, Number(value) => …"),
+        "{message}"
+    );
+}
+
+#[test]
 fn a_caller_rechecks_array_elements_from_an_imported_factory() {
     let project = Project::new("array-elements");
     project.write(

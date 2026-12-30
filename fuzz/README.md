@@ -13,7 +13,7 @@ seed, and shows the program.
 | Kind | What it does | What must hold |
 | --- | --- | --- |
 | [source](source.py) | Damages the example and test programs, adds odd bytes, and nests things up to 100,000 levels deep. | Each command ends in time with a result or an ordinary error. `check --json` is always valid. Formatting never changes the verdict, and formatting twice changes nothing. |
-| [rules](rules.py) | Writes programs with nested structs, arrays, maps, borrows, moves, loops and calls. | Sugu refuses exactly the programs that break a rule by a separate model of [docs/alpha.md](../docs/alpha.md). The others print what the model says, interpreted and natively, and a native program that ends normally has freed everything it allocated. |
+| [rules](rules.py) | Writes programs with nested structs, enums, arrays, maps, borrows, moves, loops and calls. | Sugu refuses exactly the programs that break a rule by a separate model of [docs/alpha.md](../docs/alpha.md). The others print what the model says, interpreted and natively, and a native program that ends normally has freed everything it allocated. |
 | [packages](packages.py) | Edits a package of five files that use each other's functions and types. | A check that remembers earlier ones says what a fresh one says. A program built from the cache prints what the interpreter prints. |
 
 Only Sugu, the C compiler and the programs they make are started, each with a limit on

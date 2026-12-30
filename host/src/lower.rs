@@ -10,8 +10,9 @@ use crate::ast::{self, Arg, Expr, ExprKind, FnDecl, TypeName};
 use crate::diag::{Code, Diagnostic, Span};
 use crate::interface::{Interface, Signature};
 use crate::ir::{
-    Argument, BinOp, Callee, Function, HostSig, Local, LocalId, MAX_FRAME, MapOp, Mode, Module,
-    Offset, Operand, Place, Rvalue, Step, Stmt, Struct, Symbol, TextOp, Ty, Variants,
+    Argument, BinOp, Callee, Definition, Function, HostSig, Local, LocalId, MAX_FRAME, MapOp,
+    MatchMode, Mode, Module, Offset, Operand, Place, Rvalue, Step, Stmt, Symbol, TextOp, Ty,
+    Variants,
 };
 
 /// Boxed, because every nested expression keeps room for one on the stack.
@@ -212,7 +213,7 @@ pub fn module(
     Ok(Module {
         functions,
         strings,
-        structs: scope.types.local,
+        types: scope.types.local,
     })
 }
 
@@ -254,7 +255,7 @@ pub(crate) fn signature(
 }
 
 pub(crate) struct Types<'a> {
-    pub local: BTreeMap<String, Rc<Struct>>,
+    pub local: BTreeMap<String, Rc<Definition>>,
     /// While publishing, distinguish a private type from a misspelling.
     private: Option<BTreeSet<&'a str>>,
     imports: BTreeMap<&'a str, (&'a Rc<str>, &'a Option<Interface>)>,
@@ -289,7 +290,7 @@ impl<'a> Types<'a> {
         local: crate::structs::Definitions,
     ) -> Self {
         let private = public_only.then(|| {
-            file.structs
+            file.types
                 .iter()
                 .filter(|d| d.export.is_none())
                 .map(|d| d.name.as_str())
@@ -325,7 +326,7 @@ impl<'a> Types<'a> {
         let name = &ty.name;
         if let Some((alias, at)) = &ty.qualifier {
             let (path, interface) = self.import(alias, *at)?;
-            let Some(export) = interface.structs.iter().find(|s| s.def.name == *name) else {
+            let Some(export) = interface.types.iter().find(|s| s.def.name == *name) else {
                 if interface.export(name).is_some() {
                     return Err(error(
                         Code::WrongExportKind,
@@ -336,16 +337,16 @@ impl<'a> Types<'a> {
                 return Err(error(
                     Code::NotExported,
                     ty.span,
-                    format!("module `{path}` does not export a struct named `{name}`"),
+                    format!("module `{path}` does not export a type named `{name}`"),
                 ));
             };
-            return Ok(Ty::Struct(export.def.clone()));
+            return Ok(Ty::Named(export.def.clone()));
         }
         if let Some(ty) = scalar(name) {
             return Ok(ty);
         }
         if let Some(def) = self.local.get(name) {
-            return Ok(Ty::Struct(def.clone()));
+            return Ok(Ty::Named(def.clone()));
         }
         if self
             .private
@@ -355,7 +356,7 @@ impl<'a> Types<'a> {
             return Err(error(
                 Code::PrivateType,
                 ty.span,
-                format!("export the struct `{name}` before using it in a public signature"),
+                format!("export the type `{name}` before using it in a public signature"),
             ));
         }
         Err(error(
@@ -374,8 +375,13 @@ impl<'a> Types<'a> {
 }
 
 fn field(ty: &Ty, name: &str, span: Span) -> LResult<(usize, Ty)> {
-    if let Ty::Struct(def) = ty
-        && let Some((index, (_, ty))) = def.fields.iter().enumerate().find(|(_, (n, _))| n == name)
+    if let Ty::Named(def) = ty
+        && let Some((index, (_, ty))) = def
+            .members
+            .fields()
+            .iter()
+            .enumerate()
+            .find(|(_, (n, _))| n == name)
     {
         return Ok((index, ty.clone()));
     }
@@ -567,12 +573,17 @@ struct Named {
     lent: Vec<usize>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Loan {
+    Argument,
+    Loop,
+    Match,
+}
+
 struct Reservation {
     place: Place,
     writes: bool,
-    /// A loop reserves its array for the whole body, an argument its variable until
-    /// the call starts.
-    by_loop: bool,
+    kind: Loan,
 }
 
 /// A loop around the current statement.
@@ -655,12 +666,72 @@ impl<'a> FnLower<'a> {
         self.reached = reached;
         for (_, named) in self.scopes.pop().unwrap().into_iter().rev() {
             let id = named.place.root;
+            if !named.lent.is_empty() {
+                continue;
+            }
             self.moved.remove(&id);
             if named.ty.needs_drop() {
                 out.push(Stmt::Drop(id));
             }
         }
         Ok(out)
+    }
+
+    fn assign(&mut self, target: &Expr, value: &Expr, out: &mut Vec<Stmt>) -> LResult<()> {
+        let ExprKind::Var(name, _) = &target.projection().0.kind else {
+            unreachable!("the parser requires a variable")
+        };
+        let Some(named) = self.lookup(name).cloned() else {
+            return Err(unknown_variable(name, target.span));
+        };
+        self.writable(name, &named, target.span)?;
+        let whole = matches!(target.kind, ExprKind::Var(..));
+        if !whole || !named.lent.is_empty() {
+            let mut selected = self.projection(target, out)?;
+            self.unlent(name, &selected.place, &named.lent, target.span)?;
+            let insert = selected
+                .keys
+                .last()
+                .is_some_and(|i| i + 1 == selected.place.path.len());
+            let what = match &target.kind {
+                ExprKind::Field(_, name) => format!("field `{name}`"),
+                ExprKind::Var(name, _) => format!("`{name}`"),
+                _ if insert => "map value".into(),
+                _ => "array element".into(),
+            };
+            let value = self.typed_operand(value, selected.ty.clone(), &what, out)?;
+            self.initialized(selected.place.root, target.span)?;
+            if insert {
+                selected.keys.pop();
+                let Some(Step::Index(key, span)) = selected.place.path.pop() else {
+                    unreachable!()
+                };
+                let (place, _) = selected.resolve(self, out);
+                out.push(Stmt::Insert {
+                    place,
+                    key,
+                    value,
+                    span,
+                });
+            } else {
+                let (place, _) = selected.resolve(self, out);
+                out.push(Stmt::SetField { place, value });
+            }
+            return Ok(());
+        }
+        self.unlent(name, &named.place, &[], target.span)?;
+        let (dst, ty) = (named.place.root, named.ty);
+        let (mut rvalue, value_ty) = self.rvalue(value, Some(&ty), out)?;
+        if ty != value_ty {
+            let message = format!("cannot assign {} to `{name}`, which is {}", value_ty, ty);
+            return Err(error(Code::TypeMismatch, value.span, message));
+        }
+        self.moved.remove(&dst);
+        if let Rvalue::Call { reassign, .. } = &mut rvalue {
+            *reassign = true;
+        }
+        out.push(Stmt::Assign { dst, value: rvalue });
+        Ok(())
     }
 
     fn stmt(&mut self, stmt: &ast::Stmt, out: &mut Vec<Stmt>) -> LResult<()> {
@@ -689,100 +760,16 @@ impl<'a> FnLower<'a> {
                 let dst = self.declare(name, value_ty);
                 out.push(Stmt::Assign { dst, value: rvalue });
             }
-            ast::Stmt::Assign { target, value } => {
-                let ExprKind::Var(name, _) = &target.projection().0.kind else {
-                    unreachable!("the parser requires a variable")
-                };
-                let Some(named) = self.lookup(name).cloned() else {
-                    return Err(unknown_variable(name, target.span));
-                };
-                self.writable(name, &named, target.span)?;
-                let whole = matches!(target.kind, ExprKind::Var(..));
-                if !whole || !named.lent.is_empty() {
-                    let mut selected = self.projection(target, out)?;
-                    self.unlent(name, &selected.place, &named.lent, target.span)?;
-                    let insert = selected
-                        .keys
-                        .last()
-                        .is_some_and(|i| i + 1 == selected.place.path.len());
-                    let what = match &target.kind {
-                        ExprKind::Field(_, name) => format!("field `{name}`"),
-                        ExprKind::Var(name, _) => format!("`{name}`"),
-                        _ if insert => "map value".into(),
-                        _ => "array element".into(),
-                    };
-                    let value = self.typed_operand(value, selected.ty.clone(), &what, out)?;
-                    self.initialized(selected.place.root, target.span)?;
-                    if insert {
-                        selected.keys.pop();
-                        let Some(Step::Index(key, span)) = selected.place.path.pop() else {
-                            unreachable!()
-                        };
-                        let (place, _) = selected.resolve(self, out);
-                        out.push(Stmt::Insert {
-                            place,
-                            key,
-                            value,
-                            span,
-                        });
-                    } else {
-                        let (place, _) = selected.resolve(self, out);
-                        out.push(Stmt::SetField { place, value });
-                    }
-                    return Ok(());
-                }
-                self.unlent(name, &named.place, &[], target.span)?;
-                let (dst, ty) = (named.place.root, named.ty);
-                let (mut rvalue, value_ty) = self.rvalue(value, Some(&ty), out)?;
-                if ty != value_ty {
-                    let message =
-                        format!("cannot assign {} to `{name}`, which is {}", value_ty, ty);
-                    return Err(error(Code::TypeMismatch, value.span, message));
-                }
-                self.moved.remove(&dst);
-                if let Rvalue::Call { reassign, .. } = &mut rvalue {
-                    *reassign = true;
-                }
-                out.push(Stmt::Assign { dst, value: rvalue });
-            }
+            ast::Stmt::Assign { target, value } => self.assign(target, value, out)?,
             ast::Stmt::If {
                 cond,
                 then_body,
                 else_body,
             } => {
                 let cond = self.condition(cond, "if", out)?;
-                self.branches(cond, then_body, else_body, None, out)?;
+                self.branches(cond, then_body, else_body, out)?;
             }
-            ast::Stmt::Match { value, arms } => {
-                let (operand, types) = self.variant_operand(value, "match", out)?;
-                if arms[1].binding.is_some() != types.error.is_some() {
-                    let message = if types.error.is_some() {
-                        "match a Result with `Ok(name)` and `Err(name)`"
-                    } else {
-                        "match an Option with `Some(name)` and `None`"
-                    };
-                    return Err(error(Code::TypeMismatch, value.span, message));
-                }
-                let tag = self.temp(Ty::Bool);
-                let payloads = [0, 1].map(|i| {
-                    arms[i].binding.as_ref().map(|(name, _)| {
-                        self.push_local(name, types.payload(i == 0).unwrap().clone())
-                    })
-                });
-                out.push(Stmt::Unpack {
-                    value: operand,
-                    tag,
-                    payloads,
-                });
-                self.finish_temps(out, None);
-                self.branches(
-                    Operand::Local(tag),
-                    &arms[0].body,
-                    &arms[1].body,
-                    Some((arms, payloads)),
-                    out,
-                )?;
-            }
+            ast::Stmt::Match { input, arms } => self.match_cases(input, arms, out)?,
             ast::Stmt::While { cond, body } => {
                 // The condition is lowered inside the loop so it reruns before
                 // every iteration.
@@ -842,13 +829,13 @@ impl<'a> FnLower<'a> {
                         }
                         if let Some(Stmt::Assign {
                             dst,
-                            value: Rvalue::Variant { ok, .. },
+                            value: Rvalue::Variant { tag, .. },
                         }) = out.last()
                             && *dst >= first_temp
                             && operand == owned(*dst, &ty)
                             && ty.split_return()
                         {
-                            self.locals[*dst].return_failed = Some(!ok);
+                            self.locals[*dst].return_failed = Some(*tag == 1);
                         }
                         Some(operand)
                     }
@@ -890,23 +877,12 @@ impl<'a> FnLower<'a> {
         cond: Operand,
         yes: &[ast::Stmt],
         no: &[ast::Stmt],
-        bindings: Option<(&[ast::Arm; 2], [Option<LocalId>; 2])>,
         out: &mut Vec<Stmt>,
     ) -> LResult<()> {
-        let branch = |this: &mut Self, i: usize, body: &[ast::Stmt]| {
-            this.scopes.push(Vec::new());
-            if let Some((arms, ids)) = bindings
-                && let Some((name, span)) = &arms[i].binding
-            {
-                this.unused(name, *span)?;
-                this.bind(name, ids[i].unwrap());
-            }
-            this.scoped(body)
-        };
         let entry = self.moved.clone();
-        let then_body = branch(self, 0, yes)?;
+        let then_body = self.block(yes)?;
         let after_yes = std::mem::replace(&mut self.moved, entry);
-        let else_body = branch(self, 1, no)?;
+        let else_body = self.block(no)?;
         if always_returns(no) {
             self.moved.clear();
         }
@@ -917,6 +893,84 @@ impl<'a> FnLower<'a> {
             cond,
             then_body,
             else_body,
+        });
+        Ok(())
+    }
+
+    fn match_cases(&mut self, input: &Arg, arms: &[ast::Arm], out: &mut Vec<Stmt>) -> LResult<()> {
+        let span = input.value.span;
+        let (source, ty, mode, lent) = if input.mode == Mode::Read {
+            let (place, ty, mut lent) = self.borrow_place(input, self.reservations.len(), out)?;
+            self.finish_temps(out, None);
+            lent.push(self.reservations.len());
+            self.reservations.push(Reservation {
+                place: place.clone(),
+                writes: false,
+                kind: Loan::Match,
+            });
+            (place, ty, MatchMode::Borrow, lent)
+        } else if matches!(input.value.projection().0.kind, ExprKind::Var(..)) {
+            // Read the tag in place. Only the binding has to survive a write in the arm.
+            let (value, ty) = self.read_place(&input.value, out)?;
+            let place = match value {
+                Rvalue::Use(Operand::Local(id)) => whole(id),
+                Rvalue::Field(place) => place,
+                _ => unreachable!("a variable and its selectors name a place"),
+            };
+            self.finish_temps(out, None);
+            (place, ty, MatchMode::Copy, Vec::new())
+        } else {
+            let (op, ty) = self.operand(&input.value, out)?;
+            let (Operand::Local(id) | Operand::Take(id)) = op else {
+                return Err(error(
+                    Code::TypeMismatch,
+                    span,
+                    format!("cannot match {ty}"),
+                ));
+            };
+            self.finish_temps(out, Some(op));
+            (whole(id), ty, MatchMode::Take, Vec::new())
+        };
+        let tags = match_tags(&ty, arms, span)?;
+        let entry = self.moved.clone();
+        let mut after = BTreeMap::new();
+        let mut lowered = Vec::new();
+        for (arm, tag) in arms.iter().zip(tags) {
+            self.moved.clone_from(&entry);
+            self.scopes.push(Vec::new());
+            let mut binding = None;
+            if let Some((name, at)) = &arm.binding {
+                self.unused(name, *at)?;
+                let index = tag.unwrap();
+                let payload = ty.case(index).1.unwrap().clone();
+                if mode == MatchMode::Borrow {
+                    let mut place = source.clone();
+                    place.path.push(Step::Payload(index));
+                    let named = Named {
+                        place,
+                        ty: payload,
+                        writes: false,
+                        lent: lent.clone(),
+                    };
+                    self.scopes.last_mut().unwrap().push((name.clone(), named));
+                } else {
+                    binding = Some(self.declare(name, payload));
+                }
+            }
+            let body = self.scoped(&arm.body)?;
+            if !always_returns(&arm.body) {
+                after.append(&mut self.moved);
+            }
+            lowered.push(crate::ir::MatchArm { tag, binding, body });
+        }
+        if mode == MatchMode::Borrow {
+            self.reservations.pop();
+        }
+        self.moved = after;
+        out.push(Stmt::Match {
+            source,
+            mode,
+            arms: lowered,
         });
         Ok(())
     }
@@ -1006,8 +1060,8 @@ impl<'a> FnLower<'a> {
         let mut failure = vec![Stmt::Assign {
             dst,
             value: Rvalue::Variant {
-                types: ret.clone(),
-                ok: false,
+                ty: ty.clone(),
+                tag: 1,
                 value: err.map(|(id, ty)| owned(id, ty)),
             },
         }];
@@ -1097,7 +1151,7 @@ impl<'a> FnLower<'a> {
                     self.reservations.push(Reservation {
                         place: place.clone(),
                         writes: false,
-                        by_loop: true,
+                        kind: Loan::Loop,
                     });
                     let key = self.push_local(name, types.key.clone());
                     self.scopes.push(vec![(
@@ -1178,7 +1232,7 @@ impl<'a> FnLower<'a> {
             self.reservations.push(Reservation {
                 place: place.clone(),
                 writes,
-                by_loop: true,
+                kind: Loan::Loop,
             });
             place.path.push(Step::Index(Operand::Local(own), at));
             let named = Named {
@@ -1482,7 +1536,24 @@ impl<'a> FnLower<'a> {
             Ty::Int => 0,
             Ty::Bool => 1,
             Ty::String => 2,
-            Ty::Array(_) | Ty::Variant(_) => {
+            Ty::Named(def) if def.members.cases().is_empty() => {
+                for (index, (name, ty)) in def.members.fields().iter().enumerate() {
+                    let name = if field.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{field}.{name}")
+                    };
+                    for path in &mut *paths {
+                        path.push(Step::Field(index));
+                    }
+                    self.compare(ty, values, paths, &name, span, out);
+                    for path in &mut *paths {
+                        path.pop();
+                    }
+                }
+                return;
+            }
+            Ty::Variant(_) | Ty::Array(_) | Ty::Named(_) => {
                 let values = [0, 1].map(|i| {
                     let (Operand::Local(root) | Operand::Take(root)) = values[i] else {
                         unreachable!("aggregate values are locals")
@@ -1498,23 +1569,6 @@ impl<'a> FnLower<'a> {
                     field: field.into(),
                     span: Offset::between(self.origin, span),
                 });
-                return;
-            }
-            Ty::Struct(def) => {
-                for (index, (name, ty)) in def.fields.iter().enumerate() {
-                    let name = if field.is_empty() {
-                        name.clone()
-                    } else {
-                        format!("{field}.{name}")
-                    };
-                    for path in &mut *paths {
-                        path.push(Step::Field(index));
-                    }
-                    self.compare(ty, values, paths, &name, span, out);
-                    for path in &mut *paths {
-                        path.pop();
-                    }
-                }
                 return;
             }
         };
@@ -1549,6 +1603,7 @@ impl<'a> FnLower<'a> {
     fn written_out(&self, expr: &Expr) -> bool {
         match &expr.kind {
             ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::None | ExprKind::Str(_) => true,
+            ExprKind::Case { value, .. } => value.as_ref().is_none_or(|v| self.written_out(v)),
             ExprKind::Array(items) => items.iter().all(|v| self.written_out(v)),
             ExprKind::Call { callee, args } => {
                 self.scope.types.constructor(callee)
@@ -1609,7 +1664,7 @@ impl<'a> FnLower<'a> {
             let (operand, ty) = self.value_before(&arg.value, position < last_write, None, out)?;
             if matches!(
                 ty,
-                Ty::Struct(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_)
+                Ty::Named(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_)
             ) {
                 return Err(unsupported());
             }
@@ -1624,12 +1679,17 @@ impl<'a> FnLower<'a> {
             let (path, interface) = self.scope.types.import(alias, *at)?;
             let export = interface.export(name);
             let Some(export) = export else {
-                if interface.structs.iter().any(|s| s.def.name == name) {
-                    return Err(error(
-                        Code::WrongExportKind,
-                        callee.span,
-                        format!("`{name}` is a struct. Construct it as `{alias}::{name}(...)`"),
-                    ));
+                if let Some(export) = interface.types.iter().find(|s| s.def.name == name) {
+                    let message = if let Some((case, payload)) = export.def.members.cases().first()
+                    {
+                        let arg = if payload.is_some() { "(value)" } else { "" };
+                        format!(
+                            "`{name}` is an enum. Choose a case, such as `{alias}::{name}#{case}{arg}`"
+                        )
+                    } else {
+                        format!("`{name}` is a struct. Construct it as `{alias}::{name}(...)`")
+                    };
+                    return Err(error(Code::WrongExportKind, callee.span, message));
                 }
                 let message = format!("module `{path}` does not export `{name}`");
                 return Err(error(Code::NotExported, callee.span, message));
@@ -1669,6 +1729,13 @@ impl<'a> FnLower<'a> {
             format!("`{name}` is a read-only map key")
         } else if named.lent.is_empty() {
             format!("`{name}` is a read-only parameter")
+        } else if named
+            .place
+            .path
+            .iter()
+            .any(|s| matches!(s, Step::Payload(_)))
+        {
+            format!("`{name}` is a read-only match binding")
         } else {
             format!("`{name}` is read-only, because its loop runs over an array with `&`")
         };
@@ -1678,12 +1745,17 @@ impl<'a> FnLower<'a> {
     /// Refuses to change what a loop around this point runs over, unless one of
     /// `lent` hands it out.
     fn unlent(&self, name: &str, place: &Place, lent: &[usize], span: Span) -> LResult<()> {
-        let conflict = self
-            .reservations
-            .iter()
-            .enumerate()
-            .any(|(at, by)| by.by_loop && !lent.contains(&at) && place.overlaps(&by.place));
-        if conflict {
+        let conflict = self.reservations.iter().enumerate().find(|(at, by)| {
+            by.kind != Loan::Argument && !lent.contains(at) && place.overlaps(&by.place)
+        });
+        if let Some((_, by)) = conflict {
+            if by.kind == Loan::Match {
+                return Err(error(
+                    Code::BorrowConflict,
+                    span,
+                    format!("`{name}` cannot change while `match` borrows it"),
+                ));
+            }
             let message = format!("`{name}` can't change while a loop runs over it");
             return Err(error(Code::BorrowConflict, span, message));
         }
@@ -1693,6 +1765,18 @@ impl<'a> FnLower<'a> {
     fn movable(&self, name: &str, named: &Named, span: Span) -> LResult<()> {
         let id = named.place.root;
         if !named.lent.is_empty() {
+            if named
+                .place
+                .path
+                .iter()
+                .any(|s| matches!(s, Step::Payload(_)))
+            {
+                return Err(error(
+                    Code::InvalidMove,
+                    span,
+                    format!("cannot move the borrowed payload `{name}`"),
+                ));
+            }
             let message = format!("cannot move `{name}` out of the array its loop runs over");
             return Err(error(Code::InvalidMove, span, message));
         }
@@ -1762,7 +1846,7 @@ impl<'a> FnLower<'a> {
         self.reservations.push(Reservation {
             place: place.clone(),
             writes: mutable,
-            by_loop: false,
+            kind: Loan::Argument,
         });
         Ok((Argument::Borrow { place, mutable }, ty))
     }
@@ -1799,7 +1883,7 @@ impl<'a> FnLower<'a> {
             self.unlent(name, &place, &named.lent, span)?;
             if self.reservations[..start]
                 .iter()
-                .any(|by| !by.by_loop && by.place.root == place.root)
+                .any(|by| by.kind == Loan::Argument && by.place.root == place.root)
             {
                 let message = format!("`{name}` is reserved by an earlier argument");
                 return Err(error(Code::BorrowConflict, span, message));
@@ -2211,36 +2295,52 @@ impl<'a> FnLower<'a> {
         })
     }
 
-    fn rvalue(
+    fn construct_case(
         &mut self,
-        expr: &Expr,
-        expected: Option<&Ty>,
+        ty: &ast::Callee,
+        case: &(String, Span),
+        value: Option<&Expr>,
         out: &mut Vec<Stmt>,
     ) -> LResult<(Rvalue, Ty)> {
+        let ty = self.scope.types.named(ty)?;
+        let (name, at) = case;
+        let Some(tag) = (0..ty.case_count()).find(|&index| ty.case(index).0 == name) else {
+            return Err(error(Code::TypeMismatch, *at, unknown_case(&ty, name)));
+        };
+        let value = match (ty.case(tag).1, value) {
+            (None, None) => None,
+            (Some(payload), Some(expr)) => {
+                Some(self.typed_operand(expr, payload.clone(), name, out)?)
+            }
+            (Some(_), None) => {
+                return Err(error(
+                    Code::MissingArgument,
+                    *at,
+                    format!("`{name}` needs a value"),
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(error(
+                    Code::TooManyArguments,
+                    *at,
+                    format!("`{name}` takes no value"),
+                ));
+            }
+        };
+        Ok((
+            Rvalue::Variant {
+                ty: ty.clone(),
+                tag,
+                value,
+            },
+            ty,
+        ))
+    }
+
+    // Keep place selection off the recursive path through nested calls.
+    fn read_place(&mut self, expr: &Expr, out: &mut Vec<Stmt>) -> LResult<(Rvalue, Ty)> {
         let span = expr.span;
         Ok(match &expr.kind {
-            ExprKind::Try(inner) => return self.propagate(inner, span, out),
-            ExprKind::Array(values) => return self.array(values, expected, span, out),
-            ExprKind::Int(n) => (Rvalue::Use(Operand::Int(*n)), Ty::Int),
-            ExprKind::Bool(b) => (Rvalue::Use(Operand::Bool(*b)), Ty::Bool),
-            ExprKind::None => {
-                let types = Self::variant_type("None", span, expected)?;
-                (
-                    Rvalue::Variant {
-                        types: types.clone(),
-                        ok: false,
-                        value: None,
-                    },
-                    Ty::Variant(types),
-                )
-            }
-            ExprKind::Str(text) => {
-                self.strings.push(text.as_str().into());
-                (
-                    Rvalue::Use(Operand::Str(self.strings.len() - 1)),
-                    Ty::String,
-                )
-            }
             ExprKind::Move(name) => {
                 let named = self.variable(name, span)?;
                 let (id, ty) = (named.place.root, &named.ty);
@@ -2292,6 +2392,47 @@ impl<'a> FnLower<'a> {
                     return Err(error(Code::InvalidMove, span, message));
                 }
                 (Rvalue::Field(place), ty)
+            }
+
+            _ => unreachable!(),
+        })
+    }
+
+    fn rvalue(
+        &mut self,
+        expr: &Expr,
+        expected: Option<&Ty>,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<(Rvalue, Ty)> {
+        let span = expr.span;
+        Ok(match &expr.kind {
+            ExprKind::Case { ty, case, value } => {
+                return self.construct_case(ty, case, value.as_deref(), out);
+            }
+            ExprKind::Try(inner) => return self.propagate(inner, span, out),
+            ExprKind::Array(values) => return self.array(values, expected, span, out),
+            ExprKind::Int(n) => (Rvalue::Use(Operand::Int(*n)), Ty::Int),
+            ExprKind::Bool(b) => (Rvalue::Use(Operand::Bool(*b)), Ty::Bool),
+            ExprKind::None => {
+                let types = Self::variant_type("None", span, expected)?;
+                (
+                    Rvalue::Variant {
+                        ty: Ty::Variant(types.clone()),
+                        tag: 1,
+                        value: None,
+                    },
+                    Ty::Variant(types),
+                )
+            }
+            ExprKind::Str(text) => {
+                self.strings.push(text.as_str().into());
+                (
+                    Rvalue::Use(Operand::Str(self.strings.len() - 1)),
+                    Ty::String,
+                )
+            }
+            ExprKind::Move(_) | ExprKind::Var(..) | ExprKind::Field(..) | ExprKind::Index(..) => {
+                return self.read_place(expr, out);
             }
             ExprKind::Neg(inner) => {
                 let operand = self.typed_operand(inner, Ty::Int, "unary `-`", out)?;
@@ -2383,8 +2524,8 @@ impl<'a> FnLower<'a> {
                     )?;
                     return Ok((
                         Rvalue::Variant {
-                            types: types.clone(),
-                            ok,
+                            ty: Ty::Variant(types.clone()),
+                            tag: usize::from(!ok),
                             value: Some(value),
                         },
                         Ty::Variant(types),
@@ -2392,11 +2533,18 @@ impl<'a> FnLower<'a> {
                 }
                 if self.scope.types.constructor(callee) {
                     let ty = self.scope.types.named(callee)?;
-                    let Ty::Struct(def) = &ty else {
+                    let Ty::Named(def) = &ty else {
                         unreachable!("a constructor names a struct")
                     };
+                    if !def.members.cases().is_empty() {
+                        return Err(error(
+                            Code::TypeMismatch,
+                            span,
+                            format!("choose a case of `{ty}` with `#`"),
+                        ));
+                    }
                     let fields = self
-                        .arguments(callee, &def.fields, &[], args, span, out)?
+                        .arguments(callee, def.members.fields(), &[], args, span, out)?
                         .into_iter()
                         .map(|arg| arg.value())
                         .collect();
@@ -2502,7 +2650,7 @@ impl<'a> FnLower<'a> {
             return Ok((Rvalue::Text(op, Offset::between(self.origin, span)), ty));
         }
         let valid = if equality {
-            lhs_ty == rhs_ty && matches!(lhs_ty, Ty::Int | Ty::Bool)
+            lhs_ty == rhs_ty && (matches!(lhs_ty, Ty::Int | Ty::Bool) || lhs_ty.plain_enum())
         } else {
             lhs_ty == Ty::Int && rhs_ty == Ty::Int
         };
@@ -2513,6 +2661,10 @@ impl<'a> FnLower<'a> {
                     (Ty::String, Ty::Int) | (Ty::Int, Ty::String)
                 ) {
                 "use `String#fromInt` to turn the Int into a String before adding".into()
+            } else if equality && lhs_ty.case_count() > 0 {
+                format!(
+                    "compare cases of {lhs_ty} with `match`. Only a copyable enum without payloads supports `{symbol}`"
+                )
             } else if equality {
                 format!(
                     "`{symbol}` compares two Int, two Bool or two String values, found {} and {}",
@@ -2684,6 +2836,109 @@ impl<'a> FnLower<'a> {
         });
         self.locals.len() - 1
     }
+}
+
+fn unknown_case(ty: &Ty, name: &str) -> String {
+    if ty.case_count() == 0 {
+        return format!("{ty} is not an enum");
+    }
+    let names = (0..ty.case_count())
+        .map(|i| ty.case(i).0)
+        .collect::<Vec<_>>();
+    format!(
+        "{ty} has no case `{name}`. Choose from {}",
+        names.join(", ")
+    )
+}
+
+/// Associate each arm with a declaration index before checking its body.
+fn match_tags(ty: &Ty, arms: &[ast::Arm], span: Span) -> LResult<Vec<Option<usize>>> {
+    if ty.case_count() == 0 {
+        return Err(error(
+            Code::TypeMismatch,
+            span,
+            format!("cannot match {ty}"),
+        ));
+    }
+    let mut remaining = (0..ty.case_count())
+        .map(|i| (ty.case(i).0, i))
+        .collect::<BTreeMap<_, _>>();
+    let mut tags = Vec::new();
+    for (i, arm) in arms.iter().enumerate() {
+        let name = arm.name.as_str();
+        if name == "else" {
+            if matches!(ty, Ty::Variant(_))
+                || arm.binding.is_some()
+                || i == 0
+                || i + 1 != arms.len()
+                || remaining.is_empty()
+            {
+                return Err(error(
+                    Code::UnexpectedToken,
+                    arm.span,
+                    "use `else` last, after a named enum case and with at least one case left",
+                ));
+            }
+            tags.push(None);
+            return Ok(tags);
+        }
+        let Some(tag) = remaining.remove(name) else {
+            if (0..ty.case_count()).any(|i| ty.case(i).0 == name) {
+                return Err(error(
+                    Code::UnexpectedToken,
+                    arm.span,
+                    format!("duplicate `{name}` arm"),
+                ));
+            }
+            let mixed = matches!(ty, Ty::Variant(_))
+                && arms.iter().any(|a| matches!(a.name.as_str(), "Ok" | "Err"))
+                && arms
+                    .iter()
+                    .any(|a| matches!(a.name.as_str(), "Some" | "None"));
+            return Err(error(
+                if mixed {
+                    Code::UnexpectedToken
+                } else {
+                    Code::TypeMismatch
+                },
+                arm.span,
+                unknown_case(ty, name),
+            ));
+        };
+        if ty.case(tag).1.is_some() != arm.binding.is_some() {
+            let how = if arm.binding.is_some() {
+                format!("`{name}` has no payload")
+            } else {
+                format!("name the payload, as in `{name}(value)`")
+            };
+            return Err(error(Code::UnexpectedToken, arm.span, how));
+        }
+        tags.push(Some(tag));
+    }
+    if !remaining.is_empty() {
+        // Keep the existing diagnostic code for results and options. A suggested
+        // arm belongs in the message since only the author can fill in its body.
+        let code = if matches!(ty, Ty::Named(_)) {
+            Code::MissingCase
+        } else {
+            Code::UnexpectedToken
+        };
+        let missing = (0..ty.case_count())
+            .map(|i| ty.case(i))
+            .filter(|(name, _)| remaining.contains_key(name))
+            .map(|(name, payload)| {
+                let arg = if payload.is_some() { "(value)" } else { "" };
+                format!("{name}{arg} => …")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(error(
+            code,
+            span,
+            format!("missing cases of {ty}: {missing}"),
+        ));
+    }
+    Ok(tags)
 }
 
 fn owned(id: LocalId, ty: &Ty) -> Operand {

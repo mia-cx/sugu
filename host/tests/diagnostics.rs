@@ -47,6 +47,51 @@ fn check_json_with(name: &str, files: Files, options: &[&str]) -> (Option<i32>, 
 }
 
 #[test]
+fn enum_cases_require_the_declared_payload_and_complete_coverage() {
+    use Code::*;
+    let tokens = "enum Token {\n    End\n    Word(String)\n}";
+    for (body, code) in [
+        ("let x = Token#Word", MissingArgument),
+        ("let x = Token#Word(3)", TypeMismatch),
+        ("let x = Token#End(3)", TooManyArguments),
+        ("let x = Token#Gone", TypeMismatch),
+        ("let x = Token#End == Token#End", TypeMismatch),
+        ("match t { End => {}\nEnd => {} }", UnexpectedToken),
+        ("match t { Word => {}\nEnd => {} }", UnexpectedToken),
+        ("match t { else => {} }", UnexpectedToken),
+        (
+            "match t { End => {}\nelse => {}\nWord(s) => {} }",
+            UnexpectedToken,
+        ),
+        (
+            "match t { End => {}\nWord(s) => {}\nelse => {} }",
+            UnexpectedToken,
+        ),
+        (
+            "let x: Option<Int> = None\nmatch &x { Some(n) => {}\nelse => {} }",
+            UnexpectedToken,
+        ),
+        (
+            "let x: Result<Int, Int> = Ok(1)\nmatch x { Ok(n) => {}\nelse => {} }",
+            UnexpectedToken,
+        ),
+    ] {
+        let source = format!("{tokens}\nfn main() {{ let t = Token#End\n{body} }}");
+        assert_eq!(
+            errors(&source).first().map(|d| d.code),
+            Some(code),
+            "{body}"
+        );
+    }
+    let cycle = errors("move enum Node { Children(Array<Node>) }\nfn main() {}");
+    assert_eq!(cycle[0].code, RecursiveStruct);
+    assert!(cycle[0].message.contains("index"));
+    let owner = errors("enum Item { Numbers(Array<Int>) }\nfn main() {}");
+    assert_eq!(owner[0].code, MoveRequired);
+    assert!(owner[0].message.contains("move enum Item"));
+}
+
+#[test]
 fn results_require_a_known_type_and_exhaustive_handling() {
     use Code::*;
     for (body, code) in [
@@ -201,7 +246,11 @@ fn every_code_names_the_mistake_it_describes() {
         ),
         (Code::UnexpectedCharacter, "fn main() { print(1 ? 2) }"),
         (Code::UnexpectedToken, "fn main( { }"),
-        (Code::UnsupportedFeature, "enum Pixel"),
+        (
+            Code::MissingCase,
+            "enum Token { End }\nfn main() { match Token#End {} }",
+        ),
+        (Code::UnsupportedFeature, "trait Pixel"),
         (Code::EmptyStruct, "struct Pixel {}\nfn main() {}"),
         (
             Code::MoveRequired,
@@ -410,16 +459,17 @@ fn confused_import_separators_show_the_correct_call_with_the_local_alias() {
         &[
             (
                 "main.sg",
-                b"import color as c\nfn main() { c::invert() }\nfn other() { c#Pixel(r: 1) }",
+                b"import color as c\nfn main() { c::invert() }\nfn other() { c#Pixel(r: 1) }\nfn shade() { c#Tone() }",
             ),
             (
                 "color.sg",
-                b"export struct Pixel { r: Int }\nexport fn invert() {}",
+                b"export struct Pixel { r: Int }\nexport fn invert() {}\nexport enum Tone { Gray(Int) }",
             ),
         ],
     );
     assert!(json.contains("`c#invert(...)`"), "{json}");
     assert!(json.contains("`c::Pixel(...)`"), "{json}");
+    assert!(json.contains("`c::Tone#Gray(value)`"), "{json}");
 }
 
 #[test]
