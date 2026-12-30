@@ -301,7 +301,7 @@ fn invert(p: &mut Pixel) {
 ```
 
 - Declare one field per line. Each field has a unique name. A field can hold
-  a scalar or another struct, including one declared later or imported from
+  any type, including a struct declared later or imported from
   another module. Only public types can appear in an exported struct.
   Struct names cannot reuse a scalar or function name.
 - A struct cannot contain itself, even through other structs. A path through
@@ -534,11 +534,12 @@ test "half rounds towards zero" {
 failure with its place and both values, and exits with 1 if there is one. A file or
 package that is only tested needs no `main`.
 
-- `expect(actual, expected)` compares two values of one type, a struct field by field
-  and an array by length, then element by element. The
-  test ends at the first difference and names the full field path, such as `to.x`.
+- `expect(actual, expected)` compares two values of one type. It compares a struct
+  field by field and an array by length, then element by element. For a result
+  it checks `Ok` or `Err` first, then the payload, as in `expect(first(""), Err("empty input"))`.
+  The test ends at the first difference and names the full field path, such as `to.x`.
   Checking a variable or field this way leaves its owner in place.
-- The expected value must be written out: a number, text, `true`, `false`, or a struct or array made
+- The expected value must be written out: a number, text, `true`, `false`, or a struct, result or array made
   of those. To check something that has no single answer, compare it yourself, as in
   `expect(sum == total, true)`.
 - A test without an `expect` is an error. One that finishes without reaching an `expect`

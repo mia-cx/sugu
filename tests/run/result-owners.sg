@@ -1,0 +1,33 @@
+// A failure transfers its array, drops earlier arguments and skips later ones.
+fn read(pass: Bool) -> Result<String, Array<String>> {
+    if pass {
+        return Ok("a" + "b")
+    }
+    return Err(["bad " + "input"])
+}
+
+fn finish(earlier: Array<String>, word: String, later: Int) -> Int {
+    print(earlier[0], word)
+    return later
+}
+
+fn next(counter: &mut Int) -> Int {
+    counter = counter + 1
+    return counter
+}
+
+fn attempt(pass: Bool, counter: &mut Int) -> Result<Int, Array<String>> {
+    let saved = read(pass)
+    let rows = ["ke" + "pt"]
+    return Ok(finish(move rows, try move saved, next(&mut counter)))
+}
+
+fn main() {
+    let counter = 0
+    for i in 0..3 {
+        match attempt(i == 1, &mut counter) {
+            Err(messages) => print(messages[0], counter)
+            Ok(number) => print(number, counter)
+        }
+    }
+}

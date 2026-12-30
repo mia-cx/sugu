@@ -59,7 +59,8 @@ pub struct Interface {
 
 /// Imports a reader needs even when no function bodies are present.
 pub(crate) fn public_imports(file: &File) -> impl Iterator<Item = &Import> {
-    let names: std::collections::BTreeSet<_> = file
+    let mut names = std::collections::BTreeSet::new();
+    let types = file
         .functions
         .iter()
         .filter(|f| f.export.is_some())
@@ -69,9 +70,14 @@ pub(crate) fn public_imports(file: &File) -> impl Iterator<Item = &Import> {
                 .iter()
                 .filter(|s| s.export.is_some())
                 .flat_map(|s| s.fields.iter().map(|f| &f.ty)),
-        )
-        .filter_map(|ty| ty.qualifier.as_ref().map(|(alias, _)| alias))
-        .collect();
+        );
+    for ty in types {
+        ty.visit(&mut |name| {
+            if let Some((alias, _)) = &name.qualifier {
+                names.insert(alias);
+            }
+        });
+    }
     file.imports
         .iter()
         .filter(move |import| names.contains(&import.name))
@@ -180,9 +186,7 @@ impl Interface {
                     let mut key = format!("{path}#{}{signature}", function.name).into_bytes();
                     let params = signature.params.iter().map(|(_, ty)| ty);
                     for ty in params.chain(&signature.ret) {
-                        if let Ty::Struct(def) = ty.base() {
-                            key.extend_from_slice(&def.fingerprint);
-                        }
+                        ty.visit_structs(&mut |def| key.extend_from_slice(&def.fingerprint));
                     }
                     result.exports.push(Export {
                         fingerprint: sha256(&[&key]),
@@ -261,6 +265,11 @@ impl fmt::Display for Interface {
         fn spell(ty: &Ty, interface: &Interface) -> String {
             match ty {
                 Ty::Array(inner) => format!("Array<{}>", spell(inner, interface)),
+                Ty::Result(pair) => format!(
+                    "Result<{}, {}>",
+                    spell(&pair[0], interface),
+                    spell(&pair[1], interface)
+                ),
                 Ty::Struct(def) if def.module.as_ref() != interface.path => {
                     format!("{}::{}", interface.imports[def.module.as_ref()], def.name)
                 }
