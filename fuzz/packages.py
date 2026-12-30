@@ -11,7 +11,7 @@ ARRAYS = {
     "refill": "(dst: &mut Array<Int>, rows: &mut Array<Array<Int>>) { dst = Array#remove(&mut rows, 0) }",
     "grow": "(dst: &mut Array<Int>) { Array#push(&mut dst, NUMBER) }",
     "count": "(xs: &Array<Int>) -> Int { return Array#len(&xs) + xs[0] }",
-    "take": "(xs: Array<Int>) -> Int { return xs[0] }",
+    "own": "(xs: Array<Int>) -> Int { return xs[0] }",
     "pop": "(xs: &mut Array<Int>) -> Int { return Array#remove(&mut xs, 0) }",
     "swap": "(a: &mut Array<Int>, b: Array<Int>) -> Array<Int> { return replace(&mut a, move b) }",
 }
@@ -21,7 +21,7 @@ ARRAY_CALLS = {
     "refill": "let xs = [5]\nlet rows = [[6, 7], [8]]\nQ#refill(&mut xs, &mut rows)\nprint(xs[1], Array#len(&rows))",
     "grow": "let xs: Array<Int> = []\nQ#grow(&mut xs)\nprint(xs[0])",
     "count": "let xs = [5, 6]\nprint(Q#count(&xs))",
-    "take": "let xs = [5, 6]\nprint(Q#take(move xs))",
+    "own": "let xs = [5, 6]\nprint(Q#own(move xs))",
     "pop": "let xs = [5, 6]\nprint(Q#pop(&mut xs), Array#len(&xs))",
     "swap": "let xs = [5]\nlet old = Q#swap(&mut xs, [6, 7])\nprint(old[0], xs[1])",
 }
