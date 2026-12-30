@@ -254,19 +254,32 @@ fn direct_matches_the_written_scalar_results() {
     // Keep this list explicit until the generator can run the entire suite.
     // A refusal, a missing case or a missing answer must fail the job.
     let programs = [
+        "run/argument-order.sg",
         "run/arithmetic.sg",
+        "run/bare-return.sg",
         "run/bayer.sg",
+        "run/comparisons.sg",
+        "run/deepest-recursion.sg",
         "run/integer-boundaries.sg",
+        "run/mutable-loop.sg",
         "run/operand-order.sg",
+        "run/print.sg",
         "run/recursive-factorial.sg",
+        "run/scopes.sg",
         "run/short-circuit.sg",
         "run/statement-ends.sg",
+        "run/strings.sg",
+        "run/text-calls",
         "panic/add-overflow.sg",
         "panic/divide-by-zero.sg",
         "panic/divide-overflow.sg",
         "panic/multiply-overflow.sg",
         "panic/negate-overflow.sg",
+        "panic/print-arguments.sg",
         "panic/remainder-by-zero.sg",
+        "panic/string-byte.sg",
+        "panic/string-range.sg",
+        "panic/string-slice.sg",
         "panic/subtract-overflow.sg",
     ];
     let cases = cases();

@@ -75,6 +75,9 @@ pub enum Value {
 /// Default budget for arrays, maps and computed text per call, separate from the stack.
 pub const DEFAULT_HEAP_LIMIT: usize = 64 << 20;
 
+/// Bytes charged in addition to the UTF-8 data of each nonempty computed string.
+pub const TEXT_BUFFER_OVERHEAD: usize = text::BUFFER_OVERHEAD;
+
 #[derive(PartialEq, Eq)]
 pub struct Array {
     items: Vec<Value>,
