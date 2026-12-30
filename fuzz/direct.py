@@ -279,11 +279,15 @@ class Writer:
         return value
 
     def passed(self, scope, ty):
-        """`try` on a call or a variable, if this function can pass on what goes wrong."""
-        if self.returns not in self.cases or self.returns[0] == "E" or self.nested > 2:
+        """A failure can end the function, the loop or just this round."""
+        if self.nested > 2:
+            return None
+        if self.loops and not self.moved and self.random.random() < 0.6:
+            return self.turned(scope, ty, jump=True)
+        if self.returns not in self.cases or self.returns[0] == "E":
             return None
         optional = self.returns.startswith("Option<")
-        if self.random.random() < 0.4 and (turned := self.turned(scope, ty, optional)):
+        if self.random.random() < 0.4 and (turned := self.turned(scope, ty)):
             return turned
         wanted = f"Option<{ty}>" if optional else f"Result<{ty}, {self.cases[self.returns][1][1]}>"
         fits = lambda has: optional and has in self.maps and self.maps[has][1] == ty
@@ -297,19 +301,25 @@ class Writer:
         place = None if self.single(wanted) or wanted not in self.cases else self.pick(scope, lambda has: has == wanted)
         return f"(try {place[0]})" if place else None
 
-    def turned(self, scope, ty, optional):
-        """`try` on a call that fails in any way, and what this function returns then."""
+    def turned(self, scope, ty, jump=False):
+        """`try` on a call that fails in any way, with an explicit way out."""
         kinds = [has for has in self.cases if has == f"Option<{ty}>" or has.startswith(f"Result<{ty}, ")]
         kind = self.random.choice(kinds) if kinds else None
+        # A jump would skip the statements that give moved variables a new value.
+        moving = self.moving
+        if jump:
+            self.moving = False
         self.nested += 1
         try:
             if not kind or not (call := self.result(scope, kind)):
                 return None
+            if jump:
+                return f"(try {call} else {self.random.choice(['break', 'continue'])})"
             name, error = "", self.cases[self.returns][1][1]
             if kind.startswith("Result<") and self.random.random() < 0.6:
                 self.names += 1
                 name = f"r{self.names}"
-            if optional:
+            if self.returns.startswith("Option<"):
                 instead = "None"
             elif name and self.cases[kind][1][1] == error:
                 instead = f"Err({'move ' * self.single(error)}{name})"
@@ -317,6 +327,7 @@ class Writer:
                 instead = f"Err({self.fresh(scope, error)})"
             return f"(try {call} else {f'{name} => ' * bool(name)}{instead})"
         finally:
+            self.moving = moving
             self.nested -= 1
 
     def new(self, scope, ty):
@@ -535,14 +546,14 @@ class Writer:
         return self.assign(scope, text, ty)
 
     def attempt(self, scope):
-        """A call that can fail, in a function that then returns something else."""
-        if self.returns not in self.cases or self.returns[0] == "E":
+        """A call that can fail, including inside a loop in a function that returns nothing."""
+        if not self.loops and (self.returns not in self.cases or self.returns[0] == "E"):
             return None
         fails = [gives for _, gives in self.results if gives.startswith(("Result<", "Option<"))]
         if not fails:
             return None
         ty = self.cases[self.random.choice(fails)][0][1]
-        call = self.turned(scope, ty, self.returns.startswith("Option<")) if ty else None
+        call = self.turned(scope, ty, jump=bool(self.loops)) if ty else None
         return [f"let {self.new(scope, ty)}: {ty} = {call[1:-1]}"] if call else None
 
     def looked(self, scope):
@@ -851,7 +862,7 @@ class Writer:
         kinds = random.choices(KINDS, k=random.randint(0, 2)) if fails else self.kinds(random.randint(0, 7))
         if not fails and random.random() < 0.4:
             kinds.insert(random.randint(0, len(kinds)), "&mut Row")
-        # Only a function that gives an option or a result can use `try`.
+        # Only a function that gives an option or a result can pass a failure on.
         passing = [ty for ty in self.cases if ty[0] != "E"]
         gives = random.choice(passing if passing and (fails or random.random() < 0.5) else KINDS + self.types)
         parameters = {f"q{n}": kind for n, kind in enumerate(kinds)}
