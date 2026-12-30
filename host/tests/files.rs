@@ -821,6 +821,8 @@ fn main(args: Array<String>) {
     let build = format!("sugu-{}", "0123456789abcdef".repeat(2));
     fs::create_dir(program.dir.join(&build)).unwrap();
     assert_eq!(run(".", &format!("{build}/x")), "closed\n");
+    assert_eq!(run(&build, "x"), "closed\n");
+    assert_eq!(run(".", &format!("{}/x", build.to_uppercase())), "closed\n");
     // The default place stays closed even if this start keeps its cache elsewhere.
     let default = match cfg!(target_os = "macos") {
         true => "home/Library/Caches",
