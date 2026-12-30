@@ -106,7 +106,7 @@ impl Cache {
                 Some((metadata.modified().ok()?, metadata.len(), entry.path()))
             })
             .collect();
-        files.sort_unstable();
+        crate::gather::sort_by(&mut files, &Ord::cmp);
         let mut total: u64 = files.iter().map(|(_, size, _)| size).sum();
         for (_, size, path) in files {
             if total <= self.limit {

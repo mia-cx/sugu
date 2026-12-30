@@ -5,6 +5,7 @@ use crate::Span;
 use crate::cache::{Cache, Digest, sha256};
 use crate::direct::layout::Kind;
 use crate::direct::stack::{Sizes, Stack};
+use crate::gather::Gather;
 use crate::ir::{self, Symbol};
 use crate::package::Plan;
 use std::collections::BTreeMap;
@@ -39,7 +40,7 @@ fn module(plan: &Plan, name: &str, cache: &Cache, key: &Digest) -> Result<Summar
         .functions
         .iter()
         .map(|(name, f)| (name.clone(), Summary::of(f)))
-        .collect();
+        .gather();
     cache.store(key, &encode(&functions));
     Ok(functions)
 }

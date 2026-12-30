@@ -4,6 +4,7 @@
 //! file serves the checker, agents and people.
 //! `docs/research/module-interface.md` gives the reasons.
 
+use crate::gather::Gather;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
@@ -105,7 +106,7 @@ impl Interface {
         let imports = dependencies
             .iter()
             .map(|i| (Rc::from(i.path.as_str()), Some((*i).clone())))
-            .collect();
+            .gather();
         Self::publish(path, &file, &imports)
     }
 

@@ -11,6 +11,7 @@ pub mod cache;
 #[cfg_attr(not(generator), path = "no_direct.rs")]
 pub mod direct;
 mod embed;
+mod gather;
 mod incremental;
 mod lexer;
 mod library;

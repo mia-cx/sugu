@@ -77,7 +77,7 @@ pub fn listing(entries: Result<Vec<Entry>, ListError>) -> Result<String, FileErr
         ListError::BadName => FileError::NotText,
         ListError::Failed => FileError::Failed,
     })?;
-    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    crate::gather::sort_by(&mut entries, &|a, b| a.name.cmp(&b.name));
     let mut text = String::new();
     for Entry { name, kind } in entries {
         // A host can give anything.

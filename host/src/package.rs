@@ -1,6 +1,7 @@
 //! A directory is a package. Discover files, publish their interfaces, then
 //! check bodies in any order. No import needs another module's implementation.
 
+use crate::gather::Gather;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -236,7 +237,7 @@ fn plan_with(path: &Path, checks: Option<&Checks>, reuse: bool) -> Result<Plan, 
         },
         entry,
         program,
-        unchanged: unchanged.collect(),
+        unchanged: unchanged.gather(),
         interfaces,
         identities,
     })
@@ -462,7 +463,7 @@ pub fn interfaces(path: &Path) -> Result<Vec<(PathBuf, Interface)>, Error> {
         .filter(|(name, _)| !library::owns(name))
         .filter_map(|(name, interface)| Some((source_path(path, &name), interface?)))
         .filter(|(_, interface)| !interface.exports.is_empty() || !interface.types.is_empty())
-        .collect())
+        .gather())
 }
 
 fn enclosing_module(path: &Path) -> Option<(PathBuf, String)> {
@@ -742,7 +743,7 @@ fn publish(root: &Path, loaded: &mut Loaded, cached: &[Hit]) -> Option<()> {
         .chain(external.values())
         .flat_map(public_imports)
         .map(|import| import.path.join("::"))
-        .collect();
+        .gather();
     for hit in cached {
         if needed.contains(hit.name.as_ref()) && !external.contains_key(&hit.name) {
             let file = parser::parse_interface(lexer::lex(&hit.record.interface)).ok()?;
@@ -753,7 +754,7 @@ fn publish(root: &Path, loaded: &mut Loaded, cached: &[Hit]) -> Option<()> {
     let files = loaded.files.iter().chain(&external);
     let mut definitions = crate::structs::resolve(files.clone(), &loaded.interfaces, true, &[]);
     let mut declarations: lower::Interfaces =
-        needed.into_iter().map(|name| (name.into(), None)).collect();
+        needed.into_iter().map(|name| (name.into(), None)).gather();
     for (name, file) in files.clone() {
         let local = definitions[name].as_ref().ok();
         if declarations.contains_key(name) {
@@ -790,7 +791,7 @@ fn reuse(loaded: &mut Loaded, cached: Vec<Hit>, scope: Scope) -> Option<()> {
         .values()
         .flatten()
         .flat_map(incremental::published)
-        .collect();
+        .gather();
     for hit in &cached {
         if loaded.interfaces[&hit.name].is_none() {
             available.extend(&hit.record.exports);
@@ -808,7 +809,7 @@ fn reuse(loaded: &mut Loaded, cached: Vec<Hit>, scope: Scope) -> Option<()> {
         .values()
         .flat_map(|file| &file.imports)
         .map(|import| import.path.join("::"))
-        .collect();
+        .gather();
     for hit in cached {
         let stale = loaded.files.contains_key(&hit.name);
         if matches!(scope, Scope::Main) && !stale {
@@ -843,7 +844,7 @@ impl Compiled {
             .units
             .into_iter()
             .map(|(name, unit)| (source_path(root, &name), unit))
-            .collect();
+            .gather();
         Inputs {
             units,
             counted: self.counted,
@@ -962,7 +963,7 @@ fn package(root: &Path, purpose: Purpose, checks: Option<&Checks>) -> Result<Com
     }
     if !problems.is_empty() {
         // Keep successful checks even when another module needs fixing.
-        problems.sort_by(|a, b| a.path().cmp(b.path()));
+        crate::gather::sort_by(&mut problems, &|a, b| a.path().cmp(b.path()));
         return Err(Error::Program(problems));
     }
     Ok(Compiled {
@@ -1042,7 +1043,7 @@ fn sources(root: &Path, problems: &mut Vec<Problem>) -> Result<Vec<PathBuf>, Pro
             }
         }
     }
-    files.sort();
+    crate::gather::sort_by(&mut files, &Ord::cmp);
     Ok(files)
 }
 

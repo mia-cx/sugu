@@ -3,6 +3,7 @@
 //! Evaluate in source order. Save a variable's value before a later call
 //! can change it, even when named arguments put it last in the final call.
 
+use crate::gather::Gather;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -192,7 +193,7 @@ pub fn module(
                 },
             )
         })
-        .collect();
+        .gather();
     let scope = Scope {
         path,
         types,
@@ -556,7 +557,7 @@ impl<'a> Types<'a> {
                 .iter()
                 .filter(|d| d.export.is_none())
                 .map(|d| d.name.as_str())
-                .collect::<BTreeSet<_>>()
+                .gather::<BTreeSet<_>>()
         });
         Self {
             local,
@@ -749,7 +750,7 @@ fn lower_built_in(
     });
     let scope = Scope {
         path: scope.path,
-        functions: sigs.collect(),
+        functions: sigs.gather(),
         types,
         hosts: Vec::new(),
     };
@@ -4374,7 +4375,7 @@ fn match_tags(ty: &Ty, arms: &[ast::Arm], span: Span) -> LResult<Vec<Option<usiz
     }
     let mut remaining = (0..ty.case_count())
         .map(|i| (ty.case(i).0, i))
-        .collect::<BTreeMap<_, _>>();
+        .gather::<BTreeMap<_, _>>();
     let mut tags = Vec::new();
     for (i, arm) in arms.iter().enumerate() {
         let name = arm.name.as_str();

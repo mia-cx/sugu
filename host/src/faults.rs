@@ -5,6 +5,7 @@
 //! statement left out, so every report is an edit that the reader can try. Some change nothing anyone could see, which is why the result
 //! is a list to look at and never a verdict on the tests.
 
+use crate::gather::Gather;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -122,7 +123,9 @@ pub fn find(path: &Path) -> Result<Outcome, Error> {
         faults.extend(possible(&module, &function, span, &pieces, &chars));
     }
     let place = |span: &Span| (span.line, span.col);
-    faults.sort_by(|a, b| (&a.module, place(&a.span)).cmp(&(&b.module, place(&b.span))));
+    crate::gather::sort_by(&mut faults, &|a, b| {
+        (&a.module, place(&a.span)).cmp(&(&b.module, place(&b.span)))
+    });
     let left_out = faults.len().saturating_sub(LIMIT);
     faults.truncate(LIMIT);
 
@@ -397,7 +400,7 @@ impl<'a> Bench<'a> {
         Bench {
             program: Executable::link(parts.program),
             interfaces: parts.interfaces,
-            sources: sources.iter().map(chars).collect(),
+            sources: sources.iter().map(chars).gather(),
             tests,
         }
     }
