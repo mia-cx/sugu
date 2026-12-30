@@ -57,9 +57,11 @@ Layers, a project format and the other features of a full image editor are dropp
 
 ## What runs alongside
 
-- **The machine-code generator** starts after stage 1 changes the IR, for amd64
-  and ARM64 together. It is judged at the end of stage 2, once structs and
-  cleanup work.
+- **The machine-code generator** starts now, at the end of stage 2, for amd64
+  and ARM64 together. It should have been judged by this point, so that decision is
+  overdue. Its first proof is one program of two modules that borrows a struct, replaces
+  owned text and panics inside a call. It stops there if it can't run on both, cleans up
+  differently or doesn't fit the compiler's size limit.
 - **JavaScript output** starts at the same time, so stage 4 doesn't wait for it.
 - **Comparing with Blood** starts now, including the speed of compiled programs
   and of the test runner, which nobody has measured.

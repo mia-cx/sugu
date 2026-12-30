@@ -136,7 +136,9 @@ owned data, is under way.
 ## Immediate priority
 
 Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29.
-Lists, maps, loops, text and failures work. The standard library grows alongside.
+The language has what it needs for that. Two pieces come next, at the same time: the first
+proof of Sugu's own code generator, whose decision is overdue, and scripts that
+read files in one folder they were allowed to use. The standard library grows alongside.
 Measure again whether Sugu saves tokens, with changes to existing code.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.
