@@ -221,7 +221,12 @@ def interfaces(lang, files, modules):
     shown = {}
     if today:
         with Work({**files, "main.sg": "fn main() {}\n"}) as work:
-            return {m: sandbox(work, [COMPILER, "interface", ".", m], 20)[1] for m in modules}
+            status, out, err = sandbox(work, [COMPILER, "interface", "."], 20)
+        assert status == 0, err
+        # Every module starts with a comment that names its file.
+        found = re.split(r"(?m)^// (?:\./)?(\S+)\.sg\n", out)
+        found = dict(zip(found[1::2], found[2::2]))
+        return {m: found[m].strip() for m in modules}
     with Work(files) as work:
         for m in modules:
             module = f"std::{m}" if m in ("files", "text") else f"ditherette::{m}"
@@ -326,7 +331,9 @@ def system(lang, refs, variant):
         return text + "\nSugu is a new language. Learn it from the code you see.\n"
     if today:
         with Work({}) as work:
-            return text + "\n" + common.reference("today") + sandbox(work, [COMPILER, "interface", "std"], 20)[1]
+            status, library, err = sandbox(work, [COMPILER, "interface", "std"], 20)
+        assert status == 0, err
+        return text + "\n" + common.reference("today") + library
     parts = {"short": ("core", "modules"), "tiny": ("tiny",)}[refs]
     full = common.reference(*parts)
     return text + "\n" + (variant.reference(full) if refs == "short" else full)
@@ -385,6 +392,15 @@ def self_test(tasks, langs, write, jobs):
         broken = task.meta.get("new") or compile_project(task.lang, task.files)
         return None if broken or judge(task, task.files, VARIANTS["current"]()) else "it already passes"
 
+    def prompted(task):
+        """What the agent reads declares something for every module the task can use."""
+        shown = interfaces(task.lang, task.files, task.meta["deps"])
+        declares = r"(?m)^\s*(export |pub |declare )*(move )?(struct|fn|class|interface|function|constructor)\b"
+        missing = [m for m in task.meta["deps"] if not re.search(declares, shown.get(m, ""))]
+        text = prompt(task, "interfaces", VARIANTS["current"](), task.files)
+        missing += [m for m in task.meta["deps"] if shown[m].strip() not in text]
+        return f"nothing shown for {', '.join(missing)}" if missing else None
+
     def varied(task, label):
         variant, files = VARIANTS[label](), {}
         for path, text in variant.prepare(task.solution).items():
@@ -400,6 +416,7 @@ def self_test(tasks, langs, write, jobs):
                 task = Task(name, lang)
                 checks[f"{name} {lang}: solution passes"] = pool.submit(solution, task)
                 checks[f"{name} {lang}: start fails"] = pool.submit(start, task)
+                checks[f"{name} {lang}: prompt shows its modules"] = pool.submit(prompted, task)
                 for label in VARIANTS if lang == "sugu" and not today else ():
                     checks[f"{name} sugu in {label}"] = pool.submit(varied, task, label)
         problems = {label: future.result() for label, future in checks.items()}
