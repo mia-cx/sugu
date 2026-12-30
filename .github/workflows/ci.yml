@@ -1,8 +1,26 @@
 name: CI
 
+# Tests the language. Everything runs it, except changes that its tests can't notice.
 on:
   push:
+    branches: [main]
+    paths: &paths
+      - '**'
+      - '!.changeset/**'
+      - '!.github/workflows/codeql.yml'
+      - '!.github/workflows/web*.yml'
+      - '!.node-version'
+      - '!apps/**'
+      - '!bench/**'
+      - '!docs/**'
+      - '!eval/**'
+      - '!package.json'
+      - '!pnpm-*.yaml'
+      - '!**.md'
+      # A test compares this list with the compiler's error codes.
+      - docs/errors.md
   pull_request:
+    paths: *paths
 
 permissions:
   contents: read
@@ -27,12 +45,3 @@ jobs:
       - run: cargo test --workspace -- --test-threads=2
       - run: cargo build --release
       - run: python3 fuzz/fuzz.py --seconds 60
-  site:
-    name: Site
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - run: rustup target add wasm32-unknown-unknown
-      - run: ./apps/web/build.sh
-      - run: node --test
-        working-directory: apps/web

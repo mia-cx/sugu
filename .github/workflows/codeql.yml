@@ -1,0 +1,67 @@
+name: CodeQL
+
+# Scans the languages a change touches, and all of them once a week.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '23 4 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  changed:
+    name: Find changed languages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      languages: ${{ steps.changed.outputs.languages }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: changed
+        env:
+          # A pull request is checked out as a merge, whose first parent is the base.
+          BEFORE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          files="$(git ls-files)"
+          if [ -n "$BEFORE" ] && changed="$(git diff --name-only "$BEFORE" HEAD)" &&
+            ! grep -qx .github/workflows/codeql.yml <<< "$changed"; then files="$changed"; fi
+          languages=()
+          scan() { if grep -qE "$2" <<< "$files"; then languages+=("$1"); fi; }
+          scan actions '^\.github/'
+          scan c-cpp '\.[ch]$'
+          scan javascript-typescript '\.(m?js|ts|html)$'
+          scan python '\.py$'
+          scan rust '\.rs$|(^|/)Cargo\.(toml|lock)$'
+          echo "languages=$(jq -cn '$ARGS.positional' --args "${languages[@]}")" | tee -a "$GITHUB_OUTPUT"
+
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    needs: changed
+    if: needs.changed.outputs.languages != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: ${{ fromJSON(needs.changed.outputs.languages) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          queries: security-extended
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
