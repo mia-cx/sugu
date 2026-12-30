@@ -176,8 +176,18 @@ impl Compiler {
         }
     }
 
-    /// A script may call anything. Never start one speculatively.
+    /// A script may call anything. Never start one speculatively. And in folders that only
+    /// the environment names, a file can change between asking and compiling.
     fn cacheable_program(&self) -> Option<PathBuf> {
+        const SEARCHED: [&str; 4] = [
+            "CPATH",
+            "C_INCLUDE_PATH",
+            "COMPILER_PATH",
+            "GCC_EXEC_PREFIX",
+        ];
+        if SEARCHED.iter().any(|name| env::var_os(name).is_some()) {
+            return None;
+        }
         let program = resolve(&self.program)?;
         let mut start = [0; 2];
         fs::File::open(&program).ok()?.read_exact(&mut start).ok()?;
@@ -217,7 +227,7 @@ impl Compiler {
             .stdin
             .take()
             .expect("stdin is piped")
-            .write_all([emit_c::HEADERS, emit_c::HOST_HEADERS].concat().as_bytes());
+            .write_all(emit_c::headers().as_bytes());
         let headers = headers.wait_with_output().ok()?;
         let commands = commands?.wait_with_output().ok()?;
         let parts = parts.map(|child| {

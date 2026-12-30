@@ -130,6 +130,10 @@ impl Folder {
             return Err(WriteError::TooLarge);
         }
         let mut passed = self.above.clone().ok_or(WriteError::Failed)?;
+        // Without a safe cache, a build links what lies in such a folder.
+        if name.split('/').any(crate::cache::is_workspace) {
+            return Err(WriteError::Disallowed);
+        }
         let reached = self.reach(name, Some(&mut passed));
         let (folder, last) = reached.map_err(|error| match error {
             FileError::Disallowed => WriteError::Disallowed,

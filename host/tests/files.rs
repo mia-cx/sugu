@@ -817,6 +817,10 @@ fn main(args: Array<String>) {
     for folder in ["", "objects-2", "objects-2/deeper"] {
         assert!(planted(&cache.join(folder)).is_empty(), "{folder}");
     }
+    // Such a folder belongs to a build that has no safe cache.
+    let build = format!("sugu-{}", "0123456789abcdef".repeat(2));
+    fs::create_dir(program.dir.join(&build)).unwrap();
+    assert_eq!(run(".", &format!("{build}/x")), "closed\n");
     // The default place stays closed even if this start keeps its cache elsewhere.
     let default = match cfg!(target_os = "macos") {
         true => "home/Library/Caches",

@@ -95,8 +95,12 @@ a safe cache, Sugu works as with `--no-cache` and doesn't say so. The usual reas
 `~/.cache` that a group can write to, in a home that others can enter. `chmod g-w ~/.cache`
 helps.
 
-The unfinished parts of a build lie in the cache as well, also with `--no-cache`. A build
-that was stopped can leave some, and a build on a later day removes them.
+The unfinished parts of a build lie in the cache as well, also with `--no-cache`, or in the
+temporary folder if the cache can't be used. A build that was stopped can leave some, and a
+build on a later day removes them.
+
+With `CPATH`, `C_INCLUDE_PATH`, `COMPILER_PATH` or `GCC_EXEC_PREFIX` set, no object is reused
+or kept, because what they lead to can change at any moment.
 
 A `CC` that is a script gets no cache. If yours is another kind of wrapper that changes
 its own options, pass `--no-cache`.

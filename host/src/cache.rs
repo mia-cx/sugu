@@ -165,11 +165,25 @@ pub(crate) fn workspace() -> io::Result<PathBuf> {
             }
         }
     }
-    let parent = builds.unwrap_or_else(env::temp_dir);
+    // A cache that can only be read still leaves the temporary folder.
+    let inside = builds.and_then(|builds| unique(&builds).ok());
+    inside.map_or_else(|| unique(&env::temp_dir()), Ok)
+}
+
+const WORKSPACE: &str = "sugu-";
+
+/// Whether a build outside the cache might use a folder of this name.
+#[cfg(unix)]
+pub(crate) fn is_workspace(name: &str) -> bool {
+    let number = name.strip_prefix(WORKSPACE);
+    number.is_some_and(|n| n.len() == 32 && n.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn unique(parent: &Path) -> io::Result<PathBuf> {
     loop {
         // The system gives every thread a secret of its own for its hash maps.
         let [a, b] = [0, 1].map(|_| RandomState::new().hash_one(std::process::id()));
-        let folder = parent.join(format!("sugu-{a:016x}{b:016x}"));
+        let folder = parent.join(format!("{WORKSPACE}{a:016x}{b:016x}"));
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
@@ -201,15 +215,21 @@ fn only_ours(about: &fs::Metadata) -> bool {
 fn out_of_reach(folder: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     let mut above: Vec<_> = folder.ancestors().collect();
-    // From the top, because nobody else gets below a folder that is closed to them.
+    // From the top, because nobody else gets below a folder that is closed to them. Another
+    // disk further down may also be reachable from elsewhere.
     above.reverse();
+    let mut closed = None;
     for path in above {
         let Ok(about) = path.symlink_metadata() else {
             return false;
         };
         let (mode, owner) = (about.mode(), about.uid());
-        if owner == user() && mode & 0o011 == 0 {
-            return true;
+        if closed == Some(about.dev()) {
+            continue;
+        }
+        closed = (owner == user() && mode & 0o011 == 0).then_some(about.dev());
+        if closed.is_some() {
+            continue;
         }
         // In a sticky folder such as `/tmp`, only the owner of something replaces it.
         let shared = mode & 0o022 != 0 && mode & 0o1000 == 0;
