@@ -64,7 +64,7 @@ impl Parser {
         let mut tests = Vec::new();
         loop {
             self.skip_newlines();
-            let docs = self.docs()?;
+            let docs = self.docs(false)?;
             if *self.peek() == Tok::Eof {
                 return Ok(File {
                     imports: self.imports,
@@ -180,6 +180,7 @@ impl Parser {
         }
         let mut members = Vec::new();
         while has_body && !self.eat(&Tok::RBrace) {
+            let docs = self.docs(true)?;
             let (name, span) = self.ident(if is_enum {
                 "a case name"
             } else {
@@ -196,7 +197,12 @@ impl Parser {
             } else {
                 None
             };
-            members.push(crate::ast::Member { name, span, ty });
+            members.push(crate::ast::Member {
+                name,
+                span,
+                docs,
+                ty,
+            });
             if !self.eat(&Tok::Newline) && *self.peek() != Tok::RBrace {
                 return Err(self.unexpected("a newline or `}` after a field or case"));
             }
@@ -222,7 +228,7 @@ impl Parser {
     }
 
     /// Reads the `///` lines above a declaration.
-    fn docs(&mut self) -> PResult<Option<String>> {
+    fn docs(&mut self, member: bool) -> PResult<Option<String>> {
         let start = self.span();
         let mut lines = Vec::new();
         while let Tok::Doc(line) = self.peek() {
@@ -233,10 +239,13 @@ impl Parser {
             return Ok(None);
         }
         // Text the lexer rejected gets its own, more useful message.
-        if !matches!(
-            self.peek(),
-            Tok::Fn | Tok::Move | Tok::Struct | Tok::Enum | Tok::Export | Tok::Invalid(_)
-        ) {
+        let follows = match self.peek() {
+            Tok::Invalid(_) => true,
+            Tok::Ident(_) => member,
+            Tok::Fn | Tok::Move | Tok::Struct | Tok::Enum | Tok::Export => !member,
+            _ => false,
+        };
+        if !follows {
             let message = "`///` documents the declaration below it, and there is none; use `//` for other comments";
             return Err(error_at(Code::StrayDocs, start, message));
         }

@@ -38,6 +38,7 @@ pub struct TypeDecl {
 pub struct Member {
     pub name: String,
     pub span: Span,
+    pub docs: Option<String>,
     /// Only an enum case can omit the type.
     pub ty: Option<TypeName>,
 }

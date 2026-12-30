@@ -172,6 +172,57 @@ fn published_enums_preserve_case_names_order_and_payloads() {
 }
 
 #[test]
+fn field_and_case_docs_survive_formatting_but_do_not_change_a_callers_types() {
+    let source = "\
+export struct Token {
+  /// Byte offset.
+  ///
+  /// From the start of the file.
+  start:Int /// trailing comment
+  size:Int
+}
+export enum Event {
+  /// No bytes remain.
+  End
+  //// decoration
+  Next(Token)
+}
+export fn next() -> Event { return Event#End }
+";
+    let formatted = sugu::fmt::format(source).unwrap();
+    let published = interface(&formatted);
+    let text = "\
+struct Token {
+    /// Byte offset.
+    ///
+    /// From the start of the file.
+    start: Int
+    size: Int
+}
+
+enum Event {
+    /// No bytes remain.
+    End
+    Next(Token)
+}
+
+fn next() -> Event
+";
+    assert_eq!(published.to_string(), text);
+    assert_eq!(
+        Interface::parse(&published.path, text).unwrap().to_string(),
+        text
+    );
+    let plain = format!("{published:#}");
+    assert!(!plain.contains("///"));
+    let stripped = Interface::parse(&published.path, &plain).unwrap();
+    assert_eq!(
+        stripped.exports[0].fingerprint,
+        published.exports[0].fingerprint
+    );
+}
+
+#[test]
 fn a_function_depends_on_its_parameter_and_result_layouts() {
     let source = "\
 export struct P { r: Int }
@@ -197,10 +248,17 @@ fn mistakes_in_exported_declarations_and_documentation_are_reported() {
         "1:16: error: unknown type `Real`\n\
          3:21: error: parameter `a` is declared twice"
     );
-    assert_eq!(
-        error("/// About the file.\nimport a\n"),
-        "1:1: error: `///` documents the declaration below it, and there is none; use `//` for other comments"
-    );
+    for (source, at) in [
+        ("/// About the file.\nimport a\n", "1:1"),
+        ("enum Event {\n    End\n    /// Nothing below.\n}", "3:5"),
+    ] {
+        assert_eq!(
+            error(source),
+            format!(
+                "{at}: error: `///` documents the declaration below it, and there is none; use `//` for other comments"
+            )
+        );
+    }
     assert_eq!(
         error("fn f() {\n} /// after\n"),
         "2:3: error: expected a newline after the function, found a `///` comment"

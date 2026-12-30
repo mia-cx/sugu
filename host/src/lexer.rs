@@ -68,8 +68,7 @@ pub enum Tok {
     Le,
     Gt,
     Ge,
-    /// One `///` line outside any function body or parentheses, without the
-    /// marker and one space. Anywhere else `///` is an ordinary comment.
+    /// One `///` line above a declaration or member, without the marker and one space.
     Doc(String),
     /// A newline that ends a statement.
     Newline,
@@ -152,7 +151,7 @@ struct Lexer {
     paren_depth: u32,
     type_depth: u32,
     brace_depth: u32,
-    in_enum: bool,
+    in_type: bool,
     /// How many strings with values are around the cursor.
     holes: u32,
     tokens: Vec<Token>,
@@ -172,7 +171,7 @@ impl Lexer {
             paren_depth: 0,
             type_depth: 0,
             brace_depth: 0,
-            in_enum: false,
+            in_type: false,
             holes: 0,
             tokens: Vec::new(),
             pieces,
@@ -313,7 +312,16 @@ impl Lexer {
             return None;
         };
         // A row of slashes is decoration.
-        if text.first() == Some(&'/') || self.brace_depth > 0 || self.paren_depth > 0 {
+        if text.first() == Some(&'/') || self.paren_depth > 0 {
+            return None;
+        }
+        // Inside a type only a line of its own between members can document one.
+        let above_member = self.in_type
+            && self.tokens.last().is_some_and(|last| {
+                last.span.line < self.line
+                    && matches!(last.tok, Tok::LBrace | Tok::Newline | Tok::Doc(_))
+            });
+        if self.brace_depth > 0 && !above_member {
             return None;
         }
         let text: String = text.strip_prefix(&[' ']).unwrap_or(text).iter().collect();
@@ -404,10 +412,14 @@ impl Lexer {
             Tok::TypeClose => self.type_depth -= 1,
             Tok::LParen | Tok::LBracket => self.paren_depth += 1,
             Tok::RParen | Tok::RBracket => self.paren_depth = self.paren_depth.saturating_sub(1),
-            Tok::LBrace => self.brace_depth += 1,
+            Tok::LBrace => {
+                self.brace_depth += 1;
+                self.in_type = matches!(&self.tokens[..], [.., keyword, name]
+                    if matches!(keyword.tok, Tok::Struct | Tok::Enum) && matches!(name.tok, Tok::Ident(_)));
+            }
             Tok::RBrace => {
                 self.brace_depth = self.brace_depth.saturating_sub(1);
-                self.in_enum = false;
+                self.in_type = false;
             }
             _ => {}
         }
@@ -421,9 +433,9 @@ impl Lexer {
     fn opens_type(&self) -> bool {
         matches!(&self.tokens[..], [.., before, name]
             if matches!(&name.tok, Tok::Ident(s) if matches!(s.as_str(), "Array" | "Map" | "Result" | "Option"))
-                && (self.in_enum || self.brace_depth == 0 || self.paren_depth == 0)
+                && (self.in_type || self.brace_depth == 0 || self.paren_depth == 0)
                 && (matches!(before.tok, Tok::Colon | Tok::Arrow | Tok::Amp | Tok::Mut | Tok::TypeOpen)
-                    || self.in_enum && before.tok == Tok::LParen
+                    || self.in_type && before.tok == Tok::LParen
                     || self.type_depth > 0 && before.tok == Tok::Comma))
     }
 
@@ -440,10 +452,7 @@ impl Lexer {
             "import" => Tok::Import,
             EXPORT => Tok::Export,
             "struct" => Tok::Struct,
-            "enum" => {
-                self.in_enum = true;
-                Tok::Enum
-            }
+            "enum" => Tok::Enum,
             "move" => Tok::Move,
             "fn" => Tok::Fn,
             "let" => Tok::Let,

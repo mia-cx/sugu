@@ -9,7 +9,7 @@ export enum ReadError {
     Missing
     /// It is a folder, or something else that isn't a regular file.
     NotAFile
-    /// It has more than 67,108,864 bytes.
+    /// It has more than 67,108,864 bytes. This takes precedence over `NotText`.
     TooLarge
     /// It isn't valid UTF-8.
     NotText
