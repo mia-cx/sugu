@@ -28,8 +28,9 @@ button:focus-visible,a:focus-visible{outline:3px solid currentColor;outline-offs
 a:hover,.text:hover{text-decoration:underline;text-underline-offset:.26em}
 svg{display:block;flex-shrink:0}
 .wrap{width:calc(100% - var(--gutter)*2);max-width:1450px;margin:auto}
-.hero{isolation:isolate;position:relative;overflow:hidden;height:62.5vw;min-height:640px;max-height:1120px;background:var(--paper)}
-.print{position:absolute;inset:auto 0 0;height:100%;z-index:-1;pointer-events:none}
+.hero{isolation:isolate;container-type:size;position:relative;overflow:hidden;height:62.5vw;min-height:640px;max-height:1120px;background:var(--paper)}
+/* Covers the hero at 8:5 and crops what doesn't fit, most of it sky and the left shore. */
+.print{--w:max(100cqw,160cqh);position:absolute;width:var(--w);height:calc(var(--w)/1.6);left:calc((100cqw - var(--w))*.75);top:calc((100cqh - var(--w)/1.6)*.56);z-index:-1;pointer-events:none}
 .print>*{position:absolute;inset:0;width:100%;height:100%}
 .print #water{top:auto;height:27.777778%}
 /* The print measures 1440 by 900. Everything that moves is placed in those units. */
@@ -85,12 +86,12 @@ textarea,pre{font:inherit;tab-size:2;letter-spacing:inherit;white-space:inherit}
  @keyframes appear{from{opacity:0;transform:translateY(8px)}}
 }
 @media(min-width:1793px){.hero{max-height:none;height:clamp(51vw,100svh,62.5vw)}.opening{left:10%;width:41%;top:19%}.hero .wrap{width:80%;max-width:none}.intro p{font-size:1.7vw}.seal{font-size:2.4vw}}
-@media(min-width:1200px) and (min-aspect-ratio:19/10){.hero{height:50vw;max-height:none}.print{height:116%;bottom:-6%}.opening{top:17%;width:39%}.intro p{font-size:1.6vw}.editor{top:0;font-size:min(1.05vw,21px)}.pause{bottom:max(4%,calc(50vw - 100svh + 22px))}}
-@media(max-width:1090px) and (min-width:851px){:root{--gutter:8%}.hero{height:72vw}.opening{width:46%}.print{left:-6%;right:-2%}.intro p{font-size:2.06vw}.editor{top:-12%}}
+@media(min-width:1200px) and (min-aspect-ratio:19/10){.hero{height:50vw;max-height:none}.opening{top:17%;width:39%}.intro p{font-size:1.6vw}.editor{top:0;font-size:min(1.05vw,21px)}.pause{bottom:max(4%,calc(50vw - 100svh + 22px))}}
+@media(max-width:1090px) and (min-width:851px){:root{--gutter:8%}.hero{height:72vw}.opening{width:46%}.intro p{font-size:2.06vw}.editor{top:-12%}}
 @media(max-width:850px){
  :root{--gutter:6.5%}
  .hero{height:calc(425px + 109vw);min-height:780px;max-height:none}
- .print{width:200%;height:125vw;left:-92%;mask-image:linear-gradient(transparent,#000 17%)}
+ .print{--w:200cqw;left:-92cqw;top:auto;bottom:0;mask-image:linear-gradient(transparent,#000 17%)}
  .opening{top:116px;left:var(--gutter);width:calc(100% - var(--gutter)*2)}
  .intro{max-width:520px}
  .intro p{font-size:clamp(18px,4.87vw,24px);margin-top:15px;max-width:23em;letter-spacing:-.036em}
