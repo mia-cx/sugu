@@ -649,6 +649,33 @@ class Writer:
         self.functions[f"f{len(self.functions)}"] = {"parameters": parameters, "returns": returns, "body": body,
                                                      "result": ("wrap", "Ok", returns, value), "chain": True}
 
+    def tally(self):
+        """A function that fills two maps with up to a hundred keys, in rising or mixed order,
+        and removes some on the way. The other functions rarely get beyond a few keys."""
+        random = self.random
+        i, n = ("place", ("i",)), ("place", ("p0",))
+        # 97 is a prime, so each step visits every key once before any comes back.
+        some = lambda step: ("math", i, ("int", step), "*")
+        step = lambda: random.choice([1, 96, random.randrange(2, 96)])
+        text = lambda number: self.built_in("String#fromInt", ("value", "", number))
+        take = lambda map, key: ("call", self.built_in("Map#remove", ("map", "&mut ", (map,)), ("key", "", key)))
+        body = [("let", "v0", ("map", "Map<String, Int>"), "Map<String, Int>"),
+                ("let", "v1", ("map", "Map<Int, String>"), "Map<Int, String>")]
+        for _ in range(random.randint(1, 2)):
+            seldom = random.choice([0, 20, 50, 97])
+            removes = [take("v0", text(some(step()))), take("v1", some(step()))]
+            body.append(("for", "i", ("int", 0), ("int", random.randrange(130)), [
+                ("store", ("v0",), text(some(step())), (), ("math", i, n, "+")),
+                ("store", ("v1",), some(step()), (), text(i)),
+                ("if", ("and", ("less", some(step()), seldom), ("less", i, 200)), removes, [])]))
+        for map in ("v0", "v1"):
+            key = "place", ("k",)
+            body.append(("each", "k", "&", (map,), [("print", [key, ("index", (map,), key, ())])]))
+        size = lambda map: ("call", "Map#len", [("map", "&", (map,))], False)
+        self.functions[f"f{len(self.functions)}"] = {
+            "parameters": {"p0": ("Int", "")}, "returns": "Int", "body": body,
+            "result": ("math", size("v0"), size("v1"), "+"), "tally": True}
+
     def handing(self):
         """A function that copies text between a few variables, in branches and loops. Many
         copies are the last use of a value, where the compiler may hand it over. Nothing
@@ -734,6 +761,8 @@ class Writer:
         # Each chain runs a few times, with numbers that fail in different places.
         log = next(name for name, (ty, _) in scope.items() if ty == "Array<String>")
         for name, function in self.functions.items():
+            if function.get("tally"):
+                body.append(("print", [("call", name, [("p0", "", ("int", self.random.randrange(9)))], False)]))
             if function.get("chain"):
                 for _ in range(2):
                     call = "call", name, [("p0", "", ("int", self.random.randrange(40))), ("p1", "&mut ", (log,)),
@@ -1443,6 +1472,8 @@ def attack(random, sugu, failure):
             writer.handing()
         for _ in range(random.choice([0, 2, 3, 4])):
             writer.chain()
+        if random.random() < 0.3:
+            writer.tally()
         main = writer.main()
         text = program(writer.functions, main)
         (sugu.folder / "a.sg").write_text(text)
