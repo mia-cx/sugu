@@ -292,13 +292,39 @@ fn numeric(c: &mut Cursor) -> Result<String, Error> {
     return Ok(String#slice(c.source, start, c.at))
 }
 
+// One allocation per escape can fill the heap long before the text itself would.
+// Join short runs in batches so each byte is copied at most twice by join.
+move struct Fragments {
+    parts: Array<String>
+    chunks: Array<String>
+}
+
+fn append(out: &mut Fragments, part: String) {
+    let batch = 1024
+    if Array#len(&out.parts) == batch {
+        Array#push(&mut out.chunks, String#join(&out.parts, ""))
+        out.parts = []
+    }
+    Array#push(&mut out.parts, part)
+}
+
+fn finish(out: &mut Fragments) -> String {
+    let last = String#join(&out.parts, "")
+    if Array#len(&out.chunks) == 0 {
+        return last
+    }
+    Array#push(&mut out.chunks, last)
+    return String#join(&out.chunks, "")
+}
+
 // Copy a whole run of UTF-8 at once. Only an ASCII quote or backslash ends a run.
 fn quoted(c: &mut Cursor) -> Result<String, Error> {
     let doubleQuote = 34
     let backslash = 92
     c.at += 1
-    let start = c.at
-    let parts: Array<String> = []
+    let first = c.at
+    let start = first
+    let out = Fragments(parts: [], chunks: [])
     while c.at < String#len(c.source) {
         let b = String#byteAt(c.source, c.at)
         if b < 32 {
@@ -307,16 +333,16 @@ fn quoted(c: &mut Cursor) -> Result<String, Error> {
         if b == doubleQuote or b == backslash {
             let part = String#slice(c.source, start, c.at)
             c.at += 1
-            if b == doubleQuote and Array#len(&parts) == 0 {
+            if b == doubleQuote and start == first {
                 return Ok(part)
             }
             if part != "" {
-                Array#push(&mut parts, part)
+                append(&mut out, part)
             }
             if b == doubleQuote {
-                return Ok(String#join(&parts, ""))
+                return Ok(finish(&mut out))
             }
-            Array#push(&mut parts, try escape(&mut c))
+            append(&mut out, try escape(&mut c))
             start = c.at
         } else {
             c.at += 1
@@ -398,23 +424,23 @@ fn hexQuad(c: &mut Cursor) -> Result<Int, Error> {
 
 /// A JSON string, including the surrounding double quotes.
 export fn quote(text: String) -> String {
-    let parts = ["\""]
+    let out = Fragments(parts: ["\""], chunks: [])
     let start = 0
     for i in 0..String#len(text) {
         let b = String#byteAt(text, i)
         if b < 32 or b == 34 or b == 92 {
             if start < i {
-                Array#push(&mut parts, String#slice(text, start, i))
+                append(&mut out, String#slice(text, start, i))
             }
-            Array#push(&mut parts, escaped(b))
+            append(&mut out, escaped(b))
             start = i + 1
         }
     }
     if start < String#len(text) {
-        Array#push(&mut parts, String#slice(text, start, String#len(text)))
+        append(&mut out, String#slice(text, start, String#len(text)))
     }
-    Array#push(&mut parts, "\"")
-    return String#join(&parts, "")
+    append(&mut out, "\"")
+    return finish(&mut out)
 }
 
 fn escaped(b: Int) -> String {

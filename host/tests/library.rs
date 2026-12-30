@@ -66,6 +66,39 @@ fn every_module_passes_its_tests_and_ships() {
     }
 }
 
+#[cfg(generator)]
+#[test]
+fn heavily_escaped_json_fits_the_default_heap() {
+    let source = r#"
+import std::json
+
+fn repeat(part: String) -> String {
+    let block: Array<String> = []
+    for i in 0..1000 { Array#push(&mut block, part) }
+    let thousand = String#join(&block, "")
+    let all: Array<String> = []
+    for i in 0..700 { Array#push(&mut all, thousand) }
+    return String#join(&all, "")
+}
+
+fn main() {
+    print(json#quote(repeat("a\t")) == "\"" + repeat("a\\t") + "\"")
+    match json#parse("\"" + repeat("\\u96ea") + "\"") {
+        Ok(doc) => match doc.root {
+            Text(s) => print(s == repeat("雪"))
+            else => print("wrong kind")
+        }
+        Err(e) => print(e.reason)
+    }
+}
+"#;
+    let dir = Folder::new("json", &[("large.sg", source)]);
+    assert_eq!(
+        dir.answer(&["direct", "large.sg"]),
+        (Some(0), "true\ntrue\n".into())
+    );
+}
+
 const PROGRAM: &str = "import std::math as m\n\nfn main() {\n    print(m#clamp(300, low: 0, high: 255))\n    print(m#abs(-2147483648))\n}\n\ntest \"t\" {\n    expect(m#max(1, 2), 2)\n}\n";
 
 #[test]
