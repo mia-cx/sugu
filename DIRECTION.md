@@ -114,7 +114,8 @@ owned data, is under way.
 - **Language.** Programs span several modules and use numbers, text, booleans, nested
   structs, borrows for the length of a call, structs with a single owner, and lists that free
   their own memory, text that programs can build, loops with `break` and `continue`, failures
-  with `Result` and `try`, and values that may be missing with `Option`. Decimals, maps and a program's own enums don't exist yet. The
+  with `Result` and `try`, values that may be missing with `Option`, and maps that look up
+  values by key. Decimals and a program's own enums don't exist yet. The
   [alpha contract](docs/alpha.md) says exactly what works.
 - **Library.** Modules under `std::` ship inside the compiler: `std::math` and `std::text`.
 - **Tools.** One program checks, runs, builds, formats and tests, and gives agents errors
@@ -130,8 +131,7 @@ owned data, is under way.
 ## Immediate priority
 
 Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29.
-Next come [maps](docs/alpha.md#maps-planned), whose rules are settled. The standard
-library grows alongside.
+Lists, maps, loops, text and failures work. The standard library grows alongside.
 Measure again whether Sugu saves tokens, with changes to existing code.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.

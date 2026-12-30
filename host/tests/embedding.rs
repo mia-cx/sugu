@@ -768,9 +768,13 @@ fn embedded_scripts_are_standalone() {
 
 /// The least fuel with which `go` in this script ends.
 fn least_fuel(source: &str) -> u64 {
+    least_fuel_up_to(source, 500)
+}
+
+fn least_fuel_up_to(source: &str, most: u64) -> u64 {
     let mut runtime = Runtime::new();
     let script = runtime.compile(source).unwrap();
-    (0..500)
+    (0..most)
         .find(|fuel| {
             runtime.set_fuel(*fuel);
             runtime.call(&script, "go", &[]).is_ok()
@@ -852,4 +856,47 @@ fn many_values_in_one_statement_cost_fuel() {
             assert_eq!(cost, units, "{what} with {count} values");
         }
     }
+}
+
+#[test]
+fn looking_up_a_key_costs_no_more_than_promised() {
+    // docs/alpha.md: seven keys of 100 bytes cost at most 18 extra units.
+    let script = |lookup: &str| {
+        let fill = list(7, |n| format!("m[\"{n:0>100}\"] = {n}"), "\n");
+        format!(
+            "fn go() -> Int {{\nlet m: Map<String, Int> = Map()\n{fill}\n{lookup}\nreturn 1\n}}"
+        )
+    };
+    let without = least_fuel_up_to(&script(""), 2_000);
+    for n in 0..7 {
+        let key = format!("{n:0>100}");
+        let cost = least_fuel_up_to(&script(&format!("let x = m[\"{key}\"]")), 2_000) - without;
+        // The search, and at most three statements around it.
+        assert!((4..=18 + 3).contains(&cost), "key {n} costs {cost}");
+    }
+}
+
+#[test]
+fn maps_count_toward_the_heap_limit_and_reuse_removed_entries() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            "fn grow(n: Int) -> Int {\nlet m: Map<Int, Int> = Map()\n\
+             for i in 0..n { m[i] = i }\nreturn Map#len(&m)\n}\n\
+             fn churn(n: Int) -> Int {\nlet m: Map<Int, Int> = Map()\n\
+             for i in 0..n {\nm[i] = i\nMap#remove(&mut m, i)\n}\nreturn Map#len(&m)\n}",
+        )
+        .unwrap();
+    runtime.set_fuel(100_000_000);
+    runtime.set_heap_limit(64 << 10);
+    assert_eq!(
+        runtime.call(&script, "grow", &[100.into()]).unwrap(),
+        int(100)
+    );
+    let error = runtime.call(&script, "grow", &[10_000.into()]).unwrap_err();
+    assert!(error.to_string().contains("out of memory"), "{error}");
+    assert_eq!(
+        runtime.call(&script, "churn", &[10_000.into()]).unwrap(),
+        int(0)
+    );
 }

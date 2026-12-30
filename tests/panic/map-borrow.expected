@@ -1,0 +1,4 @@
+status 101
+--- stderr
+panic: key not found
+  at {program}:8:24

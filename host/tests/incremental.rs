@@ -87,6 +87,25 @@ fn both_result_payloads_reach_callers_through_the_cached_interface() {
 }
 
 #[test]
+fn a_cached_map_signature_tracks_the_module_that_defines_its_values() {
+    let project = Project::new("map-values");
+    project.write(
+        "main.sg",
+        "import lib\nfn main() { print(lib#make()[\"key\"][0].x + 1) }",
+    );
+    project.write(
+        "lib.sg",
+        "import point as p\nexport fn make() -> Map<String, Array<p::P>> { return Map() }",
+    );
+    project.write("point.sg", "export struct P { x: Int }");
+    project.compare("original");
+    assert!(project.check(COMPILER, true).status.success());
+    project.write("point.sg", "export struct P { x: Bool }");
+    project.compare("the field selected through the map changed");
+    assert_eq!(project.check(COMPILER, true).status.code(), Some(1));
+}
+
+#[test]
 fn a_caller_rechecks_array_elements_from_an_imported_factory() {
     let project = Project::new("array-elements");
     project.write(

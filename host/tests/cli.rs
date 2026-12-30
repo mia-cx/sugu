@@ -246,6 +246,48 @@ fn discarded_options_and_early_returns_release_their_owners() {
 
 #[test]
 #[cfg(target_os = "linux")]
+fn native_maps_reuse_slots_and_free_owned_keys_and_values() {
+    let fixture = Fixture::new(
+        r#"
+fn first() -> String {
+    let names: Map<String, Array<String>> = Map()
+    names["ab" + "c"] = ["x" + "y"]
+    names["a" + "bc"] = ["new" + " value"]
+    for key in &names { return key + names[key][0] }
+    return "empty"
+}
+fn main() {
+    let m: Map<Int, Int> = Map()
+    for i in 0..1024 { m[i] = i }
+    print(Map#len(&m))
+    let total = 0
+    for i in 0..32768 {
+        let key = i * 101 % 1024
+        match Map#remove(&mut m, key) {
+            Some(n) => total = total + n
+            None => return
+        }
+        m[key] = key
+    }
+    print(total)
+    print(first())
+}
+"#,
+    );
+    let program = track_storage(
+        &fixture,
+        &["-O2", "-fsanitize=address,undefined", "-no-pie"],
+    );
+    let result = Command::new(program).output().unwrap();
+    success(&result);
+    assert_eq!(result.stdout, b"1024\n16760832\nabcnew value\n");
+    let [_, before, after, _, allocations] = storage(&result);
+    assert_eq!(before, after);
+    assert_eq!(allocations, 0);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn joining_many_parts_allocates_just_the_result() {
     let fixture = Fixture::new(
         r#"fn main() {

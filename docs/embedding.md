@@ -41,7 +41,7 @@ successful call afterwards. Run it from `host/` with
 | `runtime.compile(source)` | Checks source into a `Script`, or returns `CompileError`. |
 | `runtime.call(&script, name, &args)` | Calls a script function; returns `Option<Value>` or `CallError`. |
 | `runtime.set_fuel(n)` | Sets the fuel each later call starts with. |
-| `runtime.set_heap_limit(bytes)` | Sets the shared budget for arrays and computed text for each later call. |
+| `runtime.set_heap_limit(bytes)` | Sets the shared budget for arrays, maps and computed text for each later call. |
 | `runtime.take_output()` | Returns and clears the text `print` has written. |
 
 `Value` is `Int(i32)`, `Bool(bool)`, or `String(String)`, with `From`
@@ -51,8 +51,8 @@ return type returns `None`. Returned strings are owned by the caller.
 ### Libraries
 
 `compile` accepts a library of structs and functions with no required `main`.
-Scripts can use structs, arrays and borrows internally. The host can only pass and
-receive scalar values. A direct call taking a borrow or returning a struct or array
+Scripts can use structs, arrays, maps and borrows internally. The host can only pass and
+receive scalar values. A direct call taking a borrow or returning a non-scalar value
 fails with `CallError::Arguments` before the body runs.
 `main` is an ordinary function name there. The CLI still requires
 `fn main()`.
@@ -113,10 +113,10 @@ fuel bounds how many lines one call can print.
 
 | Limit | Default | Notes |
 | --- | --- | --- |
-| Fuel | 1,000,000 per call | One unit per IR statement executed and per loop iteration. Removing an element costs one extra unit for each group of up to 64 elements shifted. Copying an array costs one extra unit per element and per field, including nested fields. Copying a struct, result or option of more than 8 values costs one extra unit per 8 further values, where a nested struct is one value plus its fields. So does a constructor, call or `print` with more than 8 of them. Configurable. |
+| Fuel | 1,000,000 per call | One unit per IR statement executed and per loop iteration. Removing an element costs one extra unit for each group of up to 64 elements shifted. Copying an array costs one extra unit per element and per field, including nested fields. Copying a struct, result or option of more than 8 values costs one extra unit per 8 further values, where a nested struct is one value plus its fields. So does a constructor, call or `print` with more than 8 of them. Finding a key in a map costs one extra unit per key compared, and one more per started 64 bytes if both are texts of the same length. Configurable. |
 | Call depth | 10,000 active calls | The language's limit, counting the entry call and host calls. Not configurable. |
 | Call memory | 64 MB | What the variables of all active calls take together. Not configurable. |
-| Heap storage | 64 MiB per call | Capacity of all live arrays and bytes of computed text. Configurable. |
+| Heap storage | 64 MiB per call | Capacity of all live arrays and maps, and bytes of computed text. Configurable. |
 
 - **Fuel** is deterministic: the same script, arguments, and host results use
   the same fuel and fail at the same point, including loops whose conditions
@@ -134,9 +134,10 @@ fuel bounds how many lines one call can print.
   last copy goes away. It costs its UTF-8 length plus 96 bytes for the
   buffer and reference counts. Empty, literal and host-provided strings
   use no heap budget.
-  Arrays count capacity in interpreter bytes, including space for
-  each element's fields. Removing an element keeps the outer capacity.
-  Replacing an array needs room for both versions until the new one is ready.
+  Arrays and maps count capacity in interpreter bytes, including space for
+  each element's fields and the map's keys and links. Removing an entry
+  frees its contents and keeps the slot for reuse. Replacing a collection
+  needs room for both versions until the new one is ready.
   Growth beyond the budget fails with `CallError::Panic` and `out of memory`.
   The interpreter frees the storage even if the call fails or runs out of fuel.
 - **Call depth** past the limit is `CallError::Panic` with

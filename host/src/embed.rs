@@ -45,6 +45,7 @@ impl Value {
             | interp::Value::Struct(_)
             | interp::Value::Variant { .. }
             | interp::Value::Array(_)
+            | interp::Value::Map(_)
             | interp::Value::Ref(_) => {
                 unreachable!("the embedding boundary accepts only scalars")
             }
@@ -136,12 +137,13 @@ impl Runtime {
     /// Copying a struct of more than 8 values costs one more per 8 further ones,
     /// and so does a constructor, call or `print` with more than 8 of them.
     /// Building, comparing, printing or exporting text costs one per started
-    /// 64 bytes. Joining strings also costs one per part.
+    /// 64 bytes. Joining strings also costs one per part. Map searches cost
+    /// one per key compared, plus the text cost for equal-length strings.
     pub fn set_fuel(&mut self, fuel: u64) {
         self.fuel = fuel;
     }
 
-    /// Bounds live array storage and computed text in each subsequent call.
+    /// Bounds live arrays, maps and computed text in each subsequent call.
     pub fn set_heap_limit(&mut self, bytes: usize) {
         self.heap_limit = bytes;
     }
@@ -216,24 +218,17 @@ impl Runtime {
         let Some(func) = program.function("", name) else {
             return Err(CallError::UnknownFunction(name.into()));
         };
-        if matches!(func.code.ret, Some(Ty::Array(_))) {
-            return Err(CallError::Arguments(format!(
-                "`{name}` returns an array, but the host accepts only scalar results"
-            )));
-        }
-        if let Some(Ty::Variant(types)) = &func.code.ret {
-            let kind = if types.error.is_some() {
-                "a Result"
-            } else {
-                "an Option"
-            };
+        let aggregate = match &func.code.ret {
+            Some(Ty::Array(_)) => Some("an array"),
+            Some(Ty::Map(_)) => Some("a map"),
+            Some(Ty::Struct(_)) => Some("a struct"),
+            Some(Ty::Variant(types)) if types.error.is_some() => Some("a Result"),
+            Some(Ty::Variant(_)) => Some("an Option"),
+            _ => None,
+        };
+        if let Some(kind) = aggregate {
             return Err(CallError::Arguments(format!(
                 "`{name}` returns {kind}, but the host accepts only scalar results"
-            )));
-        }
-        if matches!(func.code.ret, Some(Ty::Struct(_))) {
-            return Err(CallError::Arguments(format!(
-                "`{name}` returns a struct, but the host accepts only scalar results"
             )));
         }
         if func

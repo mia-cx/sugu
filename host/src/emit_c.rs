@@ -17,6 +17,7 @@ use crate::ir::{
 use crate::lower::Interfaces;
 
 mod last_use;
+mod map;
 
 /// Every unit includes these. GCC would silently use a
 /// precompiled copy of the first header, which may be out of date, unless a
@@ -205,7 +206,10 @@ fn prints(stmts: &[Stmt]) -> bool {
 
 /// C needs a complete definition of every field before its containing type.
 fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool, counted: bool) {
-    if !matches!(ty, Ty::Array(_) | Ty::Struct(_) | Ty::Variant(_)) {
+    if !matches!(
+        ty,
+        Ty::Array(_) | Ty::Map(_) | Ty::Struct(_) | Ty::Variant(_)
+    ) {
         return;
     }
     let name = c_type(ty);
@@ -215,6 +219,19 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
     if let Ty::Array(item) = ty {
         declare(c, item, declared, heap, counted);
         array_helpers(c, &name, item, heap, counted);
+    } else if let Ty::Map(types) = ty {
+        if declared.insert("sugu_map".into()) {
+            c.push_str(include_str!("map.c"));
+        }
+        let option = Ty::Variant(
+            crate::ir::Variants {
+                value: types.value.clone(),
+                error: None,
+            }
+            .into(),
+        );
+        declare(c, &option, declared, heap, counted);
+        map::helpers(c, &name, types, heap, counted);
     } else {
         let fields: Vec<_> = match ty {
             Ty::Struct(def) => def
@@ -246,7 +263,7 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
         let _ = writeln!(c, "}} {name};");
         // Even an empty inline helper can force a large structure through
         // a stack temporary. A literal-only build needs just the assignment.
-        if counted && ty.has_text() && !ty.owns_array() {
+        if counted && ty.has_text() && !ty.owns_collection() {
             let _ = writeln!(
                 c,
                 r#"#if defined(SUGU_COUNTED) && !SUGU_COUNTED
@@ -312,14 +329,14 @@ static inline void store_{name}({name} *p, {name} next) {{
     *p = next;
 }}"#
         );
-        if !ty.owns_array() {
+        if !ty.owns_collection() {
             c.push_str("#endif\n");
         }
     }
 }
 
 fn managed(ty: &Ty, counted: bool) -> bool {
-    ty.owns_array() || (counted && ty.has_text())
+    ty.owns_collection() || (counted && ty.has_text())
 }
 
 fn array_helpers(c: &mut String, name: &str, ty: &Ty, heap: bool, counted: bool) {
@@ -587,7 +604,7 @@ fn emit_function(c: &mut String, prefix: &str, name: &str, function: &Function, 
                 Ty::Int => "0",
                 Ty::Bool => "false",
                 Ty::String => "{0}",
-                Ty::Struct(_) | Ty::Array(_) | Ty::Variant(_) => "{0}",
+                Ty::Struct(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_) => "{0}",
             };
             let _ = writeln!(
                 c,
@@ -727,6 +744,26 @@ impl Emitter<'_> {
                 let name = c_type(&self.function.locals[*id].ty);
                 self.line(depth, &format!("drop_{name}(&l{id});"));
             }
+            Stmt::Insert {
+                place,
+                key,
+                value,
+                span,
+            } => {
+                let (slot, ty) = self.project(place);
+                let at = span.at(self.function.origin);
+                self.line(
+                    depth,
+                    &format!(
+                        "insert_{}(&{slot}, {}, {}, {}, {});",
+                        c_type(&ty),
+                        self.owned(*key),
+                        self.owned(*value),
+                        at.line,
+                        at.col
+                    ),
+                );
+            }
             Stmt::Push { place, value, span } => {
                 let (slot, ty) = self.project(place);
                 let at = span.at(self.function.origin);
@@ -820,7 +857,7 @@ impl Emitter<'_> {
                         Ty::Int => "sugu_print_int",
                         Ty::Bool => "sugu_print_bool",
                         Ty::String => "sugu_print_str",
-                        Ty::Struct(_) | Ty::Array(_) | Ty::Variant(_) => {
+                        Ty::Struct(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_) => {
                             unreachable!("only scalars reach print")
                         }
                     };
@@ -915,6 +952,8 @@ impl Emitter<'_> {
                 }
             }
             Rvalue::EmptyArray(item, _) => format!("(sugu_array_{}){{0}}", c_type(item)),
+            Rvalue::EmptyMap(types, _) => format!("({}){{0}}", c_type(&Ty::Map(types.clone()))),
+            Rvalue::Map { place, op, span } => self.map_op(place, *op, *span),
             Rvalue::Len(place) => format!("{}.len", self.place(place)),
             Rvalue::CopyArray { place, span } => {
                 let (slot, ty) = self.project(place);
@@ -1038,6 +1077,14 @@ impl Emitter<'_> {
                     let _ = write!(text, ".f{index}");
                     ty = &def.fields[index].1;
                 }
+                (Step::Index(slot, _), Ty::Map(types)) => {
+                    text = format!(
+                        "entries_{}(&{text})[{}].value",
+                        c_type(ty),
+                        self.operand(slot)
+                    );
+                    ty = &types.value;
+                }
                 (Step::Index(index, span), Ty::Array(item)) => {
                     let at = span.at(self.function.origin);
                     text = format!(
@@ -1103,6 +1150,9 @@ fn c_type(ty: &Ty) -> Cow<'static, str> {
         Ty::Bool => "bool".into(),
         Ty::String => "sugu_str".into(),
         Ty::Array(item) => format!("sugu_array_{}", c_type(item)).into(),
+        Ty::Map(types) => {
+            format!("sugu_map_{}_{}", c_type(&types.key), c_type(&types.value)).into()
+        }
         Ty::Variant(types) => {
             let ok = c_type(&types.value);
             match &types.error {

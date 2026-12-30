@@ -1,7 +1,7 @@
 # Sugu alpha
 
 > **Status:** `0.1.0-alpha.1`, an early alpha of the stage-zero host in `host/`.
-> It implements scalars, structs and arrays from the [bootstrap language](bootstrap-language.md).
+> It implements scalars, structs, arrays, maps, results and options.
 > It cannot compile itself and has no regions or resources.
 
 This document is the contract for what the alpha accepts and how programs behave.
@@ -33,9 +33,9 @@ Pass `--no-alloc` to `check` or `build` for a target without an allocator.
 Both inspect function bodies again, including private functions in imported
 modules. `check` includes unused modules and still type-checks tests, which
 may allocate even when the target has no allocator. `build` checks only
-the modules it compiles and leaves tests out. An array literal, a push or an
-owner that must free its storage needs an allocator. Reading a borrowed
-array does not. For text, only `+`, `String#slice`, `String#join` and
+the modules it compiles and leaves tests out. Creating or growing an array or
+map, or freeing its storage, requires an allocator. Borrowed reads work without
+one. For text, only `+`, `String#slice`, `String#join` and
 `String#fromInt` require an allocator, even when the result would be empty.
 This checks Sugu operations, not the C library or the OS.
 
@@ -181,6 +181,7 @@ Consequences:
 | `Bool` | `true`, `false` |
 | [`String`](#strings) | immutable UTF-8 text |
 | [`Array<T>`](#arrays) | an ordered, growable list of values of one type |
+| [`Map<K, V>`](#maps) | values looked up by integer or text keys, visited in insertion order |
 | [`Result<T, E>`](#recoverable-failures) | either a success `Ok(T)` or a failure `Err(E)` |
 | [`Option<T>`](#optional-values) | either a value `Some(T)` or `None` |
 | [Named struct](#structs) | one or more fields of any of these types, including structs |
@@ -240,7 +241,7 @@ fn main() {
 - An expression statement cannot discard a `Result`. Handle it, return it,
   store it or pass it on. Write `try require(&mut p, "(")` when only failure
   matters. The success value can be discarded unless it too is a result.
-- Arrays, results, options and structs may nest up to 32 levels in total.
+- Arrays, maps, results, options and structs may nest up to 32 levels in total.
   A result or option holds a tag and space for its largest payload, with
   the same 4,096-byte limit as a struct.
 
@@ -296,7 +297,7 @@ print(String#join(&parts, " / ")) // café / é2
 A `String` is copyable. Assigning, passing or returning it shares its bytes.
 Replacing one copy leaves the others unchanged. A literal lives for the
 whole program. Computed text is freed with its last copy, including copies
-in structs and arrays. Each string holds at most 2,147,483,647 bytes.
+in structs, arrays and maps. Each string holds at most 2,147,483,647 bytes.
 
 These functions need no import. An import named `String` needs another
 name, as in `import String as labels`. Arguments can be named as shown.
@@ -310,7 +311,7 @@ name, as in `import String as labels`. Arguments can be named as shown.
 | `String#fromInt(value: Int)` | Decimal `String`, with a minus sign only for negative values and no leading zeros. |
 
 `String#len("é")` is 2. Its bytes are 195 and 169. Use `String#byteAt`
-to read either byte. Brackets like `name[0]` work only on arrays.
+to read either byte. Brackets like `name[0]` work on arrays and maps.
 
 A slice first checks `0 <= start <= end <= length`, then that both ends
 fall between UTF-8 characters. Even an empty slice must start at a boundary.
@@ -406,10 +407,8 @@ fn main() {
 
 ### Arrays
 
-An `Array<T>` has one owner even when `T` can be copied. An element can be
-an `Int`, `Bool`, `String`, ordinary or move-only struct, or another array.
-A struct containing an array must say `move struct`. The nesting limit of
-32 counts arrays and structs together.
+An `Array<T>` has one owner even when `T` can be copied. An element can have any
+value type. A struct containing an array must say `move struct`.
 
 ```sugu
 test "keep the last two" {
@@ -477,6 +476,106 @@ sugu build examples/undo.sg -o undo
 ./undo
 ```
 
+### Maps
+
+A `Map<K, V>` holds one value per key. This word count prints each word once,
+in the order it first appeared.
+
+```sugu
+fn main() {
+    let words = ["red", "blue", "red"]
+    let counts: Map<String, Int> = Map()
+    for word in &words {
+        counts[word] = Map#getOr(&counts, word, 0) + 1
+    }
+    for word in &counts {
+        print(word, counts[word])
+    }
+    match Map#get(&counts, "green") {
+        Some(n) => print(n)
+        None => print("missing")
+    }
+}
+```
+
+This prints `red 2`, `blue 1` and `missing` on separate lines.
+
+- `K` is `Int` or `String`. Keys compare as with `==`, including exact UTF-8 bytes
+  for strings. `V` can be any value type. A map counts as one of the 32
+  allowed levels of nesting.
+- `Map()` creates an empty map. It needs a type from its context, like an
+  [empty array](#arrays). The map has one owner even if the values can be
+  copied. A struct containing one must be a `move struct`.
+- `m[key] = value` inserts a missing key or replaces the value at an existing
+  key. Evaluate the key once, then the value, then write to the map as it
+  stands after both. Only assignment to the whole entry can insert a key.
+
+The built-ins need no import. An import named `Map` needs an alias. The
+table uses the parameter names for named arguments.
+
+| Call | Result | Requires copyable `V` |
+| --- | --- | --- |
+| `Map#len(&map)` | Number of entries as an `Int` | No |
+| `Map#has(&map, key)` | Whether the key is present, as a `Bool` | No |
+| `Map#get(&map, key)` | `Some(value)` or `None`, of type `Option<V>` | Yes |
+| `Map#getOr(&map, key, fallback)` | The value or the fallback, both of type `V` | Yes |
+| `Map#remove(&mut map, key)` | `Some(value)` from the removed entry or `None` if absent, of type `Option<V>` | No |
+
+Arguments follow the usual [evaluation order](#evaluation-order). Even
+when the key is present, `getOr` evaluates the fallback once before the call.
+
+#### Borrowing and removing values
+
+Reading `m[key]` copies the value. For a move-only value, borrow it for a
+call or remove it to take ownership. A copyable field can still be read
+on its own. Moving directly out of an entry is an error.
+
+```sugu
+fn main() {
+    let groups: Map<String, Array<Int>> = Map()
+    groups["even"] = [2]
+    Array#push(&mut groups["even"], 4)
+    match Map#remove(&mut groups, "even") {
+        Some(numbers) => print(Array#len(&numbers))
+        None => print("missing")
+    }
+}
+```
+
+- A missing key panics with `key not found` on a read, a borrow or a write
+  through the entry, such as `m[key].x = 1`. Use `Map#has` before borrowing
+  when the key might be missing. `replace(&mut m[key], next)` also needs an
+  existing key and gives back the old value.
+- As for indexed array borrows, check the key before evaluating the next
+  argument. Two borrows through the same map overlap even at different keys.
+  Two readers may overlap. A writer needs exclusive access.
+- Replacing a value releases the old one. Removing an entry releases the
+  key and transfers the value. Dropping the map releases every remaining
+  key and value, including on an early exit.
+
+#### Order and cost
+
+`for key in &m` visits the live keys in insertion order. Replacing a value
+keeps its place. Removing and reinserting a key puts it last. The loop
+borrows the map once for reading. The key is read-only. The body can read
+`m[key]`, but cannot change or move the map or any of its entries. There is
+no `for key in &mut m`.
+
+- With `n` entries, a lookup, insertion, replacement or removal compares at
+  most `2 × ceil(log2(n + 1))` keys, even when the input chooses every key.
+  Each comparison costs one extra unit of [fuel](embedding.md#execution-limits).
+  Compare string lengths first. Equal lengths cost a further unit per
+  started 64 bytes of one key. For example, a lookup among seven keys
+  comparing 100-byte strings costs at most 18 extra units for the search.
+- Length takes constant time. Visiting the keys takes time proportional to
+  the number still present. Visiting every key **and** reading its value
+  with `m[key]` adds one lookup per key.
+- Storage for entries and their index is bounded by the largest number of
+  entries live at once, regardless of how often keys are removed and added.
+  It counts toward the interpreter's heap limit. A map holds at most
+  2,147,483,647 entries. Exceeding that limit or failing to obtain storage
+  panics with `out of memory`.
+
 ### Loops over arrays
 
 ```sugu
@@ -519,7 +618,7 @@ params    = param { "," param } [ "," ] ;
 param     = IDENT ":" [ mode ] type ;
 mode      = "&" [ "mut" ] ;
 type      = [ IDENT "::" ] IDENT | "Array" "<" type ">" | "Result" "<" type "," type ">"
-          | "Option" "<" type ">" ;
+          | "Option" "<" type ">" | "Map" "<" type "," type ">" ;
 
 block     = "{" { stmt END } "}" ;          (* END: a statement-ending newline, or before "}" *)
 stmt      = let | assign | if | while | for | match | return | "break" | "continue" | expr ;
@@ -677,7 +776,7 @@ fn main() {
 
 - The entry file needs `fn main()` with no parameters and no return type.
 - Function names are unique within each module. Functions and structs cannot
-  redefine `print`, `replace`, `expect`, `Ok`, `Err` or `Some`.
+  redefine `print`, `replace`, `expect`, `Ok`, `Err`, `Some` or `Map`.
 - Functions may call each other in any order, including recursively.
 - A call names a function or constructs a struct. Variables have a separate namespace.
 - Parameters and `let` bindings are mutable except for read-only parameters (`&T`).
@@ -702,8 +801,9 @@ fn main() {
 - `for x in &xs` runs its body once for each element of an array, in order, and
   `for x in &mut xs` also lets the body change them. See
   [loops over arrays](#loops-over-arrays).
+- `for key in &m` visits the [map](#maps) keys in insertion order.
 - `break` leaves the innermost loop, and `continue` goes on with its next round. In a
-  `for` loop the counter or element still moves on. Both release what the blocks they
+  `for` loop the counter, element or key still moves on. Both release what the blocks they
   leave own. A variable that was moved on the way to a `break` counts as moved after the
   loop, and before a `continue` it needs a new value like at the end of the body.
   What follows either in the same block never runs, so a `break` or `continue` there
@@ -811,11 +911,12 @@ the panic is written to stdout first.
 | `integer overflow` | `+ - *`, unary `-`, or `/` produced a result outside `Int` |
 | `division by zero` | `/` or `%` with a zero divisor |
 | `index out of range` | an array index or byte index was negative or at least the length |
+| `key not found` | a read, borrow or update through a map entry required an existing key |
 | `slice out of range` | the start was negative, the end was past the byte length or the start exceeded the end |
 | `slice splits a character` | either end of a slice fell inside a UTF-8 character |
 | `call depth limit exceeded` | a call would make more than 10000 calls active at once, counting `main` |
 | `out of stack space` | active calls with large variables would use more memory than there is for calls |
-| `out of memory` | an array or string exceeded its length or storage limit |
+| `out of memory` | an array, map or string exceeded its length or storage limit |
 
 Arithmetic and index errors happen at the same point in both backends.
 The call depth limit agrees unless the stack is smaller than usual.
@@ -827,12 +928,12 @@ Memory limits depend on how each backend stores values.
   Functions with larger variables share the rest, and can call others only if the stack is
   at least 256 KB.
 - The interpreter keeps calls on the heap, and all active calls may take 64 MB together.
-  Live array storage and computed text share a separate 64 MiB limit, which a host can change with
+  Live arrays, maps and computed text share a separate 64 MiB limit, which a host can change with
   [`set_heap_limit`](embedding.md#execution-limits).
 
 A struct takes at most 4,096 bytes, and the variables, intermediate values and passed
-arguments of one function at most 65,536. Tests have no such limit. An `Int` takes 4 bytes, a `Bool` 1
-and a `String` or `Array<T>` 16 on 64-bit targets, excluding the data they point to.
+arguments of one function at most 65,536. Tests have no such limit. On 64-bit targets, an `Int` takes 4 bytes, a `Bool` 1,
+a `String` or `Array<T>` 16 and a `Map<K, V>` 32, excluding their backing storage.
 Pass a large struct with `&` to avoid the copy.
 
 A program that returns from `main` exits with status 0. Write errors on stdout
@@ -871,109 +972,7 @@ API.
 
 ## Not in this alpha
 
-User-defined enums, [maps](#maps-planned), explicit `panic`, default arguments, `I64`, `U8`,
+User-defined enums, explicit `panic`, default arguments, `I64`, `U8`,
 floats, barrel modules, inline paths such as `net::http#listen()`, regions, resources,
 closures, generics, async, the JavaScript backend, and token, AST, or IR dumps.
 Each is rejected with a diagnostic where the lexer or parser can recognize it.
-
-### Maps (planned)
-
-**The compiler does not accept maps yet.**
-
-A `Map<K, V>` holds one value per key. This word count prints each word once,
-in the order it first appeared.
-
-```sugu
-fn main() {
-    let words = ["red", "blue", "red"]
-    let counts: Map<String, Int> = Map()
-    for word in &words {
-        counts[word] = Map#getOr(&counts, word, 0) + 1
-    }
-    for word in &counts {
-        print(word, counts[word])
-    }
-    match Map#get(&counts, "green") {
-        Some(n) => print(n)
-        None => print("missing")
-    }
-}
-```
-
-This prints `red 2`, `blue 1` and `missing` on separate lines.
-
-- `K` is `Int` or `String`. Keys compare as with `==`, including exact UTF-8 bytes
-  for strings. `V` can be any value type. A map counts as one of the 32
-  allowed levels of nesting.
-- `Map()` creates an empty map. It needs a type from its context, like an
-  [empty array](#arrays). The map has one owner even if the values can be
-  copied. A struct containing one must be a `move struct`.
-- `m[key] = value` inserts a missing key or replaces the value at an existing
-  key. Evaluate the key once, then the value, then write to the map as it
-  stands after both. Only assignment to the whole entry can insert a key.
-
-The built-ins need no import. An import named `Map` needs an alias. The
-table uses the parameter names for named arguments.
-
-| Call | Result | Requires copyable `V` |
-| --- | --- | --- |
-| `Map#len(&map)` | Number of entries as an `Int` | No |
-| `Map#has(&map, key)` | Whether the key is present, as a `Bool` | No |
-| `Map#get(&map, key)` | `Some(value)` or `None`, of type `Option<V>` | Yes |
-| `Map#getOr(&map, key, fallback)` | The value or the fallback, both of type `V` | Yes |
-| `Map#remove(&mut map, key)` | `Some(value)` from the removed entry or `None` if absent, of type `Option<V>` | No |
-
-Arguments follow the usual [evaluation order](#evaluation-order). Even
-when the key is present, `getOr` evaluates the fallback once before the call.
-
-#### Borrowing and removing values
-
-Reading `m[key]` copies the value. For a move-only value, borrow it for a
-call or remove it to take ownership. A copyable field can still be read
-on its own. Moving directly out of an entry is an error.
-
-```sugu
-fn main() {
-    let groups: Map<String, Array<Int>> = Map()
-    groups["even"] = [2]
-    Array#push(&mut groups["even"], 4)
-    match Map#remove(&mut groups, "even") {
-        Some(numbers) => print(Array#len(&numbers))
-        None => print("missing")
-    }
-}
-```
-
-- A missing key panics with `key not found` on a read, a borrow or a write
-  through the entry, such as `m[key].x = 1`. Use `Map#has` before borrowing
-  when the key might be missing. `replace(&mut m[key], next)` also needs an
-  existing key and gives back the old value.
-- As for indexed array borrows, check the key before evaluating the next
-  argument. Two borrows through the same map overlap even at different keys.
-  Two readers may overlap. A writer needs exclusive access.
-- Replacing a value releases the old one. Removing an entry releases the
-  key and transfers the value. Dropping the map releases every remaining
-  key and value, including on an early exit.
-
-#### Order and cost
-
-`for key in &m` visits the live keys in insertion order. Replacing a value
-keeps its place. Removing and reinserting a key puts it last. The loop
-borrows the map once for reading. The key is read-only. The body can read
-`m[key]`, but cannot change or move the map or any of its entries. There is
-no `for key in &mut m`.
-
-- With `n` entries, a lookup, insertion, replacement or removal compares at
-  most `2 × ceil(log2(n + 1))` keys, even when the input chooses every key.
-  Each comparison costs one extra unit of [fuel](embedding.md#execution-limits).
-  Compare string lengths first. Equal lengths cost a further unit per
-  started 64 bytes of one key. For example, a lookup among seven keys
-  comparing 100-byte strings costs at most 18 extra units for the search.
-- Length takes constant time. Visiting the keys takes time proportional to
-  the number still present. Visiting every key **and** reading its value
-  with `m[key]` adds one lookup per key.
-- Storage for entries and their index is bounded by the largest number of
-  entries live at once, regardless of how often keys are removed and added.
-  It counts toward the interpreter's heap limit. A map holds at most
-  2,147,483,647 entries. Exceeding that limit or failing to obtain storage
-  panics with `out of memory`.

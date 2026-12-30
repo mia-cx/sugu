@@ -56,6 +56,31 @@ fn array_owners_cannot_be_copied_or_left_with_a_hole() {
 }
 
 #[test]
+fn map_writes_need_exclusive_access_and_removal_transfers_ownership() {
+    use Code::*;
+    for (body, code) in [
+        ("let bad: Map<Bool, Int> = Map()", TypeMismatch),
+        ("let copy = m", MoveRequired),
+        ("let row = m[0]", InvalidMove),
+        ("Map#get(&m, 0)", InvalidMove),
+        ("Map#getOr(&m, 0, [])", InvalidMove),
+        ("m[\"wrong\"] = []", TypeMismatch),
+        ("for k in &mut m {}", ReadOnly),
+        ("for k in &m { k = 1 }", ReadOnly),
+        ("for k in &m { m[k] = [] }", BorrowConflict),
+        ("for k in &m { Map#remove(&mut m, k) }", BorrowConflict),
+        ("replace(&mut m[0], replace(&mut m[1], []))", BorrowConflict),
+    ] {
+        let errors = check(&format!("let m: Map<Int, Array<Int>> = Map()\n{body}"));
+        assert_eq!(
+            errors.first().map(|e| e.code),
+            Some(code),
+            "{body}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn any_two_indices_of_one_array_overlap_but_distinct_array_fields_do_not() {
     let program = |args: &str| {
         format!(

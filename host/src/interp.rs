@@ -4,11 +4,14 @@
 //! call and block nesting never consumes the host thread's stack. Each call
 //! into the interpreter starts with fresh stacks, fuel, and call depth.
 
+mod map;
 mod text;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::rc::Rc;
+
+use map::Map;
 use text::Text;
 
 use crate::diag::Span;
@@ -48,13 +51,14 @@ pub enum Value {
         value: Option<Box<Value>>,
     },
     Array(Box<Array>),
+    Map(Box<Map>),
     /// Only in parameter slots. Points directly to the owning frame.
     Ref(Place),
     /// A transfer emptied this local. A later assignment can fill it again.
     Moved,
 }
 
-/// Default budget for arrays and computed text per call, separate from the stack.
+/// Default budget for arrays, maps and computed text per call, separate from the stack.
 pub const DEFAULT_HEAP_LIMIT: usize = 64 << 20;
 
 #[derive(PartialEq, Eq)]
@@ -177,6 +181,7 @@ fn memory(ty: &Ty) -> usize {
     let inside = match ty {
         Ty::Struct(def) => def.fields.iter().map(|(_, ty)| memory(ty)).sum(),
         Ty::Array(_) => size_of::<Array>(),
+        Ty::Map(_) => size_of::<Map>(),
         Ty::Variant(types) => memory(&types.value).max(types.error.as_ref().map_or(0, memory)),
         Ty::Int | Ty::Bool | Ty::String => 0,
     };
@@ -422,7 +427,7 @@ impl<'a> Interp<'a, '_> {
                 Ty::Bool => Value::Bool(false),
                 Ty::String => Value::Str(Text::Empty),
                 Ty::Struct(_) => Value::Struct(Box::default()),
-                Ty::Array(_) | Ty::Variant(_) => Value::Moved,
+                Ty::Array(_) | Ty::Map(_) | Ty::Variant(_) => Value::Moved,
             }));
         self.calls.push(Call {
             function,
@@ -528,6 +533,23 @@ impl<'a> Interp<'a, '_> {
                     };
                     array.push(value, span.at(origin))?;
                 }
+                Stmt::Insert {
+                    place,
+                    key,
+                    value,
+                    span,
+                } => {
+                    copying(locals, [key, value], &mut self.env.fuel)?;
+                    let path = locals.indices(place, origin)?;
+                    let strings = &call.function.strings;
+                    let key = consume(&mut self.locals, base, strings, *key);
+                    let value = consume(&mut self.locals, base, strings, *value);
+                    let root = slot_mut(&mut self.locals, base + place.root);
+                    let Value::Map(map) = root.project_mut(&path) else {
+                        unreachable!()
+                    };
+                    map.insert(key, value, &mut self.env.fuel, span.at(origin))?;
+                }
                 Stmt::Assign {
                     dst,
                     value:
@@ -550,6 +572,25 @@ impl<'a> Interp<'a, '_> {
                             remaining: self.remaining.clone(),
                             item_bytes: memory(item),
                         })),
+                        Rvalue::EmptyMap(types, _) => Value::Map(Box::new(Map::new(
+                            memory(&types.key) + memory(&types.value),
+                            self.remaining.clone(),
+                        ))),
+                        Rvalue::Map { place, op, span } => {
+                            let path = locals.indices(place, origin)?;
+                            map::evaluate(
+                                *op,
+                                Place {
+                                    root: place.root,
+                                    path: path.into_owned(),
+                                },
+                                &mut self.locals,
+                                base,
+                                &call.function.strings,
+                                span.at(origin),
+                                &mut self.env.fuel,
+                            )?
+                        }
                         Rvalue::CopyArray { place, span } => {
                             let Value::Array(array) = locals.project(place, origin)? else {
                                 unreachable!()
@@ -645,6 +686,7 @@ impl<'a> Interp<'a, '_> {
                         match read(locals, *operand) {
                             Value::Moved
                             | Value::Array(_)
+                            | Value::Map(_)
                             | Value::Struct(_)
                             | Value::Variant { .. }
                             | Value::Ref(_) => {
@@ -874,15 +916,19 @@ fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
         }
         Rvalue::Text(..)
         | Rvalue::EmptyArray(..)
+        | Rvalue::EmptyMap(..)
+        | Rvalue::Map { .. }
         | Rvalue::CopyArray { .. }
         | Rvalue::Remove { .. } => {
             unreachable!("handled during assignment")
         }
         Rvalue::Len(place) => {
-            let Value::Array(array) = locals.project(place, origin)? else {
-                unreachable!()
+            let len = match locals.project(place, origin)? {
+                Value::Array(array) => array.items.len(),
+                Value::Map(map) => map.len(),
+                _ => unreachable!(),
             };
-            Value::Int(array.items.len() as i32)
+            Value::Int(len as i32)
         }
         Rvalue::Binary { op, lhs, rhs, span } => binary(
             *op,
@@ -940,6 +986,7 @@ impl Value {
             value = match (value, step) {
                 (Value::Struct(fields), Step::Field(i)) => &fields[i],
                 (Value::Array(a), Step::Index(Operand::Int(i), _)) => &a.items[i as usize],
+                (Value::Map(m), Step::Index(Operand::Int(i), _)) => m.value(i as u32),
                 _ => unreachable!("validated selector"),
             };
         }
@@ -952,6 +999,7 @@ impl Value {
             value = match (value, step) {
                 (Value::Struct(fields), Step::Field(i)) => &mut fields[i],
                 (Value::Array(a), Step::Index(Operand::Int(i), _)) => &mut a.items[i as usize],
+                (Value::Map(m), Step::Index(Operand::Int(i), _)) => m.value_mut(i as u32),
                 _ => unreachable!("validated selector"),
             };
         }
@@ -976,13 +1024,15 @@ impl Slots<'_> {
         for (n, &step) in place.path.iter().enumerate() {
             if let Step::Index(op, at) = step {
                 let i = int(&read(*self, op));
-                let Value::Array(a) = value.project(&place.path[start..n]) else {
-                    unreachable!()
+                value = match value.project(&place.path[start..n]) {
+                    Value::Array(a) => a
+                        .items
+                        .get(i as usize)
+                        .ok_or_else(|| panic(PANIC_INDEX, at.at(origin)))?,
+                    // `MapOp::Index` has found this entry already.
+                    Value::Map(m) => m.value(i as u32),
+                    _ => unreachable!(),
                 };
-                value = a
-                    .items
-                    .get(i as usize)
-                    .ok_or_else(|| panic(PANIC_INDEX, at.at(origin)))?;
                 start = n + 1;
                 path.to_mut()[n] = Step::Index(Operand::Int(i), at);
             }
@@ -1045,6 +1095,7 @@ fn int(value: &Value) -> i32 {
         | Value::Struct(_)
         | Value::Variant { .. }
         | Value::Array(_)
+        | Value::Map(_)
         | Value::Ref(_)
         | Value::Moved => {
             unreachable!("the validator checks operand types")

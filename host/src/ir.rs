@@ -48,7 +48,7 @@ pub struct Struct {
     layout: Layout,
     pub depth: usize,
     pub move_only: bool,
-    owns_array: bool,
+    owns_collection: bool,
     has_text: bool,
     pub fingerprint: crate::interface::Fingerprint,
 }
@@ -72,7 +72,7 @@ impl Struct {
         Struct {
             module,
             name,
-            owns_array: fields.iter().any(|(_, ty)| ty.owns_array()),
+            owns_collection: fields.iter().any(|(_, ty)| ty.owns_collection()),
             has_text: fields.iter().any(|(_, ty)| ty.has_text()),
             fields,
             layout,
@@ -117,12 +117,20 @@ impl Variants {
     }
 }
 
+/// Keys are always Int or String. The value may itself own collections.
+#[derive(Debug, PartialEq, Eq)]
+pub struct MapTypes {
+    pub key: Ty,
+    pub value: Ty,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Int,
     Bool,
     String,
     Array(Rc<Ty>),
+    Map(Rc<MapTypes>),
     Variant(Rc<Variants>),
     Struct(Rc<Struct>),
 }
@@ -131,7 +139,7 @@ impl Ty {
     /// Only a whole owner can supply a value of this type.
     pub fn move_only(&self) -> bool {
         match self {
-            Ty::Array(_) => true,
+            Ty::Array(_) | Ty::Map(_) => true,
             Ty::Variant(types) => types.payloads().any(Ty::move_only),
             Ty::Struct(def) => def.move_only,
             _ => false,
@@ -139,7 +147,7 @@ impl Ty {
     }
 
     pub fn needs_drop(&self) -> bool {
-        self.owns_array() || self.has_text()
+        self.owns_collection() || self.has_text()
     }
 
     /// Native calls return a large variant's tag in a register and write its
@@ -148,11 +156,11 @@ impl Ty {
         matches!(self, Ty::Variant(_)) && self.layout().size() > 2 * size_of::<u64>()
     }
 
-    pub fn owns_array(&self) -> bool {
+    pub fn owns_collection(&self) -> bool {
         match self {
-            Ty::Array(_) => true,
-            Ty::Variant(types) => types.payloads().any(Ty::owns_array),
-            Ty::Struct(def) => def.owns_array,
+            Ty::Array(_) | Ty::Map(_) => true,
+            Ty::Variant(types) => types.payloads().any(Ty::owns_collection),
+            Ty::Struct(def) => def.owns_collection,
             _ => false,
         }
     }
@@ -162,6 +170,7 @@ impl Ty {
             Ty::String => true,
             Ty::Struct(def) => def.has_text,
             Ty::Array(item) => item.has_text(),
+            Ty::Map(types) => types.key.has_text() || types.value.has_text(),
             Ty::Variant(types) => types.payloads().any(Ty::has_text),
             _ => false,
         }
@@ -170,6 +179,7 @@ impl Ty {
     pub fn depth(&self) -> usize {
         match self {
             Ty::Array(item) => item.depth() + 1,
+            Ty::Map(types) => types.value.depth() + 1,
             Ty::Variant(types) => types.payloads().map(Ty::depth).max().unwrap() + 1,
             Ty::Struct(def) => def.depth,
             _ => 0,
@@ -180,6 +190,7 @@ impl Ty {
     pub fn visit_structs(&self, visit: &mut impl FnMut(&Struct)) {
         match self {
             Ty::Array(item) => item.visit_structs(visit),
+            Ty::Map(types) => types.value.visit_structs(visit),
             Ty::Variant(types) => types.payloads().for_each(|ty| ty.visit_structs(visit)),
             Ty::Struct(def) => visit(def),
             _ => {}
@@ -193,6 +204,8 @@ impl Ty {
             Ty::Int => Layout::new::<i32>(),
             Ty::Bool => Layout::new::<bool>(),
             Ty::String | Ty::Array(_) => Layout::new::<[u64; 2]>(),
+            // Entry buffer, length, capacity, root, oldest, newest and free list.
+            Ty::Map(_) => Layout::new::<[u64; 4]>(),
             Ty::Variant(types) => {
                 let a = types.value.layout();
                 let b = types.error.as_ref().map_or(Layout::new::<()>(), Ty::layout);
@@ -215,6 +228,7 @@ impl Ty {
             Ty::Bool => "Bool",
             Ty::String => "String",
             Ty::Array(_) => "Array",
+            Ty::Map(_) => "Map",
             Ty::Variant(types) if types.error.is_some() => "Result",
             Ty::Variant(_) => "Option",
             Ty::Struct(def) => &def.name,
@@ -232,6 +246,9 @@ impl std::fmt::Display for Ty {
         }
         if let Ty::Array(item) = self {
             return write!(f, "Array<{item}>");
+        }
+        if let Ty::Map(types) = self {
+            return write!(f, "Map<{}, {}>", types.key, types.value);
         }
         if let Ty::Struct(def) = self
             && !def.module.is_empty()
@@ -366,6 +383,7 @@ impl Mode {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
     Field(usize),
+    /// An array index or the slot already found by `MapOp::Index`.
     Index(Operand, Offset),
 }
 
@@ -435,6 +453,22 @@ impl TextOp {
     }
 }
 
+/// A lookup resolves a key once. Borrows and iteration use the resulting
+/// slot while the map is reserved, so they never need to search again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapOp {
+    Has(Operand),
+    Get(Operand),
+    GetOr(Operand, Operand),
+    Remove(Operand),
+    /// Return the slot or panic at the subscript.
+    Index(Operand),
+    /// First and Next return -1 at the end of insertion order.
+    First,
+    Next(Operand),
+    Key(Operand),
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Rvalue {
     Use(Operand),
@@ -445,6 +479,12 @@ pub enum Rvalue {
     },
     Text(TextOp, Offset),
     EmptyArray(Ty, Offset),
+    EmptyMap(Rc<MapTypes>, Offset),
+    Map {
+        place: Place,
+        op: MapOp,
+        span: Offset,
+    },
     Len(Place),
     CopyArray {
         place: Place,
@@ -500,6 +540,13 @@ pub enum Stmt {
     },
     Push {
         place: Place,
+        value: Operand,
+        span: Offset,
+    },
+    /// Insert a key or replace its value without changing its position.
+    Insert {
+        place: Place,
+        key: Operand,
         value: Operand,
         span: Offset,
     },
@@ -566,26 +613,32 @@ impl Function {
 
     fn allocation_in(&self, stmts: &[Stmt]) -> Option<Span> {
         stmts.iter().find_map(|stmt| match stmt {
-            Stmt::Push { span, .. } => Some(span.at(self.origin)),
-            Stmt::Drop(id) if self.locals[*id].ty.owns_array() => Some(self.origin),
+            Stmt::Push { span, .. } | Stmt::Insert { span, .. } => Some(span.at(self.origin)),
+            Stmt::Drop(id) if self.locals[*id].ty.owns_collection() => Some(self.origin),
             Stmt::Assign {
                 value: Rvalue::Text(op, span),
                 ..
             } if op.result() == Ty::String => Some(span.at(self.origin)),
             // Storing through a borrow releases the caller's old value even
-            // when the callee never owns a local array.
-            Stmt::Assign { dst, value } if self.locals[*dst].ty.owns_array() => Some(match value {
-                Rvalue::EmptyArray(_, span)
-                | Rvalue::CopyArray { span, .. }
-                | Rvalue::Call { span, .. }
-                | Rvalue::Remove { span, .. } => span.at(self.origin),
-                _ => self.origin,
-            }),
+            // when the callee never owns a local collection.
+            Stmt::Assign { dst, value } if self.locals[*dst].ty.owns_collection() => {
+                Some(match value {
+                    Rvalue::EmptyArray(_, span)
+                    | Rvalue::EmptyMap(_, span)
+                    | Rvalue::Map { span, .. }
+                    | Rvalue::CopyArray { span, .. }
+                    | Rvalue::Call { span, .. }
+                    | Rvalue::Remove { span, .. } => span.at(self.origin),
+                    _ => self.origin,
+                })
+            }
             // The validator checks that the stored value has the selected type.
-            Stmt::SetField { value, .. } if self.operand_ty(*value).owns_array() => {
+            Stmt::SetField { value, .. } if self.operand_ty(*value).owns_collection() => {
                 Some(self.origin)
             }
-            Stmt::Replace { dst, .. } if self.locals[*dst].ty.owns_array() => Some(self.origin),
+            Stmt::Replace { dst, .. } if self.locals[*dst].ty.owns_collection() => {
+                Some(self.origin)
+            }
             Stmt::If {
                 then_body,
                 else_body,
@@ -639,6 +692,21 @@ impl Function {
             // The native array helper takes the element by value. A constructor
             // or removal into a borrow also has no local to hold that value.
             Stmt::Push { value, .. } => aligned(self.operand_ty(*value).layout().size()),
+            Stmt::Insert { key, value, .. } => {
+                aligned(self.operand_ty(*key).layout().size())
+                    + aligned(self.operand_ty(*value).layout().size())
+            }
+            Stmt::Assign {
+                dst,
+                value: Rvalue::Map { op, .. },
+            } => {
+                let fallback = if let MapOp::GetOr(_, value) = op {
+                    aligned(self.operand_ty(*value).layout().size())
+                } else {
+                    0
+                };
+                fallback + result(*dst)
+            }
             Stmt::Assign {
                 dst,
                 value: Rvalue::Struct { .. } | Rvalue::Variant { .. } | Rvalue::Remove { .. },
@@ -673,6 +741,7 @@ pub const PANIC_DIVIDE_BY_ZERO: &str = "division by zero";
 pub const PANIC_CALL_DEPTH: &str = "call depth limit exceeded";
 pub const PANIC_STACK: &str = "out of stack space";
 pub const PANIC_INDEX: &str = "index out of range";
+pub const PANIC_KEY: &str = "key not found";
 pub const PANIC_MEMORY: &str = "out of memory";
 pub const PANIC_SLICE: &str = "slice out of range";
 pub const PANIC_BOUNDARY: &str = "slice splits a character";
