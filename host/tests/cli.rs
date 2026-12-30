@@ -51,6 +51,25 @@ fn success(output: &Output) {
 }
 
 #[test]
+fn programs_in_the_agent_reference_check_and_pass_their_tests() {
+    let guide = include_str!("../../docs/for-agents.md");
+    let mut programs = guide.split("```sugu\n").skip(1).peekable();
+    assert!(programs.peek().is_some(), "no Sugu programs in the guide");
+    for program in programs {
+        let (source, _) = program.split_once("\n```").expect("closing fence");
+        let fixture = Fixture::new(source);
+        for command in ["check", "test"] {
+            let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
+                .arg(command)
+                .arg(&fixture.source)
+                .output()
+                .unwrap();
+            success(&output);
+        }
+    }
+}
+
+#[test]
 fn commands_accept_paths_with_spaces() {
     // Proves source and output paths reach the C compiler and messages unsplit.
     let fixture = Fixture::new("fn main() { print(1 / 0) }");

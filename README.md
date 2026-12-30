@@ -11,6 +11,9 @@
 
 Sugu is a statically typed, data-oriented programming language with one semantic model across interpreted and compiled execution.
 
+**Writing Sugu?** Start with the [short reference for agents](docs/for-agents.md).
+It includes complete programs you can run and test.
+
 ## Name
 
 Sugu comes from Japanese すぐ, "immediately; straight", and the classical 挿ぐ,
@@ -38,11 +41,11 @@ cargo run -- build examples/factorial.sg -o factorial
 ./factorial
 ```
 
-The alpha checks, runs and builds single files and packages. It supports
-plain structs, typed functions, mutable locals, `if`/`else`,
-`while`, recursion, named arguments, checked 32-bit integers, booleans, and
-string literals. See the [alpha contract](docs/alpha.md) for the implemented
-syntax, commands, and limits, and [examples/](examples/) for runnable programs.
+The alpha checks, formats, tests, runs and builds single files and packages.
+It supports borrowing and moving values, arrays, maps, structs, enums,
+`Result` and `Option`. Run `cargo run -- interface std` to see the library.
+The [alpha contract](docs/alpha.md) defines the syntax, commands and limits.
+See [examples/](examples/) for runnable programs.
 Rust applications can also run Sugu functions in-process; see
 [Embedding](docs/embedding.md).
 
@@ -50,8 +53,8 @@ Rust applications can also run Sugu functions in-process; see
 cargo test --workspace
 ```
 
-Borrowing, regions, resources, JavaScript, and self-hosting remain
-future work. The sections below describe the broader language proposal.
+The sections below describe the broader language proposal, including future
+work on regions, resources, JavaScript and self-hosting.
 
 ## Language proposal
 
@@ -61,8 +64,8 @@ This proposal is the entry point for the language. The detailed design notes in 
 
 ## Implementation research
 
-The alpha implements scalars, modules and plain structs. These proposals define the work
-toward the bootstrap subset; their additional language rules remain recommendations.
+These proposals describe the work toward self-hosting. Their additional
+language rules remain recommendations.
 
 - [Compiler plan](docs/compiler-plan.md): bootstrap host, execution backends, milestones, and self-hosting.
 - [Bootstrap language](docs/bootstrap-language.md): proposed subset and semantic acceptance cases.

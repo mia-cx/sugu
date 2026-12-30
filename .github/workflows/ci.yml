@@ -23,6 +23,8 @@ on:
       - '!**.md'
       # A test compares this list with the compiler's error codes.
       - docs/errors.md
+      # The CLI suite checks the programs in the short reference.
+      - docs/for-agents.md
 
 permissions:
   contents: read
