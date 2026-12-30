@@ -1,10 +1,11 @@
 //! A module has its own numbering until it joins the program. Only calls
 //! between Sugu functions need to wait for the last module.
+use super::stack::Loan;
 use super::{Code, Helper, Layout, Layouts, MAX_CODE, Result, Runtime, Site, UNSUPPORTED};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use sugu::Span;
-use sugu::ir::{Argument, Module, Program, Symbol};
+use sugu::ir::{Module, Program, Symbol};
 
 pub(super) enum Reference {
     Literal(usize),
@@ -35,25 +36,25 @@ impl Code {
     }
 }
 
-pub(super) struct Call<'p> {
+pub(super) struct Call {
     pub at: usize,
-    pub target: &'p Symbol,
-    pub check: Option<(usize, &'p [Argument])>,
+    pub target: Symbol,
+    pub check: Option<(usize, Box<[Loan]>)>,
 }
 
 #[derive(Default)]
-pub(super) struct Object<'p> {
+pub(super) struct Object {
     pub code: Code,
     pub check_stack: bool,
-    pub calls: Vec<Call<'p>>,
-    definitions: Vec<(&'p Rc<str>, usize)>,
+    pub calls: Vec<Call>,
+    definitions: Vec<(Rc<str>, usize)>,
     layouts: Vec<Layout>,
 }
 
-impl<'p> Object<'p> {
+impl Object {
     fn generate(
-        file: &'p Module,
-        names: Vec<&'p Rc<str>>,
+        file: &Module,
+        names: Vec<&Rc<str>>,
         check_stack: bool,
         remaining: usize,
     ) -> Result<Self> {
@@ -67,7 +68,7 @@ impl<'p> Object<'p> {
             if object.code.bytes.len() > remaining {
                 return Err("direct generator code limit exceeded");
             }
-            object.definitions.push((name, start));
+            object.definitions.push((name.clone(), start));
         }
         object.layouts = layouts.entries;
         Ok(object)
@@ -104,7 +105,7 @@ pub(super) fn build<'p>(
             .extend(object.layouts.into_iter().skip(fixed));
         code.bytes.extend(object.code.bytes);
         for (name, start) in object.definitions {
-            targets.insert((module, name), base + start);
+            targets.insert((module.clone(), name), base + start);
         }
         for (at, reference) in object.code.references {
             match reference {
@@ -123,19 +124,19 @@ pub(super) fn build<'p>(
             code.replace(base + at, &mut patch);
         }
         for call in object.calls {
-            if let Some((at, args)) = call.check {
-                patch.constant(runtime.stack.site(call.target, args));
+            if let Some((at, loans)) = call.check {
+                patch.constant(runtime.stack.site(&call.target, loans));
                 code.replace(base + at, &mut patch);
             }
             calls.push((base + call.at, call.target));
         }
     }
     for (at, symbol) in calls {
-        code.patch_to(at, targets[&(&symbol.module, &symbol.name)]);
+        code.patch_to(at, targets[&(symbol.module, symbol.name)]);
     }
     Ok(Image {
         bytes: code.bytes,
-        start: targets[&(&entry.module, &entry.name)],
+        start: targets[&(entry.module.clone(), entry.name.clone())],
         traps,
     })
 }

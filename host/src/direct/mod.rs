@@ -207,8 +207,8 @@ pub(super) fn run<'a>(
     })
 }
 
-impl<'p> Object<'p> {
-    fn function(&mut self, f: &'p Function, layouts: &mut Layouts) -> Result<usize> {
+impl Object {
+    fn function(&mut self, f: &Function, layouts: &mut Layouts) -> Result<usize> {
         if let Some(ty) = &f.ret {
             layouts.check(ty)?;
         }
@@ -349,7 +349,7 @@ struct Body<'a, 'p> {
     check_stack: bool,
     start: usize,
     code: &'a mut Code,
-    calls: &'a mut Vec<Call<'p>>,
+    calls: &'a mut Vec<Call>,
     exits: Vec<usize>,
     f: &'p Function,
     locals: Vec<usize>,
@@ -470,7 +470,7 @@ impl<'p> Body<'_, 'p> {
         }
     }
 
-    fn assign(&mut self, dst: usize, value: &'p Rvalue) -> Result<()> {
+    fn assign(&mut self, dst: usize, value: &Rvalue) -> Result<()> {
         let ty = &self.f.locals[dst].ty;
         match value {
             Rvalue::Variant { tag, value, .. } => return self.variant(dst, *tag, *value),
@@ -717,7 +717,7 @@ impl<'p> Body<'_, 'p> {
     fn call(
         &mut self,
         id: usize,
-        args: &'p [Argument],
+        args: &[Argument],
         span: Offset,
         result: Option<usize>,
     ) -> Result<()> {
@@ -746,7 +746,7 @@ impl<'p> Body<'_, 'p> {
         let mut check = None;
         if self.check_stack {
             self.code.argument(2);
-            check = Some((self.code.bytes.len(), args));
+            check = Some((self.code.bytes.len(), stack::loans(args)));
             self.code.constant(0);
             self.code.argument(1);
             self.code.helper(Helper::Enter);
@@ -776,7 +776,7 @@ impl<'p> Body<'_, 'p> {
         self.code.load(ARGS[0], SP, CONTEXT);
         self.calls.push(Call {
             at: self.code.branch(Branch::Call),
-            target: &self.f.callees[id],
+            target: self.f.callees[id].clone(),
             check,
         });
         self.exits.push(self.code.branch(Branch::Nonzero));
@@ -809,7 +809,7 @@ impl<'p> Body<'_, 'p> {
         }
     }
 
-    fn statements(&mut self, body: &'p [Stmt], mut enclosing: Option<&mut Loop>) -> Result<()> {
+    fn statements(&mut self, body: &[Stmt], mut enclosing: Option<&mut Loop>) -> Result<()> {
         for stmt in body {
             if self.code.bytes.len() - self.start > MAX_FUNCTION {
                 return Err("direct generator function limit exceeded");
