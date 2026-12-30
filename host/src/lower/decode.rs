@@ -71,49 +71,76 @@ fn expected(ty: &Ty) -> &str {
     }
 }
 
+#[derive(Clone)]
+struct Reader {
+    name: String,
+    read: String,
+    blank: String,
+}
+
 #[derive(Default)]
 struct Readers {
     // The local name of each struct is independent of the caller's imports.
-    known: Vec<(Ty, String, String)>,
+    known: Vec<(Ty, Reader)>,
     source: String,
 }
 
 impl Readers {
-    fn reader(&mut self, ty: &Ty, path: &str) -> Result<(String, String), String> {
-        if let Some((_, name, reader)) = self.known.iter().find(|(t, ..)| t == ty) {
-            return Ok((name.clone(), reader.clone()));
+    // Passing the destination separately keeps even a 4096-byte element
+    // legal. A Result containing that element would exceed the type limit.
+    fn reader(&mut self, ty: &Ty, path: &str) -> Result<Reader, String> {
+        if let Some((_, reader)) = self.known.iter().find(|(t, _)| t == ty) {
+            return Ok(reader.clone());
         }
-        let (name, body) = match ty {
+        let (name, blank, body) = match ty {
             Ty::String | Ty::Bool | Ty::Int | Ty::Float => {
-                return Ok((ty.name().into(), format!("read{}", ty.name())));
+                let name = ty.name();
+                let blank = match ty {
+                    Ty::String => "\"\"",
+                    Ty::Bool => "false",
+                    Ty::Float => "0.0",
+                    _ => "0",
+                };
+                (
+                    name.into(),
+                    blank.into(),
+                    format!("out = try read{name}(&mut c, depth)"),
+                )
             }
             Ty::Variant(v) if v.error.is_none() => {
-                let (item, child) = self.reader(v.value.as_ref().unwrap(), path)?;
+                let t = v.value.as_ref().unwrap();
+                let Reader { name, read, blank } = self.reader(t, path)?;
+                let take = take(t);
                 (
-                    format!("Option<{item}>"),
+                    format!("Option<{name}>"),
+                    "None".into(),
                     format!(
                         r#"
 if skipSpace(&mut c) == 110 {{
     try skip(&mut c, depth)
-    return Ok(None)
+    out = None
+}} else {{
+    let x: {name} = {blank}
+    try {read}(&mut c, depth, &mut x)
+    out = Some({take}x)
 }}
-return Ok(Some(try {child}(&mut c, depth)))
 "#
                     ),
                 )
             }
             Ty::Array(t) => {
-                let (item, child) = self.reader(t, &format!("{path}[]"))?;
+                let Reader { name, read, blank } = self.reader(t, &format!("{path}[]"))?;
                 let take = take(t);
                 (
-                    format!("Array<{item}>"),
+                    format!("Array<{name}>"),
+                    "[]".into(),
                     format!(
                         r#"
 if skipSpace(&mut c) != 91 {{
     return Err(mismatch(&mut c, depth, "array"))
 }}
 c.at += 1
-let rows: Array<{item}> = []
+out = []
 let failure: Option<Error> = None
 if skipSpace(&mut c) == 93 {{
     c.at += 1
@@ -122,9 +149,10 @@ if skipSpace(&mut c) == 93 {{
         if let Some(first) = failure {{
             try skip(&mut c, depth + 1)
         }} else {{
-            match {child}(&mut c, depth + 1) {{
-                Ok(x) => Array#push(&mut rows, {take}x)
-                Err(e) => failure = Some(prefix("[" + String#fromInt(Array#len(&rows)) + "]", e))
+            let x: {name} = {blank}
+            match {read}(&mut c, depth + 1, &mut x) {{
+                Ok => Array#push(&mut out, {take}x)
+                Err(e) => failure = Some(prefix("[" + String#fromInt(Array#len(&out)) + "]", e))
             }}
         }}
         if not (try more(&mut c, 93)) {{
@@ -135,76 +163,141 @@ if skipSpace(&mut c) == 93 {{
 if let Some(e) = failure {{
     return Err(e)
 }}
-return Ok(move rows)
 "#
                     ),
                 )
             }
             Ty::Map(t) if t.key == Ty::String => {
-                // Keep the last result for each key. Removing it in first-key
-                // order lets even a move-only value go straight into the map.
-                let (item, child) = self.reader(&t.value, &format!("{path}[]"))?;
-                let take = take(&t.value);
+                let Reader { name, read, blank } = self.reader(&t.value, &format!("{path}[]"))?;
+                // Replacing an entry keeps its first position. Only a key
+                // whose last value failed can still have an error at the end.
+                let dispatch = format!(
+                    r#"
+out[k] = {blank}
+match {read}(&mut c, depth + 1, &mut out[k]) {{
+    Ok => {{
+        if Map#len(&errors) != 0 {{
+            Map#remove(&mut errors, k)
+        }}
+    }}
+    Err(e) => errors[k] = e
+}}
+"#
+                );
                 let body = format!(
                     r#"
-let items: Map<String, Result<{item}, Error>> = Map()
+out = Map()
+let errors: Map<String, Error> = Map()
 {}
-let keys: Array<String> = []
-for k in &items {{
-    Array#push(&mut keys, k)
+if Map#len(&errors) != 0 {{
+    for k in &out {{
+        if Map#has(&errors, k) {{
+            return Err(prefix("[" + json#quote(k) + "]", errors[k]))
+        }}
+    }}
 }}
-let rows: Map<String, {item}> = Map()
-for k in &keys {{
-    let item = try Map#remove(&mut items, k) else continue
-    rows[k] = try {take}item else e => Err(prefix("[" + json#quote(k) + "]", e))
-}}
-return Ok(move rows)
 "#,
-                    object(&format!("items[k] = {child}(&mut c, depth + 1)"))
-                );
-                (format!("Map<String, {item}>"), body)
-            }
-            Ty::Named(d) if !d.members.fields().is_empty() => {
-                let mut init = String::new();
-                let mut dispatch = String::new();
-                let mut fields = String::new();
-                for (i, (field, t)) in d.members.fields().iter().enumerate() {
-                    let (item, child) = self.reader(t, &format!("{path}.{field}"))?;
-                    let default = if matches!(t, Ty::Variant(v) if v.error.is_none()) {
-                        "Ok(None)".into()
-                    } else {
-                        format!(r#"Err(Error(at: -1, reason: "{}"))"#, expected(t))
-                    };
-                    writeln!(init, "let r{i}: Result<{item}, Error> = {default}").unwrap();
-                    write!(
-                        dispatch,
-                        "if k == \"{field}\" {{\nr{i} = {child}(&mut c, depth + 1)\ncontinue\n}}\n"
-                    )
-                    .unwrap();
-                    writeln!(
-                        fields,
-                        "{field}: try {}r{i} else e => Err(fieldFailure(\".{field}\", e, c.at - 1)),",
-                        take(t)
-                    ).unwrap();
-                }
-                dispatch.push_str("try skip(&mut c, depth + 1)");
-                let name = format!("D{}", self.known.len());
-                let body = format!(
-                    "{init}\n{}\nreturn Ok({name}(\n{fields}))",
                     object(&dispatch)
                 );
-                (name, body)
+                (format!("Map<String, {name}>"), "Map()".into(), body)
+            }
+            Ty::Named(d) if !d.members.fields().is_empty() => {
+                self.structure(d.members.fields(), path)?
             }
             _ => return Err(format!("cannot decode {ty} at {path} from JSON")),
         };
-        let reader = format!("read{}", self.known.len());
+        let read = format!("read{}", self.known.len());
         writeln!(
             self.source,
-            "fn {reader}(c: &mut Cursor, depth: Int) -> Result<{name}, Error> {{\n{body}\n}}"
+            "fn {read}(c: &mut Cursor, depth: Int, out: &mut {name}) -> Result<Nothing, Error> {{\n{body}\nreturn Ok()\n}}"
         )
         .unwrap();
-        self.known.push((ty.clone(), name.clone(), reader.clone()));
-        Ok((name, reader))
+        let reader = Reader { name, read, blank };
+        self.known.push((ty.clone(), reader.clone()));
+        Ok(reader)
+    }
+
+    fn structure(
+        &mut self,
+        fields: &[(String, Ty)],
+        path: &str,
+    ) -> Result<(String, String, String), String> {
+        let mut defaults = String::new();
+        let mut init = String::new();
+        let mut flags = String::new();
+        let mut initial = String::new();
+        let mut children = Vec::new();
+        for (field, t) in fields {
+            let child = self.reader(t, &format!("{path}.{field}"))?;
+            children.push(child.read);
+            writeln!(defaults, "{field}: {},", child.blank).unwrap();
+            let optional = matches!(t, Ty::Variant(v) if v.error.is_none());
+            if optional {
+                // This object can replace one already read into the same slot.
+                writeln!(init, "out.{field} = None").unwrap();
+            }
+            writeln!(flags, "{field}: Bool").unwrap();
+            writeln!(initial, "{field}: {optional},").unwrap();
+        }
+        let id = self.known.len();
+        let name = format!("D{id}");
+        writeln!(
+            self.source,
+            "fn blank{id}() -> {name} {{\nreturn {name}(\n{defaults})\n}}"
+        )
+        .unwrap();
+        writeln!(self.source, "struct Flags{id} {{\n{flags}}}").unwrap();
+        writeln!(init, "let ok = Flags{id}(\n{initial})").unwrap();
+        let mut dispatch = String::new();
+        let mut check = String::new();
+        // Bound each function's locals. A legal struct can have 4096 Bool
+        // fields, more than fit in a single reader's 64 KiB stack frame.
+        const GROUP: usize = 256;
+        let split = fields.len() > GROUP;
+        for (group, chunk) in fields.chunks(GROUP).enumerate() {
+            let mut cases = String::new();
+            let mut tests = String::new();
+            let found = if split { "return true" } else { "continue" };
+            for (j, (field, t)) in chunk.iter().enumerate() {
+                let i = group * GROUP + j;
+                writeln!(cases,
+                    "if k == \"{field}\" {{\nok.{field} = record(&mut errors, {i}, {}(&mut c, depth + 1, &mut out.{field}))\n{found}\n}}",
+                    children[i]
+                ).unwrap();
+                writeln!(tests,
+                    "if not ok.{field} {{\nreturn Err(fieldFailure(&errors, {i}, \".{field}\", \"{}\", c.at - 1))\n}}",
+                    expected(t)
+                ).unwrap();
+            }
+            if !split {
+                dispatch = cases;
+                check = tests;
+                break;
+            }
+            let part = format!("{id}x{group}");
+            writeln!(self.source, r#"
+fn set{part}(k: String, c: &mut Cursor, depth: Int, out: &mut {name}, ok: &mut Flags{id}, errors: &mut Map<Int, Error>) -> Bool {{
+    {cases}
+    return false
+}}
+fn check{part}(c: &Cursor, ok: &Flags{id}, errors: &Map<Int, Error>) -> Result<Nothing, Error> {{
+    {tests}
+    return Ok()
+}}
+"#).unwrap();
+            writeln!(
+                dispatch,
+                "if set{part}(k, &mut c, depth, &mut out, &mut ok, &mut errors) {{\ncontinue\n}}"
+            )
+            .unwrap();
+            writeln!(check, "try check{part}(&c, &ok, &errors)").unwrap();
+        }
+        dispatch.push_str("try skip(&mut c, depth + 1)");
+        let body = format!(
+            "let errors: Map<Int, Error> = Map()\n{init}\n{}\n{check}",
+            object(&dispatch)
+        );
+        Ok((name, format!("blank{id}()"), body))
     }
 }
 
@@ -246,7 +339,7 @@ pub(super) fn lower(
     };
     for request in requests {
         let target = &request.types[0].1;
-        let (name, reader) = readers
+        let Reader { name, read, blank } = readers
             .reader(target, target.name())
             .map_err(|m| Diagnostic::new(Code::TypeMismatch, request.at, m))?;
         // The leading zero that hides a function is added after parsing.
@@ -256,14 +349,16 @@ pub(super) fn lower(
             r#"
 fn {entry}(source: String) -> Result<{name}, Error> {{
     let c = Cursor(source: source, at: 0, syntax: None)
-    let data = {reader}(&mut c, 0)
+    let data: {name} = {blank}
+    let status = {read}(&mut c, 0, &mut data)
     if let Some(e) = c.syntax {{
         return Err(e)
     }}
     if skipSpace(&mut c) != -1 {{
         return Err(Error(at: c.at, reason: "unexpected text after the value"))
     }}
-    return Ok(try {}data else e => Err(prefix("$", e)))
+    try status else e => Err(prefix("$", e))
+    return Ok({}data)
 }}
 "#,
             take(target)
@@ -321,9 +416,9 @@ fn {entry}(source: String) -> Result<{name}, Error> {{
             .local
             .insert(export.def.name.clone(), export.def.clone());
     }
-    for (ty, alias, _) in readers.known {
+    for (ty, reader) in readers.known {
         if let Ty::Named(d) = ty {
-            types.local.insert(alias, d);
+            types.local.insert(reader.name, d);
         }
     }
     let fail = |d: Option<Box<Diagnostic>>| *d.expect("all reader imports are present");

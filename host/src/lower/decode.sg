@@ -23,12 +23,29 @@ fn prefix(part: String, e: Error) -> Error {
     return Error(at: e.at, reason: part + e.reason)
 }
 
-// A missing field has no offset until the closing brace is reached.
-fn fieldFailure(field: String, e: Error, end: Int) -> Error {
-    if e.at == -1 {
-        return prefix(field, wrong(end, e.reason, "missing"))
+// Remember errors only for fields that failed. The caller keeps a flag for
+// each field, so a later valid value can supersede an earlier error.
+fn record(errors: &mut Map<Int, Error>, index: Int, result: Result<Nothing, Error>) -> Bool {
+    match result {
+        Ok => return true
+        Err(e) => {
+            errors[index] = e
+            return false
+        }
     }
-    return prefix(field, e)
+}
+
+fn fieldFailure(
+    errors: &Map<Int, Error>,
+    index: Int,
+    field: String,
+    kind: String,
+    end: Int,
+) -> Error {
+    if Map#has(&errors, index) {
+        return prefix(field, errors[index])
+    }
+    return prefix(field, wrong(end, kind, "missing"))
 }
 
 fn key(c: &mut Cursor) -> Result<String, Error> {
