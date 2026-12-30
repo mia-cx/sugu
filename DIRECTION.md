@@ -113,9 +113,10 @@ owned data, is under way.
 
 - **Language.** Programs span several modules and use numbers, text, booleans, nested
   structs, borrows for the length of a call, structs with a single owner, and lists that free
-  their own memory. Computed text, decimals, `match` and failures with `try` don't exist yet. The
+  their own memory, text that programs can build, and loops over numbers and lists.
+  Decimals, `match` and failures with `try` don't exist yet. The
   [alpha contract](docs/alpha.md) says exactly what works.
-- **Library.** Modules under `std::` ship inside the compiler, starting with `std::math`.
+- **Library.** Modules under `std::` ship inside the compiler: `std::math` and `std::text`.
 - **Tools.** One program checks, runs, builds, formats and tests, and gives agents errors
   and interfaces as data. `sugu test --faults` shows what tests miss.
 - **Running.** An interpreter is the reference. Release builds go through C. Both must
