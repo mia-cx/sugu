@@ -478,7 +478,12 @@ class Writer:
         def block(depth):
             return [statement(depth) for _ in range(random.randint(1, 3))]
 
-        body = [("let", "v0", ("place", ("p0",)), "Label"), ("let", "v1", ("place", ("p1",)), "Label"), *block(2), *block(2)]
+        body = [("let", "v0", ("place", ("p0",)), "Label"), ("let", "v1", ("place", ("p1",)), "Label")]
+        # A literal is never freed, so a mistake shows only with text made here.
+        for name in ("v0", "v1"):
+            if random.random() < 0.7:
+                body.append(("assign", (name, "text"), ("plus", ("place", (name, "text")), ("text", "+"))))
+        body += [*block(2), *block(2)]
         parameters = {"p0": ("Label", ""), "p1": ("Label", random.choice(["", "", "&mut "]))}
         hands = not parameters["p1"][1]
         self.functions[f"f{len(self.functions)}"] = {
