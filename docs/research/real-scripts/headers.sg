@@ -1,0 +1,66 @@
+import std::files
+import std::path
+import std::text
+
+fn insert(source: String, header: String) -> String {
+    let prefix = ""
+    let body = source
+    let newline = "\n"
+    match text#splitOnce(source, "\n") {
+        Some(parts) => {
+            if text#endsWith(parts.before, "\r") {
+                newline = "\r\n"
+            }
+            if text#startsWith(parts.before, "#!") {
+                prefix = parts.before + "\n"
+                body = parts.after
+            }
+        }
+        None => {
+            if text#startsWith(source, "#!") {
+                prefix = source + "\n"
+                body = ""
+            }
+        }
+    }
+    if body == header or
+            text#startsWith(body, header + "\n") or
+            text#startsWith(body, header + "\r\n") {
+        return source
+    }
+    return prefix + header + newline + body
+}
+
+fn visit(folder: String, header: String, apply: Bool) -> Result<Nothing, String> {
+    for entry in &(try files#list(folder) else Err("cannot list " + folder)) {
+        let name = path#join(folder, entry.name)
+        if entry.kind == files::Kind#Folder {
+            try visit(name, header, apply)
+            continue
+        }
+        if entry.kind != files::Kind#File or not text#endsWith(name, ".sg") {
+            continue
+        }
+        let source = try files#read(name) else Err("cannot read " + name)
+        let next = insert(source, header)
+        if next == source {
+            continue
+        }
+        if apply {
+            try files#overwrite(name, next) else Err("cannot write " + name)
+        }
+        print(name)
+    }
+    return Ok()
+}
+
+fn main(args: Array<String>) -> Result<Nothing, String> {
+    let n = Array#len(&args)
+    if n < 1 or n > 2 or (n == 2 and args[1] != "--apply") {
+        return Err("usage: headers.sg TEXT [--apply]")
+    }
+    if text#trim(args[0]) == "" or text#contains(args[0], "\r") or text#contains(args[0], "\n") {
+        return Err("give one line of header text")
+    }
+    return visit(".", "// " + args[0], n == 2)
+}
