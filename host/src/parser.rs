@@ -242,7 +242,8 @@ impl Parser {
         })
     }
 
-    /// Reads a name being declared, which may not hide an imported module.
+    /// Reads the name of a function or struct, which no import may have. A variable may,
+    /// because `name#` and `name::` never mean a variable.
     fn new_name(&mut self, expected: &str) -> PResult<(String, Span)> {
         let (name, span) = self.ident(expected)?;
         if self.imports.iter().any(|import| import.name == name) {
@@ -260,7 +261,7 @@ impl Parser {
         self.expect(Tok::LParen, "`(`")?;
         let mut params = Vec::new();
         while *self.peek() != Tok::RParen {
-            let (name, span) = self.new_name("a parameter name or `)`")?;
+            let (name, span) = self.ident("a parameter name or `)`")?;
             self.expect(Tok::Colon, "`:` and a parameter type")?;
             let mode = self.mode();
             let ty = self.type_name()?;
@@ -363,7 +364,7 @@ impl Parser {
         match self.peek() {
             Tok::Let => {
                 self.bump();
-                let (name, span) = self.new_name("a variable name")?;
+                let (name, span) = self.ident("a variable name")?;
                 let ty = if self.eat(&Tok::Colon) {
                     Some(self.type_name()?)
                 } else {
@@ -387,7 +388,7 @@ impl Parser {
             }
             Tok::For => {
                 self.bump();
-                let (name, span) = self.new_name("a variable name")?;
+                let (name, span) = self.ident("a variable name")?;
                 self.expect(Tok::In, "`in`")?;
                 let mode = self.mode();
                 let value = self.expr()?;
@@ -1029,12 +1030,8 @@ fn helper() {
                 "2:4: error: `a` is an imported module; rename this, or the import with `as`",
             ),
             (
-                "import a\nfn f(a: Int) {\n}\n",
-                "2:6: error: `a` is an imported module; rename this, or the import with `as`",
-            ),
-            (
-                "import a\nfn f() {\n    let a = 1\n}\n",
-                "3:9: error: `a` is an imported module; rename this, or the import with `as`",
+                "import a\nstruct a {\nn: Int\n}\n",
+                "2:8: error: `a` is an imported module; rename this, or the import with `as`",
             ),
             (
                 "import a::\n",

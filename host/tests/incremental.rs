@@ -193,6 +193,31 @@ fn no_alloc_sees_private_cleanup_in_a_cached_module_and_accepts_borrowed_reads()
 }
 
 #[test]
+fn a_public_parameter_can_have_the_name_of_an_import() {
+    let project = Project::new("import-names");
+    project.write(
+        "main.sg",
+        "import lib\nimport size\nfn main() { let size = size::Size(w: 2)\nprint(lib#area(size: size)) }",
+    );
+    project.write(
+        "lib.sg",
+        "import size\nexport fn area(size: size::Size) -> Int { return size.w * size#scale() }",
+    );
+    project.write(
+        "size.sg",
+        "export struct Size { w: Int }\nexport fn scale() -> Int { return 3 }",
+    );
+    project.compare("new");
+    // Now the caller's check reads the published interface of the unchanged module.
+    project.write(
+        "main.sg",
+        "import lib\nimport size\nfn main() { let size = size::Size(w: 5)\nprint(lib#area(size: size)) }",
+    );
+    project.compare("only the caller changed");
+    assert_eq!(project.check(COMPILER, true).status.code(), Some(0));
+}
+
+#[test]
 fn a_new_ownership_rule_rechecks_a_caller_that_only_knows_the_factory() {
     let project = Project::new("move");
     project.write(
