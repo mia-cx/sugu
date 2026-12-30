@@ -747,7 +747,11 @@ impl Parser {
             Tok::Ident(_)
                 if matches!(self.peek_at(1), Tok::LParen | Tok::Hash | Tok::ColonColon) =>
             {
-                return self.call();
+                return if self.is_case() {
+                    self.case()
+                } else {
+                    self.call()
+                };
             }
             Tok::Ident(name) => ExprKind::Var(name, self.tokens[self.pos].byte),
             Tok::LBracket => {
@@ -776,39 +780,48 @@ impl Parser {
         self.node(kind, span)
     }
 
+    // An import and a local type cannot share a name.
+    fn is_case(&self) -> bool {
+        let Tok::Ident(first) = self.peek() else {
+            return false;
+        };
+        match self.peek_at(1) {
+            Tok::Hash => self.enums.contains(first),
+            Tok::ColonColon => {
+                self.peek_at(3) == &Tok::Hash
+                    && self.imports.iter().any(|import| import.name == *first)
+            }
+            _ => false,
+        }
+    }
+
+    fn case(&mut self) -> PResult<Expr> {
+        let span = self.span();
+        let TypeName::Named(ty) = self.type_name()? else {
+            unreachable!()
+        };
+        self.expect(Tok::Hash, "`#`")?;
+        let case = self.ident("an enum case")?;
+        let value = if self.eat(&Tok::LParen) {
+            let value = self.expr()?;
+            self.eat(&Tok::Comma);
+            self.expect(Tok::RParen, "`)` after the payload")?;
+            Some(Box::new(value))
+        } else {
+            None
+        };
+        self.node(
+            ExprKind::Case {
+                ty: Box::new(ty),
+                case: Box::new(case),
+                value,
+            },
+            span,
+        )
+    }
+
     fn call(&mut self) -> PResult<Expr> {
         let span = self.span();
-        // An import and a local type cannot share a name. Handle T#Case
-        // before calls so a case without a payload needs no parentheses.
-        if let Tok::Ident(first) = self.peek() {
-            let local = self.peek_at(1) == &Tok::Hash && self.enums.contains(first);
-            let imported = self.peek_at(1) == &Tok::ColonColon
-                && self.peek_at(3) == &Tok::Hash
-                && self.imports.iter().any(|import| import.name == *first);
-            if local || imported {
-                let TypeName::Named(ty) = self.type_name()? else {
-                    unreachable!()
-                };
-                self.expect(Tok::Hash, "`#`")?;
-                let case = self.ident("an enum case")?;
-                let value = if self.eat(&Tok::LParen) {
-                    let value = self.expr()?;
-                    self.eat(&Tok::Comma);
-                    self.expect(Tok::RParen, "`)` after the payload")?;
-                    Some(Box::new(value))
-                } else {
-                    None
-                };
-                return self.node(
-                    ExprKind::Case {
-                        ty: Box::new(ty),
-                        case: Box::new(case),
-                        value,
-                    },
-                    span,
-                );
-            }
-        }
         let callee = Box::new(self.callee()?);
         self.expect(Tok::LParen, "`(`")?;
         let mut args: Vec<Arg> = Vec::new();

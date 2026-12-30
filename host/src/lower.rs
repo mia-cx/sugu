@@ -676,6 +676,63 @@ impl<'a> FnLower<'a> {
         Ok(out)
     }
 
+    fn assign(&mut self, target: &Expr, value: &Expr, out: &mut Vec<Stmt>) -> LResult<()> {
+        let ExprKind::Var(name, _) = &target.projection().0.kind else {
+            unreachable!("the parser requires a variable")
+        };
+        let Some(named) = self.lookup(name).cloned() else {
+            return Err(unknown_variable(name, target.span));
+        };
+        self.writable(name, &named, target.span)?;
+        let whole = matches!(target.kind, ExprKind::Var(..));
+        if !whole || !named.lent.is_empty() {
+            let mut selected = self.projection(target, out)?;
+            self.unlent(name, &selected.place, &named.lent, target.span)?;
+            let insert = selected
+                .keys
+                .last()
+                .is_some_and(|i| i + 1 == selected.place.path.len());
+            let what = match &target.kind {
+                ExprKind::Field(_, name) => format!("field `{name}`"),
+                ExprKind::Var(name, _) => format!("`{name}`"),
+                _ if insert => "map value".into(),
+                _ => "array element".into(),
+            };
+            let value = self.typed_operand(value, selected.ty.clone(), &what, out)?;
+            self.initialized(selected.place.root, target.span)?;
+            if insert {
+                selected.keys.pop();
+                let Some(Step::Index(key, span)) = selected.place.path.pop() else {
+                    unreachable!()
+                };
+                let (place, _) = selected.resolve(self, out);
+                out.push(Stmt::Insert {
+                    place,
+                    key,
+                    value,
+                    span,
+                });
+            } else {
+                let (place, _) = selected.resolve(self, out);
+                out.push(Stmt::SetField { place, value });
+            }
+            return Ok(());
+        }
+        self.unlent(name, &named.place, &[], target.span)?;
+        let (dst, ty) = (named.place.root, named.ty);
+        let (mut rvalue, value_ty) = self.rvalue(value, Some(&ty), out)?;
+        if ty != value_ty {
+            let message = format!("cannot assign {} to `{name}`, which is {}", value_ty, ty);
+            return Err(error(Code::TypeMismatch, value.span, message));
+        }
+        self.moved.remove(&dst);
+        if let Rvalue::Call { reassign, .. } = &mut rvalue {
+            *reassign = true;
+        }
+        out.push(Stmt::Assign { dst, value: rvalue });
+        Ok(())
+    }
+
     fn stmt(&mut self, stmt: &ast::Stmt, out: &mut Vec<Stmt>) -> LResult<()> {
         match stmt {
             ast::Stmt::Let {
@@ -702,62 +759,7 @@ impl<'a> FnLower<'a> {
                 let dst = self.declare(name, value_ty);
                 out.push(Stmt::Assign { dst, value: rvalue });
             }
-            ast::Stmt::Assign { target, value } => {
-                let ExprKind::Var(name, _) = &target.projection().0.kind else {
-                    unreachable!("the parser requires a variable")
-                };
-                let Some(named) = self.lookup(name).cloned() else {
-                    return Err(unknown_variable(name, target.span));
-                };
-                self.writable(name, &named, target.span)?;
-                let whole = matches!(target.kind, ExprKind::Var(..));
-                if !whole || !named.lent.is_empty() {
-                    let mut selected = self.projection(target, out)?;
-                    self.unlent(name, &selected.place, &named.lent, target.span)?;
-                    let insert = selected
-                        .keys
-                        .last()
-                        .is_some_and(|i| i + 1 == selected.place.path.len());
-                    let what = match &target.kind {
-                        ExprKind::Field(_, name) => format!("field `{name}`"),
-                        ExprKind::Var(name, _) => format!("`{name}`"),
-                        _ if insert => "map value".into(),
-                        _ => "array element".into(),
-                    };
-                    let value = self.typed_operand(value, selected.ty.clone(), &what, out)?;
-                    self.initialized(selected.place.root, target.span)?;
-                    if insert {
-                        selected.keys.pop();
-                        let Some(Step::Index(key, span)) = selected.place.path.pop() else {
-                            unreachable!()
-                        };
-                        let (place, _) = selected.resolve(self, out);
-                        out.push(Stmt::Insert {
-                            place,
-                            key,
-                            value,
-                            span,
-                        });
-                    } else {
-                        let (place, _) = selected.resolve(self, out);
-                        out.push(Stmt::SetField { place, value });
-                    }
-                    return Ok(());
-                }
-                self.unlent(name, &named.place, &[], target.span)?;
-                let (dst, ty) = (named.place.root, named.ty);
-                let (mut rvalue, value_ty) = self.rvalue(value, Some(&ty), out)?;
-                if ty != value_ty {
-                    let message =
-                        format!("cannot assign {} to `{name}`, which is {}", value_ty, ty);
-                    return Err(error(Code::TypeMismatch, value.span, message));
-                }
-                self.moved.remove(&dst);
-                if let Rvalue::Call { reassign, .. } = &mut rvalue {
-                    *reassign = true;
-                }
-                out.push(Stmt::Assign { dst, value: rvalue });
-            }
+            ast::Stmt::Assign { target, value } => self.assign(target, value, out)?,
             ast::Stmt::If {
                 cond,
                 then_body,
@@ -2280,75 +2282,56 @@ impl<'a> FnLower<'a> {
         })
     }
 
-    fn rvalue(
+    fn construct_case(
         &mut self,
-        expr: &Expr,
-        expected: Option<&Ty>,
+        ty: &ast::Callee,
+        case: &(String, Span),
+        value: Option<&Expr>,
         out: &mut Vec<Stmt>,
     ) -> LResult<(Rvalue, Ty)> {
+        let ty = self.scope.types.named(ty)?;
+        let (name, at) = case;
+        let Some(tag) = (0..ty.case_count()).find(|&index| ty.case(index).0 == name) else {
+            return Err(error(
+                Code::TypeMismatch,
+                *at,
+                format!("{ty} has no case `{name}`"),
+            ));
+        };
+        let value = match (ty.case(tag).1, value) {
+            (None, None) => None,
+            (Some(payload), Some(expr)) => {
+                Some(self.typed_operand(expr, payload.clone(), name, out)?)
+            }
+            (Some(_), None) => {
+                return Err(error(
+                    Code::MissingArgument,
+                    *at,
+                    format!("`{name}` needs a value"),
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(error(
+                    Code::TooManyArguments,
+                    *at,
+                    format!("`{name}` takes no value"),
+                ));
+            }
+        };
+        Ok((
+            Rvalue::Variant {
+                ty: ty.clone(),
+                tag,
+                value,
+            },
+            ty,
+        ))
+    }
+
+    // Keep place selection off the recursive path through nested calls.
+    fn read_place(&mut self, expr: &Expr, out: &mut Vec<Stmt>) -> LResult<(Rvalue, Ty)> {
         let span = expr.span;
         Ok(match &expr.kind {
-            ExprKind::Case { ty, case, value } => {
-                let ty = self.scope.types.named(ty)?;
-                let (name, at) = case.as_ref();
-                let Some(tag) = (0..ty.case_count()).find(|&index| ty.case(index).0 == name) else {
-                    return Err(error(
-                        Code::TypeMismatch,
-                        *at,
-                        format!("{ty} has no case `{name}`"),
-                    ));
-                };
-                let value = match (ty.case(tag).1, value) {
-                    (None, None) => None,
-                    (Some(payload), Some(expr)) => {
-                        Some(self.typed_operand(expr, payload.clone(), name, out)?)
-                    }
-                    (Some(_), None) => {
-                        return Err(error(
-                            Code::MissingArgument,
-                            *at,
-                            format!("`{name}` needs a value"),
-                        ));
-                    }
-                    (None, Some(_)) => {
-                        return Err(error(
-                            Code::TooManyArguments,
-                            *at,
-                            format!("`{name}` takes no value"),
-                        ));
-                    }
-                };
-                (
-                    Rvalue::Variant {
-                        ty: ty.clone(),
-                        tag,
-                        value,
-                    },
-                    ty,
-                )
-            }
-            ExprKind::Try(inner) => return self.propagate(inner, span, out),
-            ExprKind::Array(values) => return self.array(values, expected, span, out),
-            ExprKind::Int(n) => (Rvalue::Use(Operand::Int(*n)), Ty::Int),
-            ExprKind::Bool(b) => (Rvalue::Use(Operand::Bool(*b)), Ty::Bool),
-            ExprKind::None => {
-                let types = Self::variant_type("None", span, expected)?;
-                (
-                    Rvalue::Variant {
-                        ty: Ty::Variant(types.clone()),
-                        tag: 1,
-                        value: None,
-                    },
-                    Ty::Variant(types),
-                )
-            }
-            ExprKind::Str(text) => {
-                self.strings.push(text.as_str().into());
-                (
-                    Rvalue::Use(Operand::Str(self.strings.len() - 1)),
-                    Ty::String,
-                )
-            }
             ExprKind::Move(name) => {
                 let named = self.variable(name, span)?;
                 let (id, ty) = (named.place.root, &named.ty);
@@ -2400,6 +2383,47 @@ impl<'a> FnLower<'a> {
                     return Err(error(Code::InvalidMove, span, message));
                 }
                 (Rvalue::Field(place), ty)
+            }
+
+            _ => unreachable!(),
+        })
+    }
+
+    fn rvalue(
+        &mut self,
+        expr: &Expr,
+        expected: Option<&Ty>,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<(Rvalue, Ty)> {
+        let span = expr.span;
+        Ok(match &expr.kind {
+            ExprKind::Case { ty, case, value } => {
+                return self.construct_case(ty, case, value.as_deref(), out);
+            }
+            ExprKind::Try(inner) => return self.propagate(inner, span, out),
+            ExprKind::Array(values) => return self.array(values, expected, span, out),
+            ExprKind::Int(n) => (Rvalue::Use(Operand::Int(*n)), Ty::Int),
+            ExprKind::Bool(b) => (Rvalue::Use(Operand::Bool(*b)), Ty::Bool),
+            ExprKind::None => {
+                let types = Self::variant_type("None", span, expected)?;
+                (
+                    Rvalue::Variant {
+                        ty: Ty::Variant(types.clone()),
+                        tag: 1,
+                        value: None,
+                    },
+                    Ty::Variant(types),
+                )
+            }
+            ExprKind::Str(text) => {
+                self.strings.push(text.as_str().into());
+                (
+                    Rvalue::Use(Operand::Str(self.strings.len() - 1)),
+                    Ty::String,
+                )
+            }
+            ExprKind::Move(_) | ExprKind::Var(..) | ExprKind::Field(..) | ExprKind::Index(..) => {
+                return self.read_place(expr, out);
             }
             ExprKind::Neg(inner) => {
                 let operand = self.typed_operand(inner, Ty::Int, "unary `-`", out)?;

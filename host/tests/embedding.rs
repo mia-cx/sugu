@@ -679,6 +679,14 @@ fn excessive_compiler_nesting_returns_diagnostics_without_aborting_the_host() {
                 );
                 let script = runtime.compile(&source).unwrap();
                 assert_eq!(runtime.call(&script, "deep", &[]).unwrap(), int(7));
+                // A single-statement arm may contain another match.
+                let arms = "match &flag { On => ".repeat(196);
+                let ends = " }".repeat(196);
+                let source = format!(
+                    "enum Flag {{ On }}\nfn nested() -> Int {{ let flag = Flag#On\n{arms}return 7{ends} }}"
+                );
+                let script = runtime.compile(&source).unwrap();
+                assert_eq!(runtime.call(&script, "nested", &[]).unwrap(), int(7));
             })
             .unwrap()
             .join()
