@@ -64,6 +64,8 @@ class Writer:
         self.gone = set()
         # Variables that enclosing calls have borrowed, which can't change now.
         self.held = frozenset()
+        # Variables whose arrays a loop runs over. Mostly, nothing else changes them.
+        self.looped = frozenset()
         self.names = 0
 
     def place(self, scope, ty, allowed=lambda mode: True, avoid=frozenset()):
@@ -75,16 +77,21 @@ class Writer:
     def owner(self, scope, ty):
         """A variable to move. Now and then one that is borrowed."""
         names = [name for name, (has, mode) in scope.items() if has == ty and name not in self.gone
-                 and (not mode and name not in self.held or self.random.random() < 0.02)]
+                 and (not mode and name not in self.held | self.looped or self.random.random() < 0.02)]
         if not names:
             return None
         name = self.random.choice(names)
         self.gone.add(name)
         return "move", name
 
+    def untouched(self, avoid=frozenset()):
+        return avoid | self.looped if self.random.random() < 0.97 else avoid
+
     def borrowed(self, scope, ty, allowed=lambda mode: True, avoid=frozenset()):
         """A place for a borrow, which may also be an element of an array."""
         random = self.random
+        if not allowed("&"):
+            avoid = self.untouched(avoid)
         if random.random() < 0.35:
             array = random.choice(ARRAYS)
             paths = [path for path, found in inside(element(array)) if found == ty]
@@ -249,7 +256,24 @@ class Writer:
                     body.insert(len(body) - (body[-1][0] == "return"), (
                         "assign", (name,), self.fresh(scope[name][0])))
             return "while", counter, random.randint(1, 3), first, test, body
-        if depth > 0 and chance < 0.27:
+        if depth > 0 and 0.23 <= chance < 0.31:
+            mode, array = random.choice(["&", "&mut ", "&mut "]), random.choice(ARRAYS)
+            writes = mode == "&mut "
+            if place := self.borrowed(scope, array, lambda has: not writes or has != "&"):
+                outer, looped, gone = set(scope), self.looped, set(self.gone)
+                inner = dict(scope)
+                name = self.new_name(inner, element(array))
+                inner[name] = element(array), mode
+                self.looped = looped | {place[0]}
+                body = self.block(inner, returns, depth)
+                self.looped = looped
+                for lost in sorted(self.gone & outer - gone):
+                    if random.random() < 0.9:
+                        self.gone.discard(lost)
+                        body.insert(len(body) - (body[-1][0] == "return"), (
+                            "assign", (lost,), self.fresh(scope[lost][0])))
+                return "each", name, mode, place, body
+        if depth > 0 and chance < 0.25:
             # Often empty or reversed. The body may use and change its counter.
             start = ("int", random.randrange(4)) if random.random() < 0.7 else self.expression(scope, "Int", 1)
             end = "math", start, ("int", random.randrange(4)), "+"
@@ -277,7 +301,7 @@ class Writer:
             return "let", self.new_name(scope, ty), value, ty
         if chance >= 0.86:
             array = random.choice(ARRAYS)
-            if place := self.place(scope, array, lambda mode: mode != "&" or random.random() < 0.02):
+            if place := self.place(scope, array, lambda mode: mode != "&" or random.random() < 0.02, self.untouched()):
                 if random.random() < 0.6:
                     place = self.borrowed(scope, array, lambda mode: mode != "&") or place
                     self.held = frozenset({place[0]})
@@ -289,7 +313,7 @@ class Writer:
         if 0.45 <= chance < 0.8:
             ty = random.choice(TYPES)
             # Now and then, one that can only be read.
-            if place := self.place(scope, ty, lambda mode: mode != "&" or random.random() < 0.03):
+            if place := self.place(scope, ty, lambda mode: mode != "&" or random.random() < 0.03, self.untouched()):
                 value = self.expression(scope, ty, 2)
                 if len(place) == 1:
                     self.gone.discard(place[0])
@@ -391,6 +415,8 @@ def line(statement):
             return f"return {written(value)}"
         case "if", condition, yes, no:
             return "\n".join([f"if {written(condition)} {{", *map(line, yes), "} else {", *map(line, no), "}"])
+        case "each", name, mode, array, body:
+            return "\n".join([f"for {name} in {mode}{text_of(array)} {{", *map(line, body), "}"])
         case "for", counter, start, end, body:
             return "\n".join([f"for {counter} in {written(start)}..{written(end)} {{", *map(line, body), "}"])
         case "while", counter, times, first, test, body:
@@ -436,7 +462,22 @@ class Rules:
         self.types = {name: ty for name, (ty, _) in parameters.items()}
         self.modes = {name: mode for name, (_, mode) in parameters.items()}
         self.moved = {}
+        # The elements that names of loops stand for, with the loops that lend them,
+        # and the arrays of the loops around this point.
+        self.stands_for = {}
+        self.loops = []
         self.block(body)
+
+    def full(self, place):
+        """The same place, starting from a variable."""
+        name, *steps = place
+        return (*self.stands_for[name][0], *steps) if name in self.stands_for else place
+
+    def change(self, place):
+        """Checks that something at this place may change now."""
+        self.need(self.modes.get(place[0]) != "&")
+        lent = self.stands_for.get(place[0], ((), ()))[1]
+        self.need(not any(overlap(self.full(place), array) for at, array in enumerate(self.loops) if at not in lent))
 
     def type_of(self, place):
         name, *steps = place
@@ -471,6 +512,7 @@ class Rules:
             case "move", name:
                 self.need(name not in self.moved and self.types[name] in MOVE_ONLY)
                 self.need(not self.modes.get(name) and all(place[0] != name for place in reserved))
+                self.change((name,))
                 self.moved[name] = object()
                 return self.types[name]
             case "list", ty, values:
@@ -513,10 +555,12 @@ class Rules:
                         continue
                     writes = mode == "&mut "
                     self.reach(value, (*reserved, *(place for place, _ in mine)))
+                    full = self.full(value)
                     if writes:
-                        self.need(self.modes.get(value[0]) != "&" and all(place[0] != value[0] for place in reserved))
-                    self.need(not any((writes or also) and overlap(place, value) for place, also in mine))
-                    mine.append((value, writes))
+                        self.change(value)
+                        self.need(all(place[0] != full[0] for place in reserved))
+                    self.need(not any((writes or also) and overlap(place, full) for place, also in mine))
+                    mine.append((full, writes))
                     ty = self.type_of(value)
                 match name:
                     case "replace":
@@ -553,14 +597,15 @@ class Rules:
             case "let", name, value, _:
                 self.types[name] = self.value(value)
             case "store", array, index, _, value:
-                self.need(self.modes.get(array[0]) != "&" and array[0] not in self.moved)
+                self.change((*array, ("at", index)))
+                self.need(array[0] not in self.moved)
                 self.value(index)
                 self.value(value)
                 self.need(array[0] not in self.moved)
             case "show", array, _:
                 self.need(array[0] not in self.moved)
             case "assign", place, value:
-                self.need(self.modes.get(place[0]) != "&")
+                self.change(place)
                 self.need(len(place) == 1 or place[0] not in self.moved)
                 self.value(value)
                 if len(place) == 1:
@@ -589,6 +634,20 @@ class Rules:
                     # What had a value before the loop needs one again for the next round.
                     self.need(all(name in before for name in self.moved))
                 self.moved = left
+            case "each", name, mode, array, body:
+                self.reach(array, ())
+                if mode == "&mut ":
+                    self.change(array)
+                before = dict(self.moved)
+                lent = self.stands_for.get(array[0], ((), ()))[1]
+                self.stands_for[name] = (*self.full(array), ("at", None)), (*lent, len(self.loops))
+                self.types[name], self.modes[name] = element(self.type_of(array)), mode
+                self.loops.append(self.full(array))
+                if not self.block(body):
+                    self.need(all(name in before for name in self.moved))
+                self.loops.pop()
+                del self.stands_for[name], self.types[name], self.modes[name]
+                self.moved = before
             case "for", counter, start, end, body:
                 self.value(start)
                 self.value(end)
@@ -753,6 +812,13 @@ class Machine:
                             break
                         count += 1
                         returned = self.run(body, scope)
+                case "each", name, _, array, body:
+                    container, key = self.find(scope, array)
+                    array = container[key]
+                    for index in range(len(array)):
+                        returned = self.run(body, scope | {name: (array, index)})
+                        if returned:
+                            break
                 case "for", counter, start, end, body:
                     for number in range(self.value(start, scope), self.value(end, scope)):
                         returned = self.run(body, scope | {counter: ([number], 0)})
