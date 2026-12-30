@@ -188,6 +188,56 @@ fn try_explains_how_to_convert_between_an_option_and_a_result() {
 }
 
 #[test]
+fn a_result_without_a_value_says_what_to_write() {
+    let nothing = "`Nothing` stands only for the success of a Result";
+    for (body, message) in [
+        ("fn main() { save() }", "can fail. Use `try`"),
+        (
+            "fn f() -> Result<Int, Int> { return Ok(try save()) }",
+            "this `try` gives no value",
+        ),
+        (
+            "fn f() -> Result<Nothing, Int> { return try save() }",
+            "Write it as a statement",
+        ),
+        (
+            "fn f() -> Result<Nothing, Int> { return Ok(1) }",
+            "write `Ok()`",
+        ),
+        (
+            "fn f() -> Result<Nothing, Int> { try save() }",
+            "Write `return Ok()`",
+        ),
+        (
+            "fn f() -> Result<Int, Int> { return Ok() }",
+            "`Ok` takes one value",
+        ),
+        (
+            "fn f() { match save() {\nOk(x) => {}\nErr(e) => {}\n} }",
+            "Write `Ok => …`",
+        ),
+        ("fn f() { match save() { Err(e) => {} } }", "missing cases"),
+        ("fn f(n: Nothing) {}", nothing),
+        ("fn f() -> Nothing {}", nothing),
+        ("fn f() -> Option<Nothing> { return None }", nothing),
+        ("fn f() -> Result<Int, Nothing> { return Ok(1) }", nothing),
+        ("fn f() -> Array<Nothing> { return [] }", nothing),
+        ("struct S { n: Nothing }", nothing),
+        ("struct Nothing { n: Int }", "already taken"),
+    ] {
+        let source = format!("fn save() -> Result<Nothing, Int> {{ return Ok() }}\n{body}\n");
+        let Err(sugu::CompileError::Source(found)) = sugu::compile(&source, &[], false) else {
+            panic!("accepted: {body}")
+        };
+        assert!(
+            found[0].message.contains(message),
+            "{body}\n{}",
+            found[0].message
+        );
+    }
+}
+
+#[test]
 fn assignment_starts_with_a_bare_variable_even_for_nested_fields() {
     let program = |target: &str| {
         format!(

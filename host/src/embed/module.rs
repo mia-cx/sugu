@@ -92,7 +92,8 @@ pub enum Shape {
         cases: Option<Vec<&'static str>>,
     },
     Option(Box<Shape>),
-    Result(Box<[Shape; 2]>),
+    /// Without a first one, the success is `Nothing`.
+    Result(Box<(Option<Shape>, Shape)>),
 }
 
 impl Shape {
@@ -115,12 +116,16 @@ impl Shape {
                     }
             }
             (Shape::Option(value), Ty::Variant(types)) => {
-                types.error.is_none() && value.is(&types.value, module)
+                types.error.is_none() && types.value.as_ref().is_some_and(|ty| value.is(ty, module))
             }
             (Shape::Result(both), Ty::Variant(types)) => {
-                let error = types.error.as_ref();
-                both[0].is(&types.value, module)
-                    && error.is_some_and(|error| both[1].is(error, module))
+                let (value, error) = &**both;
+                let success = match (value, &types.value) {
+                    (Some(value), Some(ty)) => value.is(ty, module),
+                    (None, None) => true,
+                    _ => false,
+                };
+                success && types.error.as_ref().is_some_and(|ty| error.is(ty, module))
             }
             _ => false,
         }
@@ -132,7 +137,10 @@ impl Shape {
             Shape::Plain(_) => {}
             Shape::Host { id, rust, name, .. } => found.push((*id, rust, name)),
             Shape::Option(value) => value.host_types(found),
-            Shape::Result(both) => both.iter().for_each(|shape| shape.host_types(found)),
+            Shape::Result(both) => {
+                let shapes = both.0.iter().chain([&both.1]);
+                shapes.for_each(|shape| shape.host_types(found));
+            }
         }
     }
 }
@@ -150,7 +158,10 @@ impl std::fmt::Display for Shape {
                 ..
             } => write!(f, "{name} {{ {} }}", cases.join(" ")),
             Shape::Option(value) => write!(f, "Option<{value}>"),
-            Shape::Result(both) => write!(f, "Result<{}, {}>", both[0], both[1]),
+            Shape::Result(both) => {
+                let value = both.0.as_ref().map_or("Nothing".into(), Shape::to_string);
+                write!(f, "Result<{value}, {}>", both.1)
+            }
         }
     }
 }
@@ -163,7 +174,7 @@ mod sealed {
 }
 
 /// A value that crosses between Rust and a script: `i32`, `bool`, `String`, a [`HostType`],
-/// or an `Option` or `Result` of these.
+/// or an `Option` or `Result` of these. `Result<(), E>` is `Result<Nothing, E>`.
 pub trait Crosses: sealed::Crosses + Sized {
     #[doc(hidden)]
     fn shape() -> Shape;
@@ -276,7 +287,7 @@ impl<T: Crosses> Crosses for Option<T> {
 impl<T: Crosses, E: Crosses> sealed::Crosses for Result<T, E> {}
 impl<T: Crosses, E: Crosses> Crosses for Result<T, E> {
     fn shape() -> Shape {
-        Shape::Result(Box::new([T::shape(), E::shape()]))
+        Shape::Result(Box::new((Some(T::shape()), E::shape())))
     }
     fn into_value(self) -> interp::Value {
         match self {
@@ -291,6 +302,25 @@ impl<T: Crosses, E: Crosses> Crosses for Result<T, E> {
             Ok(T::from_value(value))
         } else {
             Err(E::from_value(value))
+        }
+    }
+}
+
+impl<E: Crosses> sealed::Crosses for Result<(), E> {}
+impl<E: Crosses> Crosses for Result<(), E> {
+    fn shape() -> Shape {
+        Shape::Result(Box::new((None, E::shape())))
+    }
+    fn into_value(self) -> interp::Value {
+        match self {
+            Ok(()) => variant(0, None),
+            Err(error) => variant(1, Some(error.into_value())),
+        }
+    }
+    fn from_value(value: interp::Value) -> Self {
+        match alternative(value) {
+            (0, _) => Ok(()),
+            (_, error) => Err(E::from_value(error.expect(CHECKED))),
         }
     }
 }
