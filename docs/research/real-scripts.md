@@ -70,9 +70,10 @@ bytes. Two other ways to draw the borders give 46%. `issues` and `prs` alone mak
 1,177 tokens.
 
 How a script is written matters as much as a new form. One loop that counts, checks and keeps the
-open issues brings `issues` from 603 to 520 tokens. Two smaller functions bring `prs` from 930
-to 884. Both print the same for 9 and 11 inputs. The table at the top has the versions that we
-wrote first and only updated.
+open issues brings `issues` from 603 to 520 tokens. Choosing the name of a check where it is used,
+and a helper that gives a plain string instead of an option, bring `prs` from 930 to 884. Both print
+the same for 9 and 11 inputs. The table at the top has the versions that we wrote first and only
+updated.
 
 ## Previewing a change to files
 
