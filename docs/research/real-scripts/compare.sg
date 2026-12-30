@@ -5,22 +5,22 @@ import std::text
 
 fn read(name: String) -> Result<Map<String, String>, String> {
     let results: Map<String, String> = Map()
-    let log = try files#read(name) else Err("cannot read " + name)
+    let log = try files#read(name) else Err("cannot read \(name)")
     for line in &text#lines(log) {
         // A broken build writes plain lines in between.
         if not text#startsWith(line, "{") {
             continue
         }
-        let event = try json#parse(line) else e => Err(name + ": " + e.reason)
+        let event = try json#parse(line) else e => Err("\(name): \(e.reason)")
         let action = try json#stringField(&event, event.root, "Action") else Err(
-            name + ": no action",
+            "\(name): no action",
         )
         if action == "pass" or action == "fail" or action == "skip" {
             let test = try json#stringField(&event, event.root, "Test") else continue
             let package = try json#stringField(&event, event.root, "Package") else Err(
-                name + ": no package",
+                "\(name): no package",
             )
-            results[package + " " + test] = action
+            results["\(package) \(test)"] = action
         }
     }
     return Ok(move results)
@@ -28,10 +28,10 @@ fn read(name: String) -> Result<Map<String, String>, String> {
 
 fn show(title: String, names: &mut Array<String>) {
     if Array#len(&names) > 0 {
-        print(title + " (" + String#fromInt(Array#len(&names)) + "):")
+        print("\(title) (\(Array#len(&names))):")
         Array#sort(&mut names)
         for name in &names {
-            print("  " + name)
+            print("  \(name)")
         }
     }
 }
@@ -43,8 +43,7 @@ fn main(args: Array<String>) -> Result<Int, String> {
     let fixed: Array<String> = []
     let gone: Array<String> = []
     let still = 0
-    for name in &after {
-        let now = after[name]
+    for name, now in &after {
         let old = Map#getOr(&before, name, "")
         if now == "fail" and old == "fail" {
             still += 1

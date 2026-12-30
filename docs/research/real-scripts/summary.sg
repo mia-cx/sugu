@@ -22,12 +22,12 @@ fn report(doc: &json::Document, field: String, key: String, label: String) -> Op
 
 fn run(name: String, total: &mut Counts) -> Result<Nothing, String> {
     let output = try process#run("sugu", ["test", "--json", name]) else Err(
-        "cannot run sugu on " + name,
+        "cannot run sugu on \(name)",
     )
     let doc = try json#parse(output.stdout) else e => Err(
-        name + " invalid test output: " + e.reason,
+        "\(name) invalid test output: \(e.reason)",
     )
-    let missing = name + " missing test results"
+    let missing = "\(name) missing test results"
     total.passed += try json#intField(&doc, doc.root, "passed") else Err(missing)
     total.failed += try report(&doc, "failed", "test", "FAIL") else Err(missing)
     total.errors += try report(&doc, "errors", "file", "ERROR") else Err(missing)
@@ -35,7 +35,7 @@ fn run(name: String, total: &mut Counts) -> Result<Nothing, String> {
 }
 
 fn visit(folder: String, total: &mut Counts) -> Result<Nothing, String> {
-    let entries = try files#list(folder) else Err("cannot list " + folder)
+    let entries = try files#list(folder) else Err("cannot list \(folder)")
     for entry in &entries {
         if entry.name == "main.sg" and entry.kind == files::Kind#File {
             return run(folder, &mut total)

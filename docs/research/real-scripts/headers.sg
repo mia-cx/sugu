@@ -11,16 +11,16 @@ fn insert(source: String, header: String) -> Option<String> {
             newline = "\r\n"
         }
         if text#startsWith(parts.before, "#!") {
-            prefix = parts.before + "\n"
+            prefix = "\(parts.before)\n"
             body = parts.after
         }
     } else if text#startsWith(source, "#!") {
-        prefix = source + "\n"
+        prefix = "\(source)\n"
         body = ""
     }
     if body == header or
-            text#startsWith(body, header + "\n") or
-            text#startsWith(body, header + "\r\n") {
+            text#startsWith(body, "\(header)\n") or
+            text#startsWith(body, "\(header)\r\n") {
         return None
     }
     return Some(prefix + header + newline + body)
@@ -34,14 +34,14 @@ fn main(args: Array<String>) -> Result<Nothing, String> {
     if text#trim(args[0]) == "" or text#contains(args[0], "\r") or text#contains(args[0], "\n") {
         return Err("give one line of header text")
     }
-    for found in &(try files#walk(".", skip: &[]) else e => Err("cannot list " + e.folder)) {
+    for found in &(try files#walk(".", skip: &[]) else e => Err("cannot list \(e.folder)")) {
         if found.kind != files::Kind#File or not text#endsWith(found.name, ".sg") {
             continue
         }
-        let source = try files#read(found.name) else Err("cannot read " + found.name)
-        let next = try insert(source, "// " + args[0]) else continue
+        let source = try files#read(found.name) else Err("cannot read \(found.name)")
+        let next = try insert(source, "// \(args[0])") else continue
         if n == 2 {
-            try files#overwrite(found.name, next) else Err("cannot write " + found.name)
+            try files#overwrite(found.name, next) else Err("cannot write \(found.name)")
         }
         print(found.name)
     }

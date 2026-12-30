@@ -46,12 +46,12 @@ fn scan(file: String, source: String, known: &mut Map<String, Bool>, links: &mut
             continue
         }
         if let Some(id) = anchor(line) {
-            let base = file + "#" + id
+            let base = "\(file)#\(id)"
             let key = base
             let n = 0
             while Map#has(&known, key) {
                 n += 1
-                key = base + "-" + String#fromInt(n)
+                key = "\(base)-\(n)"
             }
             known[key] = true
         }
@@ -103,7 +103,7 @@ fn main() -> Result<Int, String> {
     known["."] = true
     let links: Array<Link> = []
     let all = try files#walk(".", skip: &[".git", "target", "node_modules"]) else e => Err(
-        "cannot list " + e.folder,
+        "cannot list \(e.folder)",
     )
     for found in &all {
         if found.kind == files::Kind#Link or found.kind == files::Kind#Other {
@@ -111,14 +111,14 @@ fn main() -> Result<Int, String> {
         }
         known[found.name] = true
         if found.kind == files::Kind#File and text#endsWith(found.name, ".md") {
-            let source = try files#read(found.name) else Err("cannot read " + found.name)
+            let source = try files#read(found.name) else Err("cannot read \(found.name)")
             scan(found.name, source, &mut known, &mut links)
         }
     }
     let status = 0
     for link in &links {
         if not Map#has(&known, resolve(link)) {
-            print(link.source + ":" + String#fromInt(link.line) + ":", link.target)
+            print("\(link.source):\(link.line): \(link.target)")
             status = 1
         }
     }
