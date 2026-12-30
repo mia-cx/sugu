@@ -46,8 +46,8 @@ static int record(int ch, FILE *file) {
 
 _Static_assert(sizeof(void *) != 8 || sizeof(sugu_str) == 16, "String layout");
 
-int main(void) {
-    int status = run_sugu();
+int main(int argc, char **argv) {
+    int status = run_sugu(argc, argv);
     fprintf(stderr, "%zu %zu %zu %zu %zu\n", peak_buffers, checkpoints[0], checkpoints[1], peak,
             allocations_between_lines);
     return status || buffers || live;

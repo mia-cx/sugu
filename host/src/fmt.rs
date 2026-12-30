@@ -34,7 +34,8 @@ pub fn format(source: &str) -> Option<String> {
 }
 
 /// Everything the parser and a reader of comments can see. The parser takes a
-/// newline before `}` and a comma before `)` or leaves them, so they don't count.
+/// newline before `}` and a comma before a closing bracket or leaves them, so they
+/// don't count.
 fn meaning(source: &str) -> (Vec<Tok>, Vec<String>) {
     let mut tokens: Vec<Tok> = Vec::new();
     for token in lexer::lex(source) {
@@ -44,6 +45,10 @@ fn meaning(source: &str) -> (Vec<Tok>, Vec<String>) {
             _ => None,
         };
         if optional.is_some() && tokens.last() == optional.as_ref() {
+            tokens.pop();
+        }
+        // After the last service in `needs {Input,}`.
+        if token.tok == Tok::RBrace && tokens.last() == Some(&Tok::Comma) {
             tokens.pop();
         }
         tokens.push(token.tok);
@@ -90,7 +95,8 @@ enum Node {
 }
 
 struct Brackets {
-    square: bool,
+    /// `(`, `[`, or the `{` of `needs {Input}`.
+    open: char,
     /// A list of arguments, parameters or elements allows trailing commas.
     list: bool,
     items: Vec<Item>,
@@ -178,7 +184,11 @@ impl Reader {
             let node = match tok {
                 Tok::LParen | Tok::LBracket => {
                     complete = true;
-                    Node::Brackets(self.brackets(&nodes, tok == Tok::LBracket))
+                    Node::Brackets(self.brackets(&nodes, &tok))
+                }
+                Tok::LBrace if names_services(&nodes) => {
+                    complete = true;
+                    Node::Brackets(self.brackets(&nodes, &tok))
                 }
                 Tok::LBrace => {
                     complete = true;
@@ -214,15 +224,20 @@ impl Reader {
         Block { beside, lines }
     }
 
-    fn brackets(&mut self, before: &[Node], square: bool) -> Brackets {
+    fn brackets(&mut self, before: &[Node], open: &Tok) -> Brackets {
+        let open = match open {
+            Tok::LBracket => '[',
+            Tok::LBrace => '{',
+            _ => '(',
+        };
         let last = before
             .iter()
             .rev()
             .find(|node| !matches!(node, Node::Comment { .. }));
-        let list = if square {
-            !last.is_some_and(ends_operand)
-        } else {
-            matches!(last, Some(Node::Tok(Tok::Ident(_), _)))
+        let list = match open {
+            '[' => !last.is_some_and(ends_operand),
+            '(' => matches!(last, Some(Node::Tok(Tok::Ident(_), _))),
+            _ => false,
         };
         let mut items: Vec<Item> = Vec::new();
         let mut item = Item::default();
@@ -250,14 +265,14 @@ impl Reader {
             }
             let piece = self.next().expect("the source parses");
             match piece.tok.expect("comments are read above") {
-                Tok::RParen | Tok::RBracket => break,
+                Tok::RParen | Tok::RBracket | Tok::RBrace => break,
                 Tok::Comma if type_depth == 0 => {
                     let after = below(&mut item.nodes);
                     items.push(std::mem::take(&mut item));
                     item.above = after;
                 }
                 tok @ (Tok::LParen | Tok::LBracket) => {
-                    let brackets = self.brackets(&item.nodes, tok == Tok::LBracket);
+                    let brackets = self.brackets(&item.nodes, &tok);
                     item.nodes.push(Node::Brackets(brackets));
                 }
                 tok => {
@@ -277,7 +292,7 @@ impl Reader {
             items.push(item);
         }
         Brackets {
-            square,
+            open,
             // A match pattern binds one name and takes no trailing comma.
             list: list && self.peek() != Some(&Tok::FatArrow),
             items,
@@ -448,7 +463,7 @@ fn lay_out(nodes: &[Node], place: Place) -> String {
 /// Prints brackets with one item per line.
 fn break_open(brackets: &Brackets, indent: usize, out: &mut String) {
     let inner = indent + INDENT;
-    out.push(if brackets.square { '[' } else { '(' });
+    out.push(brackets.open);
     for item in &brackets.items {
         for comment in &item.above {
             new_line(inner, out);
@@ -475,7 +490,7 @@ fn break_open(brackets: &Brackets, indent: usize, out: &mut String) {
         out.push_str(comment);
     }
     new_line(indent, out);
-    out.push(if brackets.square { ']' } else { ')' });
+    out.push(close(brackets.open));
 }
 
 /// The nodes without any break, or `None` when a comment forces one.
@@ -505,11 +520,37 @@ fn flat(brackets: &Brackets) -> Option<String> {
         .map(|item| one_line(&item.nodes))
         .collect();
     let items = items?.join(", ");
-    Some(if brackets.square {
-        format!("[{items}]")
-    } else {
-        format!("({items})")
-    })
+    Some(format!("{}{items}{}", brackets.open, close(brackets.open)))
+}
+
+fn close(open: char) -> char {
+    match open {
+        '(' => ')',
+        '[' => ']',
+        _ => '}',
+    }
+}
+
+/// Whether a `{` after these nodes lists services and starts no block.
+fn names_services(nodes: &[Node]) -> bool {
+    let mut words = nodes
+        .iter()
+        .filter(|node| !matches!(node, Node::Comment { .. }));
+    let Some(Node::Tok(Tok::Ident(word), _)) = words.next_back() else {
+        return false;
+    };
+    let tok = |node: &Node, tok: &Tok| matches!(node, Node::Tok(found, _) if found == tok);
+    let before = words.clone().next_back();
+    match word.as_str() {
+        // After these it is the name of a type.
+        "needs" => {
+            words.take(2).any(|node| tok(node, &Tok::Fn))
+                && !before.is_some_and(|node| tok(node, &Tok::Arrow) || tok(node, &Tok::ColonColon))
+        }
+        // It starts a statement, which can be the whole arm of a match.
+        "provide" => before.is_none_or(|node| tok(node, &Tok::FatArrow)),
+        _ => false,
+    }
 }
 
 fn space_before(nodes: &[Node], at: usize) -> bool {
@@ -529,7 +570,8 @@ fn space_before(nodes: &[Node], at: usize) -> bool {
         (_, Node::Tok(Tok::TypeOpen | Tok::TypeClose, _)) | (Node::Tok(Tok::TypeOpen, _), _) => {
             false
         }
-        (_, Node::Brackets(brackets)) if brackets.square => brackets.list,
+        (_, Node::Brackets(brackets)) if brackets.open == '[' => brackets.list,
+        (_, Node::Brackets(brackets)) if brackets.open == '{' => true,
         (_, Node::Brackets(_)) => !matches!(before, Node::Tok(Tok::Ident(_), _)),
         _ => true,
     }
@@ -671,5 +713,52 @@ mod tests {
         let widest = formatted.lines().map(|line| line.chars().count()).max();
         assert!(widest <= Some(WIDTH), "{formatted}");
         assert_eq!(format(&formatted).unwrap(), formatted);
+    }
+
+    #[test]
+    fn short_braces_stay_on_the_line_and_types_may_have_their_names() {
+        let source = "import std::input
+struct needs { x: Int }
+fn a() -> needs { return needs(x: 1) }
+export fn b() -> Option<String> needs {
+  Input,
+} { return input#line() }
+fn main() { let provide = 1
+if provide == 1 { print(provide) } }
+test \"t\" { match b() { Some(n) => provide {Input = n} { expect(b(), None) }
+None => {} } }
+";
+        let laid_out = "import std::input
+
+struct needs {
+    x: Int
+}
+
+fn a() -> needs {
+    return needs(x: 1)
+}
+
+export fn b() -> Option<String> needs {Input} {
+    return input#line()
+}
+
+fn main() {
+    let provide = 1
+    if provide == 1 {
+        print(provide)
+    }
+}
+
+test \"t\" {
+    match b() {
+        Some(n) => provide {Input = n} {
+            expect(b(), None)
+        }
+        None => {}
+    }
+}
+";
+        assert_eq!(format(source).as_deref(), Some(laid_out));
+        assert_eq!(format(laid_out).as_deref(), Some(laid_out));
     }
 }

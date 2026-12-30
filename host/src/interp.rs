@@ -4,6 +4,7 @@
 //! call and block nesting never consumes the host thread's stack. Each call
 //! into the interpreter starts with fresh stacks, fuel, and call depth.
 
+mod input;
 mod map;
 mod text;
 use std::cell::Cell;
@@ -11,14 +12,16 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::rc::Rc;
 
+use input::Provided;
+pub use input::{Input, ReadError, text as valid_text};
 use map::Map;
 use text::Text;
 
 use crate::diag::Span;
 use crate::ir::{
     Argument, BinOp, Callee, Function, HostId, HostSig, LocalId, MAX_CALL_DEPTH, MatchMode, Mode,
-    Operand, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_MEMORY, PANIC_OVERFLOW,
-    PANIC_STACK, Place, Program, Rvalue, Step, Stmt, Ty,
+    Operand, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_INPUT, PANIC_MEMORY,
+    PANIC_OVERFLOW, PANIC_STACK, PANIC_STATUS, Place, Program, Rvalue, Step, Stmt, Ty,
 };
 
 /// Why a run stopped early.
@@ -132,6 +135,10 @@ pub type HostCall<'h> = dyn FnMut(HostId, Vec<Value>) -> Result<Option<Value>, S
 pub struct Env<'e> {
     /// Receives `print` output.
     pub out: &'e mut dyn Write,
+    /// Receives `printError` output. Without it, that goes to `out` as well.
+    pub err: Option<&'e mut dyn Write>,
+    /// What `input#line()` reads. Whoever starts a function that needs input has it.
+    pub input: Option<&'e mut Input>,
     pub host: &'e mut HostCall<'e>,
     /// Work budget for statements, loops, text, array copies and shifts
     /// during removal. `None` is unlimited.
@@ -297,9 +304,16 @@ impl Executable {
     }
 }
 
-/// Runs `main` with unlimited fuel and no hosts. A failure identifies the
-/// active module so the caller can report the correct source file.
-pub fn run(mut program: Program, out: &mut dyn Write) -> Result<(), (Rc<str>, Trap)> {
+/// Runs `main` with unlimited fuel and no hosts, and gives its exit status. A failure
+/// identifies the active module so the caller can report the correct source file.
+/// A `main` without parameters gets no `arguments`.
+pub fn run(
+    mut program: Program,
+    arguments: Vec<String>,
+    input: &mut Input,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> Result<u8, (Rc<str>, Trap)> {
     let main = program
         .main
         .take()
@@ -311,11 +325,33 @@ pub fn run(mut program: Program, out: &mut dyn Write) -> Result<(), (Rc<str>, Tr
     let mut no_hosts = |_, _| unreachable!("the CLI registers no host functions");
     let env = Env {
         out,
+        err: Some(err),
+        input: Some(input),
         host: &mut no_hosts,
         fuel: None,
         heap_limit: DEFAULT_HEAP_LIMIT,
     };
-    call(&program, entry, Vec::new(), env).map(|_| ())
+    let origin = entry.code.origin;
+    let status = trace_with(&program, entry, env, false, |remaining| {
+        if entry.code.param_modes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut array = Array {
+            items: Vec::new(),
+            remaining: remaining.clone(),
+            item_bytes: memory(&Ty::String),
+        };
+        for argument in arguments {
+            array.push(Value::Str(argument.into()), origin)?;
+        }
+        Ok(vec![Value::Array(Box::new(array))])
+    });
+    match status.returned? {
+        None => Ok(0),
+        Some(status) => {
+            u8::try_from(int(&status)).map_err(|_| (main.module, panic(PANIC_STATUS, origin)))
+        }
+    }
 }
 
 /// What a call returns, or why it stopped and in which module.
@@ -347,6 +383,17 @@ pub(crate) fn trace(
     env: Env,
     watch: bool,
 ) -> Traced {
+    trace_with(program, func, env, watch, |_| Ok(args))
+}
+
+/// Like `trace`, for arguments that count toward the memory limit.
+fn trace_with(
+    program: &Executable,
+    func: &LinkedFunction,
+    env: Env,
+    watch: bool,
+    args: impl FnOnce(&Rc<Cell<usize>>) -> Result<Vec<Value>, Trap>,
+) -> Traced {
     let mut interp = Interp {
         program,
         remaining: Rc::new(Cell::new(env.heap_limit)),
@@ -354,6 +401,7 @@ pub(crate) fn trace(
         locals: Vec::new(),
         calls: Vec::new(),
         control: Vec::new(),
+        provided: Vec::new(),
         ran: vec![false; if watch { program.functions.len() } else { 0 }],
         stack: 0,
     };
@@ -366,6 +414,16 @@ pub(crate) fn trace(
             ran: interp.ran,
         };
     }
+    let args = match args(&interp.remaining) {
+        Ok(args) => args,
+        Err(error) => {
+            return Traced {
+                returned: Err((func.path.clone(), error)),
+                fuel: interp.env.fuel,
+                ran: interp.ran,
+            };
+        }
+    };
     let base = interp.enter(func, None);
     for (slot, arg) in interp.locals[base..].iter_mut().zip(args) {
         *slot = arg;
@@ -375,6 +433,8 @@ pub(crate) fn trace(
         (active.function.path.clone(), error)
     });
     interp.locals.clear();
+    // A panic leaves the blocks around it open.
+    interp.provided.clear();
     // A computed string can outlive the stack when returned to the host.
     let returned_bytes = match &returned {
         Ok(Some(Value::Str(s @ Text::Computed(_)))) => s.len() + text::BUFFER_OVERHEAD,
@@ -416,6 +476,8 @@ struct Interp<'a, 'e> {
     /// depth limit.
     calls: Vec<Call<'a>>,
     control: Vec<Block<'a>>,
+    /// What `provide` blocks around the current statement give, innermost last.
+    provided: Vec<Provided>,
     /// Which functions were called, by their number in the program.
     ran: Vec<bool>,
     /// The memory of all active calls, by `LinkedFunction::size`.
@@ -460,6 +522,7 @@ impl<'a> Interp<'a, '_> {
         // Return skips all pending branches and loops in this call, while its
         // caller's cursor already points to the statement after the call.
         self.control.truncate(call.control_base);
+        self.end_provided();
         self.locals.truncate(call.locals_base);
         let Some(dst) = call.dst else {
             return value;
@@ -482,6 +545,7 @@ impl<'a> Interp<'a, '_> {
                     block.next = 0;
                 } else {
                     self.control.pop();
+                    self.end_provided();
                     if self.control.len() == control_base {
                         let value = self.leave(None);
                         if self.calls.is_empty() {
@@ -558,6 +622,21 @@ impl<'a> Interp<'a, '_> {
                     }
                 }
                 Stmt::Drop(id) => self.locals[base + id] = Value::Moved,
+                Stmt::Provide { text, body } => {
+                    let Value::Str(text) = read(locals, *text) else {
+                        unreachable!("validated text")
+                    };
+                    self.control.push(Block {
+                        stmts: body,
+                        next: 0,
+                        repeat: false,
+                    });
+                    self.provided.push(Provided {
+                        blocks: self.control.len(),
+                        text,
+                        at: 0,
+                    });
+                }
                 Stmt::CompareOwned {
                     values: [a, b],
                     ty,
@@ -612,6 +691,13 @@ impl<'a> Interp<'a, '_> {
                             &mut self.env.fuel,
                             &self.remaining,
                         )?,
+                        Rvalue::ReadLine(span) => {
+                            let line = self.read_line(span.at(origin))?;
+                            Value::Variant {
+                                tag: usize::from(line.is_none()),
+                                value: line.map(|line| Box::new(Value::Str(line))),
+                            }
+                        }
                         Rvalue::EmptyArray(item, _) => Value::Array(Box::new(Array {
                             items: Vec::new(),
                             remaining: self.remaining.clone(),
@@ -717,16 +803,23 @@ impl<'a> Interp<'a, '_> {
                 Stmt::Call { callee, args, span } => {
                     self.invoke(callee, args, span.at(origin), None)?
                 }
-                Stmt::Print(values) => {
+                Stmt::Print { values, error } => {
                     passing(values.len(), &mut self.env.fuel)?;
                     for op in values {
                         if let Value::Str(s) = read(locals, *op) {
                             text::charge(&mut self.env.fuel, s.len())?;
                         }
                     }
+                    let out: &mut dyn Write = match &mut self.env.err {
+                        Some(err) if *error => {
+                            self.env.out.flush().map_err(Trap::Output)?;
+                            err
+                        }
+                        _ => self.env.out,
+                    };
                     for (i, operand) in values.iter().enumerate() {
                         if i > 0 {
-                            self.env.out.write_all(b" ").map_err(Trap::Output)?;
+                            out.write_all(b" ").map_err(Trap::Output)?;
                         }
                         match read(locals, *operand) {
                             Value::Moved
@@ -737,13 +830,13 @@ impl<'a> Interp<'a, '_> {
                             | Value::Ref(_) => {
                                 unreachable!("only scalars reach print")
                             }
-                            Value::Int(n) => write!(self.env.out, "{n}"),
-                            Value::Bool(b) => write!(self.env.out, "{b}"),
-                            Value::Str(text) => self.env.out.write_all(text.as_bytes()),
+                            Value::Int(n) => write!(out, "{n}"),
+                            Value::Bool(b) => write!(out, "{b}"),
+                            Value::Str(text) => out.write_all(text.as_bytes()),
                         }
                         .map_err(Trap::Output)?;
                     }
-                    self.env.out.write_all(b"\n").map_err(Trap::Output)?;
+                    out.write_all(b"\n").map_err(Trap::Output)?;
                 }
                 Stmt::If {
                     cond,
@@ -776,8 +869,10 @@ impl<'a> Interp<'a, '_> {
                         .rposition(|block| block.repeat)
                         .expect("the validator rejects both outside a loop");
                     self.control.truncate(control_base + innermost + 1);
+                    self.end_provided();
                     if matches!(stmt, Stmt::Break) {
                         self.control.pop();
+                        self.end_provided();
                     } else {
                         // The end of the body starts the next round and charges it.
                         let block = self.control.last_mut().expect("the loop");
@@ -801,6 +896,36 @@ impl<'a> Interp<'a, '_> {
                 }
             }
         }
+    }
+
+    /// Forgets what a block that was left had provided.
+    #[inline]
+    fn end_provided(&mut self) {
+        while self
+            .provided
+            .last()
+            .is_some_and(|p| p.blocks > self.control.len())
+        {
+            self.provided.pop();
+        }
+    }
+
+    fn read_line(&mut self, span: Span) -> Result<Option<Text>, Trap> {
+        let line = if let Some(provided) = self.provided.last_mut() {
+            provided.line()
+        } else {
+            let input = self.env.input.as_mut();
+            let input = input.expect("the caller checked what the function needs");
+            let most = text::longest(&self.remaining);
+            let line = input.line(most, || self.env.out.flush());
+            line.map_err(|error| match error {
+                ReadError::Unwritten(error) => Trap::Output(error),
+                ReadError::Failed => panic(PANIC_INPUT, span),
+                ReadError::TooLong => panic(PANIC_MEMORY, span),
+            })?
+        };
+        line.map(|line| text::received(line, span, &mut self.env.fuel, &self.remaining))
+            .transpose()
     }
 
     fn invoke(
@@ -960,6 +1085,7 @@ fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
             unreachable!("assignments consume their inputs")
         }
         Rvalue::Text(..)
+        | Rvalue::ReadLine(_)
         | Rvalue::EmptyArray(..)
         | Rvalue::EmptyMap(..)
         | Rvalue::Map { .. }

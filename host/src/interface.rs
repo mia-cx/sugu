@@ -11,7 +11,7 @@ use std::rc::Rc;
 use crate::ast::{File, Import};
 use crate::cache::{Digest, sha256};
 use crate::diag::{Code, Diagnostic, Span};
-use crate::ir::{Definition, Mode, Ty};
+use crate::ir::{Definition, Mode, Services, Ty};
 use crate::{lexer, lower, parser};
 
 /// Everything a call is checked against. Parameter names and their order are
@@ -21,6 +21,8 @@ pub struct Signature {
     pub params: Vec<(String, Ty)>,
     pub modes: Vec<Mode>,
     pub ret: Option<Ty>,
+    /// What the declaration names. The checker works out the rest.
+    pub needs: Services,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -229,10 +231,13 @@ impl Signature {
             )?;
         }
         f.write_str(")")?;
-        match &self.ret {
-            Some(ty) => write!(f, " -> {}", name_of(ty)),
-            None => Ok(()),
+        if let Some(ty) = &self.ret {
+            write!(f, " -> {}", name_of(ty))?;
         }
+        if !self.needs.is_empty() {
+            write!(f, " needs {{{}}}", self.needs)?;
+        }
+        Ok(())
     }
 }
 

@@ -28,13 +28,19 @@ fn moving_a_function_changes_reported_locations_but_preserves_its_body() {
         after.modules[""].functions["fail"].body
     );
     for (program, line) in [(before, 3), (after, 5)] {
-        let Err((_, interp::Trap::Panic { message, span })) = interp::run(program, &mut Vec::new())
+        let Err((_, interp::Trap::Panic { message, span })) = start(program, &mut Vec::new())
         else {
             panic!("expected division by zero");
         };
         assert_eq!(message, "division by zero");
         assert_eq!(span, Span { line, col: 11 });
     }
+}
+
+/// Runs a program without arguments or input.
+fn start(program: Program, out: &mut Vec<u8>) -> Result<u8, (std::rc::Rc<str>, interp::Trap)> {
+    let mut input = interp::Input::new(std::io::empty());
+    interp::run(program, Vec::new(), &mut input, out, &mut Vec::new())
 }
 
 /// A package on disk, removed when dropped.
@@ -59,8 +65,8 @@ impl Package {
     /// Interprets the package. A panic is its message, module and position.
     fn interpret(&self) -> (String, Option<(String, String, Span)>) {
         let mut out = Vec::new();
-        let panic = match interp::run(self.compile(), &mut out) {
-            Ok(()) => None,
+        let panic = match start(self.compile(), &mut out) {
+            Ok(_) => None,
             Err((module, interp::Trap::Panic { message, span })) => {
                 Some((message.to_string(), module.to_string(), span))
             }

@@ -11,8 +11,8 @@ use crate::diag::{Code, Diagnostic, Span};
 use crate::interface::{Interface, Signature};
 use crate::ir::{
     Argument, BinOp, Callee, Definition, Function, HostSig, Local, LocalId, MAX_FRAME, MapOp,
-    MatchMode, Mode, Module, Offset, Operand, Place, Rvalue, Step, Stmt, Symbol, TextOp, Ty,
-    Variants,
+    MatchMode, Mode, Module, Offset, Operand, Place, Rvalue, Services, Step, Stmt, Symbol, TextOp,
+    Ty, Variants,
 };
 
 /// Boxed, because every nested expression keeps room for one on the stack.
@@ -33,7 +33,16 @@ struct Scope<'a> {
 }
 
 /// Functions every program has. No other function or type may take their names.
-pub const PRELUDE: [&str; 7] = ["print", "expect", "replace", "Ok", "Err", "Some", "Map"];
+pub const PRELUDE: [&str; 8] = [
+    "print",
+    "printError",
+    "expect",
+    "replace",
+    "Ok",
+    "Err",
+    "Some",
+    "Map",
+];
 
 /// Keep array lengths distinct from integer fields named `length`.
 pub const EXPECT_LENGTH: usize = 3;
@@ -129,11 +138,14 @@ pub fn module(
                 let message = "the program has no `fn main()`";
                 errors.push(Diagnostic::new(Code::MissingMain, start, message));
             }
-            Some(main) if !main.params.is_empty() || main.ret.is_some() => {
-                let message = "`main` must take no parameters and return no value";
-                errors.push(Diagnostic::new(Code::InvalidMain, main.span, message));
+            Some(main) => {
+                if let Some(Some(sig)) = sigs.get("main")
+                    && !starts_program(sig)
+                {
+                    let message = "`main` takes nothing or one `Array<String>`, and returns nothing or an Int";
+                    errors.push(Diagnostic::new(Code::InvalidMain, main.span, message));
+                }
             }
-            Some(_) => {}
         }
     }
     if tests {
@@ -162,6 +174,7 @@ pub fn module(
                         .map(|(position, ty)| (format!("#{position}"), ty.clone()))
                         .collect(),
                     ret: host.ret.clone(),
+                    needs: Services::default(),
                 },
             )
         })
@@ -174,6 +187,7 @@ pub fn module(
     };
     let mut strings = Vec::new();
     let mut functions = BTreeMap::new();
+    let mut uses = BTreeMap::new();
     let mut complete = true;
     for decl in decls {
         let (name, sig) = scope.functions.get_key_value(decl.name.as_str()).unwrap();
@@ -182,8 +196,9 @@ pub fn module(
             continue;
         };
         match lower_function(&scope, decl, sig, &mut strings, false) {
-            Ok(function) => {
+            Ok((function, used)) => {
                 functions.insert(name.clone(), function);
+                uses.insert(name.clone(), used);
             }
             Err(error) => {
                 complete = false;
@@ -195,17 +210,24 @@ pub fn module(
         params: Vec::new(),
         modes: Vec::new(),
         ret: None,
+        needs: Services::default(),
     };
     for test in file.tests.iter().filter(|_| tests) {
         match lower_function(&scope, test, &nothing, &mut strings, true) {
-            Ok(function) => {
-                functions.insert(test_name(&test.name).into(), function);
+            Ok((function, used)) => {
+                let name: Rc<str> = test_name(&test.name).into();
+                functions.insert(name.clone(), function);
+                uses.insert(name, used);
             }
             Err(error) => {
                 complete = false;
                 errors.extend(error.map(|error| *error));
             }
         }
+    }
+    if complete {
+        // A broken body hides what it uses, so the others would get false errors.
+        errors.extend(settle_needs(file, tests, &uses, &mut functions));
     }
     if !complete || !errors.is_empty() {
         return Err(errors);
@@ -215,6 +237,106 @@ pub fn module(
         strings,
         types: scope.types.local,
     })
+}
+
+/// Whether a program can start with a `main` like this.
+fn starts_program(main: &Signature) -> bool {
+    let arguments = matches!((main.params.as_slice(), main.modes.as_slice()),
+        ([(_, Ty::Array(item))], [Mode::Value]) if **item == Ty::String);
+    (main.params.is_empty() || arguments) && matches!(main.ret, None | Some(Ty::Int))
+}
+
+/// One place in a function that may use a service.
+struct Use {
+    /// What the callee is called, for messages.
+    name: String,
+    /// A function of this module, whose needs may not be known yet.
+    local: Option<Rc<str>>,
+    services: Services,
+    /// What `provide` blocks around it give.
+    provided: Services,
+    span: Span,
+}
+
+impl Use {
+    fn services(&self, functions: &BTreeMap<Rc<str>, Function>) -> Services {
+        let local = self.local.as_ref().map(|name| functions[name].needs);
+        let all = self.services.with(local.unwrap_or_default());
+        all.without(self.provided)
+    }
+}
+
+/// Works out what every function needs, and compares it with what they declare.
+fn settle_needs(
+    file: &ast::File,
+    tests: bool,
+    uses: &BTreeMap<Rc<str>, Vec<Use>>,
+    functions: &mut BTreeMap<Rc<str>, Function>,
+) -> Vec<Diagnostic> {
+    // Start where a service is used, and go from there to every caller.
+    let mut callers: BTreeMap<&Rc<str>, Vec<(&Rc<str>, Services)>> = BTreeMap::new();
+    let mut open = Vec::new();
+    for (name, uses) in uses {
+        for used in uses {
+            if let Some(callee) = &used.local {
+                callers
+                    .entry(callee)
+                    .or_default()
+                    .push((name, used.provided));
+            }
+            open.push((name, used.services.without(used.provided)));
+        }
+    }
+    while let Some((name, services)) = open.pop() {
+        let function = functions.get_mut(name).expect("lowered with its uses");
+        let new = services.without(function.needs);
+        if new.is_empty() {
+            continue;
+        }
+        function.needs = function.needs.with(new);
+        let callers = callers.get(name).into_iter().flatten();
+        open.extend(callers.map(|(caller, provided)| (*caller, new.without(*provided))));
+    }
+    let mut errors = Vec::new();
+    for decl in &file.functions {
+        let name = decl.name.as_str();
+        let needs = functions[name].needs;
+        let named = |(service, _): &(String, Span)| Services::named(service).unwrap_or_default();
+        let declared = decl.needs.iter().flatten();
+        let declared = declared.fold(Services::default(), |all, s| all.with(named(s)));
+        let missing = needs.without(declared);
+        if !missing.is_empty() && (decl.export.is_some() || decl.needs.is_some()) {
+            let through = uses[name]
+                .iter()
+                .find(|used| !used.services(functions).without(declared).is_empty())
+                .expect("a need comes from somewhere");
+            let message = format!(
+                "`{name}` needs {missing} to call `{}`. Write `needs {{{needs}}}` before its body",
+                through.name
+            );
+            errors.push(Diagnostic::new(Code::MissingNeeds, decl.span, message));
+            continue;
+        }
+        let unused = decl.needs.iter().flatten();
+        let mut unused = unused.filter(|s| !named(s).without(needs).is_empty());
+        if let Some((service, span)) = unused.next() {
+            let message = format!("`{name}` doesn't use {service}");
+            errors.push(Diagnostic::new(Code::UnusedNeeds, *span, message));
+        }
+    }
+    for test in file.tests.iter().filter(|_| tests) {
+        let uses = &uses[test_name(&test.name).as_str()];
+        let open = |used: &&Use| !used.services(functions).is_empty();
+        if let Some(used) = uses.iter().find(open) {
+            let message = format!(
+                "`{}` needs {}, and a test has to provide it, as in `provide {{Input = \"a line\\n\"}} {{ ... }}`",
+                used.name,
+                used.services(functions)
+            );
+            errors.push(Diagnostic::new(Code::MissingNeeds, used.span, message));
+        }
+    }
+    errors
 }
 
 pub(crate) fn signature(
@@ -251,7 +373,28 @@ pub(crate) fn signature(
     }
     let ret = decl.ret.as_ref().map(|ty| types.resolve(ty)).transpose()?;
     let modes = decl.params.iter().map(|p| p.mode).collect();
-    Ok(Signature { params, modes, ret })
+    let mut needs = Services::default();
+    for service in decl.needs.iter().flatten() {
+        let found = service_named(service)?;
+        if needs.with(found) == needs {
+            let message = format!("`{}` is named twice", service.0);
+            return Err(error(Code::DuplicateName, service.1, message));
+        }
+        needs = needs.with(found);
+    }
+    Ok(Signature {
+        params,
+        modes,
+        ret,
+        needs,
+    })
+}
+
+fn service_named((name, span): &(String, Span)) -> LResult<Services> {
+    Services::named(name).ok_or_else(|| {
+        let message = format!("no service is called `{name}`. The only one so far is `Input`");
+        error(Code::UnknownService, *span, message)
+    })
 }
 
 pub(crate) struct Types<'a> {
@@ -415,7 +558,7 @@ fn lower_function(
     sig: &Signature,
     strings: &mut Vec<Rc<str>>,
     test: bool,
-) -> LResult<Function> {
+) -> LResult<(Function, Vec<Use>)> {
     if test && !checks_something(&decl.body) {
         let message = "this test has no `expect`, so it cannot fail";
         return Err(error(Code::UselessTest, decl.span, message));
@@ -428,6 +571,8 @@ fn lower_function(
         sig,
         strings,
         callees: Vec::new(),
+        uses: Vec::new(),
+        provided: Services::default(),
         locals: Vec::new(),
         scopes: vec![Vec::new()],
         reservations: Vec::new(),
@@ -456,6 +601,7 @@ fn lower_function(
         locals: lower.locals,
         callees: lower.callees,
         ret: sig.ret.clone(),
+        needs: Services::default(),
         body,
     };
     let frame = function.frame();
@@ -467,7 +613,7 @@ fn lower_function(
         );
         return Err(error(Code::TooLarge, decl.span, message));
     }
-    Ok(function)
+    Ok((function, lower.uses))
 }
 
 /// A structural check: nothing after these statements in the same block runs.
@@ -478,6 +624,7 @@ fn always_returns(stmts: &[ast::Stmt]) -> bool {
     stmts.iter().any(|stmt| match stmt {
         ast::Stmt::Return { .. } | ast::Stmt::Break(_) | ast::Stmt::Continue(_) => true,
         ast::Stmt::Match { arms, .. } => arms.iter().all(|arm| always_returns(&arm.body)),
+        ast::Stmt::Provide { body, .. } => always_returns(body),
         ast::Stmt::If {
             then_body,
             else_body,
@@ -503,13 +650,27 @@ fn checks_something(stmts: &[ast::Stmt]) -> bool {
             else_body,
             ..
         } => checks_something(then_body) || checks_something(else_body),
-        ast::Stmt::While { body, .. } | ast::Stmt::For { body, .. } => checks_something(body),
+        ast::Stmt::While { body, .. }
+        | ast::Stmt::For { body, .. }
+        | ast::Stmt::Provide { body, .. } => checks_something(body),
         ast::Stmt::Let { .. }
         | ast::Stmt::Assign { .. }
         | ast::Stmt::Break(_)
         | ast::Stmt::Continue(_)
         | ast::Stmt::Return { .. } => false,
     })
+}
+
+/// Only the library's own `std::input` reaches the input itself. No package can have a
+/// module of that name.
+fn reads_input(callee: &ast::Callee, module: &str) -> bool {
+    module == "std::input"
+        && matches!(&callee.qualifier, Some((name, _)) if name == "Input")
+        && callee.name == "readLine"
+}
+
+fn is_print(callee: &ast::Callee) -> bool {
+    callee.qualifier.is_none() && matches!(callee.name.as_str(), "print" | "printError")
 }
 
 fn is_expect(callee: &ast::Callee) -> bool {
@@ -605,6 +766,9 @@ struct FnLower<'a> {
     sig: &'a Signature,
     strings: &'a mut Vec<Rc<str>>,
     callees: Vec<Symbol>,
+    uses: Vec<Use>,
+    /// What `provide` blocks around the current statement give.
+    provided: Services,
     locals: Vec<Local>,
     /// Visible variables, innermost block last.
     scopes: Vec<Vec<(String, Named)>>,
@@ -770,6 +934,23 @@ impl<'a> FnLower<'a> {
                 self.branches(cond, then_body, else_body, out)?;
             }
             ast::Stmt::Match { input, arms } => self.match_cases(input, arms, out)?,
+            ast::Stmt::Provide {
+                service,
+                value,
+                body,
+            } => {
+                let given = service_named(service)?;
+                if !self.test {
+                    let message = "only a test can provide a service. A program gets its input from whoever starts it";
+                    return Err(error(Code::ProvideOutsideTest, service.1, message));
+                }
+                let text = self.typed_operand(value, Ty::String, "the input", out)?;
+                let before = self.provided;
+                self.provided = before.with(given);
+                let body = self.block(body)?;
+                self.provided = before;
+                out.push(Stmt::Provide { text, body });
+            }
             ast::Stmt::While { cond, body } => {
                 // The condition is lowered inside the loop so it reruns before
                 // every iteration.
@@ -1365,9 +1546,12 @@ impl<'a> FnLower<'a> {
             }
             return Ok(());
         }
-        if callee.qualifier.is_none() && callee.name == "print" {
+        if is_print(callee) {
             let values = self.print_arguments(args, span, out)?;
-            out.push(Stmt::Print(values));
+            out.push(Stmt::Print {
+                values,
+                error: callee.name == "printError",
+            });
             return Ok(());
         }
         if is_expect(callee) {
@@ -1694,8 +1878,24 @@ impl<'a> FnLower<'a> {
                 let message = format!("module `{path}` does not export `{name}`");
                 return Err(error(Code::NotExported, callee.span, message));
             };
+            if !export.signature.needs.is_empty() {
+                self.uses.push(Use {
+                    name: format!("{alias}#{name}"),
+                    local: None,
+                    services: export.signature.needs,
+                    provided: self.provided,
+                    span: callee.span,
+                });
+            }
             (path, Rc::from(name), &export.signature)
         } else if let Some((name, sig)) = self.scope.functions.get_key_value(name) {
+            self.uses.push(Use {
+                name: name.to_string(),
+                local: Some(name.clone()),
+                services: Services::default(),
+                provided: self.provided,
+                span: callee.span,
+            });
             (self.scope.path, name.clone(), sig.as_ref().ok_or(None)?)
         } else {
             return self
@@ -2472,6 +2672,21 @@ impl<'a> FnLower<'a> {
                 if is_map_call(callee) {
                     return self.map_call(callee, args, span, out);
                 }
+                if reads_input(callee, self.scope.path) && args.is_empty() {
+                    self.uses.push(Use {
+                        name: "Input#readLine".into(),
+                        local: None,
+                        services: Services::INPUT,
+                        provided: self.provided,
+                        span,
+                    });
+                    let line = Rc::new(Variants {
+                        value: Ty::String,
+                        error: None,
+                    });
+                    let span = Offset::between(self.origin, span);
+                    return Ok((Rvalue::ReadLine(span), Ty::Variant(line)));
+                }
                 if is_string_call(callee) {
                     return self.string_call(callee, args, span, out);
                 }
@@ -2480,7 +2695,7 @@ impl<'a> FnLower<'a> {
                         error(Code::NoValue, span, "`Array#push` returns no value")
                     });
                 }
-                if callee.qualifier.is_none() && name == "print" {
+                if is_print(callee) {
                     return Err(error(
                         Code::NoValue,
                         span,

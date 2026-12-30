@@ -153,6 +153,8 @@ fn run_one(
     };
     let env = Env {
         out: output,
+        err: None,
+        input: None,
         host: &mut expect,
         fuel: Some(limit),
         heap_limit: interp::DEFAULT_HEAP_LIMIT,

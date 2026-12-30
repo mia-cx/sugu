@@ -364,8 +364,8 @@ const MUTANTS: &[Mutant] = &[
     },
     Mutant {
         mistake: "strings lose their last byte",
-        original: "value.len, stdout",
-        replacement: "value.len - (value.len > 0), stdout",
+        original: "value.len, to",
+        replacement: "value.len - (value.len > 0), to",
         noticed_by: "run/strings.sg",
     },
 ];

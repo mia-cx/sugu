@@ -188,6 +188,24 @@ fn possible(
         .filter_map(|piece| Some((piece.tok.as_ref()?, piece)))
         .skip_while(|(_, piece)| (piece.line, piece.col) != (name.line, name.col))
         .collect();
+    // The braces of `needs {Input}` come before those of the body, unless `needs` is the
+    // name of the result's type.
+    let brace = |from: usize| {
+        let mut rest = code.iter().enumerate().skip(from);
+        rest.find(|(_, (tok, _))| **tok == Tok::LBrace)
+            .map(|(at, _)| at)
+    };
+    let body = brace(0).and_then(|first| {
+        let before = |back: usize| Some(code.get(first.checked_sub(back)?)?.0);
+        let services = matches!(before(1), Some(Tok::Ident(word)) if word == "needs")
+            && !matches!(before(2), Some(Tok::Arrow | Tok::ColonColon));
+        if services {
+            brace(first + 1)
+        } else {
+            Some(first)
+        }
+    });
+    let body = body.unwrap_or(code.len());
     let end = |piece: &Piece| piece.start + piece.text.chars().count();
     let mut faults = Vec::new();
     let mut plant = |from: &Piece, to: &Piece, now: &str| {
@@ -227,7 +245,7 @@ fn possible(
         });
     };
     let mut depth = 0;
-    for (at, (tok, piece)) in code.iter().enumerate() {
+    for (at, (tok, piece)) in code.iter().enumerate().skip(body) {
         match tok {
             Tok::LBrace => depth += 1,
             Tok::RBrace if depth == 1 => break,

@@ -1,0 +1,15 @@
+/// The next line of the input without its line end, or `None` at the end. A line ends with
+/// `\n` or `\r\n`, and the last one counts without either. Bytes that aren't UTF-8 become `�`.
+export fn line() -> Option<String> needs {Input} {
+    return Input#readLine()
+}
+
+test "gives one line after another" {
+    provide {Input = "a\r\n\nb"} {
+        expect(line(), Some("a"))
+        expect(line(), Some(""))
+        expect(line(), Some("b"))
+        expect(line(), None)
+        expect(line(), None)
+    }
+}

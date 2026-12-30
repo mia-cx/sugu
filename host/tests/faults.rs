@@ -237,3 +237,27 @@ fn a_loop_that_never_runs_is_a_fault() {
     let missed = "a.sg:3:10: `0..n` can be `0..0` and no test fails\n";
     assert!(text.contains(missed), "{text}");
 }
+
+#[test]
+fn services_in_the_signature_do_not_hide_the_body() {
+    let source = r#"import std::input
+fn long(limit: Int) -> Bool needs {Input} {
+    match input#line() {
+        Some(line) => return String#len(line) > limit
+        None => return false
+    }
+}
+struct needs { x: Int }
+fn other(x: Int) -> needs { return needs(x: x + 1) }
+fn main() {}
+test "long" {
+    provide {Input = "abc\n"} { expect(long(1), true) }
+    expect(other(1).x, 2)
+}
+"#;
+    let dir = Folder::new("services", &[("a.sg", source)]);
+    let (_, text) = dir.test(&["--faults", "a.sg"]);
+    // The test never compares equal lengths, and never reaches the end of the input.
+    assert!(text.contains("a.sg:4:47: `>` can be `>=`"), "{text}");
+    assert!(!text.contains("a.sg:9:"), "{text}");
+}

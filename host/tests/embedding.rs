@@ -908,3 +908,74 @@ fn maps_count_toward_the_heap_limit_and_reuse_removed_entries() {
         int(0)
     );
 }
+
+#[test]
+fn a_host_decides_whether_a_script_gets_input() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            "import std::input\nfn pure() -> Int { return 7 }\n\
+             fn next() -> String {\nmatch input#line() {\nSome(line) => return line\nNone => return \"end\"\n}\n}\n\
+             fn show() { print(\"before\")\nprintError(next()) }",
+        )
+        .unwrap();
+    // Only the function that is called counts, and nothing of it runs.
+    assert_eq!(runtime.call(&script, "pure", &[]).unwrap(), int(7));
+    let refused = runtime.call(&script, "show", &[]).unwrap_err();
+    assert!(
+        matches!(&refused, CallError::MissingService { function, service }
+        if function == "show" && service == "Input")
+    );
+    assert_eq!(runtime.take_output(), "");
+
+    runtime.set_input(&b"a\nb\nc"[..]);
+    runtime.call(&script, "show", &[]).unwrap();
+    assert_eq!(runtime.take_output(), "before\n");
+    assert_eq!(runtime.take_errors(), "a\n");
+    // The next call goes on after the line that was read.
+    for line in ["b", "c", "end", "end"] {
+        let next = runtime.call(&script, "next", &[]).unwrap();
+        assert_eq!(next, Some(Value::from(line)));
+    }
+}
+
+#[test]
+fn a_line_end_takes_no_memory() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile("import std::input\nfn go() { input#line() }")
+        .unwrap();
+    // One text of a byte, and the same bytes with either line end.
+    let part = "x".repeat(65_535);
+    let boundary = format!("{part}\r\n");
+    for (limit, input) in [
+        (97, "a\n"),
+        (97, "a\r\n"),
+        (0, "\n"),
+        (0, "\r\n"),
+        (65_535 + 96, &boundary),
+    ] {
+        runtime.set_heap_limit(limit);
+        runtime.set_input(std::io::Cursor::new(input.to_string()));
+        runtime.call(&script, "go", &[]).unwrap();
+    }
+    runtime.set_heap_limit(97);
+    for input in ["ab\n", "a\r", "a\r\r\n"] {
+        runtime.set_input(input.as_bytes());
+        let error = runtime.call(&script, "go", &[]).unwrap_err();
+        assert!(error.to_string().contains("out of memory"), "{input:?}");
+    }
+}
+
+#[test]
+fn a_long_line_stops_at_the_heap_limit() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile("import std::input\nfn go() { input#line() }")
+        .unwrap();
+    runtime.set_heap_limit(10_000);
+    // Without the limit, this line would never end.
+    runtime.set_input(std::io::repeat(b'x'));
+    let error = runtime.call(&script, "go", &[]).unwrap_err();
+    assert!(error.to_string().contains("out of memory"), "{error}");
+}

@@ -50,6 +50,8 @@ pub struct FnDecl {
     pub span: Span,
     pub params: Vec<Param>,
     pub ret: Option<TypeName>,
+    /// The services after `needs`, if the function names them.
+    pub needs: Option<Vec<(String, Span)>>,
     pub body: Vec<Stmt>,
 }
 
@@ -123,6 +125,12 @@ pub enum Stmt {
         name: String,
         span: Span,
         over: Over,
+        body: Vec<Stmt>,
+    },
+    /// `provide {Input = value} { ... }`, only in tests.
+    Provide {
+        service: (String, Span),
+        value: Expr,
         body: Vec<Stmt>,
     },
     /// Leaves the innermost loop.
