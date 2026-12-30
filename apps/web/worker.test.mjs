@@ -14,3 +14,4 @@ test('only staging stays out of search', async () => {
   assert.equal((await get('https://staging.sugu.sh/')).headers.get('x-robots-tag'), 'noindex')
   assert.equal((await get('https://sugu.sh/')).headers.get('x-robots-tag'), null)
 })
+// probe
