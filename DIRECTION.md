@@ -112,8 +112,8 @@ Stage 1 of the [build plan](docs/build-plan.md) is done, and
 owned data, is under way.
 
 - **Language.** Programs span several modules and use numbers, text, booleans, nested
-  structs, borrows for the length of a call, and structs with a single owner. Lists, freeing,
-  decimals, `match` and failures with `try` don't exist yet. The
+  structs, borrows for the length of a call, structs with a single owner, and lists that free
+  their own memory. Computed text, decimals, `match` and failures with `try` don't exist yet. The
   [alpha contract](docs/alpha.md) says exactly what works.
 - **Library.** Modules under `std::` ship inside the compiler, starting with `std::math`.
 - **Tools.** One program checks, runs, builds, formats and tests, and gives agents errors
@@ -129,8 +129,8 @@ owned data, is under way.
 ## Immediate priority
 
 Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29:
-one owned list together with its freeing, then text. The standard library grows
-alongside. After that, measure again whether Sugu saves tokens.
+borrowed list elements with the undo test, counting loops and loops over lists, then text.
+The standard library grows alongside. After that, measure again whether Sugu saves tokens.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.
 

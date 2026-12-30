@@ -465,6 +465,7 @@ fn always_returns(stmts: &[ast::Stmt]) -> bool {
         ast::Stmt::Let { .. }
         | ast::Stmt::Assign { .. }
         | ast::Stmt::While { .. }
+        | ast::Stmt::For { .. }
         | ast::Stmt::Expr(_) => false,
     })
 }
@@ -480,7 +481,7 @@ fn checks_something(stmts: &[ast::Stmt]) -> bool {
             else_body,
             ..
         } => checks_something(then_body) || checks_something(else_body),
-        ast::Stmt::While { body, .. } => checks_something(body),
+        ast::Stmt::While { body, .. } | ast::Stmt::For { body, .. } => checks_something(body),
         ast::Stmt::Let { .. } | ast::Stmt::Assign { .. } | ast::Stmt::Return { .. } => false,
     })
 }
@@ -558,10 +559,7 @@ impl<'a> FnLower<'a> {
                 ty,
                 value,
             } => {
-                if self.lookup(name).is_some() {
-                    let message = format!("a variable named `{name}` is already visible here");
-                    return Err(error(Code::DuplicateName, *span, message));
-                }
+                self.unused(name, *span)?;
                 let declared_ty = ty
                     .as_ref()
                     .map(|ty| self.scope.types.resolve(ty))
@@ -642,18 +640,70 @@ impl<'a> FnLower<'a> {
                     else_body: vec![Stmt::Break],
                 });
                 looped.extend(self.block(body)?);
-                if !always_returns(body) {
-                    for (&id, &at) in &self.moved {
-                        if !entry.contains_key(&id) {
-                            let name = &self.locals[id].name;
-                            let message =
-                                format!("assign a new value to `{name}` before the next iteration");
-                            return Err(error(Code::MovedValue, at, message));
-                        }
-                    }
-                }
+                self.ready_again(&entry, body)?;
                 // A loop may stop at the very first condition.
                 self.moved = exit;
+                out.push(Stmt::Loop(looped));
+            }
+            ast::Stmt::For {
+                name,
+                span,
+                from,
+                to,
+                body,
+            } => {
+                self.unused(name, *span)?;
+                let from = self.typed_operand(from, Ty::Int, "a range", out)?;
+                let next = self.temp(Ty::Int);
+                out.push(Stmt::Assign {
+                    dst: next,
+                    value: Rvalue::Use(from),
+                });
+                let to = self.typed_operand(to, Ty::Int, "a range", out)?;
+                let end = self.temp(Ty::Int);
+                out.push(Stmt::Assign {
+                    dst: end,
+                    value: Rvalue::Use(to),
+                });
+                self.finish_temps(out, None);
+
+                let entry = self.moved.clone();
+                let cond = self.temp(Ty::Bool);
+                let at = Offset::between(self.origin, *span);
+                let binary = |op, rhs| Rvalue::Binary {
+                    op,
+                    lhs: Operand::Local(next),
+                    rhs,
+                    span: at,
+                };
+                self.scopes.push(Vec::new());
+                let own = self.declare(name, Ty::Int);
+                let mut looped = vec![
+                    Stmt::Assign {
+                        dst: cond,
+                        value: binary(BinOp::Lt, Operand::Local(end)),
+                    },
+                    Stmt::If {
+                        cond: Operand::Local(cond),
+                        then_body: Vec::new(),
+                        else_body: vec![Stmt::Break],
+                    },
+                    // The body gets a copy, so it can't change how often it runs.
+                    Stmt::Assign {
+                        dst: own,
+                        value: Rvalue::Use(Operand::Local(next)),
+                    },
+                    // Never overflows, because `next` is still below `end`.
+                    Stmt::Assign {
+                        dst: next,
+                        value: binary(BinOp::Add, Operand::Int(1)),
+                    },
+                ];
+                looped.extend(self.block(body)?);
+                self.scopes.pop();
+                self.ready_again(&entry, body)?;
+                // The range may be empty.
+                self.moved = entry;
                 out.push(Stmt::Loop(looped));
             }
             ast::Stmt::Return { span, value } => {
@@ -703,6 +753,28 @@ impl<'a> FnLower<'a> {
                     self.operand(expr, out)?;
                 }
             },
+        }
+        Ok(())
+    }
+
+    /// No variable hides another.
+    fn unused(&self, name: &str, span: Span) -> LResult<()> {
+        if self.lookup(name).is_some() {
+            let message = format!("a variable named `{name}` is already visible here");
+            return Err(error(Code::DuplicateName, span, message));
+        }
+        Ok(())
+    }
+
+    /// What had a value before a loop needs one at the end of its body as well.
+    fn ready_again(&self, entry: &BTreeMap<LocalId, Span>, body: &[ast::Stmt]) -> LResult<()> {
+        let lost = self.moved.iter().find(|(id, _)| !entry.contains_key(id));
+        if let Some((&id, &at)) = lost
+            && !always_returns(body)
+        {
+            let name = &self.locals[id].name;
+            let message = format!("assign a new value to `{name}` before the next iteration");
+            return Err(error(Code::MovedValue, at, message));
         }
         Ok(())
     }
