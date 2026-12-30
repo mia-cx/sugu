@@ -205,7 +205,7 @@ fn prints(stmts: &[Stmt]) -> bool {
 
 /// C needs a complete definition of every field before its containing type.
 fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool, counted: bool) {
-    if !matches!(ty, Ty::Array(_) | Ty::Struct(_)) {
+    if !matches!(ty, Ty::Array(_) | Ty::Struct(_) | Ty::Variant(_)) {
         return;
     }
     let name = c_type(ty);
@@ -215,13 +215,33 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
     if let Ty::Array(item) = ty {
         declare(c, item, declared, heap, counted);
         array_helpers(c, &name, item, heap, counted);
-    } else if let Ty::Struct(def) = ty {
-        for (_, field) in &def.fields {
+    } else {
+        let fields: Vec<_> = match ty {
+            Ty::Struct(def) => def
+                .fields
+                .iter()
+                .map(|(name, ty)| (name.as_str(), ty))
+                .collect(),
+            Ty::Variant(types) => types
+                .payloads()
+                .enumerate()
+                .map(|(i, ty)| (types.tag(i == 0), ty))
+                .collect(),
+            _ => unreachable!(),
+        };
+        let tagged = matches!(ty, Ty::Variant(_));
+        for (_, field) in &fields {
             declare(c, field, declared, heap, counted);
         }
         let _ = writeln!(c, "typedef struct {name} {{");
-        for (index, (field, ty)) in def.fields.iter().enumerate() {
+        if tagged {
+            c.push_str("    bool failed;\n    union {\n");
+        }
+        for (index, (field, ty)) in fields.iter().enumerate() {
             let _ = writeln!(c, "    {} f{index}; /* {field} */", c_type(ty));
+        }
+        if tagged {
+            c.push_str("    };\n");
         }
         let _ = writeln!(c, "}} {name};");
         // Even an empty inline helper can force a large structure through
@@ -243,8 +263,11 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
                 c,
                 "static inline const {name} *retain_{name}(const {name} *value) {{"
             );
-            for (i, (_, field)) in def.fields.iter().enumerate() {
+            for (i, (_, field)) in fields.iter().enumerate() {
                 if field.has_text() {
+                    if tagged {
+                        let _ = write!(c, "    if (value->failed == {i}) ");
+                    }
                     let _ = writeln!(c, "    retain_{}(&value->f{i});", c_type(field));
                 }
             }
@@ -252,8 +275,11 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
         }
         if heap && managed(ty, counted) {
             let _ = writeln!(c, "static inline void drop_{name}({name} *p) {{");
-            for (i, (_, field)) in def.fields.iter().enumerate().rev() {
+            for (i, (_, field)) in fields.iter().enumerate().rev() {
                 if managed(field, counted) {
+                    if tagged {
+                        let _ = write!(c, "    if (p->failed == {i}) ");
+                    }
                     let _ = writeln!(c, "    drop_{}(&p->f{i});", c_type(field));
                 }
             }
@@ -547,7 +573,7 @@ fn emit_function(c: &mut String, prefix: &str, name: &str, function: &Function, 
                 Ty::Int => "0",
                 Ty::Bool => "false",
                 Ty::String => "{0}",
-                Ty::Struct(_) | Ty::Array(_) => "{0}",
+                Ty::Struct(_) | Ty::Array(_) | Ty::Variant(_) => "{0}",
             };
             let _ = writeln!(
                 c,
@@ -646,8 +672,40 @@ impl Emitter<'_> {
 
     fn stmt(&mut self, stmt: &Stmt, depth: usize, cleared: &[LocalId]) {
         match stmt {
+            Stmt::Unpack {
+                value,
+                tag,
+                payloads,
+            } => {
+                let (Operand::Local(src) | Operand::Take(src)) = *value else {
+                    unreachable!()
+                };
+                let source = self.local(src);
+                self.line(depth, &format!("l{tag} = !{source}.failed;"));
+                for (i, dst) in payloads.iter().flatten().enumerate() {
+                    let field = format!("{source}.f{i}");
+                    let payload = if matches!(value, Operand::Take(_)) {
+                        field
+                    } else {
+                        self.retain(field, &self.function.locals[*dst].ty)
+                    };
+                    let branch = if i == 0 {
+                        format!("if (l{tag})")
+                    } else {
+                        "else".into()
+                    };
+                    self.line(depth, &format!("{branch} l{dst} = {payload};"));
+                    self.written[*dst] = true;
+                }
+                if matches!(value, Operand::Take(_))
+                    && managed(&self.function.locals[src].ty, self.counted)
+                {
+                    let ty = c_type(&self.function.locals[src].ty);
+                    self.line(depth, &format!("{source} = ({ty}){{0}};"));
+                }
+            }
             Stmt::CheckBorrow(place) => self.line(depth, &format!("(void)&{};", self.place(place))),
-            Stmt::CompareArray { .. } => unreachable!("tests are interpreted"),
+            Stmt::CompareOwned { .. } => unreachable!("tests are interpreted"),
             Stmt::Drop(id) => {
                 if !managed(&self.function.locals[*id].ty, self.counted) {
                     return;
@@ -711,7 +769,9 @@ impl Emitter<'_> {
                         Ty::Int => "sugu_print_int",
                         Ty::Bool => "sugu_print_bool",
                         Ty::String => "sugu_print_str",
-                        Ty::Struct(_) | Ty::Array(_) => unreachable!("only scalars reach print"),
+                        Ty::Struct(_) | Ty::Array(_) | Ty::Variant(_) => {
+                            unreachable!("only scalars reach print")
+                        }
                     };
                     let operand = self.operand(*operand);
                     self.line(depth, &format!("{helper}({operand});"));
@@ -805,6 +865,14 @@ impl Emitter<'_> {
             Rvalue::Field(place) => {
                 let (s, ty) = self.project(place);
                 self.retain(s, &ty)
+            }
+            Rvalue::Variant { types, ok, value } => {
+                let ty = c_type(&Ty::Variant(types.clone()));
+                let i = usize::from(!ok);
+                match value {
+                    Some(op) => format!("({ty}){{ .failed = {i}, .f{i} = {} }}", self.owned(*op)),
+                    None => format!("({ty}){{ .failed = 1 }}"),
+                }
             }
             Rvalue::Struct { def, fields } => {
                 let values = fields
@@ -959,6 +1027,13 @@ fn c_type(ty: &Ty) -> Cow<'static, str> {
         Ty::Bool => "bool".into(),
         Ty::String => "sugu_str".into(),
         Ty::Array(item) => format!("sugu_array_{}", c_type(item)).into(),
+        Ty::Variant(types) => {
+            let ok = c_type(&types.value);
+            match &types.error {
+                Some(err) => format!("sugu_result_{}_{ok}_{}", ok.len(), c_type(err)).into(),
+                None => format!("sugu_option_{ok}").into(),
+            }
+        }
         Ty::Struct(def) => format!("sugu_type_{}{}", module_prefix(&def.module), def.name).into(),
     }
 }

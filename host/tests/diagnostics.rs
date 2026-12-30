@@ -47,6 +47,102 @@ fn check_json_with(name: &str, files: Files, options: &[&str]) -> (Option<i32>, 
 }
 
 #[test]
+fn results_require_a_known_type_and_exhaustive_handling() {
+    use Code::*;
+    for (body, code) in [
+        ("let r = Ok(1)", TypeMismatch),
+        ("let r: Result<Int, Bool> = Err(1)", TypeMismatch),
+        ("let r: Result<Int, Bool> = Ok(value: 2)", NamedArgument),
+        ("try read()", TypeMismatch),
+        ("match read() { Ok(n) => print(n) }", UnexpectedToken),
+        (
+            "match read() { Err(e) => print(e)\nErr(f) => print(f) }",
+            UnexpectedToken,
+        ),
+        (
+            "match read() { Ok(_) => {}\nErr(e) => {} }",
+            UnexpectedToken,
+        ),
+        ("match 1 { Ok(n) => {}\nErr(e) => {} }", TypeMismatch),
+        (
+            "let r: Result<Int, Array<Int>> = Ok(1)\nmatch r { Ok(n) => {}\nErr(e) => {} }",
+            MoveRequired,
+        ),
+        (
+            "let r = read()\nmatch r { Ok(n) => {}\nErr(e) => {} }\nprint(n)",
+            UnknownVariable,
+        ),
+        (
+            "let rs = [read()]\nArray#remove(&mut rs, 0)",
+            UnhandledResult,
+        ),
+    ] {
+        let source =
+            format!("fn read() -> Result<Int, Bool> {{ return Ok(1) }}\nfn main() {{ {body} }}");
+        assert_eq!(
+            errors(&source).first().map(|d| d.code),
+            Some(code),
+            "{body}"
+        );
+    }
+    let source = "fn read() -> Result<Int, Bool> { return Ok(1) }\nfn run() -> Result<Int, String> { return Ok(try read()) }\nfn main() {}";
+    assert!(errors(source)[0].message.contains("error of type Bool"));
+}
+
+#[test]
+fn option_patterns_and_constructors_must_match_their_context() {
+    use Code::*;
+    for (body, code) in [
+        ("let x = None", TypeMismatch),
+        ("let x = Some(3)", TypeMismatch),
+        ("let x: Option<Int> = Some(true)", TypeMismatch),
+        ("let x: Option<Int> = Ok(3)", TypeMismatch),
+        ("let None = 1", UnexpectedToken),
+        ("let x: Option<Int> = None()", UnexpectedToken),
+        ("match item { Some(x) => {} }", UnexpectedToken),
+        ("match item { None => {}\nNone => {} }", UnexpectedToken),
+        (
+            "match item { None(x) => {}\nSome(v) => {} }",
+            UnexpectedToken,
+        ),
+        ("match item { Ok(x) => {}\nNone => {} }", UnexpectedToken),
+        ("match item { Ok(x) => {}\nErr(e) => {} }", TypeMismatch),
+        (
+            "let xs: Option<Array<Int>> = None\nmatch xs { None => {}\nSome(x) => {} }",
+            MoveRequired,
+        ),
+    ] {
+        let source = format!("fn main() {{ let item: Option<Int> = None\n{body} }}");
+        assert_eq!(
+            errors(&source).first().map(|d| d.code),
+            Some(code),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn try_explains_how_to_convert_between_an_option_and_a_result() {
+    for (input, output, arm) in [
+        (
+            "Option<Int>",
+            "Result<Int, String>",
+            "None => return Err(...)",
+        ),
+        (
+            "Result<Int, String>",
+            "Option<Int>",
+            "Err(reason) => return None",
+        ),
+    ] {
+        let source =
+            format!("fn read(x: {input}) -> {output} {{ try x\nreturn read(x) }}\nfn main() {{}}");
+        let found = errors(&source);
+        assert!(found[0].message.contains(arm), "{}", found[0].message);
+    }
+}
+
+#[test]
 fn assignment_starts_with_a_bare_variable_even_for_nested_fields() {
     let program = |target: &str| {
         format!(
@@ -163,6 +259,10 @@ fn every_code_names_the_mistake_it_describes() {
         (Code::TypeMismatch, "fn main() { let a: Bool = 1 }"),
         (Code::TypeMismatch, "fn main() { print(1 + true) }"),
         (Code::MisplacedExpect, "fn main() { expect(1 + 1, 2) }"),
+        (
+            Code::UnhandledResult,
+            "fn read() -> Result<Int, String> { return Ok(1) }\nfn main() { read() }",
+        ),
         (Code::NoValue, "fn main() { let a = print(1) }"),
         (Code::ReturnValue, "fn main() { return 1 }"),
         (Code::MissingReturn, "fn main() { }\nfn a() -> Int { }"),

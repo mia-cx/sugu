@@ -113,8 +113,8 @@ owned data, is under way.
 
 - **Language.** Programs span several modules and use numbers, text, booleans, nested
   structs, borrows for the length of a call, structs with a single owner, and lists that free
-  their own memory, text that programs can build, and loops over numbers and lists.
-  Decimals, `match` and failures with `try` don't exist yet. The
+  their own memory, text that programs can build, loops over numbers and lists, and failures
+  with `Result`, `try` and `match`. Decimals, maps and a program's own enums don't exist yet. The
   [alpha contract](docs/alpha.md) says exactly what works.
 - **Library.** Modules under `std::` ship inside the compiler: `std::math` and `std::text`.
 - **Tools.** One program checks, runs, builds, formats and tests, and gives agents errors
@@ -130,14 +130,13 @@ owned data, is under way.
 ## Immediate priority
 
 Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29.
-Lists, loops and text work. Next come failures with `Result`, `try` and a small `match`,
-and with them finding text and reading numbers. The standard library grows alongside.
+Lists, loops, text and failures work. Next comes `Option`, and with it finding text. The standard library grows alongside.
 Measure again whether Sugu saves tokens, with changes to existing code.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.
 
 Stage zero uses Rust. A first parser and checking pass
-[written in Sugu](https://github.com/mia-cx/sugu/pull/120) agrees with it on every input
+[written in Sugu](docs/research/interface-parser.md) agrees with it on every input
 tried, with 19% more tokens and about half the speed of the same subset in Rust. So a port
 looks feasible, and the Rust version stays the main one until the language can report
 failures. Stable F# is the fallback if Rust needs too much scaffolding. Repeat the

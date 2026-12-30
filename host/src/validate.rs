@@ -83,15 +83,41 @@ impl Checker<'_> {
 
     fn stmt(&self, stmt: &Stmt, loop_depth: u32) -> Result<(), String> {
         match stmt {
+            Stmt::Unpack {
+                value,
+                tag,
+                payloads,
+            } => {
+                let Ty::Variant(types) = self.operand(*value)? else {
+                    return Err("unpacking a value without variants".into());
+                };
+                if payloads[0].is_none()
+                    || payloads[1].is_some() != types.error.is_some()
+                    || payloads[0] == payloads[1]
+                    || payloads.contains(&Some(*tag))
+                    || std::iter::once(tag)
+                        .chain(payloads.iter().flatten())
+                        .any(|id| *id < self.function.param_modes.len())
+                {
+                    return Err(
+                        "unpacking requires a fresh slot for the tag and each payload".into(),
+                    );
+                }
+                expect(Ty::Bool, self.local(*tag)?, "variant tag")?;
+                for (&id, ty) in payloads.iter().flatten().zip(types.payloads()) {
+                    expect(ty.clone(), self.local(id)?, "variant payload")?;
+                }
+                Ok(())
+            }
             Stmt::CheckBorrow(place) => self.place(place).map(|_| ()),
-            Stmt::CompareArray { values, ty, .. } => {
-                if !matches!(ty, Ty::Array(_))
+            Stmt::CompareOwned { values, ty, .. } => {
+                if !matches!(ty, Ty::Array(_) | Ty::Variant(_))
                     || self.program.hosts.len() <= crate::lower::EXPECT_LENGTH
                 {
-                    return Err("invalid array expectation".into());
+                    return Err("invalid aggregate expectation".into());
                 }
                 for place in values {
-                    expect(ty.clone(), self.place(place)?, "array expectation")?;
+                    expect(ty.clone(), self.place(place)?, "aggregate expectation")?;
                 }
                 Ok(())
             }
@@ -137,7 +163,10 @@ impl Checker<'_> {
             Stmt::Call { callee, args, .. } => self.call(callee, args).map(|_| ()),
             Stmt::Print(values) => {
                 for value in values {
-                    if matches!(self.operand(*value)?, Ty::Struct(_) | Ty::Array(_)) {
+                    if matches!(
+                        self.operand(*value)?,
+                        Ty::Struct(_) | Ty::Array(_) | Ty::Variant(_)
+                    ) {
                         return Err("printing an entire struct".into());
                     }
                 }
@@ -241,6 +270,16 @@ impl Checker<'_> {
                     return Err("copy of a move-only field".into());
                 }
                 Ok(ty)
+            }
+            Rvalue::Variant { types, ok, value } => {
+                match (types.payload(*ok), value) {
+                    (Some(ty), Some(op)) => {
+                        expect(ty.clone(), self.operand(*op)?, "variant payload")?
+                    }
+                    (None, None) => {}
+                    _ => return Err("wrong number of variant payloads".into()),
+                }
+                Ok(Ty::Variant(types.clone()))
             }
             Rvalue::Struct { def, fields } => {
                 if fields.len() != def.fields.len() {
@@ -432,7 +471,8 @@ fn returns(stmts: &[Stmt]) -> bool {
             ..
         } => returns(then_body) && returns(else_body),
         Stmt::CheckBorrow(_)
-        | Stmt::CompareArray { .. }
+        | Stmt::Unpack { .. }
+        | Stmt::CompareOwned { .. }
         | Stmt::Push { .. }
         | Stmt::Drop(_)
         | Stmt::Assign { .. }

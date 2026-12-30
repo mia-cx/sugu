@@ -1,0 +1,13 @@
+// std::math
+/// The smaller of two numbers.
+fn min(a: Int, b: Int) -> Int
+
+/// The larger of two numbers.
+fn max(a: Int, b: Int) -> Int
+
+/// `n`, or the end of the range from `low` to `high` that is nearest to it.
+/// If `low` is larger than `high`, the result is `high`.
+fn clamp(n: Int, low: Int, high: Int) -> Int
+
+/// The distance of `n` from 0. Panics for -2147483648, whose distance is no `Int`.
+fn abs(n: Int) -> Int

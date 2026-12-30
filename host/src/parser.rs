@@ -1,7 +1,7 @@
 //! Recursive-descent parser. Stops at the first syntax error.
 
 use crate::ast::{
-    Arg, BinOp, Callee, Expr, ExprKind, File, FnDecl, Import, Over, Param, Stmt, StructDecl,
+    Arg, Arm, BinOp, Callee, Expr, ExprKind, File, FnDecl, Import, Over, Param, Stmt, StructDecl,
     TypeName,
 };
 use crate::diag::{Code, Diagnostic, Span};
@@ -315,29 +315,33 @@ impl Parser {
                 "only parameters can have a borrowed type",
             ));
         }
-        let mut arrays = 0;
-        while self.peek_at(1) == &Tok::ArrayOpen {
-            self.bump();
-            self.bump();
-            arrays += 1;
-            self.check_nesting(self.depth + arrays)?;
-        }
         let (mut name, mut span) = self.ident("a type")?;
+        if self.eat(&Tok::TypeOpen) {
+            self.enter()?;
+            let first = self.type_name()?;
+            let ty = if name == "Result" {
+                self.expect(Tok::Comma, "`,` and an error type")?;
+                TypeName::Result(Box::new([first, self.type_name()?]), span)
+            } else if name == "Option" {
+                TypeName::Option(Box::new(first), span)
+            } else {
+                TypeName::Array(Box::new(first))
+            };
+            self.expect(Tok::TypeClose, "`>`")?;
+            self.depth -= 1;
+            return Ok(ty);
+        }
         let mut qualifier = None;
         if self.eat(&Tok::ColonColon) {
             qualifier = Some((name, span));
             (name, span) = self.ident("a type name after `::`")?;
         }
-        for _ in 0..arrays {
-            self.expect(Tok::ArrayClose, "`>`")?;
-        }
-        Ok(TypeName {
-            arrays: arrays as usize,
+        Ok(TypeName::Named(Callee {
             name,
             span,
             qualifier,
             is_type: true,
-        })
+        }))
     }
 
     fn block(&mut self) -> PResult<Vec<Stmt>> {
@@ -380,6 +384,7 @@ impl Parser {
                 })
             }
             Tok::If => self.if_stmt(),
+            Tok::Match => self.match_stmt(),
             Tok::While => {
                 self.bump();
                 let cond = self.expr()?;
@@ -448,6 +453,85 @@ impl Parser {
                 })
             }
         }
+    }
+
+    fn match_stmt(&mut self) -> PResult<Stmt> {
+        self.bump();
+        let value = self.expr()?;
+        self.expect(Tok::LBrace, "`{`")?;
+        self.enter()?;
+        let mut arms = [None, None];
+        let mut optional = None;
+        self.skip_newlines();
+        while !self.eat(&Tok::RBrace) {
+            let at = self.span();
+            let variant = match self.peek() {
+                Tok::None => "None",
+                Tok::Ident(name) if name == "Some" => "Some",
+                Tok::Ident(name) if name == "Ok" => "Ok",
+                Tok::Ident(name) if name == "Err" => "Err",
+                _ => return Err(self.unexpected("`Ok(name)`, `Err(name)`, `Some(name)` or `None`")),
+            };
+            self.bump();
+            let option = matches!(variant, "Some" | "None");
+            if *optional.get_or_insert(option) != option {
+                return Err(error_at(
+                    Code::UnexpectedToken,
+                    at,
+                    "cannot mix Result and Option arms",
+                ));
+            }
+            let slot = &mut arms[usize::from(matches!(variant, "Err" | "None"))];
+            if slot.is_some() {
+                return Err(error_at(
+                    Code::UnexpectedToken,
+                    at,
+                    format!("duplicate `{variant}` arm"),
+                ));
+            }
+            let binding = if variant == "None" {
+                None
+            } else {
+                self.expect(Tok::LParen, "`(`")?;
+                let (name, span) = self.ident("a payload name")?;
+                if name == "_" {
+                    return Err(error_at(
+                        Code::UnexpectedToken,
+                        span,
+                        "give the payload a name instead of `_`",
+                    ));
+                }
+                self.expect(Tok::RParen, "`)`")?;
+                Some((name, span))
+            };
+            self.expect(Tok::FatArrow, "`=>`")?;
+            let body = if self.peek() == &Tok::LBrace {
+                self.block()?
+            } else {
+                vec![self.stmt()?]
+            };
+            *slot = Some(Arm { binding, body });
+            if !matches!(self.peek(), Tok::Newline | Tok::RBrace) {
+                return Err(self.unexpected("a newline or `}` after a match arm"));
+            }
+            self.skip_newlines();
+        }
+        self.depth -= 1;
+        let [Some(ok), Some(err)] = arms else {
+            return Err(error_at(
+                Code::UnexpectedToken,
+                value.span,
+                match optional {
+                    Some(true) => "a `match` needs both a `Some` and a `None` arm",
+                    Some(false) => "a `match` needs both an `Ok` and an `Err` arm",
+                    None => "a `match` needs two arms",
+                },
+            ));
+        };
+        Ok(Stmt::Match {
+            value,
+            arms: Box::new([ok, err]),
+        })
     }
 
     fn if_stmt(&mut self) -> PResult<Stmt> {
@@ -563,6 +647,14 @@ impl Parser {
     }
 
     fn unary(&mut self) -> PResult<Expr> {
+        if *self.peek() == Tok::Try {
+            let span = self.span();
+            self.bump();
+            self.enter()?;
+            let operand = self.unary()?;
+            self.depth -= 1;
+            return self.node(ExprKind::Try(Box::new(operand)), span);
+        }
         if *self.peek() == Tok::Move {
             let at = self.span();
             self.bump();
@@ -632,6 +724,7 @@ impl Parser {
             }
             Tok::True => ExprKind::Bool(true),
             Tok::False => ExprKind::Bool(false),
+            Tok::None => ExprKind::None,
             Tok::Str(text) => ExprKind::Str(text),
             Tok::Ident(_)
                 if matches!(self.peek_at(1), Tok::LParen | Tok::Hash | Tok::ColonColon) =>
@@ -706,7 +799,6 @@ impl Parser {
             self.bump();
             let (name, span) = self.ident("a type name after `::`")?;
             return Ok(Callee {
-                arrays: 0,
                 is_type: true,
                 qualifier: Some((first, first_span)),
                 name,
@@ -720,7 +812,6 @@ impl Parser {
         }
         if !self.eat(&Tok::Hash) {
             return Ok(Callee {
-                arrays: 0,
                 is_type: false,
                 qualifier: None,
                 name: first,
@@ -729,7 +820,6 @@ impl Parser {
         }
         let (name, span) = self.ident("a function name after `#`")?;
         Ok(Callee {
-            arrays: 0,
             is_type: false,
             qualifier: Some((first, first_span)),
             name,
@@ -775,13 +865,16 @@ impl Parser {
     /// so every node checks its full height from the current depth.
     fn node(&self, kind: ExprKind, span: Span) -> PResult<Expr> {
         let (height, may_write) = match &kind {
-            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var(..) => {
-                (0, false)
-            }
+            ExprKind::Int(_)
+            | ExprKind::Bool(_)
+            | ExprKind::None
+            | ExprKind::Str(_)
+            | ExprKind::Var(..) => (0, false),
             ExprKind::Move(_) => (0, true),
-            ExprKind::Field(operand, _) | ExprKind::Neg(operand) | ExprKind::Not(operand) => {
-                (operand.height + 1, operand.may_write)
-            }
+            ExprKind::Try(operand)
+            | ExprKind::Field(operand, _)
+            | ExprKind::Neg(operand)
+            | ExprKind::Not(operand) => (operand.height + 1, operand.may_write),
             ExprKind::Array(values) => (
                 values.iter().map(|v| v.height + 1).max().unwrap_or(0),
                 values.iter().any(|v| v.may_write),
@@ -890,6 +983,9 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::Export => EXPORT,
         Tok::Struct => "struct",
         Tok::Move => "move",
+        Tok::Try => "try",
+        Tok::Match => "match",
+        Tok::FatArrow => "=>",
         Tok::Dot => ".",
         Tok::DotDot => "..",
         Tok::For => "for",
@@ -902,6 +998,7 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::Return => "return",
         Tok::True => "true",
         Tok::False => "false",
+        Tok::None => "None",
         Tok::And => "and",
         Tok::Or => "or",
         Tok::Not => "not",
@@ -911,8 +1008,8 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::RParen => ")",
         Tok::LBracket => "[",
         Tok::RBracket => "]",
-        Tok::ArrayOpen => "<",
-        Tok::ArrayClose => ">",
+        Tok::TypeOpen => "<",
+        Tok::TypeClose => ">",
         Tok::LBrace => "{",
         Tok::RBrace => "}",
         Tok::Comma => ",",

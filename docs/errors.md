@@ -38,19 +38,20 @@ meaning between versions; messages can change.
 | `unknown-function` | This file has no function with this name. |
 | `unknown-type` | No type has this name. |
 | `private-type` | A type in an exported signature must itself be exported. |
-| `too-large` | A struct takes at most 4,096 bytes, and the variables of one function 65,536. A number takes 4 bytes and a text 16. Split it up, or pass large structs with `&`. |
+| `too-large` | A struct, result or option takes at most 4,096 bytes, and the variables of one function 65,536. A number takes 4 bytes and a text 16. Split it up, or pass large structs with `&`. |
 | `empty-struct` | A struct needs at least one field. |
 | `move-required` | A value with one owner needs an explicit transfer. Write `move x` to hand it over, or `move struct` for a type containing it. |
 | `invalid-move` | Only an owned, noncopyable variable can move. To take a field or borrowed value, replace it. |
 | `moved-value` | This variable has already given up its value. Assign a new one before using it again. |
 | `recursive-struct` | A struct cannot contain itself, even through other structs. |
-| `struct-depth` | Structs and arrays can nest at most 32 levels deep. |
+| `struct-depth` | Structs, results, options and arrays can nest at most 32 levels deep. |
 | `needs-allocator` | With `--no-alloc`, code cannot create text or own, grow or free an array. Reading text and borrowed arrays is allowed. |
 | `unknown-field` | This type has no field with that name. |
 | `missing-field` | Give a value for every field when creating a struct. |
 | `duplicate-field` | Give each field a value only once. |
 | `unnamed-field` | Write each field name before its value, as in `Pixel(r: 12)`. |
 | `type-mismatch` | The value has another type than this place needs. |
+| `unhandled-result` | A Result can fail. Use `try`, `match`, return it, or store it. |
 | `no-value` | The function returns nothing, so its result can't be used. |
 | `return-value` | `return` needs a value exactly when the function declares a return type. |
 | `missing-return` | The function declares a return type, but some path reaches its end without `return`. |

@@ -1,0 +1,10 @@
+[package]
+name = "interface-parser"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+sugu = { path = "../../../host" }
+
+[workspace]

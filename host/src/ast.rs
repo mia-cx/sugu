@@ -53,7 +53,36 @@ pub struct Param {
 }
 
 /// A type as written; the checker resolves it.
-pub type TypeName = Callee;
+pub enum TypeName {
+    Named(Callee),
+    Array(Box<TypeName>),
+    Result(Box<[TypeName; 2]>, Span),
+    Option(Box<TypeName>, Span),
+}
+
+impl TypeName {
+    pub fn span(&self) -> Span {
+        match self {
+            Self::Named(name) => name.span,
+            Self::Array(item) => item.span(),
+            Self::Result(_, span) | Self::Option(_, span) => *span,
+        }
+    }
+
+    pub fn visit<'a>(&'a self, f: &mut impl FnMut(&'a Callee)) {
+        match self {
+            Self::Named(name) => f(name),
+            Self::Array(item) | Self::Option(item, _) => item.visit(f),
+            Self::Result(pair, _) => pair.iter().for_each(|ty| ty.visit(f)),
+        }
+    }
+}
+
+pub struct Arm {
+    /// Only the None arm has no binding.
+    pub binding: Option<(String, Span)>,
+    pub body: Vec<Stmt>,
+}
 
 pub enum Stmt {
     Let {
@@ -65,6 +94,11 @@ pub enum Stmt {
     Assign {
         target: Box<Expr>,
         value: Expr,
+    },
+    Match {
+        value: Expr,
+        /// Success first, regardless of source order.
+        arms: Box<[Arm; 2]>,
     },
     If {
         cond: Expr,
@@ -127,12 +161,14 @@ pub enum Over {
 pub enum ExprKind {
     Int(i32),
     Bool(bool),
+    None,
     Str(String),
     Var(String, usize),
     Move(String),
     Array(Vec<Expr>),
     Index(Box<Expr>, Box<Expr>),
     Field(Box<Expr>, String),
+    Try(Box<Expr>),
     Neg(Box<Expr>),
     Not(Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
@@ -146,8 +182,6 @@ pub enum ExprKind {
 
 /// A local name, imported function (`m#f`) or imported type (`m::T`).
 pub struct Callee {
-    /// Number of enclosing Array types. Zero for a call.
-    pub arrays: usize,
     pub is_type: bool,
     pub qualifier: Option<(String, Span)>,
     pub name: String,

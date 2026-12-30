@@ -43,6 +43,10 @@ pub enum Value {
     Bool(bool),
     Str(Text),
     Struct(Box<[Value]>),
+    Variant {
+        ok: bool,
+        value: Option<Box<Value>>,
+    },
     Array(Box<Array>),
     /// Only in parameter slots. Points directly to the owning frame.
     Ref(Place),
@@ -173,6 +177,7 @@ fn memory(ty: &Ty) -> usize {
     let inside = match ty {
         Ty::Struct(def) => def.fields.iter().map(|(_, ty)| memory(ty)).sum(),
         Ty::Array(_) => size_of::<Array>(),
+        Ty::Variant(types) => memory(&types.value).max(types.error.as_ref().map_or(0, memory)),
         Ty::Int | Ty::Bool | Ty::String => 0,
     };
     size_of::<Value>() + inside
@@ -417,7 +422,7 @@ impl<'a> Interp<'a, '_> {
                 Ty::Bool => Value::Bool(false),
                 Ty::String => Value::Str(Text::Empty),
                 Ty::Struct(_) => Value::Struct(Box::default()),
-                Ty::Array(_) => Value::Moved,
+                Ty::Array(_) | Ty::Variant(_) => Value::Moved,
             }));
         self.calls.push(Call {
             function,
@@ -485,8 +490,24 @@ impl<'a> Interp<'a, '_> {
                 Stmt::CheckBorrow(place) => {
                     locals.project(place, origin)?;
                 }
+                Stmt::Unpack {
+                    value,
+                    tag,
+                    payloads,
+                } => {
+                    let Value::Variant { ok, value } =
+                        consume(&mut self.locals, base, &call.function.strings, *value)
+                    else {
+                        unreachable!("only a tagged value can be unpacked")
+                    };
+                    self.locals[base + tag] = Value::Bool(ok);
+                    if let Some(value) = value {
+                        let dst = payloads[usize::from(!ok)].expect("validated payload");
+                        self.locals[base + dst] = *value;
+                    }
+                }
                 Stmt::Drop(id) => self.locals[base + id] = Value::Moved,
-                Stmt::CompareArray {
+                Stmt::CompareOwned {
                     values: [a, b],
                     ty,
                     field,
@@ -551,6 +572,17 @@ impl<'a> Interp<'a, '_> {
                         Rvalue::Use(op) => {
                             consume(&mut self.locals, base, &call.function.strings, *op)
                         }
+                        Rvalue::Variant { ok, value, .. } => Value::Variant {
+                            ok: *ok,
+                            value: value.map(|op| {
+                                Box::new(consume(
+                                    &mut self.locals,
+                                    base,
+                                    &call.function.strings,
+                                    op,
+                                ))
+                            }),
+                        },
                         Rvalue::Struct { fields, .. } => Value::Struct(
                             fields
                                 .iter()
@@ -590,7 +622,11 @@ impl<'a> Interp<'a, '_> {
                             self.env.out.write_all(b" ").map_err(Trap::Output)?;
                         }
                         match read(locals, *operand) {
-                            Value::Moved | Value::Array(_) | Value::Struct(_) | Value::Ref(_) => {
+                            Value::Moved
+                            | Value::Array(_)
+                            | Value::Struct(_)
+                            | Value::Variant { .. }
+                            | Value::Ref(_) => {
                                 unreachable!("only scalars reach print")
                             }
                             Value::Int(n) => write!(self.env.out, "{n}"),
@@ -745,7 +781,9 @@ fn spend(fuel: &mut Option<u64>, cost: u64) -> Result<(), Trap> {
 
 fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
     Ok(match rvalue {
-        Rvalue::Use(_) | Rvalue::Struct { .. } => unreachable!("assignments consume their inputs"),
+        Rvalue::Use(_) | Rvalue::Struct { .. } | Rvalue::Variant { .. } => {
+            unreachable!("assignments consume their inputs")
+        }
         Rvalue::Text(..)
         | Rvalue::EmptyArray(..)
         | Rvalue::CopyArray { .. }
@@ -918,6 +956,7 @@ fn int(value: &Value) -> i32 {
         Value::Bool(_)
         | Value::Str(_)
         | Value::Struct(_)
+        | Value::Variant { .. }
         | Value::Array(_)
         | Value::Ref(_)
         | Value::Moved => {
@@ -953,6 +992,38 @@ fn compare(
             )?;
             for (i, (a, b)) in a.items.iter().zip(&b.items).enumerate() {
                 compare(a, b, item, &format!("{path}[{i}]"), env, span)?;
+            }
+        }
+        (
+            Value::Variant { ok: left, value: a },
+            Value::Variant {
+                ok: right,
+                value: b,
+            },
+            Ty::Variant(types),
+        ) => {
+            if left == right
+                && let (Some(a), Some(b)) = (a, b)
+            {
+                compare(
+                    a,
+                    b,
+                    types.payload(*left).expect("validated payload"),
+                    &field(types.tag(*left)),
+                    env,
+                    span,
+                )?;
+            } else {
+                // Equal None values still count as an executed assertion.
+                env.send(
+                    2,
+                    vec![
+                        Value::Str(types.tag(*left).into()),
+                        Value::Str(types.tag(*right).into()),
+                        Value::Str(path.into()),
+                    ],
+                    span,
+                )?;
             }
         }
         (Value::Struct(a), Value::Struct(b), Ty::Struct(def)) => {

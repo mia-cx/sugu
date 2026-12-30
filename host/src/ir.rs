@@ -67,9 +67,7 @@ impl Struct {
         for (field, ty) in &fields {
             key.extend_from_slice(format!(" {field}: {ty}").as_bytes());
             depth = depth.max(ty.depth() + 1);
-            if let Ty::Struct(child) = ty.base() {
-                key.extend_from_slice(&child.fingerprint);
-            }
+            ty.visit_structs(&mut |child| key.extend_from_slice(&child.fingerprint));
         }
         Struct {
             module,
@@ -89,19 +87,55 @@ impl Struct {
     }
 }
 
+/// Result has two payloads. Option's second alternative, None, has no payload.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Variants {
+    pub value: Ty,
+    pub error: Option<Ty>,
+}
+
+impl Variants {
+    pub fn payloads(&self) -> impl Iterator<Item = &Ty> {
+        std::iter::once(&self.value).chain(&self.error)
+    }
+
+    pub fn payload(&self, ok: bool) -> Option<&Ty> {
+        if ok {
+            Some(&self.value)
+        } else {
+            self.error.as_ref()
+        }
+    }
+
+    pub fn tag(&self, ok: bool) -> &'static str {
+        match (self.error.is_some(), ok) {
+            (true, true) => "Ok",
+            (true, false) => "Err",
+            (false, true) => "Some",
+            (false, false) => "None",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Int,
     Bool,
     String,
     Array(Rc<Ty>),
+    Variant(Rc<Variants>),
     Struct(Rc<Struct>),
 }
 
 impl Ty {
     /// Only a whole owner can supply a value of this type.
     pub fn move_only(&self) -> bool {
-        matches!(self, Ty::Array(_)) || matches!(self, Ty::Struct(def) if def.move_only)
+        match self {
+            Ty::Array(_) => true,
+            Ty::Variant(types) => types.payloads().any(Ty::move_only),
+            Ty::Struct(def) => def.move_only,
+            _ => false,
+        }
     }
 
     pub fn needs_drop(&self) -> bool {
@@ -109,7 +143,12 @@ impl Ty {
     }
 
     pub fn owns_array(&self) -> bool {
-        matches!(self, Ty::Array(_)) || matches!(self, Ty::Struct(def) if def.owns_array)
+        match self {
+            Ty::Array(_) => true,
+            Ty::Variant(types) => types.payloads().any(Ty::owns_array),
+            Ty::Struct(def) => def.owns_array,
+            _ => false,
+        }
     }
 
     pub fn has_text(&self) -> bool {
@@ -117,6 +156,7 @@ impl Ty {
             Ty::String => true,
             Ty::Struct(def) => def.has_text,
             Ty::Array(item) => item.has_text(),
+            Ty::Variant(types) => types.payloads().any(Ty::has_text),
             _ => false,
         }
     }
@@ -124,16 +164,19 @@ impl Ty {
     pub fn depth(&self) -> usize {
         match self {
             Ty::Array(item) => item.depth() + 1,
+            Ty::Variant(types) => types.payloads().map(Ty::depth).max().unwrap() + 1,
             Ty::Struct(def) => def.depth,
             _ => 0,
         }
     }
 
-    /// The named type whose definition this type depends on.
-    pub fn base(&self) -> &Ty {
+    /// Visit both alternatives before computing interface and cache dependencies.
+    pub fn visit_structs(&self, visit: &mut impl FnMut(&Struct)) {
         match self {
-            Ty::Array(item) => item.base(),
-            _ => self,
+            Ty::Array(item) => item.visit_structs(visit),
+            Ty::Variant(types) => types.payloads().for_each(|ty| ty.visit_structs(visit)),
+            Ty::Struct(def) => visit(def),
+            _ => {}
         }
     }
 
@@ -144,6 +187,18 @@ impl Ty {
             Ty::Int => Layout::new::<i32>(),
             Ty::Bool => Layout::new::<bool>(),
             Ty::String | Ty::Array(_) => Layout::new::<[u64; 2]>(),
+            Ty::Variant(types) => {
+                let a = types.value.layout();
+                let b = types.error.as_ref().map_or(Layout::new::<()>(), Ty::layout);
+                let payload =
+                    Layout::from_size_align(a.size().max(b.size()), a.align().max(b.align()))
+                        .unwrap();
+                Layout::new::<bool>()
+                    .extend(payload)
+                    .unwrap()
+                    .0
+                    .pad_to_align()
+            }
             Ty::Struct(def) => def.layout,
         }
     }
@@ -154,6 +209,8 @@ impl Ty {
             Ty::Bool => "Bool",
             Ty::String => "String",
             Ty::Array(_) => "Array",
+            Ty::Variant(types) if types.error.is_some() => "Result",
+            Ty::Variant(_) => "Option",
             Ty::Struct(def) => &def.name,
         }
     }
@@ -161,6 +218,12 @@ impl Ty {
 
 impl std::fmt::Display for Ty {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        if let Ty::Variant(types) = self {
+            return match &types.error {
+                Some(error) => write!(f, "Result<{}, {error}>", types.value),
+                None => write!(f, "Option<{}>", types.value),
+            };
+        }
         if let Ty::Array(item) = self {
             return write!(f, "Array<{item}>");
         }
@@ -366,6 +429,11 @@ impl TextOp {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Rvalue {
     Use(Operand),
+    Variant {
+        types: Rc<Variants>,
+        ok: bool,
+        value: Option<Operand>,
+    },
     Text(TextOp, Offset),
     EmptyArray(Ty, Offset),
     Len(Place),
@@ -403,10 +471,16 @@ pub enum Rvalue {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stmt {
+    /// Evaluate the tag and bind only the active alternative to its fresh slot.
+    Unpack {
+        value: Operand,
+        tag: LocalId,
+        payloads: [Option<LocalId>; 2],
+    },
     /// Check the saved indices at the argument, before evaluating later ones.
     CheckBorrow(Place),
     /// Interpreter-only test assertion. Reads both owners in place.
-    CompareArray {
+    CompareOwned {
         values: [Place; 2],
         ty: Ty,
         field: String,
@@ -545,7 +619,7 @@ impl Function {
             Stmt::Push { value, .. } => aligned(self.operand_ty(*value).layout().size()),
             Stmt::Assign {
                 dst,
-                value: Rvalue::Struct { .. } | Rvalue::Remove { .. },
+                value: Rvalue::Struct { .. } | Rvalue::Variant { .. } | Rvalue::Remove { .. },
             } if self.param_modes.get(*dst) == Some(&Mode::Mut) => result(*dst),
             _ => 0,
         };
@@ -583,7 +657,10 @@ pub const MAX_STRUCT: usize = 4 << 10;
 pub const MAX_FRAME: usize = 64 << 10;
 /// Up to this size, `MAX_CALL_DEPTH` alone keeps calls within the stack, so they
 /// skip a check that would make them a quarter slower.
-pub const SMALL_FRAME: usize = 128;
+///
+/// C compilers have taken up to 2.5 times as much as `Function::frame` says. This leaves
+/// room for that below `SMALL_CALL`, and the fuzzer compares both in every program it builds.
+pub const SMALL_FRAME: usize = 96;
 /// The stack that a call of a small function takes at the very most, with what
 /// the C compiler adds for registers and alignment.
 pub const SMALL_CALL: usize = 256;

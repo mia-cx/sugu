@@ -91,8 +91,7 @@ enum Node {
 
 struct Brackets {
     square: bool,
-    /// Holds arguments or parameters. Otherwise it only groups an expression,
-    /// where a comma is not allowed.
+    /// A list of arguments, parameters or elements allows trailing commas.
     list: bool,
     items: Vec<Item>,
     /// Comments below the last item.
@@ -227,10 +226,11 @@ impl Reader {
         };
         let mut items: Vec<Item> = Vec::new();
         let mut item = Item::default();
+        let mut type_depth = 0;
         loop {
             if let Some(Node::Comment { text, alone }) = self.comment() {
-                let ends_item =
-                    matches!(self.peek(), Some(Tok::Comma | Tok::RParen | Tok::RBracket));
+                let ends_item = type_depth == 0
+                    && matches!(self.peek(), Some(Tok::Comma | Tok::RParen | Tok::RBracket));
                 let before = items.last_mut().filter(|last| last.beside.is_none());
                 if !item.nodes.is_empty() {
                     if !alone && ends_item && item.beside.is_none() {
@@ -251,7 +251,7 @@ impl Reader {
             let piece = self.next().expect("the source parses");
             match piece.tok.expect("comments are read above") {
                 Tok::RParen | Tok::RBracket => break,
-                Tok::Comma => {
+                Tok::Comma if type_depth == 0 => {
                     let after = below(&mut item.nodes);
                     items.push(std::mem::take(&mut item));
                     item.above = after;
@@ -260,7 +260,14 @@ impl Reader {
                     let brackets = self.brackets(&item.nodes, tok == Tok::LBracket);
                     item.nodes.push(Node::Brackets(brackets));
                 }
-                tok => item.nodes.push(Node::Tok(tok, piece.text)),
+                tok => {
+                    match tok {
+                        Tok::TypeOpen => type_depth += 1,
+                        Tok::TypeClose => type_depth -= 1,
+                        _ => {}
+                    }
+                    item.nodes.push(Node::Tok(tok, piece.text));
+                }
             }
         }
         let mut end = below(&mut item.nodes);
@@ -271,7 +278,8 @@ impl Reader {
         }
         Brackets {
             square,
-            list,
+            // A match pattern binds one name and takes no trailing comma.
+            list: list && self.peek() != Some(&Tok::FatArrow),
             items,
             end,
         }
@@ -518,10 +526,11 @@ fn space_before(nodes: &[Node], at: usize) -> bool {
         ) => false,
         (Node::Tok(Tok::ColonColon | Tok::Hash | Tok::Dot | Tok::DotDot | Tok::Amp, _), _) => false,
         (Node::Tok(Tok::Minus, _), _) => at >= 2 && ends_operand(&nodes[at - 2]),
-        (_, Node::Tok(Tok::ArrayOpen | Tok::ArrayClose, _)) | (Node::Tok(Tok::ArrayOpen, _), _) => {
+        (_, Node::Tok(Tok::TypeOpen | Tok::TypeClose, _)) | (Node::Tok(Tok::TypeOpen, _), _) => {
             false
         }
-        (_, Node::Brackets(brackets)) => brackets.square == brackets.list,
+        (_, Node::Brackets(brackets)) if brackets.square => brackets.list,
+        (_, Node::Brackets(_)) => !matches!(before, Node::Tok(Tok::Ident(_), _)),
         _ => true,
     }
 }
@@ -641,6 +650,14 @@ mod tests {
     fn a_comment_between_a_name_and_its_arguments_keeps_the_commas() {
         let source = "fn f() {\n    g(h // why\n    (1, // one\n    2))\n}\n";
         let formatted = format(source).unwrap();
+        assert_eq!(format(&formatted).unwrap(), formatted);
+    }
+
+    #[test]
+    fn comments_stay_with_each_result_type_in_a_parameter() {
+        let source = "fn f(r: Result<Int // the value\n, String // why\n>, n: Int) {}\n";
+        let formatted = format(source).unwrap();
+        assert!(formatted.contains("Result<Int // the value\n        , String // why\n        >,"));
         assert_eq!(format(&formatted).unwrap(), formatted);
     }
 

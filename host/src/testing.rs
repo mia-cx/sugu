@@ -206,7 +206,11 @@ fn written(value: &Value) -> String {
             }
             out + "\""
         }
-        Value::Moved | Value::Array(_) | Value::Struct(_) | Value::Ref(_) => {
+        Value::Moved
+        | Value::Array(_)
+        | Value::Struct(_)
+        | Value::Variant { .. }
+        | Value::Ref(_) => {
             unreachable!("structs are compared field by field, and borrows never get here")
         }
     }

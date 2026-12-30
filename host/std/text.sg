@@ -130,6 +130,54 @@ test "replaceAll" {
     expect(replaceAll("abc", old: "", new: "-"), "abc")
 }
 
+/// The whole number that `text` spells, as in `-12`. Fails with a message for anything
+/// else, also for spaces around it, and for a number that `Int` can't hold.
+export fn parseInt(text: String) -> Result<Int, String> {
+    let at = 0
+    let end = String#len(text)
+    if startsWith(text, prefix: "-") {
+        at = 1
+    }
+    if at == end {
+        return Err("\"" + text + "\" is not a whole number")
+    }
+    // Counts down, because there is one more negative number than positive ones.
+    let lowest = -2147483648
+    let number = 0
+    for i in at..end {
+        let digit = String#byteAt(text, index: i) - 48
+        if digit < 0 or digit > 9 {
+            return Err("\"" + text + "\" is not a whole number")
+        }
+        if number < (lowest + digit) / 10 {
+            return Err(text + " does not fit in Int")
+        }
+        number = number * 10 - digit
+    }
+    if at == 1 {
+        return Ok(number)
+    }
+    if number == lowest {
+        return Err(text + " does not fit in Int")
+    }
+    return Ok(-number)
+}
+
+test "parseInt" {
+    expect(parseInt("0"), Ok(0))
+    expect(parseInt("-0042"), Ok(-42))
+    expect(parseInt("2147483647"), Ok(2147483647))
+    expect(parseInt("-2147483648"), Ok(-2147483648))
+    expect(parseInt("2147483648"), Err("2147483648 does not fit in Int"))
+    expect(parseInt("-2147483649"), Err("-2147483649 does not fit in Int"))
+    expect(parseInt("99999999999"), Err("99999999999 does not fit in Int"))
+    expect(parseInt(""), Err("\"\" is not a whole number"))
+    expect(parseInt("-"), Err("\"-\" is not a whole number"))
+    expect(parseInt("1/2"), Err("\"1/2\" is not a whole number"))
+    expect(parseInt("1:2"), Err("\"1:2\" is not a whole number"))
+    expect(parseInt(" 1"), Err("\" 1\" is not a whole number"))
+}
+
 /// Whether the bytes of `part` stand in `text` from the byte `at`. They must fit there.
 fn matches(text: String, part: String, at: Int) -> Bool {
     for i in 0..String#len(part) {

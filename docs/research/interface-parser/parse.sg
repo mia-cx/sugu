@@ -1,0 +1,232 @@
+import std::text as strings
+
+// Input is one published interface. Names and punctuation are ASCII.
+// A documentation comment is a single token, including its UTF-8 text.
+struct Token {
+    text: String
+    line: Int
+    column: Int
+}
+
+fn location(t: Token) -> String {
+    return String#fromInt(t.line) + ":" + String#fromInt(t.column)
+}
+
+fn letter(byte: Int) -> Bool {
+    return byte == 95 or byte >= 65 and byte <= 90 or byte >= 97 and byte <= 122
+}
+
+fn word(byte: Int) -> Bool {
+    return letter(byte) or byte >= 48 and byte <= 57
+}
+
+fn scan(source: String) -> Array<Token> {
+    let tokens: Array<Token> = []
+    let end = String#len(source)
+    let line = 1
+    let start = 0
+    let at = 0
+    while at < end {
+        let first = at
+        let byte = String#byteAt(source, at)
+        at = at + 1
+        if byte == 10 {
+            line = line + 1
+            start = at
+        } else if byte > 32 {
+            let comment = byte == 47 and at < end and String#byteAt(source, at) == 47
+            if word(byte) {
+                while at < end and word(String#byteAt(source, at)) {
+                    at = at + 1
+                }
+            } else if comment {
+                while at < end and String#byteAt(source, at) != 10 {
+                    at = at + 1
+                }
+            } else if byte == 45 and at < end and String#byteAt(source, at) == 62 {
+                at = at + 1
+            } else if byte >= 128 {
+                while at < end and String#byteAt(source, at) >= 128 {
+                    at = at + 1
+                }
+            }
+            let text = String#slice(source, first, at)
+            if not comment or
+                    strings#startsWith(text, "///") and not strings#startsWith(text, "////") {
+                Array#push(&mut tokens, Token(text: text, line: line, column: first - start + 1))
+            }
+        }
+    }
+    Array#push(&mut tokens, Token(text: "", line: line, column: end - start + 1))
+    return move tokens
+}
+
+move struct Parser {
+    tokens: Array<Token>
+    at: Int
+    references: Array<Token>
+}
+
+fn peek(p: &Parser) -> Token {
+    return p.tokens[p.at]
+}
+
+fn accept(p: &mut Parser, text: String) -> Bool {
+    if peek(&p).text != text {
+        return false
+    }
+    p.at = p.at + 1
+    return true
+}
+
+fn require(p: &mut Parser, text: String) -> Result<Token, String> {
+    let token = peek(&p)
+    if not accept(&mut p, text) {
+        return Err("unexpected-token " + location(token))
+    }
+    return Ok(token)
+}
+
+fn identifier(p: &mut Parser) -> Result<Token, String> {
+    let token = peek(&p)
+    if token.text == "" or not letter(String#byteAt(token.text, 0)) {
+        return Err("unexpected-token " + location(token))
+    }
+    p.at = p.at + 1
+    return Ok(token)
+}
+
+fn contains(names: &Array<String>, name: String) -> Bool {
+    for entry in &names {
+        if entry == name {
+            return true
+        }
+    }
+    return false
+}
+
+fn declare(p: &mut Parser, names: &mut Array<String>) -> Result<Token, String> {
+    let name = try identifier(&mut p)
+    if contains(&names, name.text) {
+        return Err("duplicate-name " + location(name))
+    }
+    Array#push(&mut names, name.text)
+    return Ok(name)
+}
+
+fn typeName(p: &mut Parser) -> Result<String, String> {
+    if accept(&mut p, "Array") {
+        try require(&mut p, "<")
+        let item = try typeName(&mut p)
+        try require(&mut p, ">")
+        return Ok("Array<" + item + ">")
+    }
+    let name = try identifier(&mut p)
+    Array#push(&mut p.references, name)
+    return Ok(name.text)
+}
+
+fn members(p: &mut Parser, fields: Bool) -> Result<String, String> {
+    let names: Array<String> = []
+    let parts: Array<String> = []
+    let close = ")"
+    if fields {
+        close = "}"
+    }
+    while not accept(&mut p, close) {
+        let name = try declare(&mut p, &mut names)
+        try require(&mut p, ":")
+        let mode = ""
+        if not fields and accept(&mut p, "&") {
+            mode = "&"
+            if accept(&mut p, "mut") {
+                mode = "&mut "
+            }
+        }
+        let entry = name.text + ": " + mode + try typeName(&mut p)
+        if fields {
+            Array#push(&mut parts, "    " + entry + "\n")
+            let next = peek(&p)
+            if next.line == name.line and next.text != close {
+                return Err("unexpected-token " + location(next))
+            }
+        } else {
+            Array#push(&mut parts, entry)
+            if peek(&p).text != close {
+                try require(&mut p, ",")
+            }
+        }
+    }
+    if fields {
+        return Ok(String#join(&parts, ""))
+    }
+    return Ok(String#join(&parts, ", "))
+}
+
+// Return name positions on the first line and the canonical declarations
+// below, or the first error code and its position.
+fn parseInterface(source: String) -> Result<String, String> {
+    let p = Parser(tokens: scan(source), at: 0, references: [])
+    let structs: Array<Token> = []
+    let functions = ["print", "replace", "expect"]
+    let positions: Array<String> = []
+    let declarations: Array<String> = []
+    while peek(&p).text != "" {
+        let docs = ""
+        let first = peek(&p)
+        while strings#startsWith(peek(&p).text, "///") {
+            docs = docs + peek(&p).text + "\n"
+            p.at = p.at + 1
+        }
+        if docs != "" and peek(&p).text == "" {
+            return Err("stray-docs " + location(first))
+        }
+        if accept(&mut p, "fn") {
+            let name = try declare(&mut p, &mut functions)
+            Array#push(&mut positions, location(name))
+            try require(&mut p, "(")
+            let header = "fn " + name.text + "(" + try members(&mut p, false) + ")"
+            if accept(&mut p, "->") {
+                header = header + " -> " + try typeName(&mut p)
+            }
+            Array#push(&mut declarations, docs + header + "\n")
+        } else {
+            if accept(&mut p, "move") {
+                docs = docs + "move "
+            }
+            try require(&mut p, "struct")
+            let name = try identifier(&mut p)
+            Array#push(&mut structs, name)
+            Array#push(&mut positions, location(name))
+            try require(&mut p, "{")
+            let body = try members(&mut p, true)
+            if body == "" {
+                return Err("empty-struct " + location(name))
+            }
+            Array#push(&mut declarations, docs + "struct " + name.text + " {\n" + body + "}\n")
+        }
+        if peek(&p).text != "" and peek(&p).line == p.tokens[p.at - 1].line {
+            return Err("unexpected-token " + location(peek(&p)))
+        }
+    }
+    let types = ["Int", "String", "Bool", "Array"]
+    for name in &structs {
+        if contains(&types, name.text) or contains(&functions, name.text) {
+            return Err("duplicate-name " + location(name))
+        }
+        Array#push(&mut types, name.text)
+    }
+    for name in &p.references {
+        if not contains(&types, name.text) {
+            return Err("unknown-type " + location(name))
+        }
+    }
+    return Ok(String#join(&positions, " ") + "\n" + String#join(&declarations, "\n"))
+}
+
+fn parse(source: String) -> String {
+    match parseInterface(source) {
+        Ok(text) => return text
+        Err(message) => return message
+    }
+}

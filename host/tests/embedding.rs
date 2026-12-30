@@ -333,7 +333,11 @@ fn invalid_calls_are_rejected_before_anything_runs() {
         })
         .unwrap();
     let script = runtime
-        .compile("fn go(n: Int, label: String) {\n touch()\n print(label)\n}")
+        .compile(
+            "fn go(n: Int, label: String) { touch()\n print(label) }\n\
+             fn read() -> Result<Int, String> { touch()\n return Ok(1) }\n\
+             fn search() -> Option<Int> { touch()\n return None }",
+        )
         .unwrap();
     let foreign = Runtime::new()
         .compile("fn go(n: Int, label: String) {\n}")
@@ -343,6 +347,8 @@ fn invalid_calls_are_rejected_before_anything_runs() {
         runtime.call(&script, "go", &[1.into()]),
         runtime.call(&script, "go", &[1.into(), 2.into()]),
         runtime.call(&script, "go", &["1".into(), "x".into()]),
+        runtime.call(&script, "read", &[]),
+        runtime.call(&script, "search", &[]),
         runtime.call(&script, "touch", &[]),
         runtime.call(&script, "missing", &[]),
         runtime.call(&foreign, "go", &[1.into(), "x".into()]),
@@ -358,6 +364,8 @@ fn invalid_calls_are_rejected_before_anything_runs() {
             "`go` takes 2 argument(s), but 1 were given",
             "argument `label` of `go` expects String, found Int",
             "argument `n` of `go` expects Int, found String",
+            "`read` returns a Result, but the host accepts only scalar results",
+            "`search` returns an Option, but the host accepts only scalar results",
             "the script has no function `touch`",
             "the script has no function `missing`",
             "the script was compiled by another runtime",

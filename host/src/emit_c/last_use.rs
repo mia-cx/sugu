@@ -55,13 +55,24 @@ impl Transfers {
                         read(state, op);
                     }
                 }
+                Stmt::Unpack {
+                    value, payloads, ..
+                } => {
+                    for &id in payloads.iter().flatten() {
+                        state[id] = Use::Dead;
+                    }
+                    read(state, value);
+                }
                 Stmt::Drop(id) => state[*id] = Use::Dead,
                 Stmt::Assign { dst, value } => {
                     // The RHS may itself consume the old destination, as
                     // in `a = next(a)`.
                     state[*dst] = Use::Dead;
                     match value {
-                        Rvalue::Use(op) => self.values(f, stmt, state, [op]),
+                        Rvalue::Use(op)
+                        | Rvalue::Variant {
+                            value: Some(op), ..
+                        } => self.values(f, stmt, state, [op]),
                         Rvalue::Struct { fields, .. } => self.values(f, stmt, state, fields),
                         Rvalue::Call { args, .. } => self.call(f, stmt, state, args),
                         Rvalue::Field(place) => state[place.root] = Use::Live,
@@ -77,7 +88,8 @@ impl Transfers {
                             TextOp::FromInt(_) => {}
                         },
                         // Numbers, indices and array owners cannot be text copies.
-                        Rvalue::EmptyArray(..)
+                        Rvalue::Variant { value: None, .. }
+                        | Rvalue::EmptyArray(..)
                         | Rvalue::Len(_)
                         | Rvalue::CopyArray { .. }
                         | Rvalue::Remove { .. }
@@ -96,7 +108,7 @@ impl Transfers {
                     self.values(f, stmt, state, [value]);
                 }
                 Stmt::CheckBorrow(place) => state[place.root] = Use::Live,
-                Stmt::CompareArray { .. } => unreachable!("tests are interpreted"),
+                Stmt::CompareOwned { .. } => unreachable!("tests are interpreted"),
                 Stmt::Print(values) => {
                     for op in values {
                         read(state, op);
@@ -164,7 +176,7 @@ enum Use {
 }
 
 fn read(state: &mut [Use], op: &Operand) {
-    if let Operand::Local(id) = *op {
+    if let Operand::Local(id) | Operand::Take(id) = *op {
         state[id] = Use::Live;
     }
 }

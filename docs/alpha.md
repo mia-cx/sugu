@@ -142,15 +142,15 @@ also reports at most one body error per function, in source order.
   (see [Statement ends](#statement-ends)).
 - Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. Identifiers are ASCII only;
   non-ASCII text may appear only in strings and comments.
-- Keywords: `import export struct move fn let if else while for in return true false and or not`.
+- Keywords: `import export struct move fn let if else while for in return true false and or not try match None`.
 - Reserved words, rejected wherever they appear with "this alpha does not
-  support": `enum match break continue try async await region
+  support": `enum break continue async await region
   trait`. The word `mut` is reserved for use after `&`.
 
 ### Statement ends
 
 A newline ends a statement when it follows a token that can end one: an
-identifier, an integer or string literal, `true`, `false`, `return`, `)`, `]` or `}`.
+identifier, an integer or string literal, `true`, `false`, `None`, `return`, `)`, `]` or `}`.
 Newlines inside parentheses or square brackets never end a statement, so argument and parameter
 lists may span lines. Other newlines are ignored, so a line ending in `+`, `,`,
 `(`, `{`, or `=` continues on the next line.
@@ -181,11 +181,108 @@ Consequences:
 | `Bool` | `true`, `false` |
 | [`String`](#strings) | immutable UTF-8 text |
 | [`Array<T>`](#arrays) | an ordered, growable list of values of one type |
+| [`Result<T, E>`](#recoverable-failures) | either a success `Ok(T)` or a failure `Err(E)` |
+| [`Option<T>`](#optional-values) | either a value `Some(T)` or `None` |
 | [Named struct](#structs) | one or more fields of any of these types, including structs |
 
 There are no implicit conversions. A function without `-> Type` returns no value;
 calls to it may only be used as statements. Other type names, including `I64`,
-`U8`, `Unit`, `Option`, and `Result`, are rejected.
+`U8` and `Unit`, are rejected.
+
+### Recoverable failures
+
+Return a `Result<T, E>` when the caller can handle a failure. Use `try` to
+pass it on and `match` to handle it.
+
+```sugu
+fn first(text: String) -> Result<Int, String> {
+    if text == "" {
+        return Err("empty input")
+    }
+    return Ok(String#byteAt(text, 0))
+}
+
+fn startsWithSlash(text: String) -> Result<Bool, String> {
+    let byte = try first(text)
+    return Ok(byte == 47)
+}
+
+fn main() {
+    match startsWithSlash("/home") {
+        Ok(found) => print(found)
+        Err(reason) => {
+            print(reason)
+        }
+    }
+}
+```
+
+- `Ok(value)` and `Err(error)` take one positional value. Give them a result
+  type through a return, typed binding, assignment, field, array element or
+  argument. For example, write `let r: Result<Int, String> = Ok(3)`.
+  The compiler cannot infer the other type from `let r = Ok(3)`.
+- `try e` evaluates `e` once. For `Ok(value)` it gives the value. For
+  `Err(error)` it immediately returns `Err(error)` from the enclosing function.
+  Both result types must have exactly the same error type. Their success types
+  may differ. Write `(try read()).field` to select a field of the success value.
+- A failed `try` skips the rest of the expression and function. Earlier writes
+  stand. Earlier arguments and other live owners are released as on return.
+  A skipped operand of `and` or `or` never runs its `try`. A panic stays a panic.
+- `match` is a statement. It evaluates its result once and runs just the
+  matching arm. Write `Ok(name)` and `Err(name)` once each, in either order,
+  on separate lines. Each arm binds its payload to a fresh local and runs
+  one statement or a block. There are no wildcard or nested patterns.
+- A result is move-only if either payload type is move-only. For a stored
+  owner write `try move r` or `match move r`. The chosen payload becomes
+  yours. The usual rules for borrowing, moving and copying apply inside
+  constructors and arms. Both arms that continue must leave a variable
+  initialized for it to be used after the match.
+- An expression statement cannot discard a `Result`. Handle it, return it,
+  store it or pass it on. Write `try require(&mut p, "(")` when only failure
+  matters. The success value can be discarded unless it too is a result.
+- Arrays, results, options and structs may nest up to 32 levels in total.
+  A result or option holds a tag and space for its largest payload, with
+  the same 4,096-byte limit as a struct.
+
+### Optional values
+
+Return `Option<T>` when finding nothing is an ordinary outcome.
+
+```sugu
+fn firstByte(text: String) -> Option<Int> {
+    if text == "" {
+        return None
+    }
+    return Some(String#byteAt(text, 0))
+}
+
+fn beginsWithSlash(text: String) -> Option<Bool> {
+    return Some(try firstByte(text) == 47)
+}
+
+fn main() {
+    match beginsWithSlash("/home") {
+        Some(found) => print(found)
+        None => print("empty input")
+    }
+}
+```
+
+- `Some(value)` takes one positional value. Write `None` without parentheses.
+  Both need an option type from context, as for `Ok` and `Err`. Write
+  `let at: Option<Int> = None` or `let at: Option<Int> = Some(0)`.
+  `None` is a keyword and cannot be a name.
+- `match` evaluates its option once. Write `Some(name)` and `None` once each,
+  in either order. Only `Some` binds a value. The same arm and scope rules
+  apply as for results.
+- In a function returning `Option<U>`, `try` on an `Option<T>` gives the
+  value of `Some` or immediately returns `None`. The two payload types may
+  differ. Evaluation order, short-circuiting and cleanup follow the result
+  rules. To switch between an option and a result, use `match` and choose
+  the other outcome explicitly, for example `None => return Err("missing")`.
+- An option is move-only exactly when its payload type is, even when empty.
+  Use `match move x` or `try move x` for a stored move-only option.
+  An expression statement may discard an option.
 
 ### Strings
 
@@ -245,7 +342,7 @@ fn invert(p: &mut Pixel) {
 ```
 
 - Declare one field per line. Each field has a unique name. A field can hold
-  a scalar or another struct, including one declared later or imported from
+  any type, including a struct declared later or imported from
   another module. Only public types can appear in an exported struct.
   Struct names cannot reuse a scalar or function name.
 - A struct cannot contain itself, even through other structs. A path through
@@ -421,10 +518,13 @@ fn_decl   = [ "export" ] "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
 params    = param { "," param } [ "," ] ;
 param     = IDENT ":" [ mode ] type ;
 mode      = "&" [ "mut" ] ;
-type      = [ IDENT "::" ] IDENT | "Array" "<" type ">" ;
+type      = [ IDENT "::" ] IDENT | "Array" "<" type ">" | "Result" "<" type "," type ">"
+          | "Option" "<" type ">" ;
 
 block     = "{" { stmt END } "}" ;          (* END: a statement-ending newline, or before "}" *)
-stmt      = let | assign | if | while | for | return | expr ;
+stmt      = let | assign | if | while | for | match | return | expr ;
+match     = "match" expr "{" arm END arm END "}" ;
+arm       = ( ( "Ok" | "Err" | "Some" ) "(" IDENT ")" | "None" ) "=>" ( stmt | block ) ;
 let       = "let" IDENT [ ":" type ] "=" expr ;
 assign    = IDENT { selector } "=" expr ;
 selector  = "." IDENT | "[" expr "]" ;
@@ -440,8 +540,8 @@ not       = "not" not | compare ;
 compare   = sum [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) sum ] ;
 sum       = product { ( "+" | "-" ) product } ;
 product   = unary { ( "*" | "/" | "%" ) unary } ;
-unary     = "-" unary | "move" IDENT | primary { selector } ;
-primary   = INT | STRING | "true" | "false" | IDENT | call | array | "(" expr ")" ;
+unary     = ( "-" | "try" ) unary | "move" IDENT | primary { selector } ;
+primary   = INT | STRING | "true" | "false" | "None" | IDENT | call | array | "(" expr ")" ;
 array     = "[" [ expr { "," expr } [ "," ] ] "]" ;
 call      = [ IDENT ( "#" | "::" ) ] IDENT "(" [ args ] ")" ;
 args      = arg { "," arg } [ "," ] ;
@@ -449,7 +549,7 @@ arg       = [ IDENT ":" ] [ mode ] expr ;
 ```
 
 Precedence runs from loosest to tightest: `or`, `and`, `not`, comparisons,
-`+ -`, `* / %`, unary `-`, then calls and parentheses. Binary arithmetic is
+`+ -`, `* / %`, unary `-` and `try`, then calls and parentheses. Binary arithmetic is
 left-associative. Comparisons do not chain: `a < b < c` is an error.
 
 Nesting is limited to 200 levels. Each block, `else if`, parenthesized
@@ -476,11 +576,13 @@ test "half rounds towards zero" {
 failure with its place and both values, and exits with 1 if there is one. A file or
 package that is only tested needs no `main`.
 
-- `expect(actual, expected)` compares two values of one type, a struct field by field
-  and an array by length, then element by element. The
-  test ends at the first difference and names the full field path, such as `to.x`.
+- `expect(actual, expected)` compares two values of one type. It compares a struct
+  field by field and an array by length, then element by element. For a result
+  it checks `Ok` or `Err` first, then the payload, as in `expect(first(""), Err("empty input"))`.
+  For an option it checks presence first, then the value of `Some`.
+  The test ends at the first difference and names the full field path, such as `to.x`.
   Checking a variable or field this way leaves its owner in place.
-- The expected value must be written out: a number, text, `true`, `false`, or a struct or array made
+- The expected value must be written out: a number, text, `true`, `false`, `None`, or a struct, result, option or array made
   of those. To check something that has no single answer, compare it yourself, as in
   `expect(sum == total, true)`.
 - A test without an `expect` is an error. One that finishes without reaching an `expect`
@@ -566,8 +668,8 @@ fn main() {
 - `sugu interface std` prints everything the library offers, and `sugu interface std::math`
   one module of it.
 - `std::math` has `min`, `max`, `clamp` and `abs`.
-- `std::text` has `startsWith`, `endsWith`, `contains`, `split`, `lines`, `trim` and
-  `replaceAll`. They compare exact bytes, like `==`.
+- `std::text` has `startsWith`, `endsWith`, `contains`, `split`, `lines`, `trim`,
+  `replaceAll` and `parseInt`. They compare exact bytes, like `==`.
 - No package can have a module called `std`, or a folder of that name with `.sg` files.
 - A panic inside the library names its module as the place, as in `at std::math:45:16`.
 
@@ -575,7 +677,7 @@ fn main() {
 
 - The entry file needs `fn main()` with no parameters and no return type.
 - Function names are unique within each module. Functions and structs cannot
-  redefine `print`, `replace` or `expect`.
+  redefine `print`, `replace`, `expect`, `Ok`, `Err` or `Some`.
 - Functions may call each other in any order, including recursively.
 - A call names a function or constructs a struct. Variables have a separate namespace.
 - Parameters and `let` bindings are mutable except for read-only parameters (`&T`).
@@ -589,7 +691,8 @@ fn main() {
 - `let name = value` and `let name: Type = value` declare and initialize a
   variable.
 - `name = value` assigns a variable of the same type.
-- An expression statement evaluates its expression and discards the value.
+- An expression statement evaluates its expression and discards the value,
+  except that a [result](#recoverable-failures) must be handled.
 - `if` and `while` conditions must be `Bool`. Each `if` and `while` body is its own
   block scope.
 - `for i in 0..n` runs its body with `i` as 0, 1 and so on, up to but not including `n`.
@@ -602,7 +705,7 @@ fn main() {
 - `return value` returns from a function with a return type; `return` alone
   returns from a function without one. A function with a return type must
   return on every path. The check is structural: a path returns when it ends
-  in `return`, or in an `if` whose branches all return. A loop never
+  in `return`, or in an `if` or `match` whose branches all return. A loop never
   counts, so `while true { return 1 }` still needs a `return` after it.
 
 ### Expressions
@@ -713,7 +816,7 @@ The call depth limit agrees unless the stack is smaller than usual.
 Memory limits depend on how each backend stores values.
 
 - A native program may use three quarters of the stack it starts with, usually 8 MB. Half
-  of that goes first to calls of small functions, whose variables take up to 128 bytes, and
+  of that goes first to calls of small functions, whose variables take up to 96 bytes, and
   2.5 MB is enough for 10,000 of those. With a smaller stack, fewer calls may be active.
   Functions with larger variables share the rest, and can call others only if the stack is
   at least 256 KB.
@@ -762,8 +865,8 @@ API.
 
 ## Not in this alpha
 
-Enums, `match`, maps, `Option`, `Result`, `try`, explicit `panic`,
-`for`, `break`, `continue`, default arguments, string operations, `I64`, `U8`,
+User-defined enums, maps, explicit `panic`,
+`break`, `continue`, default arguments, `I64`, `U8`,
 floats, barrel modules, inline paths such as `net::http#listen()`, regions, resources,
 closures, generics, async, the JavaScript backend, and token, AST, or IR dumps.
 Each is rejected with a diagnostic where the lexer or parser can recognize it.

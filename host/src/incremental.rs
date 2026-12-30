@@ -7,7 +7,7 @@ use std::path::Path;
 
 use crate::cache::{Cache, Digest, sha256};
 use crate::interface::Interface;
-use crate::ir::{Module, Ty};
+use crate::ir::Module;
 use crate::lower::Interfaces;
 use crate::{ast, native};
 
@@ -122,11 +122,11 @@ impl Checks {
         // A field type must exist even when no function constructs its owner.
         for def in module.structs.values() {
             for (_, ty) in &def.fields {
-                if let Ty::Struct(child) = ty.base()
-                    && child.module.as_ref() != name
-                {
-                    used.insert(child.fingerprint);
-                }
+                ty.visit_structs(&mut |def| {
+                    if def.module.as_ref() != name {
+                        used.insert(def.fingerprint);
+                    }
+                });
             }
         }
         for function in module.functions.values() {
@@ -138,13 +138,11 @@ impl Checks {
             }
             let locals = function.locals.iter().map(|local| &local.ty);
             for ty in locals.chain(&function.ret) {
-                if let Ty::Struct(def) = ty.base()
-                    && def.module.as_ref() != name
-                {
-                    // This type can arrive through another module's return
-                    // value, even when its owner isn't a direct import.
-                    used.insert(def.fingerprint);
-                }
+                ty.visit_structs(&mut |def| {
+                    if def.module.as_ref() != name {
+                        used.insert(def.fingerprint);
+                    }
+                });
             }
         }
         bytes.extend(used.into_iter().flatten());
