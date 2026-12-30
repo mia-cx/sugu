@@ -96,6 +96,10 @@ impl Code {
         self.emit(0x2b090000); // adds w0,w0,w9
     }
 
+    pub fn decrement_word(&mut self) {
+        self.emit(0xd1000400); // sub x0,x0,#1
+    }
+
     pub fn subtract(&mut self) {
         self.emit(0x6b090000); // subs w0,w0,w9
     }

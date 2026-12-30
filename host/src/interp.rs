@@ -1548,7 +1548,7 @@ fn all_started(provided: &[Provided], left: usize) -> Result<(), Trap> {
 
 /// How many values one unit of fuel copies or passes on. The statement itself pays for the
 /// first group, so small structs and short lists of arguments cost nothing extra.
-const COPIED: u64 = 8;
+pub(crate) const COPIED: u64 = 8;
 
 fn beyond_first(values: u64) -> u64 {
     values.saturating_sub(1) / COPIED

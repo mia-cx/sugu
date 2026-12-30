@@ -141,7 +141,7 @@ pub struct Script {
     runtime: u64,
     program: interp::Executable,
     /// The function that has machine code, if any does.
-    generated: Option<Box<str>>,
+    generated: Option<crate::direct::Entry>,
 }
 
 impl Script {
@@ -322,12 +322,16 @@ impl Runtime {
     /// Checks `source` as a library: a list of functions, with no `main`
     /// required. It may call the host functions and import the modules registered so far.
     pub fn compile(&self, source: &str) -> Result<Script, CompileError> {
+        self.prepare(source, None)
+    }
+
+    fn prepare(&self, source: &str, entry: Option<&str>) -> Result<Script, CompileError> {
         let hosts: Vec<HostSig> = self.hosts.iter().map(|host| host.sig.clone()).collect();
         let program = crate::compile_embedded(source, &hosts, &self.modules)?;
         Ok(Script {
             runtime: self.id,
+            generated: entry.and_then(|name| crate::direct::Entry::prepare(&program, name)),
             program: interp::Executable::link(program),
-            generated: None,
         })
     }
 
@@ -350,10 +354,7 @@ impl Runtime {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     pub fn compile_entry(&self, source: &str, entry: &str) -> Result<Script, CompileError> {
-        let script = self.compile(source)?;
-        // No function gets machine code yet, so every call takes the interpreter.
-        let _ = entry;
-        Ok(script)
+        self.prepare(source, Some(entry))
     }
 
     /// Calls the script function `name` and returns its result, or `None`
@@ -415,7 +416,8 @@ impl Runtime {
             .cloned()
             .map(Value::into_interp)
             .map(interp::Incoming::Value)
-            .collect();
+            .collect::<Vec<_>>();
+        Self::validate(func, name, &args)?;
         let result = self.run(script, func, name, args)?;
         Ok(result.map(Value::from_interp))
     }
@@ -432,7 +434,17 @@ impl Runtime {
     ) -> Result<R, CallError> {
         let func = self.find(script, name)?;
         self.compare(func, name, args.shapes(), R::shape())?;
-        let result = self.run(script, func, name, args.into_values())?;
+        let args = args.into_values();
+        Self::validate(func, name, &args)?;
+        #[cfg(generator)]
+        if let Some(entry) = &script.generated
+            && entry.name.as_ref() == name
+        {
+            return entry
+                .call(&func.code, args, self.fuel, self.heap_limit)
+                .map(R::integers);
+        }
+        let result = self.run(script, func, name, args)?;
         Ok(R::receive(result))
     }
 
@@ -477,14 +489,11 @@ impl Runtime {
         )))
     }
 
-    /// Runs a function whose arguments and result were compared.
-    fn run(
-        &mut self,
-        script: &Script,
+    fn validate(
         func: &interp::LinkedFunction,
         name: &str,
-        args: Vec<interp::Incoming>,
-    ) -> Result<Option<interp::Value>, CallError> {
+        args: &[interp::Incoming],
+    ) -> Result<(), CallError> {
         for (arg, param) in args.iter().zip(&func.code.locals) {
             let arg = match arg {
                 interp::Incoming::Value(arg) => arg,
@@ -511,6 +520,17 @@ impl Runtime {
                 )));
             }
         }
+        Ok(())
+    }
+
+    /// Runs a function whose arguments and result were compared.
+    fn run(
+        &mut self,
+        script: &Script,
+        func: &interp::LinkedFunction,
+        name: &str,
+        args: Vec<interp::Incoming>,
+    ) -> Result<Option<interp::Value>, CallError> {
         let program = &script.program;
         let mut missing = func.code.needs;
         if self.input.is_some() {

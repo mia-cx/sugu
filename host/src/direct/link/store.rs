@@ -204,7 +204,7 @@ impl Lookup<'_> {
         {
             return Ok(object);
         }
-        let object = Object::generate(load(plan, module)?, names, check, remaining)?;
+        let object = Object::generate(load(plan, module)?, names, check, remaining, false)?;
         if let Some((cache, key)) = self.entry
             && let Some(bytes) = save(&object)
         {

@@ -4,7 +4,7 @@ mod array;
 mod float;
 mod map;
 mod services;
-use crate::interp::{DEFAULT_HEAP_LIMIT, TEXT_BUFFER_OVERHEAD};
+use crate::interp::TEXT_BUFFER_OVERHEAD;
 use crate::ir::{PANIC_BOUNDARY, PANIC_SLICE};
 use crate::world::World;
 pub(super) use array::*;
@@ -16,7 +16,8 @@ use std::io;
 use std::rc::Rc;
 
 pub(super) struct Runtime<'a> {
-    world: World<'a>,
+    world: Option<World<'a>>,
+    pub fuel: u64,
     /// What the last program wrote to both its outputs, until the library takes it.
     wrote: [String; 2],
     pub error: Option<io::Error>,
@@ -59,9 +60,10 @@ struct Text {
 }
 
 impl<'a> Runtime<'a> {
-    pub fn new(world: World<'a>) -> Self {
+    pub fn new(world: Option<World<'a>>, heap_limit: usize) -> Self {
         Self {
             world,
+            fuel: 0,
             wrote: Default::default(),
             error: None,
             message: None,
@@ -71,7 +73,7 @@ impl<'a> Runtime<'a> {
             free_arrays: Vec::new(),
             layouts: Vec::new(),
             stack: Default::default(),
-            remaining: Rc::new(Cell::new(DEFAULT_HEAP_LIMIT)),
+            remaining: Rc::new(Cell::new(heap_limit)),
             #[cfg(test)]
             lines: 0,
             #[cfg(test)]
@@ -79,10 +81,10 @@ impl<'a> Runtime<'a> {
         }
     }
 
-    pub fn all_released(&self) -> bool {
+    pub fn all_released(&self, heap_limit: usize) -> bool {
         self.pool.strings.len() == self.free.len()
             && self.arrays.len() == self.free_arrays.len()
-            && self.remaining.get() == DEFAULT_HEAP_LIMIT
+            && self.remaining.get() == heap_limit
     }
 
     pub fn literals(&mut self, strings: impl IntoIterator<Item = Rc<str>>) -> usize {
@@ -239,7 +241,7 @@ pub(super) const ERROR: u32 = 4;
 
 /// A failed write uses the same cleanup path as a panic.
 pub(super) extern "C" fn print(rt: &mut Runtime, value: usize, kind: u32, last: usize) -> usize {
-    let World { out, err, .. } = &mut rt.world;
+    let World { out, err, .. } = rt.world.as_mut().expect("only CLI code can print");
     // What was printed before stands first, whoever reads both.
     let (to, ready) = match kind & ERROR {
         0 => (out, Ok(())),

@@ -117,6 +117,10 @@ impl Code {
         self.bytes.extend([0x44, 0x01, 0xd0]); // add eax,r10d
     }
 
+    pub fn decrement_word(&mut self) {
+        self.bytes.extend([0x48, 0xff, 0xc8]); // dec rax
+    }
+
     pub fn subtract(&mut self) {
         self.bytes.extend([0x44, 0x29, 0xd0]); // sub eax,r10d
     }

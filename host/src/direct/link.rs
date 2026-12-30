@@ -1,7 +1,7 @@
 //! A module has its own numbering until it joins the program. Only calls
 //! between Sugu functions need to wait for the last module.
 mod store;
-use super::stack::{Loan, Summary};
+use super::stack::{Loan, Sizes, Summary};
 use super::{Code, Helper, Layout, Layouts, MAX_CODE, Result, Runtime, Site, UNSUPPORTED};
 use crate::Span;
 use crate::cache::Cache;
@@ -67,6 +67,7 @@ impl Object {
         names: &BTreeMap<Rc<str>, usize>,
         check_stack: bool,
         remaining: usize,
+        metered: bool,
     ) -> Result<Self> {
         let mut object = Self {
             check_stack,
@@ -75,7 +76,7 @@ impl Object {
         };
         let mut layouts = Layouts::new();
         for name in names.keys() {
-            let start = object.function(&file.functions[name], &mut layouts)?;
+            let start = object.function(&file.functions[name], &mut layouts, metered)?;
             if object.code.bytes.len() > remaining {
                 return Err("direct generator code limit exceeded");
             }
@@ -105,7 +106,39 @@ pub(super) fn build<'p>(plan: &'p Plan, runtime: &mut Runtime<'p>) -> Result<Ima
 }
 
 fn link<'p>(plan: &'p Plan, runtime: &mut Runtime<'p>, cache: Option<&Cache>) -> Result<Image> {
-    let entry = plan.main();
+    let sizes = store::reachable(plan, cache, &mut runtime.stack)?;
+    let check = runtime.stack.needs_check();
+    let mut lookups = store::lookup(plan, cache, &sizes, check).into_iter();
+    assemble(plan.main(), runtime, &sizes, |module, names, remaining| {
+        lookups
+            .next()
+            .unwrap()
+            .object(plan, module, names, check, remaining)
+    })
+}
+
+/// Embedded entries have only primitive layouts and local calls. Their code is
+/// always metered and never reads or populates the CLI cache.
+pub(super) fn embedded(
+    entry: &Symbol,
+    file: &Module,
+    names: BTreeMap<Rc<str>, usize>,
+) -> Result<Image> {
+    let functions = BTreeMap::from([(entry.module.clone(), names)]);
+    assemble(
+        entry,
+        &mut Runtime::new(None, 0),
+        &functions,
+        |_, names, remaining| Object::generate(file, names, false, remaining, true),
+    )
+}
+
+fn assemble(
+    entry: &Symbol,
+    runtime: &mut Runtime,
+    sizes: &Sizes,
+    mut load: impl FnMut(&str, &BTreeMap<Rc<str>, usize>, usize) -> Result<Object>,
+) -> Result<Image> {
     let mut code = Code::default();
     let mut patch = Code::default();
     let mut targets = BTreeMap::new();
@@ -114,12 +147,9 @@ fn link<'p>(plan: &'p Plan, runtime: &mut Runtime<'p>, cache: Option<&Cache>) ->
     runtime.layouts = Layouts::new().entries;
     // The runtime uses the same fixed indices for primitive kinds everywhere.
     let fixed = runtime.layouts.len();
-    let sizes = store::reachable(plan, cache, &mut runtime.stack)?;
-    let check = runtime.stack.needs_check();
-    let lookups = store::lookup(plan, cache, &sizes, check);
-    for ((module, names), lookup) in sizes.iter().zip(lookups) {
+    for (module, names) in sizes {
         let base = code.bytes.len();
-        let object = lookup.object(plan, module, names, check, MAX_CODE - base)?;
+        let object = load(module, names, MAX_CODE - base)?;
         let first = runtime.literals(object.strings);
         let extra = runtime.layouts.len() - fixed;
         runtime
