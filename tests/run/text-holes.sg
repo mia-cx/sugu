@@ -1,0 +1,43 @@
+struct Point {
+    x: Int
+    name: String
+}
+
+fn next(n: &mut Int) -> Int {
+    n += 1
+    return n
+}
+
+fn half(n: Int) -> Option<Int> {
+    if n % 2 == 0 {
+        return Some(n / 2)
+    }
+    return None
+}
+
+fn show(n: Int) -> Option<String> {
+    return Some("half of \(n) is \(try half(n))")
+}
+
+fn main() {
+    let p = Point(x: -3, name: "日本")
+    print("\(p.name) at \(p.x), \(p.x * 2 + 1)!")
+    print("\(1.50) \(1e21) \(p.x < 0) \(not true)\("")")
+    print("nested \("[\(p.name + "\"" + ")") \(String#len("(("))]") done")
+    // Each value is text before the next one changes anything.
+    let n = 0
+    print("\(n) \(next(&mut n)) \(n) \(next(&mut n)) \(n)")
+    let s = "a"
+    print("\(s)\(replace(&mut s, "b"))\(s)")
+    print("\\(not a value) {n} $n %d \\\(n)\t|")
+    for i in 0..4 {
+        print("\(i): \(try show(i) else continue)")
+    }
+    let words = ["x", "y"]
+    print("\(Array#len(&words)) words: \(String#join(&words, ", ")), \(words[1])")
+    let long = ""
+    for i in 0..5 {
+        long = "\(long)\(i)-"
+    }
+    print(long)
+}
