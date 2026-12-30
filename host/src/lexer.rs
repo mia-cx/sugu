@@ -131,6 +131,8 @@ pub struct Piece {
     pub col: u32,
     /// Its first character, counted from the start of the source.
     pub start: usize,
+    /// The tokens of the values in a string.
+    pub inside: Vec<Piece>,
 }
 
 /// Lexes a file without errors, keeping comments and leaving out newlines that
@@ -155,6 +157,8 @@ struct Lexer {
     holes: u32,
     tokens: Vec<Token>,
     pieces: Option<Vec<Piece>>,
+    /// The pieces in the string that is being read.
+    inside: Vec<Piece>,
 }
 
 impl Lexer {
@@ -172,6 +176,7 @@ impl Lexer {
             holes: 0,
             tokens: Vec::new(),
             pieces,
+            inside: Vec::new(),
         }
     }
 
@@ -184,6 +189,7 @@ impl Lexer {
                 line: span.line,
                 col: span.col,
                 start,
+                inside: std::mem::take(&mut self.inside),
             });
         }
     }
@@ -252,6 +258,8 @@ impl Lexer {
             return Err(invalid(Code::NestingTooDeep, opened, message));
         }
         let outer = std::mem::take(&mut self.tokens);
+        let mut inside = std::mem::take(&mut self.inside);
+        let pieces = self.pieces.as_mut().map(std::mem::take);
         let depth = self.paren_depth;
         self.paren_depth += 1;
         self.holes += 1;
@@ -260,7 +268,7 @@ impl Lexer {
             invalid(Code::UnterminatedString, opened, message)
         };
         let wrong = loop {
-            let (byte, span) = (self.byte, self.span());
+            let (start, byte, span) = (self.pos, self.byte, self.span());
             let tok = match self.peek(0) {
                 None | Some('\n') => unclosed(),
                 Some(' ' | '\t' | '\r') => {
@@ -283,11 +291,14 @@ impl Lexer {
                 let open = error.code == Code::UnterminatedString;
                 break Some(if open { unclosed() } else { tok });
             }
+            self.keep(Some(&tok), start, span);
             self.push(tok, span, byte);
         };
         self.holes -= 1;
         self.paren_depth = depth;
         let tokens = std::mem::replace(&mut self.tokens, outer);
+        inside.extend(std::mem::replace(&mut self.pieces, pieces).unwrap_or_default());
+        self.inside = inside;
         wrong.map_or(Ok(tokens), Err)
     }
 
