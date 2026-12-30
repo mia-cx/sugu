@@ -23,7 +23,7 @@ struct Lane {
 const LANES: &[Lane] = &[
     Lane {
         name: "interpreter",
-        run: |case, _| sugu(&["run", &case.program]),
+        run: |case, _| sugu(&["run", "--interpret", &case.program]),
     },
     Lane {
         name: "native",
@@ -249,7 +249,7 @@ fn check_all<T: Sync>(items: &[T], check: impl Fn(&T) -> Result<(), String> + Sy
 }
 
 #[test]
-#[cfg(feature = "direct")]
+#[cfg(generator)]
 fn direct_matches_every_run_and_panic() {
     let cases: Vec<_> = cases()
         .into_iter()

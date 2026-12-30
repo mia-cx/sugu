@@ -161,12 +161,12 @@ def main():
         path.write_text(program())
         subprocess.run([sugu, "build", path, "-o", built], check=True)
         while True:
-            if failure := compare({"interpreter": [sugu, "run", path], "native": [built]}, seed):
+            if failure := compare({"interpreter": [sugu, "--interpret", path], "native": [built], "direct": [sugu, "direct", path]}, seed):
                 sys.exit(failure)
             seed, rows = seed + 1, rows + ROWS
             if options.seed is not None or time.monotonic() > end:
                 break
-    print(f"{rows:,} rows of {len(RESULTS + WHOLE) + 2} results, all as in Python, interpreted and native.")
+    print(f"{rows:,} rows of {len(RESULTS + WHOLE) + 2} results, all as in Python, in all three ways.")
 
 
 if __name__ == "__main__":

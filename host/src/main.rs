@@ -15,16 +15,23 @@ use sugu::package::{self, Problem};
 use sugu::testing::{self, Failure};
 use sugu::{emit_c, ir, native};
 
-#[cfg(feature = "direct")]
+#[cfg(generator)]
 mod direct;
+#[cfg(not(generator))]
+#[path = "no_direct.rs"]
+mod direct;
+mod world;
+
+use world::{Refused, World};
 
 const USAGE: &str = "\
 Usage:
   sugu check [--json] PATH    check a program
-  sugu run PATH [ARGUMENT]... check, then interpret a program
+  sugu run PATH [ARGUMENT]... check, then run a program
   sugu PATH [ARGUMENT]...     the same, when PATH ends in .sg or has a slash
   sugu --read FOLDER PATH ... the same, and let it read the files in FOLDER
   sugu --write FOLDER PATH ... the same, and let it write files there
+  sugu --interpret PATH ...   the same, without generating machine code
   sugu test [--json] PATH     run the tests in a file or package
   sugu test --faults PATH     plant faults and list those that no test notices
   sugu fmt [--check] PATH     lay out a file or package, or list what isn't
@@ -55,6 +62,16 @@ const CLOSED_PIPE: u8 = 141;
 /// nesting limit bounds. The interpreter keeps Sugu calls on the heap.
 const STACK_BYTES: usize = 512 << 20;
 
+/// What runs a program.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lane {
+    /// The direct generator, or the interpreter for a program that it refuses.
+    Fastest,
+    /// Only the direct generator, which then also reports its own mistakes.
+    Direct,
+    Interpreter,
+}
+
 /// The folders that a script may use.
 #[derive(Default)]
 struct Grants {
@@ -63,12 +80,6 @@ struct Grants {
 }
 
 enum Cli {
-    #[cfg(feature = "direct")]
-    Direct {
-        source: PathBuf,
-        grants: Grants,
-        arguments: Vec<OsString>,
-    },
     Check {
         source: PathBuf,
         json: bool,
@@ -78,6 +89,7 @@ enum Cli {
     Run {
         source: PathBuf,
         grants: Grants,
+        lane: Lane,
         /// Everything after the path belongs to the program.
         arguments: Vec<OsString>,
     },
@@ -125,15 +137,6 @@ fn execute(args: &[OsString]) -> ExitCode {
         }
     };
     match cli {
-        #[cfg(feature = "direct")]
-        Cli::Direct {
-            source,
-            grants,
-            arguments,
-        } => match package::compile(&source) {
-            Ok(program) => run(program, arguments, &source, &grants, true),
-            Err(error) => report(error),
-        },
         Cli::Help => write_stdout(format!("{USAGE}\n").as_bytes()),
         Cli::Version => write_stdout(format!("sugu {}\n", env!("CARGO_PKG_VERSION")).as_bytes()),
         Cli::Check {
@@ -151,8 +154,9 @@ fn execute(args: &[OsString]) -> ExitCode {
             source,
             grants,
             arguments,
+            lane,
         } => match package::compile(&source) {
-            Ok(program) => run(program, arguments, &source, &grants, false),
+            Ok(program) => run(program, arguments, &source, &grants, lane),
             Err(error) => report(error),
         },
         Cli::Test {
@@ -206,19 +210,8 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
     };
     let rest: Vec<&OsString> = rest.iter().collect();
     match command.to_str() {
-        #[cfg(feature = "direct")]
-        Some("direct") => match parse_run(&rest)? {
-            Cli::Run {
-                source,
-                grants,
-                arguments,
-            } => Ok(Cli::Direct {
-                source,
-                grants,
-                arguments,
-            }),
-            _ => unreachable!("`parse_run` gives nothing else"),
-        },
+        // For tests and comparisons, so the usage doesn't mention it.
+        Some("direct") => parse_run(&rest, Lane::Direct),
         Some("help" | "-h" | "--help") if rest.is_empty() => Ok(Cli::Help),
         Some("--version" | "-V") if rest.is_empty() => Ok(Cli::Version),
         Some("help" | "-h" | "--help" | "--version" | "-V") => Err(format!(
@@ -238,8 +231,10 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
                 no_alloc: !no_alloc.is_empty(),
             })
         }
-        Some("run") => parse_run(&rest),
-        Some("--read" | "--write") => parse_run(&args.iter().collect::<Vec<_>>()),
+        Some("run") => parse_run(&rest, Lane::Fastest),
+        Some("--read" | "--write" | "--interpret") => {
+            parse_run(&args.iter().collect::<Vec<_>>(), Lane::Fastest)
+        }
         Some("test") => {
             let (faults, args): (Vec<_>, Vec<_>) =
                 rest.into_iter().partition(|arg| *arg == "--faults");
@@ -280,20 +275,29 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
         _ if is_program(command) => Ok(Cli::Run {
             source: command.into(),
             grants: Grants::default(),
+            lane: Lane::Fastest,
             arguments: rest.into_iter().cloned().collect(),
         }),
         _ => Err(format!("unknown command `{}`", command.to_string_lossy())),
     }
 }
 
-/// Accepts `[--read FOLDER] [--write FOLDER] PATH [ARGUMENT]...`, with the options in any
-/// order.
-fn parse_run(mut rest: &[&OsString]) -> Result<Cli, String> {
+/// Accepts `[--read FOLDER] [--write FOLDER] [--interpret] PATH [ARGUMENT]...`, with the
+/// options in any order.
+fn parse_run(mut rest: &[&OsString], mut lane: Lane) -> Result<Cli, String> {
     let mut grants = Grants::default();
     while let [option, after @ ..] = rest {
         let (name, folder) = match option.to_str() {
             Some("--read") => ("--read", &mut grants.read),
             Some("--write") => ("--write", &mut grants.write),
+            Some("--interpret") if lane == Lane::Direct => {
+                return Err("`--interpret` doesn't go with `direct`".into());
+            }
+            Some("--interpret") => {
+                lane = Lane::Interpreter;
+                rest = after;
+                continue;
+            }
             _ => break,
         };
         let [given, after @ ..] = after else {
@@ -308,6 +312,7 @@ fn parse_run(mut rest: &[&OsString]) -> Result<Cli, String> {
     Ok(Cli::Run {
         source: single_path("run", path)?,
         grants,
+        lane,
         arguments: arguments.iter().copied().cloned().collect(),
     })
 }
@@ -619,7 +624,7 @@ fn run(
     arguments: Vec<OsString>,
     path: &Path,
     grants: &Grants,
-    #[cfg_attr(not(feature = "direct"), expect(unused))] direct: bool,
+    lane: Lane,
 ) -> ExitCode {
     let main = program.main.as_ref().expect("a program has `main`");
     let main = &program.modules[&main.module].functions[&main.name];
@@ -659,39 +664,39 @@ fn run(
         return ExitCode::from(USAGE_ERROR);
     }
     let arguments = arguments.into_iter();
-    let arguments = arguments.map(|a| interp::valid_text(a.into_encoded_bytes()));
+    let arguments = arguments.map(|a| interp::valid_text(a.into_encoded_bytes()).into());
+    let arguments: Vec<std::rc::Rc<str>> = arguments.collect();
     let mut out = BufWriter::new(io::stdout().lock());
     let mut err = io::LineWriter::new(io::stderr().lock());
     let mut input = interp::Input::new(io::stdin());
     let mut files = read.map(|folder| move |name: &str| folder.read(name));
     let mut writer =
         write.map(|folder| move |name: &str, text: &str, mode| folder.write(name, text, mode));
-    let files = files.as_mut().map(|files| files as _);
-    let writer = writer.as_mut().map(|writer| writer as _);
-    #[cfg(feature = "direct")]
-    if direct {
-        let arguments: Vec<std::rc::Rc<str>> = arguments.map(Into::into).collect();
-        let world = direct::World {
+    if lane != Lane::Interpreter {
+        let world = World {
             arguments: &arguments,
             input: &mut input,
-            files,
-            writer,
+            files: files.as_mut().map(|files| files as _),
+            writer: writer.as_mut().map(|writer| writer as _),
             out: &mut out,
             err: &mut err,
         };
-        let outcome = direct::run(&program, world);
-        drop(err);
-        return match outcome {
-            Ok(outcome) => finish_run(path, outcome.result, &mut out),
-            Err(message) => fail(&message),
-        };
+        match direct::run(&program, world) {
+            Ok(outcome) if outcome.leaked && lane == Lane::Direct => {
+                return fail("the direct generator left owned storage alive");
+            }
+            Ok(outcome) => return finish_run(path, outcome.result, &mut out),
+            Err(Refused(reason)) if lane == Lane::Direct => return fail(&reason),
+            // Nothing has run or read anything yet.
+            Err(Refused(_)) => {}
+        }
     }
     let result = interp::run(
         program,
-        arguments.collect(),
+        arguments.iter().map(|text| text.to_string()).collect(),
         &mut input,
-        files,
-        writer,
+        files.as_mut().map(|files| files as _),
+        writer.as_mut().map(|writer| writer as _),
         &mut out,
         &mut err,
     );

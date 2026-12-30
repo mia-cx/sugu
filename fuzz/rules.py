@@ -1567,7 +1567,7 @@ def attack(random, sugu, failure):
         (sugu.folder / "a.sg").write_text(text)
 
         refuse = breaks_a_rule(writer.functions, main)
-        ran = sugu("run", "a.sg")
+        ran = sugu("--interpret", "a.sg")
         if refuse:
             if ran is None or ran.returncode != 1:
                 raise failure(f"the model says refuse: {ran}\n{text}")

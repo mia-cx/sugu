@@ -1,23 +1,10 @@
 //! The outside world, with the same limits and errors as in the interpreter.
 use super::{Runtime, array, assign};
 use crate::direct::layout::Kind;
-use std::io::Write;
+use crate::world::World;
 use std::mem::MaybeUninit;
-use std::rc::Rc;
-use sugu::interp::{
-    FileError, Input, LARGEST_FILE, ReadError, ReadFile, WriteError, WriteFile, WriteMode,
-};
+use sugu::interp::{FileError, LARGEST_FILE, ReadError, WriteError, WriteMode};
 use sugu::ir::{PANIC_INPUT, PANIC_MEMORY};
-
-/// What the command line lets a program use.
-pub struct World<'a> {
-    pub arguments: &'a [Rc<str>],
-    pub input: &'a mut Input,
-    pub files: Option<&'a mut ReadFile<'a>>,
-    pub writer: Option<&'a mut WriteFile<'a>>,
-    pub out: &'a mut dyn Write,
-    pub err: &'a mut dyn Write,
-}
 
 /// Where the text and the number of `Result<String, Int>` stand.
 pub const FILE_RESULT: [usize; 2] = [1, 2];

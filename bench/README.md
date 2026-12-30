@@ -31,16 +31,19 @@ a half on Linux amd64, and needs Python, Cargo, GCC and curl.
 
 ## Direct development builds
 
-On Linux amd64 or Apple silicon, run the two-module program from
+On Linux amd64 and Apple silicon, `sugu run` generates machine code in memory. `sugu direct`
+does the same, but reports what it refuses instead of using the interpreter, and
+`--interpret` always uses the interpreter. The primes program of this folder takes 18 ms
+instead of 878. Try the two-module program from
 [issue 161](https://github.com/mia-cx/sugu/issues/161).
 
 ```sh
-cargo run --features direct -- direct host/tests/direct
-cargo run --features direct -- direct tests/run/bayer.sg
-cargo run --features direct -- direct tests/run/text-calls
-cargo run --features direct -- direct tests/run/row.sg
-cargo test --features direct --bin sugu --test direct
-cargo test --features direct --test conformance direct_matches_every_run_and_panic
+cargo run -- direct host/tests/direct
+cargo run -- direct tests/run/bayer.sg
+cargo run -- direct tests/run/text-calls
+cargo run -- direct tests/run/row.sg
+cargo test --bin sugu --test direct
+cargo test --test conformance direct_matches_every_run_and_panic
 ```
 
 The first command prints `36 37` twice. The second prints all 64 ranks of
@@ -51,14 +54,13 @@ final argument set to `true`. That run prints one line, then panics at
 `edit.sg:23:23`. The tests check both runs against written results and record
 when each of the three text buffers loses its last owner.
 
-The experimental command generates machine code in memory from checked Sugu.
 `main` can take arguments and return an integer exit status.
 Functions can pass and return `Int`, `Float`, `Bool`, `String`, structs, lists, maps,
 enums, `Option` and `Result`. These can nest. Try
-`cargo run --features direct -- direct tests/run/variant-lists.sg` to
+`cargo run -- direct tests/run/variant-lists.sg` to
 borrow the contents of an enum with `match` and pass failures on with `try`.
 Run
-`cargo run --features direct -- direct tests/run/for-array-fields.sg` to
+`cargo run -- direct tests/run/for-array-fields.sg` to
 edit one field of a tile while reading another. Active calls share the
 interpreter's limits of 10,000 calls and 64 MiB, including the paths of
 borrowed fields and elements. Each procedure gets a stack frame sized
@@ -71,10 +73,10 @@ is limited to 512 KiB per function and 128 MiB for the whole program.
 Try a range or `while` loop with `break`, `continue`, `if`/`else` and early
 `return`. The generator supports checked arithmetic, comparisons,
 boolean logic and printing numbers, booleans and text, also with `printError`.
-Run `cargo run --features direct -- direct tests/run/float.sg` to see decimal
+Run `cargo run -- direct tests/run/float.sg` to see decimal
 arithmetic, rounding and parsing.
 Programs read their input and use files as with `sugu run`. Try
-`cargo run --features direct -- direct --write reports examples/keep.sg today.txt`
+`cargo run -- direct --write reports examples/keep.sg today.txt`
 with the errors of a build as its input.
 Strings support literals, `+`, `==`, `!=`, `String#fromInt`, `String#fromFloat`,
 `String#fixed`, `String#len`, `String#byteAt`, `String#slice` and `String#join`.
@@ -82,13 +84,14 @@ Lists support indexing,
 iteration, moves, element borrows, `replace`, `Array#len`, `Array#push`,
 `Array#remove` and `Array#copy`. Maps support integer and text keys,
 entry borrows, insertion, replacement, removal and lookup. Run
-`cargo run --features direct -- direct tests/run/maps.sg` to count words
+`cargo run -- direct tests/run/maps.sg` to count words
 and visit them in insertion order. Lists, maps and computed strings share
 the interpreter's 64 MiB heap limit. Each nonempty computed string counts once
 until its last owner lets go. Literals are free.
 Only functions reachable from `main` are generated. An unsupported operation
 in any of them stops the build before execution. Use only trusted inputs.
-Normal builds omit this command.
+`--no-default-features` builds a compiler without it.
 
 On Linux amd64, `sh bench/direct-size.sh` builds the same revision twice.
-The enabled compiler must fit in 2 MiB and the difference in 128 KiB.
+The compiler must fit in 2 MiB. The build without the generator proves that it still works,
+and the difference shows what the generator adds.

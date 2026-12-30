@@ -128,25 +128,24 @@ owned data, is under way.
   [permissions](docs/research/permissions.md).
 - **Tools.** One program checks, runs, builds, formats and tests, and gives agents errors
   and interfaces as data. `sugu test --faults` shows what tests miss.
-- **Running.** An interpreter is the reference. Release builds go through C. Both must
-  agree, and a [fuzzer](fuzz/README.md) compares them with a separate model of the rules.
+- **Running.** An interpreter is the reference. `sugu run` generates machine code itself,
+  without a C compiler, on Linux amd64 and Apple silicon. Release builds go through C. All
+  must agree, and [fuzzers](fuzz/README.md) compare them with each other, with a separate
+  model of the rules and with Python.
   Modules that only calculate run without the C library.
 - **Embedding.** Rust programs can run Sugu functions with limits on work and memory, and
   give them modules with types of their own. [One](examples/photo) lets a script decide how
   the Ditherette engine dithers a photo. It
   is a [prototype](docs/embedding.md) and not a sandbox.
-- **Sugu's own code generator** is an [experiment](bench/README.md#direct-development-builds)
-  that has to be switched on. It runs functions with numbers, booleans, text, lists of these and simple
-  structs on amd64 and Apple silicon, without a C compiler.
 - **Not started:** JIT, starting programs, plugins, web, Windows, and Sugu
   written in Sugu.
 
 ## Immediate priority
 
 Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29.
-The language has what it needs for that. Two pieces come next, at the same time: the first
-proof of Sugu's own code generator, whose decision is overdue, and what scripts still need
-after input and files. The standard library grows alongside.
+The language has what it needs for that. Two pieces come next, at the same time: running an
+edited program within 25 ms, and what scripts still need after files and decimals, first
+starting other programs. The standard library grows alongside.
 Measure again whether Sugu saves tokens, with changes to existing code.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.
