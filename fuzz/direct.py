@@ -5,7 +5,7 @@
 
 Every program stays inside what the generator accepts today: structs, enums, options, results,
 lists and maps in one another, with and without a single owner, `match` and `try`, functions that take, lend, change and give any of these,
-moves, `replace`, all operators, everything in `String`, `Array` and `Map`, `if`, loops, `return`,
+moves, `replace`, all operators, everything in `Float`, `String`, `Array` and `Map`, `if`, loops, `return`,
 `print` and `printError`, arguments and lines of input. Status, output and the place of a panic must be the same. The generator itself
 reports text, lists and maps that are still alive at the end.
 
@@ -33,7 +33,8 @@ NUMBERS = [0, 1, -1, 7, 2**31 - 1, -(2**31) + 1, "(-2147483647 - 1)"]
 # A function with very many variables is the only thing that it may refuse.
 TOO_LARGE = (1, b"", b"sugu: error: direct generator stack frame exceeds 4080 bytes\n")
 # What a list can hold.
-KINDS = ["Int", "Bool", "String"]
+KINDS = ["Int", "Bool", "String", "Float"]
+DECIMALS = ["0.0", "1.5", "-2.5", "0.1", "3.0", "1e16", "1e-5", "123456.789", "0.5", "-0.0"]
 # Empty, short, longer than a word of memory, and with characters of several bytes.
 TEXTS = ["", "a", "b", "ab", "0", "seventeen letters", "é", "日本", "👍", 'say \\"hi\\"\\n']
 # So few keys that they often meet, written out or computed.
@@ -159,6 +160,8 @@ class Writer:
             return str(self.random.choice(NUMBERS) if odd else self.random.randint(-1000, 1000))
         if ty == "Bool":
             return self.random.choice(["true", "false"])
+        if ty == "Float":
+            return "1.7976931348623157e308" if self.random.random() < 0.02 else self.random.choice(DECIMALS)
         if ty in self.cases:
             return self.build(ty, self.random.choice(self.cases[ty]), self.constant)
         if ty in self.structs:
@@ -240,6 +243,8 @@ class Writer:
             return self.fresh(scope, ty)
         if ty == "String" and self.random.random() < 0.2:
             return f"String#fromInt({self.value(scope, 'Int')})"
+        if ty == "String" and self.random.random() < 0.1:
+            return f"String#fromFloat({self.value(scope, 'Float')})"
         found = self.pick(scope, lambda has: has == ty) if self.random.random() < 0.85 else None
         return found[0] if found else self.constant(ty)
 
@@ -288,7 +293,7 @@ class Writer:
             return call
         inner = lambda kind: self.expression(scope, kind, depth - 1)
         # Text that has a name, so its length can say where it ends.
-        if ty != "Bool" and random.random() < 0.15 and (text := self.pick(scope, lambda has: has == "String")):
+        if ty in ("Int", "String") and random.random() < 0.15 and (text := self.pick(scope, lambda has: has == "String")):
             return self.part(text[0], ty)
         if ty == "Int" and random.random() < 0.15 and (some := self.pick(scope, lambda has: has.startswith(("Array<", "Map<")))):
             return f"{some[1].split('<')[0]}#len(&{some[0]})"
@@ -298,8 +303,22 @@ class Writer:
             return f"String#join(&{words[0]}, {self.constant('String')})"
         if ty == "String":
             # Mostly something short, so text in a loop grows without doubling each time.
+            if random.random() < 0.06:
+                return f"String#fixed({inner('Float')}, digits: {random.choice([0, 1, 2, 5, 20])})"
             more = lambda: inner("String") if random.random() < 0.15 else self.constant("String")
             return f"({inner('String')} + {more()})" if chance < 0.8 else f"({more()} + {inner('String')})"
+        if ty == "Float":
+            if chance > 0.9:
+                return random.choice([f"-({inner('Float')})", f"Float#fromInt({inner('Int')})"])
+            if chance > 0.85:
+                other = self.value(scope, "Float")
+                return f"Float#sqrt({other} * {other})"
+            sign = random.choice("++--**/%")
+            left = inner("Float")
+            return f"({left} {sign} {inner('Float') if sign in '+-' else random.choice(['1.5', '0.25', '-3.0', '0.7'])})"
+        if ty == "Int" and random.random() < 0.06:
+            # Mostly small enough for an `Int`.
+            return f"Float#{random.choice(['round', 'floor', 'ceil'])}({inner('Float')} % 1e6)"
         if ty == "Int" and random.random() < 0.15:
             return f"String#len({inner('String')})"
         if ty == "Int":
@@ -312,7 +331,8 @@ class Writer:
             # Small divisors and products keep most programs alive.
             return f"({left} {sign} {self.value(scope, 'Int') if random.random() < 0.3 else random.choice([-3, -1, 1, 2, 7, 10])})"
         if chance < 0.6:
-            return f"({inner('Int')} {random.choice(['<', '<=', '>', '>=', '==', '!='])} {inner('Int')})"
+            kind = random.choice(["Int", "Int", "Float"])
+            return f"({inner(kind)} {random.choice(['<', '<=', '>', '>=', '==', '!='])} {inner(kind)})"
         if chance < 0.7:
             kind = random.choice(["Bool", "String", "String"])
             return f"({inner(kind)} {random.choice(['==', '!='])} {inner(kind)})"
@@ -600,7 +620,7 @@ class Writer:
             return self.assign(scope, *place) if place else []
 
         def declare():
-            ty = random.choice(["Int", "Int", "Bool", "String", "String"])
+            ty = random.choice(["Int", "Int", "Bool", "String", "String", "Float"])
             value = self.expression(scope, ty)
             return [f"let {self.new(scope, ty)} = {value}"]
 
