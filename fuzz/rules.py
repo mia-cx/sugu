@@ -440,6 +440,50 @@ class Writer:
         self.functions[f"f{len(self.functions)}"] = {
             "parameters": parameters, "returns": "Int", "body": body, "result": result}
 
+    def handing(self):
+        """A function that copies text between a few variables, in branches and loops. Many
+        copies are the last use of a value, where the compiler may hand it over. Nothing
+        may show that, and a value that is used again has to stay."""
+        random, names = self.random, ["p0", "p1", "v0", "v1"]
+        some = lambda: ("place", (random.choice(names),))
+        text = lambda: ("place", (random.choice(names), "text"))
+        mine = [name for name, function in self.functions.items() if function.get("hands")]
+
+        def value():
+            chance = random.random()
+            if chance < 0.45:
+                return some()
+            if chance < 0.7 and mine:
+                # Often the same variable twice.
+                return "call", random.choice(mine), [("p0", "", some()), ("p1", "", some())], False
+            return "struct", "Label", [("text", random.choice([text(), ("plus", text(), self.literal())])),
+                                       ("n", ("place", (random.choice(names), "n")))]
+
+        def statement(depth):
+            chance = random.random()
+            if depth and chance < 0.2:
+                test = "same", text(), text(), random.choice(["==", "!="])
+                return "if", ("and", test, test), block(depth - 1), random.choice([[], block(depth - 1)])
+            if depth and chance < 0.4:
+                self.names += 1
+                return "for", f"i{self.names}", ("int", 0), ("int", random.randint(0, 3)), block(depth - 1)
+            if chance < 0.55:
+                return "assign", (random.choice(names), "text"), text()
+            if chance < 0.62:
+                return "print", [text()]
+            if chance < 0.68:
+                return "return", some()
+            return "assign", (random.choice(names),), value()
+
+        def block(depth):
+            return [statement(depth) for _ in range(random.randint(1, 3))]
+
+        body = [("let", "v0", ("place", ("p0",)), "Label"), ("let", "v1", ("place", ("p1",)), "Label"), *block(2), *block(2)]
+        parameters = {"p0": ("Label", ""), "p1": ("Label", random.choice(["", "", "&mut "]))}
+        hands = not parameters["p1"][1]
+        self.functions[f"f{len(self.functions)}"] = {
+            "parameters": parameters, "returns": "Label", "body": body, "result": some(), "hands": hands}
+
     def fresh(self, ty):
         if ty == "Int":
             return "int", self.random.randrange(50)
@@ -1002,6 +1046,8 @@ def attack(random, sugu, failure):
             writer.function()
         for _ in range(random.choice([0, 0, 2, 3])):
             writer.slim()
+        for _ in range(random.choice([0, 0, 2, 3])):
+            writer.handing()
         main = writer.main()
         text = program(writer.functions, main)
         (sugu.folder / "a.sg").write_text(text)
