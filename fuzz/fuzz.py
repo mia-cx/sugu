@@ -66,7 +66,7 @@ class Sugu:
             compiler = self.env.get("CC", "cc")
             subprocess.run([compiler, "-shared", "-fPIC", "-O1", REPO / "fuzz/live.c", "-o", counter],
                            env=self.env, check=True)
-        ran = self.start(["./program"], extra={"LD_PRELOAD": str(counter), "SUGU_LIVE": str(live)})
+        ran = self.start(["./program"], extra={"LD_PRELOAD": str(counter)})
         if ran and ran.returncode == 0 and (wrong := live.read_text()):
             ran.returncode = 1
             ran.stderr += f"{wrong}\n".encode()

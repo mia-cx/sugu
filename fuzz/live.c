@@ -1,7 +1,7 @@
 /* Loaded into a finished program with LD_PRELOAD. Counts what it allocates and frees,
-   and writes at the end how many allocations are still in use. Freed memory is filled
-   with a pattern and kept, so a program that still writes to it is noticed as well.
-   Needs glibc. */
+   and writes to the file `live` how many allocations are still in use. The last 65,536
+   freed ones are filled with a pattern and kept, so writing to one of those is noticed
+   as well. Needs glibc. */
 #include <fcntl.h>
 #include <malloc.h>
 #include <stdio.h>
@@ -26,7 +26,7 @@ static int changed(const unsigned char *p) {
 static void finish(const char *format, long number) {
     char text[64];
     int length = snprintf(text, sizeof text, format, number);
-    int file = open(getenv("SUGU_LIVE"), O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    int file = open("live", O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (file < 0 || write(file, text, (size_t)length) != length) _exit(99);
 }
 
