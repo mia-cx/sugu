@@ -131,7 +131,7 @@ pub struct Piece {
     pub col: u32,
     /// Its first character, counted from the start of the source.
     pub start: usize,
-    /// The tokens of the values in a string.
+    /// The tokens of the values in a string. `Eof` ends each value.
     pub inside: Vec<Piece>,
 }
 
@@ -280,6 +280,7 @@ impl Lexer {
                     invalid(Code::InvalidString, span, message)
                 }
                 Some(')') if self.paren_depth == depth + 1 => {
+                    self.keep(Some(&Tok::Eof), start, span);
                     self.push(Tok::Eof, span, byte);
                     self.bump();
                     break None;

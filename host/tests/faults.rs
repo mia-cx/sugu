@@ -101,7 +101,7 @@ test "only one of the values is looked at" {
     let (status, text) = dir.test(&["--faults", "a.sg"]);
     assert_eq!(status, Some(1), "{text}");
     // Two of the values have another length after every other fault.
-    let only = "a.sg:2:37: `2` can be `3` and no test fails\n6 faults planted, 1 not noticed\n";
+    let only = "a.sg:2:37: `2` can be `3` and no test fails\n7 faults planted, 1 not noticed\n";
     assert_eq!(text, only);
 }
 
