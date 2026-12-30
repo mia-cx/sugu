@@ -1,7 +1,7 @@
 # Writing Sugu
 
-With Rust 1.97 or newer, install the compiler by
-`cargo install --git https://github.com/mia-cx/sugu sugu`.
+`cargo install --git https://github.com/mia-cx/sugu sugu` installs the compiler. It
+takes Rust 1.97 or newer.
 `sugu guide` prints this guide for the installed version.
 
 Each code block is a complete `.sg` file. Run `sugu check app.sg`, `sugu test app.sg`
