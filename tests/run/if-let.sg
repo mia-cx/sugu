@@ -1,0 +1,57 @@
+move struct Row {
+    label: Option<String>
+    numbers: Array<Option<Int>>
+}
+
+fn find(n: Int) -> Option<Int> {
+    print("asked for", n)
+    if n > 2 {
+        return Some(n * 10)
+    }
+    return None
+}
+
+// An owner stays when it is lent, and is gone when it moves.
+fn grow(numbers: Option<Array<Int>>) -> Int {
+    if let Some(lent) = &numbers {
+        print("has", Array#len(&lent))
+    }
+    if let Some(mine) = move numbers {
+        Array#push(&mut mine, 1)
+        return Array#len(&mine)
+    } else {
+        return 0
+    }
+}
+
+fn main() {
+    for i in 0..6 {
+        if let Some(x) = find(i) {
+            print("got", x)
+        } else if i == 1 {
+            print("one")
+        } else if let Some(x) = find(i + 2) {
+            print("later", x)
+            break
+        } else {
+            print("nothing")
+        }
+    }
+    let row = Row(label: Some("a"), numbers: [Some(1), None])
+    if let Some(label) = row.label {
+        row.label = None
+        print(label)
+    }
+    if let Some(label) = &row.label {
+        print("still", label)
+    }
+    for number in &row.numbers {
+        if let Some(n) = &number {
+            print(n)
+        }
+    }
+    if let Some(n) = &row.numbers[1] {
+        print("no", n)
+    }
+    print(grow(Some([1, 2])), grow(None))
+}

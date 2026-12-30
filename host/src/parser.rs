@@ -569,18 +569,37 @@ impl Parser {
         }
     }
 
-    fn match_stmt(&mut self) -> PResult<Stmt> {
-        self.bump();
+    /// What a `match` or `if let` looks at.
+    fn matched(&mut self) -> PResult<Arg> {
         let mode = if self.eat(&Tok::Amp) {
             Mode::Read
         } else {
             Mode::Value
         };
-        let input = Arg {
+        Ok(Arg {
             mode,
             name: None,
             value: self.expr()?,
-        };
+        })
+    }
+
+    /// The name for what is in a case, up to the closing parenthesis.
+    fn payload(&mut self) -> PResult<(String, Span)> {
+        let (name, span) = self.ident("a payload name")?;
+        if name == "_" {
+            return Err(error_at(
+                Code::UnexpectedToken,
+                span,
+                "give the payload a name instead of `_`",
+            ));
+        }
+        self.expect(Tok::RParen, "`)`")?;
+        Ok((name, span))
+    }
+
+    fn match_stmt(&mut self) -> PResult<Stmt> {
+        self.bump();
+        let input = self.matched()?;
         self.expect(Tok::LBrace, "`{`")?;
         self.enter()?;
         let mut arms = Vec::new();
@@ -595,16 +614,7 @@ impl Parser {
             };
             self.bump();
             let binding = if self.eat(&Tok::LParen) {
-                let (name, span) = self.ident("a payload name")?;
-                if name == "_" {
-                    return Err(error_at(
-                        Code::UnexpectedToken,
-                        span,
-                        "give the payload a name instead of `_`",
-                    ));
-                }
-                self.expect(Tok::RParen, "`)`")?;
-                Some((name, span))
+                Some(self.payload()?)
             } else {
                 None
             };
@@ -630,10 +640,57 @@ impl Parser {
     }
 
     fn if_stmt(&mut self) -> PResult<Stmt> {
+        let start = self.span();
         self.bump();
+        if self.eat(&Tok::Let) {
+            return self.if_let(start);
+        }
         let cond = self.expr()?;
         let then_body = self.block()?;
-        let else_body = if !self.eat(&Tok::Else) {
+        let else_body = self.else_body()?;
+        Ok(Stmt::If {
+            cond,
+            then_body,
+            else_body,
+        })
+    }
+
+    /// `if let Some(x) = y { ... }` is a `match` whose `None` arm is the `else`.
+    fn if_let(&mut self, start: Span) -> PResult<Stmt> {
+        let span = self.span();
+        if !matches!(self.peek(), Tok::Ident(name) if name == "Some") {
+            return Err(error_at(
+                Code::UnexpectedToken,
+                span,
+                "`if let` looks for the value of an option, as in `if let Some(x) = y`. Use `match` for anything else",
+            ));
+        }
+        self.bump();
+        self.expect(Tok::LParen, "`(` and a name for the value")?;
+        let binding = Some(self.payload()?);
+        self.expect(Tok::Assign, "`=`")?;
+        let input = self.matched()?;
+        let some = Arm {
+            name: "Some".into(),
+            span,
+            binding,
+            body: self.block()?,
+        };
+        let none = Arm {
+            name: "None".into(),
+            span: start,
+            binding: None,
+            body: self.else_body()?,
+        };
+        Ok(Stmt::Match {
+            input,
+            arms: vec![some, none],
+        })
+    }
+
+    /// The statements after `else`, or none without it.
+    fn else_body(&mut self) -> PResult<Vec<Stmt>> {
+        Ok(if !self.eat(&Tok::Else) {
             Vec::new()
         } else if *self.peek() == Tok::If {
             // Each `else if` nests one level deeper in the tree.
@@ -643,11 +700,6 @@ impl Parser {
             vec![nested]
         } else {
             self.block()?
-        };
-        Ok(Stmt::If {
-            cond,
-            then_body,
-            else_body,
         })
     }
 
