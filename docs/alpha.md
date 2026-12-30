@@ -1,7 +1,7 @@
 # Sugu alpha
 
 > **Status:** `0.1.0-alpha.1`, an early alpha of the stage-zero host in `host/`.
-> It implements scalars, structs, arrays, maps, results and options.
+> It implements scalars, structs, enums, arrays, maps, results and options.
 > It cannot compile itself and has no regions or resources.
 
 This document is the contract for what the alpha accepts and how programs behave.
@@ -54,7 +54,7 @@ stand beside or above, and at most one blank line is kept between statements. A 
 a syntax error is reported and left as it is. `fmt --check` changes nothing, prints the
 files that would change and exits with 1 if there are any.
 
-`interface` prints exported structs followed by exported function signatures,
+`interface` prints exported structs and enums followed by exported function signatures,
 with each module under a `// PATH` comment. `--no-docs` leaves out the
 documentation. It reports syntax errors and mistakes in exported declarations,
 and leaves the rest to `check`.
@@ -135,16 +135,16 @@ also reports at most one body error per function, in source order.
 - A first line that starts with `#!` is skipped, so an executable file with
   `#!/usr/bin/env sugu` on top runs by itself.
 - `//` starts a comment that runs to the end of the line. There are no block
-  comments. Lines starting with `///` document the struct or function below
+  comments. Lines starting with `///` document the struct, enum or function below
   them. Inside braces they are ordinary comments, and
   so is a line with four or more slashes anywhere.
 - Spaces, tabs, and carriage returns separate tokens. Newlines end statements
   (see [Statement ends](#statement-ends)).
 - Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. Identifiers are ASCII only;
   non-ASCII text may appear only in strings and comments.
-- Keywords: `import export struct move fn let if else while for in return break continue true false and or not try match None`.
+- Keywords: `import export struct enum move fn let if else while for in return break continue true false and or not try match None`.
 - Reserved words, rejected wherever they appear with "this alpha does not
-  support": `enum async await region trait`. The word `mut` is reserved for use after `&`.
+  support": `async await region trait`. The word `mut` is reserved for use after `&`.
 
 ### Statement ends
 
@@ -157,7 +157,8 @@ lists may span lines. Other newlines are ignored, so a line ending in `+`, `,`,
 
 Consequences:
 
-- `else` must be on the same line as the `}` before it.
+- After an `if`, `else` must be on the same line as the `}` before it.
+  A `match` arm starting with `else` goes on its own line.
 - A line that starts with a binary operator does not continue the line above.
 - Semicolons are not used and are rejected.
 
@@ -184,6 +185,7 @@ Consequences:
 | [`Map<K, V>`](#maps) | values looked up by integer or text keys, visited in insertion order |
 | [`Result<T, E>`](#recoverable-failures) | either a success `Ok(T)` or a failure `Err(E)` |
 | [`Option<T>`](#optional-values) | either a value `Some(T)` or `None` |
+| [Named enum](#enums) | one of the declared cases, with or without a value |
 | [Named struct](#structs) | one or more fields of any of these types, including structs |
 
 There are no implicit conversions. A function without `-> Type` returns no value;
@@ -235,13 +237,14 @@ fn main() {
   one statement or a block. There are no wildcard or nested patterns.
 - A result is move-only if either payload type is move-only. For a stored
   owner write `try move r` or `match move r`. The chosen payload becomes
-  yours. The usual rules for borrowing, moving and copying apply inside
+  yours. To inspect it in place, use [`match &r`](#copying-moving-and-borrowing).
+  The usual rules for borrowing, moving and copying apply inside
   constructors and arms. Both arms that continue must leave a variable
   initialized for it to be used after the match.
 - An expression statement cannot discard a `Result`. Handle it, return it,
   store it or pass it on. Write `try require(&mut p, "(")` when only failure
   matters. The success value can be discarded unless it too is a result.
-- Arrays, maps, results, options and structs may nest up to 32 levels in total.
+- Arrays, maps, results, options, structs and enums may nest up to 32 levels in total.
   A result or option holds a tag and space for its largest payload, with
   the same 4,096-byte limit as a struct.
 
@@ -283,12 +286,10 @@ fn main() {
   the other outcome explicitly, for example `None => return Err("missing")`.
 - An option is move-only exactly when its payload type is, even when empty.
   Use `match move x` or `try move x` for a stored move-only option.
-  An expression statement may discard an option.
+  Use [`match &x`](#copying-moving-and-borrowing) to keep it. An expression
+  statement may discard an option.
 
-### Enums (planned)
-
-The compiler still rejects `enum` and `match &`. These rules describe the next
-addition to the alpha.
+### Enums
 
 An enum lists the cases a value can have. Here a word carries its spelling
 and the end of input has no spelling. An empty word is still a word.
@@ -326,13 +327,11 @@ fn main() {
   parameter or return type. It counts as one of the 32 nesting levels.
   The tag, largest payload and padding must fit in 4,096 bytes. An enum
   cannot contain itself, even indirectly through an array or another type.
-  The diagnostic suggests storing nodes in an array and referring to
-  children by index.
+  To represent a tree, store the nodes in an array and refer to children by index.
 - Use `==` and `!=` on two values of the same copyable enum only when
   **every** case has no payload. Equal values have the same case.
   Enums cannot be map keys. Only results and options support `try`.
-  In a test, `expect` compares the case first,
-  then any payload by the usual rules.
+  In a test, `expect` compares the case first, then any payload.
 
 #### Matching cases
 
@@ -473,7 +472,7 @@ fn invert(p: &mut Pixel) {
   any type, including a struct declared later or imported from
   another module. Only public types can appear in an exported struct.
   Struct names cannot reuse a scalar or function name.
-- A struct cannot contain itself, even through other structs. A path through
+- A struct cannot contain itself, even through other types. A path through
   a value can cross up to 32 structs, including the outermost one. The whole
   value, including any padding between fields or at the end, must fit in 4,096 bytes.
 - Construct a value with `Pixel(r: 12, g: 34, b: 56, a: 128)`. Give every field
@@ -735,10 +734,12 @@ fn brighten(tiles: &mut Array<Tile>) -> Int {
 ### Grammar
 
 ```ebnf
-file      = { import FN_END } { ( fn_decl | struct_decl | test ) FN_END } ;  (* FN_END: newline or end of file *)
+file      = { import FN_END } { ( fn_decl | struct_decl | enum_decl | test ) FN_END } ;  (* FN_END: newline or end of file *)
 import    = "import" IDENT { "::" IDENT } [ "as" IDENT ] ;
 struct_decl = [ "export" ] [ "move" ] "struct" IDENT "{" field { field } "}" ;
 field     = IDENT ":" type END ;
+enum_decl = [ "export" ] [ "move" ] "enum" IDENT "{" case { case } "}" ;
+case      = IDENT [ "(" type [ "," ] ")" ] END ;
 test      = "test" STRING block ;
 fn_decl   = [ "export" ] "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
 params    = param { "," param } [ "," ] ;
@@ -749,8 +750,8 @@ type      = [ IDENT "::" ] IDENT | "Array" "<" type ">" | "Result" "<" type "," 
 
 block     = "{" { stmt END } "}" ;          (* END: a statement-ending newline, or before "}" *)
 stmt      = let | assign | if | while | for | match | return | "break" | "continue" | expr ;
-match     = "match" expr "{" arm END arm END "}" ;
-arm       = ( ( "Ok" | "Err" | "Some" ) "(" IDENT ")" | "None" ) "=>" ( stmt | block ) ;
+match     = "match" [ "&" ] expr "{" arm END { arm END } "}" ;
+arm       = ( IDENT [ "(" IDENT ")" ] | "None" | "else" ) "=>" ( stmt | block ) ;
 let       = "let" IDENT [ ":" type ] "=" expr ;
 assign    = IDENT { selector } "=" expr ;
 selector  = "." IDENT | "[" expr "]" ;
@@ -767,7 +768,8 @@ compare   = sum [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) sum ] ;
 sum       = product { ( "+" | "-" ) product } ;
 product   = unary { ( "*" | "/" | "%" ) unary } ;
 unary     = ( "-" | "try" ) unary | "move" IDENT | primary { selector } ;
-primary   = INT | STRING | "true" | "false" | "None" | IDENT | call | array | "(" expr ")" ;
+primary   = INT | STRING | "true" | "false" | "None" | IDENT | call | construct | array | "(" expr ")" ;
+construct = [ IDENT "::" ] IDENT "#" IDENT [ "(" expr [ "," ] ")" ] ;
 array     = "[" [ expr { "," expr } [ "," ] ] "]" ;
 call      = [ IDENT ( "#" | "::" ) ] IDENT "(" [ args ] ")" ;
 args      = arg { "," arg } [ "," ] ;
@@ -805,10 +807,11 @@ package that is only tested needs no `main`.
 - `expect(actual, expected)` compares two values of one type. It compares a struct
   field by field and an array by length, then element by element. For a result
   it checks `Ok` or `Err` first, then the payload, as in `expect(first(""), Err("empty input"))`.
-  For an option it checks presence first, then the value of `Some`.
+  For an option it checks presence first, then the value of `Some`. An enum
+  compares by case, then by payload.
   The test ends at the first difference and names the full field path, such as `to.x`.
   Checking a variable or field this way leaves its owner in place.
-- The expected value must be written out: a number, text, `true`, `false`, `None`, or a struct, result, option or array made
+- The expected value must be written out: a number, text, `true`, `false`, `None`, or a struct, enum, result, option or array made
   of those. To check something that has no single answer, compare it yourself, as in
   `expect(sum == total, true)`.
 - A test without an `expect` is an error. One that finishes without reaching an `expect`
@@ -819,7 +822,7 @@ package that is only tested needs no `main`.
 - `check` also checks tests. `run`, `build`, `emit c`, `interface` and embedded scripts
   leave them out.
 - `test` is special only at the top level, before a string. The names of the tests in a
-  file must differ. No function or struct can be called `expect`.
+  file must differ. No function, struct or enum can be called `expect`.
 
 `test --json` prints one object: `errors` is the list `check --json` gives, `passed` is a
 number, and `failed` lists the failures with `test`, `test_file`, `test_line`, `file`,
@@ -866,7 +869,7 @@ fn main() {
 
 - Imports precede all declarations. Here `net::http` means `net/http.sg` under
   the package root. Without `as client`, the call would be `http#listen(8080)`.
-- Each import binds one name in its file. No other import, struct or function in that
+- Each import binds one name in its file. No other import, struct, enum or function in that
   file may have the same name. A parameter or variable may, as in
   `fn clean(text: String) -> String { return text#trim(text) }`, because `text#` and
   `text::` always mean the module.
@@ -902,10 +905,10 @@ fn main() {
 ### Declarations and names
 
 - The entry file needs `fn main()` with no parameters and no return type.
-- Function names are unique within each module. Functions and structs cannot
+- Function names are unique within each module. Functions, structs and enums cannot
   redefine `print`, `replace`, `expect`, `Ok`, `Err`, `Some` or `Map`.
 - Functions may call each other in any order, including recursively.
-- A call names a function or constructs a struct. Variables have a separate namespace.
+- A call names a function, a struct or an enum case with a payload. Variables have a separate namespace.
 - Parameters and `let` bindings are mutable except for read-only parameters (`&T`).
   A `let` is visible from the next statement to the end of its block.
 - A variable name cannot be declared while another variable with that name is
@@ -949,7 +952,7 @@ fn main() {
 | `+` | `String`, `String` | `String` |
 | unary `-` | `Int` | `Int` |
 | `< <= > >=` | `Int`, `Int` | `Bool` |
-| `== !=` | two `Int`, two `Bool` or two `String` | `Bool` |
+| `== !=` | two `Int`, two `Bool`, two `String` or two values of the same copyable [enum](#enums) without payloads | `Bool` |
 | `and or` | `Bool`, `Bool` | `Bool` |
 | `not` | `Bool` | `Bool` |
 
@@ -1058,7 +1061,7 @@ Memory limits depend on how each backend stores values.
   Live arrays, maps and computed text share a separate 64 MiB limit, which a host can change with
   [`set_heap_limit`](embedding.md#execution-limits).
 
-A struct takes at most 4,096 bytes, and the variables, intermediate values and passed
+A struct, enum, result or option takes at most 4,096 bytes, and the variables, intermediate values and passed
 arguments of one function at most 65,536. Tests have no such limit. On 64-bit targets, an `Int` takes 4 bytes, a `Bool` 1,
 a `String` or `Array<T>` 16 and a `Map<K, V>` 32, excluding their backing storage.
 Pass a large struct with `&` to avoid the copy.
@@ -1081,7 +1084,7 @@ The crate is also a library: Rust applications can compile source and call
 its functions through the interpreter. [Embedding](embedding.md) describes that
 API.
 
-- The IR is structured: blocks, `if`, `loop`, `break`, and `return`. Every
+- The IR uses blocks, `if`, `match`, `loop`, `break`, and `return`. Every
   operand is a variable or a constant, and every operation stores into a
   variable, so evaluation order is fixed in the IR rather than left to C.
 - The validator independently rechecks types, variable and string indices,
@@ -1099,7 +1102,7 @@ API.
 
 ## Not in this alpha
 
-User-defined enums, explicit `panic`, default arguments, `I64`, `U8`,
+Explicit `panic`, default arguments, `I64`, `U8`,
 floats, barrel modules, inline paths such as `net::http#listen()`, regions, resources,
 closures, generics, async, the JavaScript backend, and token, AST, or IR dumps.
 Each is rejected with a diagnostic where the lexer or parser can recognize it.
