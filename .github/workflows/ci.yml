@@ -40,7 +40,7 @@ jobs:
           components: clippy
       - run: cargo clippy --features direct --bin sugu -- -D warnings
       - run: cargo test --features direct --bin sugu --test direct
-      - run: cargo test --features direct --test conformance direct_matches_the_written_scalar_results
+      - run: cargo test --features direct --test conformance direct_matches_every_run_and_panic
       - run: python3 fuzz/direct.py --seconds 20
       # The same results on both processors, and as in Python.
       - run: python3 fuzz/float.py --seconds 10
