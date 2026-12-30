@@ -4,6 +4,7 @@ import argparse
 import os
 import random
 import resource
+import signal
 import subprocess
 import sys
 import tempfile
@@ -34,7 +35,7 @@ class Sugu:
         self.env = keep | {"XDG_CACHE_HOME": str(folder / "caches"), "TMPDIR": str(folder)}
 
     def __call__(self, *args, seconds=20):
-        """The finished process, or None when it took too long."""
+        """The finished process, or None when it took too long or printed too much."""
         return self.start([self.program, *args], seconds)
 
     def start(self, command, seconds=20):
@@ -43,20 +44,27 @@ class Sugu:
             resource.setrlimit(resource.RLIMIT_FSIZE, (64 << 20, 64 << 20))
             resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
-        try:
-            return subprocess.run(command, cwd=self.folder, env=self.env, capture_output=True,
-                                  timeout=seconds, preexec_fn=limit)
-        except subprocess.TimeoutExpired:
+        # Into files, whose size is limited. A pipe would fill this process instead.
+        out, err = self.folder / "stdout", self.folder / "stderr"
+        with out.open("wb") as stdout, err.open("wb") as stderr:
+            try:
+                done = subprocess.run(command, cwd=self.folder, env=self.env, stdin=subprocess.DEVNULL,
+                                      stdout=stdout, stderr=stderr, timeout=seconds, preexec_fn=limit)
+            except subprocess.TimeoutExpired:
+                return None
+        if done.returncode == -signal.SIGXFSZ:
             return None
+        done.stdout, done.stderr = out.read_bytes(), err.read_bytes()
+        return done
 
     def native(self, path, *options):
         """What a program prints when it is built, or why it wasn't."""
         built = self("build", *options, path, "-o", "program", seconds=60)
         if built is None or built.returncode != 0:
-            return b"not built: " + (built.stderr if built else b"took too long")
+            return b"not built: " + (built.stderr if built else b"took too long or printed too much")
         ran = self.start(["./program"])
         if ran is None:
-            return b"took too long"
+            return b"took too long or printed too much"
         # A crash after the last line would look like a success.
         end = b"" if ran.returncode == 0 else f"exit status {ran.returncode}\n".encode()
         return ran.stdout + ran.stderr + end

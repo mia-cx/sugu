@@ -154,6 +154,6 @@ def attack(random, sugu, failure):
             if random.random() < 0.15:
                 counts["built"] = 1
                 interpreted, native = sugu("run", "package"), sugu.native("package")
-                if interpreted is None or interpreted.stdout != native:
+                if interpreted is None or interpreted.returncode or interpreted.stdout != native:
                     raise failure(f"step {step}: interpreted: {interpreted}\nnative: {native!r}\n{shown()}")
         yield counts
