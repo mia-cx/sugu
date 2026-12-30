@@ -16,15 +16,11 @@ fn read(name: String) -> Result<Map<String, String>, String> {
             name + ": no action",
         )
         if action == "pass" or action == "fail" or action == "skip" {
-            match json#stringField(&event, event.root, "Test") {
-                Some(test) => {
-                    let package = try json#stringField(&event, event.root, "Package") else Err(
-                        name + ": no package",
-                    )
-                    results[package + " " + test] = action
-                }
-                None => {}
-            }
+            let test = try json#stringField(&event, event.root, "Test") else continue
+            let package = try json#stringField(&event, event.root, "Package") else Err(
+                name + ": no package",
+            )
+            results[package + " " + test] = action
         }
     }
     return Ok(move results)
@@ -40,10 +36,9 @@ fn show(title: String, names: &mut Array<String>) {
     }
 }
 
-/// Whether nothing broke.
-fn compare(first: String, second: String) -> Result<Bool, String> {
-    let before = try read(first)
-    let after = try read(second)
+fn main(args: Array<String>) -> Result<Int, String> {
+    let before = try read(args[0])
+    let after = try read(args[1])
     let failing: Array<String> = []
     let fixed: Array<String> = []
     let gone: Array<String> = []
@@ -68,20 +63,8 @@ fn compare(first: String, second: String) -> Result<Bool, String> {
     show("Fixed", &mut fixed)
     show("Gone", &mut gone)
     print(Map#len(&after), "tests,", still, "still failing")
-    return Ok(Array#len(&failing) == 0)
-}
-
-fn main(args: Array<String>) -> Int {
-    match compare(args[0], args[1]) {
-        Ok(fine) => {
-            if fine {
-                return 0
-            }
-            return 1
-        }
-        Err(e) => {
-            printError(e)
-            return 2
-        }
+    if Array#len(&failing) > 0 {
+        return Ok(1)
     }
+    return Ok(0)
 }

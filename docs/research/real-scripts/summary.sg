@@ -52,17 +52,12 @@ fn visit(folder: String, total: &mut Counts) -> Result<Nothing, String> {
     return Ok()
 }
 
-fn main() -> Int {
+fn main() -> Result<Int, String> {
     let total = Counts(passed: 0, failed: 0, errors: 0)
-    match visit(".", &mut total) {
-        Ok => print(total.passed, "passed,", total.failed, "failed,", total.errors, "errors")
-        Err(e) => {
-            printError(e)
-            return 2
-        }
-    }
+    try visit(".", &mut total)
+    print(total.passed, "passed,", total.failed, "failed,", total.errors, "errors")
     if total.failed + total.errors > 0 {
-        return 1
+        return Ok(1)
     }
-    return 0
+    return Ok(0)
 }

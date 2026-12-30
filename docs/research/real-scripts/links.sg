@@ -45,29 +45,21 @@ fn scan(file: String, source: String, known: &mut Map<String, Bool>, links: &mut
         if fenced {
             continue
         }
-        match anchor(line) {
-            Some(id) => {
-                let base = file + "#" + id
-                let key = base
-                let n = 0
-                while Map#has(&known, key) {
-                    n += 1
-                    key = base + "-" + String#fromInt(n)
-                }
-                known[key] = true
+        if let Some(id) = anchor(line) {
+            let base = file + "#" + id
+            let key = base
+            let n = 0
+            while Map#has(&known, key) {
+                n += 1
+                key = base + "-" + String#fromInt(n)
             }
-            None => {}
+            known[key] = true
         }
         let parts = text#split(line, "](")
         for i in 1..Array#len(&parts) {
-            match text#splitOnce(parts[i], ")") {
-                Some(pair) => {
-                    let target = pair.before
-                    if not text#startsWith(target, "/") and not text#contains(target, ":") {
-                        Array#push(&mut links, Link(source: file, line: number, target: target))
-                    }
-                }
-                None => {}
+            let target = (try text#splitOnce(parts[i], ")") else continue).before
+            if not text#startsWith(target, "/") and not text#contains(target, ":") {
+                Array#push(&mut links, Link(source: file, line: number, target: target))
             }
         }
     }
@@ -107,14 +99,11 @@ fn parent(name: String) -> String {
 fn resolve(link: Link) -> String {
     let file = link.target
     let fragment = ""
-    match text#splitOnce(file, "#") {
-        Some(parts) => {
-            file = parts.before
-            if parts.after != "" {
-                fragment = "#" + parts.after
-            }
+    if let Some(parts) = text#splitOnce(file, "#") {
+        file = parts.before
+        if parts.after != "" {
+            fragment = "#" + parts.after
         }
-        None => {}
     }
     if file == "" {
         return link.source + fragment
@@ -133,17 +122,11 @@ fn resolve(link: Link) -> String {
     return name + fragment
 }
 
-fn main() -> Int {
+fn main() -> Result<Int, String> {
     let known: Map<String, Bool> = Map()
     known["."] = true
     let links: Array<Link> = []
-    match visit(".", &mut known, &mut links) {
-        Err(message) => {
-            printError(message)
-            return 2
-        }
-        Ok => {}
-    }
+    try visit(".", &mut known, &mut links)
     let status = 0
     for link in &links {
         if not Map#has(&known, resolve(link)) {
@@ -151,5 +134,5 @@ fn main() -> Int {
             status = 1
         }
     }
-    return status
+    return Ok(status)
 }
