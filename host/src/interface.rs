@@ -234,6 +234,9 @@ impl Signature {
 
 impl Struct {
     fn write(&self, f: &mut fmt::Formatter, name_of: impl Fn(&Ty) -> String) -> fmt::Result {
+        if self.move_only {
+            f.write_str("move ")?;
+        }
         writeln!(f, "struct {} {{", self.name)?;
         for (name, ty) in &self.fields {
             writeln!(f, "    {name}: {}", name_of(ty))?;

@@ -39,6 +39,9 @@ meaning between versions; messages can change.
 | `private-type` | A type in an exported signature must itself be exported. |
 | `too-large` | A struct takes at most 4,096 bytes, and the variables of one function 65,536. A number takes 4 bytes and a text 16. Split it up, or pass large structs with `&`. |
 | `empty-struct` | A struct needs at least one field. |
+| `move-required` | A value with one owner needs an explicit transfer. Write `move x` to hand it over, or `move struct` for a type containing it. |
+| `invalid-move` | Only an owned, noncopyable variable can move. To take a field or borrowed value, replace it. |
+| `moved-value` | This variable has already given up its value. Assign a new one before using it again. |
 | `recursive-struct` | A struct cannot contain itself, even through other structs. |
 | `struct-depth` | Structs can nest at most 32 levels deep. |
 | `unknown-field` | This type has no field with that name. |

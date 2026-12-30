@@ -12,7 +12,7 @@ fn show(a: Int, b: Int) { print(a, b) }
 
 fn read(p: &Pair) -> Int { return p.b }
 
-fn replace(p: &mut Pair, n: Int) -> Int {
+fn change_pair(p: &mut Pair, n: Int) -> Int {
     p = Pair(a: n, b: n + 1)
     return p.b
 }
@@ -32,7 +32,7 @@ fn main() {
     let p = Pair(b: x, a: bump(&mut x))
     print(p.a, p.b)
     write(target: &mut p, saved: p)
-    show_pair(p, replace(&mut p, read(&p)))
+    show_pair(p, change_pair(&mut p, read(&p)))
     print(p.a, p.b)
     print(false and bump(&mut x) == 6, x)
 }

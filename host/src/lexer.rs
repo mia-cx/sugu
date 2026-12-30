@@ -11,6 +11,7 @@ pub enum Tok {
     Import,
     Export,
     Struct,
+    Move,
     Fn,
     Let,
     If,
@@ -59,6 +60,8 @@ pub enum Tok {
 
 #[derive(Clone, Debug)]
 pub struct Token {
+    /// Start of the token in source bytes, for precise edits.
+    pub byte: usize,
     pub tok: Tok,
     pub span: Span,
 }
@@ -112,6 +115,7 @@ pub fn pieces(src: &str) -> Vec<Piece> {
 struct Lexer {
     chars: Vec<char>,
     pos: usize,
+    byte: usize,
     line: u32,
     col: u32,
     paren_depth: u32,
@@ -125,6 +129,7 @@ impl Lexer {
         Lexer {
             chars: src.chars().collect(),
             pos: 0,
+            byte: 0,
             line: 1,
             col: 1,
             paren_depth: 0,
@@ -157,9 +162,10 @@ impl Lexer {
         }
         loop {
             let start = self.pos;
+            let byte = self.byte;
             let span = self.span();
             let Some(c) = self.peek(0) else {
-                self.push(Tok::Eof, span);
+                self.push(Tok::Eof, span, byte);
                 return;
             };
             let tok = match c {
@@ -170,7 +176,7 @@ impl Lexer {
                 '\n' => {
                     self.bump();
                     if self.paren_depth == 0 && self.last_ends_statement() {
-                        self.push(Tok::Newline, span);
+                        self.push(Tok::Newline, span, byte);
                     }
                     continue;
                 }
@@ -189,7 +195,7 @@ impl Lexer {
             };
             self.keep(Some(&tok), start, span);
             let stop = matches!(tok, Tok::Invalid(_));
-            self.push(tok, span);
+            self.push(tok, span, byte);
             if stop {
                 return;
             }
@@ -287,6 +293,7 @@ impl Lexer {
             "import" => Tok::Import,
             EXPORT => Tok::Export,
             "struct" => Tok::Struct,
+            "move" => Tok::Move,
             "fn" => Tok::Fn,
             "let" => Tok::Let,
             "if" => Tok::If,
@@ -405,7 +412,7 @@ impl Lexer {
                 Some(c) if !c.is_whitespace() => " ",
                 _ => "",
             };
-            let start = self.offset();
+            let start = self.byte;
             error = error.with_fix(Fix {
                 start,
                 end: start + symbol.len(),
@@ -430,7 +437,7 @@ impl Lexer {
             _ => false,
         };
         if ends_line && self.paren_depth == 0 && self.last_ends_statement() {
-            let start = self.offset();
+            let start = self.byte;
             error = error.with_fix(Fix {
                 start,
                 end: start + 1,
@@ -438,11 +445,6 @@ impl Lexer {
             });
         }
         Tok::Invalid(Box::new(error))
-    }
-
-    /// The cursor's position in bytes. Only errors need it.
-    fn offset(&self) -> usize {
-        self.chars[..self.pos].iter().map(|c| c.len_utf8()).sum()
     }
 
     fn last_ends_statement(&self) -> bool {
@@ -457,8 +459,8 @@ impl Lexer {
             .is_some_and(|last| ends_operand(&last.tok))
     }
 
-    fn push(&mut self, tok: Tok, span: Span) {
-        self.tokens.push(Token { tok, span });
+    fn push(&mut self, tok: Tok, span: Span, byte: usize) {
+        self.tokens.push(Token { tok, span, byte });
     }
 
     fn peek(&self, ahead: usize) -> Option<char> {
@@ -466,6 +468,7 @@ impl Lexer {
     }
 
     fn bump(&mut self) {
+        self.byte += self.chars[self.pos].len_utf8();
         if self.peek(0) == Some('\n') {
             self.line += 1;
             self.col = 1;

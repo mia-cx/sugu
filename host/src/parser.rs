@@ -80,7 +80,7 @@ impl Parser {
                 None
             };
             match self.peek() {
-                Tok::Struct => {
+                Tok::Struct | Tok::Move => {
                     structs.push(self.struct_decl(docs, export)?);
                     self.end_of("struct")?;
                 }
@@ -137,7 +137,9 @@ impl Parser {
     }
 
     fn struct_decl(&mut self, docs: Option<String>, export: Option<Span>) -> PResult<StructDecl> {
-        self.bump();
+        let move_only = self.eat(&Tok::Move);
+        let keyword_byte = self.tokens[self.pos].byte;
+        self.expect(Tok::Struct, "`struct`")?;
         let (name, span) = self.new_name("a struct name")?;
         self.expect(Tok::LBrace, "`{`")?;
         let mut fields = Vec::new();
@@ -156,6 +158,8 @@ impl Parser {
             }
         }
         Ok(StructDecl {
+            move_only,
+            keyword_byte,
             name,
             span,
             export,
@@ -185,7 +189,7 @@ impl Parser {
         // Text the lexer rejected gets its own, more useful message.
         if !matches!(
             self.peek(),
-            Tok::Fn | Tok::Struct | Tok::Export | Tok::Invalid(_)
+            Tok::Fn | Tok::Move | Tok::Struct | Tok::Export | Tok::Invalid(_)
         ) {
             let message = "`///` documents the declaration below it, and there is none; use `//` for other comments";
             return Err(error_at(Code::StrayDocs, start, message));
@@ -389,7 +393,7 @@ impl Parser {
                 // Parentheses disappear from the expression tree.
                 let first = &self.tokens[start];
                 if !matches!(first.tok, Tok::Ident(_))
-                    || !matches!(target.projection().0.kind, ExprKind::Var(_))
+                    || !matches!(target.projection().0.kind, ExprKind::Var(..))
                 {
                     return Err(error_at(
                         Code::UnexpectedToken,
@@ -518,6 +522,22 @@ impl Parser {
     }
 
     fn unary(&mut self) -> PResult<Expr> {
+        if *self.peek() == Tok::Move {
+            let at = self.span();
+            self.bump();
+            let (name, _) = self.ident("the variable to move")?;
+            if matches!(
+                self.peek(),
+                Tok::Dot | Tok::LParen | Tok::Hash | Tok::ColonColon
+            ) {
+                return Err(error_at(
+                    Code::InvalidMove,
+                    at,
+                    "move a whole variable, as in `move tile`",
+                ));
+            }
+            return self.node(ExprKind::Move(name), at);
+        }
         if *self.peek() != Tok::Minus {
             let mut expr = self.primary()?;
             while self.eat(&Tok::Dot) {
@@ -568,7 +588,7 @@ impl Parser {
             {
                 return self.call();
             }
-            Tok::Ident(name) => ExprKind::Var(name),
+            Tok::Ident(name) => ExprKind::Var(name, self.tokens[self.pos].byte),
             Tok::LParen => {
                 self.bump();
                 let mut inner = self.expr()?;
@@ -690,9 +710,10 @@ impl Parser {
     /// so every node checks its full height from the current depth.
     fn node(&self, kind: ExprKind, span: Span) -> PResult<Expr> {
         let (height, may_write) = match &kind {
-            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var(_) => {
+            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var(..) => {
                 (0, false)
             }
+            ExprKind::Move(_) => (0, true),
             ExprKind::Field(operand, _) | ExprKind::Neg(operand) | ExprKind::Not(operand) => {
                 (operand.height + 1, operand.may_write)
             }
@@ -799,6 +820,7 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::Import => "import",
         Tok::Export => EXPORT,
         Tok::Struct => "struct",
+        Tok::Move => "move",
         Tok::Dot => ".",
         Tok::Fn => "fn",
         Tok::Let => "let",
