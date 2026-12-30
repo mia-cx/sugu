@@ -2,19 +2,23 @@
 import std::files
 import std::json
 
+struct Package {
+    version: Option<String>
+}
+
+move struct Lock {
+    packages: Map<String, Package>
+}
+
 fn versions(name: String) -> Result<Map<String, String>, String> {
     let source = try files#read(name) else Err("cannot read \(name)")
-    let doc = try json#parse(source) else e => Err("\(name): \(e.reason)")
-    let packages = try json#field(&doc, doc.root, "packages") else Err("\(name): no packages")
-    let paths = try json#keys(&doc, packages) else Err(name + ": expected a packages object")
+    let lock: Lock = try json#decode(source) else e => Err("\(name): \(e.reason)")
     let result: Map<String, String> = Map()
-    for path in &paths {
+    for path, package in &lock.packages {
         if path == "" {
             continue
         }
-        let package = try json#field(&doc, packages, path) else continue
-        let version = try json#stringField(&doc, package, "version") else continue
-        result[path] = version
+        result[path] = try package.version else continue
     }
     return Ok(move result)
 }

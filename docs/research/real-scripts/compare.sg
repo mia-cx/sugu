@@ -3,6 +3,12 @@ import std::files
 import std::json
 import std::text
 
+struct Event {
+    Action: String
+    Test: Option<String>
+    Package: Option<String>
+}
+
 fn read(name: String) -> Result<Map<String, String>, String> {
     let results: Map<String, String> = Map()
     let log = try files#read(name) else Err("cannot read \(name)")
@@ -11,15 +17,11 @@ fn read(name: String) -> Result<Map<String, String>, String> {
         if not text#startsWith(line, "{") {
             continue
         }
-        let event = try json#parse(line) else e => Err("\(name): \(e.reason)")
-        let action = try json#stringField(&event, event.root, "Action") else Err(
-            "\(name): no action",
-        )
+        let event: Event = try json#decode(line) else e => Err("\(name): \(e.reason)")
+        let action = event.Action
         if action == "pass" or action == "fail" or action == "skip" {
-            let test = try json#stringField(&event, event.root, "Test") else continue
-            let package = try json#stringField(&event, event.root, "Package") else Err(
-                "\(name): no package",
-            )
+            let test = try event.Test else continue
+            let package = try event.Package else Err("\(name): no package")
             results["\(package) \(test)"] = action
         }
     }
