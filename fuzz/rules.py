@@ -359,6 +359,10 @@ class Writer:
             body.append(("return", self.expression(inner, returns, 1)))
         elif self.random.random() < (0.3 if self.inside else 0.001):
             body.append((self.random.choice(["break", "continue"]),))
+            if self.random.random() < 0.15:
+                # Never runs, and has to be right all the same.
+                body.append(self.statement(inner, returns, 0))
+                body.append((self.random.choice(["break", "continue"]),))
         return body
 
     def round(self, scope, returns, depth):
@@ -796,6 +800,7 @@ class Rules:
         # For each loop around this point: the variables from before it, what was moved
         # when it began, and what was moved at any `break`.
         self.rounds = []
+        self.reached = True
         self.block(body)
 
     def full(self, place):
@@ -939,9 +944,11 @@ class Rules:
     def block(self, statements):
         """Whether every path through it returns or leaves the round."""
         outside = set(self.types)
-        ends = False
+        ends, reached = False, self.reached
         for statement in statements:
             ends = self.statement(statement) or ends
+            self.reached = reached and not ends
+        self.reached = reached
         for name in set(self.types) - outside:
             del self.types[name]
             self.moved.pop(name, None)
@@ -994,8 +1001,8 @@ class Rules:
                 names, before, broken = self.rounds[-1]
                 moved = {name: at for name, at in self.moved.items() if name in names}
                 if word == "break":
-                    broken |= moved
-                else:
+                    broken |= moved if self.reached else {}
+                elif self.reached:
                     self.need(all(name in before for name in moved))
                 return True
             case "if", condition, yes, no:
