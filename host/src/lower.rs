@@ -3582,6 +3582,9 @@ impl<'a> FnLower<'a> {
                 (Some((name, _)), _) => name == "by",
                 (None, kind) => matches!(kind, ExprKind::Selector(_)),
             });
+        if let Some(by) = by {
+            Self::check_mode(&args[by], Mode::Value, "by")?;
+        }
         let field = by.and_then(|by| match &args[by].value.kind {
             ExprKind::Selector(fields) if fields.len() == 1 => Some(fields[0].0.as_str()),
             _ => None,

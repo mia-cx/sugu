@@ -18,6 +18,10 @@ fn unnamed(points: &mut Map<Int, Point>) {
     Map#sortBy(&mut points, .key, true)
 }
 
+fn lent(points: &mut Map<Int, Point>) {
+    Map#sortBy(&mut points, by: &.key)
+}
+
 fn read(points: &Map<Int, Point>) {
     Map#sortBy(&points, by: .key)
 }
