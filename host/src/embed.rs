@@ -45,6 +45,7 @@ impl Value {
             | interp::Value::Struct(_)
             | interp::Value::Variant { .. }
             | interp::Value::Array(_)
+            | interp::Value::Map(_)
             | interp::Value::Ref(_) => {
                 unreachable!("the embedding boundary accepts only scalars")
             }
