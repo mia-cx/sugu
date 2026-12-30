@@ -1,0 +1,155 @@
+import std::files
+import std::path
+import std::text
+
+struct Link {
+    source: String
+    line: Int
+    target: String
+}
+
+// The ASCII headings used in this repository.
+fn anchor(line: String) -> Option<String> {
+    if not text#startsWith(line, "#") {
+        return None
+    }
+    let parts = try text#splitOnce(line, " ")
+    if String#len(parts.before) > 6 or text#replaceAll(parts.before, "#", "") != "" {
+        return None
+    }
+    let title = text#trim(parts.after)
+    let lower = "abcdefghijklmnopqrstuvwxyz"
+    let id = ""
+    for i in 0..String#len(title) {
+        let c = String#byteAt(title, i)
+        if c >= 65 and c <= 90 {
+            id += String#slice(lower, c - 65, c - 64)
+        } else if c == 32 {
+            id += "-"
+        } else if (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 45 or c == 95 {
+            id += String#slice(title, i, i + 1)
+        }
+    }
+    return Some(id)
+}
+
+fn scan(file: String, source: String, known: &mut Map<String, Bool>, links: &mut Array<Link>) {
+    let fenced = false
+    let number = 0
+    for line in &text#lines(source) {
+        number += 1
+        if text#startsWith(line, "```") {
+            fenced = not fenced
+            continue
+        }
+        if fenced {
+            continue
+        }
+        match anchor(line) {
+            Some(id) => {
+                let base = file + "#" + id
+                let key = base
+                let n = 0
+                while Map#has(&known, key) {
+                    n += 1
+                    key = base + "-" + String#fromInt(n)
+                }
+                known[key] = true
+            }
+            None => {}
+        }
+        let parts = text#split(line, "](")
+        for i in 1..Array#len(&parts) {
+            match text#splitOnce(parts[i], ")") {
+                Some(pair) => {
+                    let target = pair.before
+                    if not text#startsWith(target, "/") and not text#contains(target, ":") {
+                        Array#push(&mut links, Link(source: file, line: number, target: target))
+                    }
+                }
+                None => {}
+            }
+        }
+    }
+}
+
+fn visit(
+    folder: String,
+    known: &mut Map<String, Bool>,
+    links: &mut Array<Link>,
+) -> Result<Nothing, String> {
+    for entry in &(try files#list(folder) else Err("cannot list " + folder)) {
+        let name = path#join(folder, entry.name)
+        if entry.kind == files::Kind#Folder {
+            if entry.name == ".git" or entry.name == "target" or entry.name == "node_modules" {
+                continue
+            }
+            known[name] = true
+            try visit(name, &mut known, &mut links)
+        } else if entry.kind == files::Kind#File {
+            known[name] = true
+            if text#endsWith(name, ".md") {
+                let source = try files#read(name) else Err("cannot read " + name)
+                scan(name, source, &mut known, &mut links)
+            }
+        }
+    }
+    return Ok()
+}
+
+fn parent(name: String) -> String {
+    match path#parent(name) {
+        Some(folder) => return folder
+        None => return "."
+    }
+}
+
+fn resolve(link: Link) -> String {
+    let file = link.target
+    let fragment = ""
+    match text#splitOnce(file, "#") {
+        Some(parts) => {
+            file = parts.before
+            if parts.after != "" {
+                fragment = "#" + parts.after
+            }
+        }
+        None => {}
+    }
+    if file == "" {
+        return link.source + fragment
+    }
+    let name = parent(link.source)
+    for part in &text#split(file, "/") {
+        if part == ".." {
+            if name == "." {
+                return ""
+            }
+            name = parent(name)
+        } else if part != "." and part != "" {
+            name = path#join(name, part)
+        }
+    }
+    return name + fragment
+}
+
+fn main() -> Int {
+    let known: Map<String, Bool> = Map()
+    known["."] = true
+    let links: Array<Link> = []
+    match visit(".", &mut known, &mut links) {
+        Err(message) => {
+            printError(message)
+            return 2
+        }
+        Ok => {}
+    }
+    let status = 0
+    for link in &links {
+        if not Map#has(&known, resolve(link)) {
+            print(link.source + ":" + String#fromInt(link.line) + ":", link.target)
+            status = 1
+        }
+    }
+    return status
+}
