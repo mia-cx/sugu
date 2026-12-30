@@ -1029,11 +1029,15 @@ import std::files
 import std::text
 
 fn main(args: Array<String>) -> Int {
+    if Array#len(&args) != 2 {
+        printError("give the names of two logs")
+        return 2
+    }
     match compare(args[0], args[1]) {
         Ok(new) => return new
         Err(reason) => match reason {
             Missing => printError("there is no such file")
-            Disallowed => printError("that file is outside the folder")
+            Disallowed => printError("that file name or link isn't allowed")
             else => printError("cannot read it")
         }
     }
@@ -1083,8 +1087,8 @@ sugu --read logs compare.sg monday.log tuesday.log
 | `ReadError` | When |
 | --- | --- |
 | `Disallowed` | the name breaks a rule below, or leads through a symbolic link |
-| `Missing` | there is nothing with this name |
-| `NotAFile` | it is a folder, or something else that isn't a regular file |
+| `Missing` | there is nothing with this name, also when a part before the last isn't a folder |
+| `NotAFile` | the last part is a folder, or something else that isn't a regular file |
 | `TooLarge` | it has more than 67,108,864 bytes |
 | `NotText` | it isn't valid UTF-8 |
 | `Failed` | anything else, such as a file that this user can't open |
@@ -1095,16 +1099,19 @@ sugu --read logs compare.sg monday.log tuesday.log
 - The text has exactly the bytes of the file, with its line ends and zero bytes.
 - Every call reads again. A file that changes at the same time can give parts of both
   versions. Bytes are counted as they arrive, so one that grows can still give `TooLarge`.
-- Text counts toward the [memory limit](embedding.md#execution-limits). When a file fits in
-  the limit for files but not in that one, the program panics with `out of memory`.
+- The size comes first. A file that is too large gives `TooLarge` even if it isn't UTF-8,
+  and `NotText` means that the whole file was read.
+- The text counts toward the [memory limit](embedding.md#execution-limits) like a line of
+  input, whether it comes from a folder or from a host. When a file fits in the limit for
+  files but not in that one, the program panics with `out of memory`. In a test, the text
+  is the one in the map and takes nothing extra.
 
 #### Staying inside the folder
 
 - The folder is opened once, before the program starts. The way to it may lead through
   links, because whoever starts the program chose it.
 - Each part of a name is opened from the folder that the part before it opened. A symbolic
-  link is never followed, not even one that stays inside. So neither a link nor a rename
-  while the program runs leads from the allowed folder to another one.
+  link is never followed, not even one that stays inside.
 - A folder that was reached this way stays readable for that call, also when someone moves
   it elsewhere in the meantime. Hard links and mounted folders inside count as part of the
   allowed folder.
