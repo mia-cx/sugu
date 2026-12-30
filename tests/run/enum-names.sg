@@ -1,0 +1,62 @@
+import std::files
+
+enum Light {
+    Red
+    Green
+    Blinking
+}
+
+enum Only {
+    One
+}
+
+struct Lamp {
+    light: Light
+    place: String
+}
+
+fn next(light: &mut Light) -> Light {
+    match light {
+        Red => light = Light#Green
+        Green => light = Light#Blinking
+        Blinking => light = Light#Red
+    }
+    return light
+}
+
+fn lamp(name: String) -> Result<Lamp, files::ReadError> {
+    if name == "" {
+        return Err(files::ReadError#Missing)
+    }
+    return Ok(Lamp(light: Light#Green, place: name))
+}
+
+fn main() {
+    print(Light#Red)
+    print(Only#One, 1, true, "text", 1.5)
+    let light = Light#Red
+    // Each value keeps what it was when its turn came.
+    print(light, next(&mut light), light)
+    print("\(light), \(next(&mut light)), \(light)")
+    printError(light)
+    let lamps = [Lamp(light: light, place: "door"), Lamp(light: Light#Red, place: "wall")]
+    for lamp in &lamps {
+        print(lamp.place, lamp.light)
+        print("\(lamp.place) is \(lamp.light)\(lamp.light)")
+    }
+    let places: Map<String, Light> = Map()
+    places["roof"] = Light#Green
+    for place, shining in &places {
+        print("\(place): \(shining)")
+    }
+    for name in &["", "gate"] {
+        match lamp(name) {
+            Ok(found) => print("found \(found.light)")
+            Err(e) => print("cannot find it: \(e)")
+        }
+    }
+    for i in 0..3 {
+        let shown = "\(next(&mut light))"
+        print(shown, String#len(shown), shown == "Red")
+    }
+}

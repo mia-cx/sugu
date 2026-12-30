@@ -17,6 +17,8 @@ use crate::ir::{
 
 mod decode;
 
+const ENUM_WITH_VALUES: &str = "only an enum whose cases all carry no value shows its name. Use `match` and show what you need";
+
 /// Boxed, because every nested expression keeps room for one on the stack.
 /// `None` means a call into a module that has errors of its own, which can't be
 /// checked and isn't a mistake here.
@@ -2508,25 +2510,31 @@ impl<'a> FnLower<'a> {
                 }
             }
             Self::check_mode(arg, Mode::Value, "value")?;
-            let unsupported = || {
-                error(
-                    Code::UnsupportedFeature,
-                    arg.value.span,
-                    "print individual fields or array elements",
-                )
+            let unsupported = |ty: &Ty| {
+                let message = match ty {
+                    Ty::Variant(_) => "take the value out with `match` or `try`, and print that",
+                    _ if ty.case_count() > 0 => ENUM_WITH_VALUES,
+                    _ => "print individual fields or array elements",
+                };
+                error(Code::UnsupportedFeature, arg.value.span, message)
             };
             // A whole owner cannot be printed even with an explicit move.
-            if let ExprKind::Var(name, _) = &arg.value.kind
-                && self.variable(name, arg.value.span)?.ty.move_only()
-            {
-                return Err(unsupported());
+            if let ExprKind::Var(name, _) = &arg.value.kind {
+                let ty = &self.variable(name, arg.value.span)?.ty;
+                if ty.move_only() {
+                    return Err(unsupported(ty));
+                }
             }
             let (operand, ty) = self.value_before(&arg.value, position < last_write, None, out)?;
             if matches!(
                 ty,
                 Ty::Named(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_)
             ) {
-                return Err(unsupported());
+                if ty.plain_enum() {
+                    values.push(self.case_name(operand, &ty, out));
+                    continue;
+                }
+                return Err(unsupported(&ty));
             }
             values.push(operand);
         }
@@ -3084,6 +3092,14 @@ impl<'a> FnLower<'a> {
                 }
                 Ty::Int => TextOp::FromInt(value),
                 Ty::Float => TextOp::FromFloat(value),
+                _ if ty.plain_enum() => {
+                    let name = self.case_name(value, &ty, out);
+                    out.push(push(name));
+                    continue;
+                }
+                _ if ty.case_count() > 0 && !matches!(ty, Ty::Variant(_)) => {
+                    return Err(error(Code::TypeMismatch, expr.span, ENUM_WITH_VALUES));
+                }
                 _ => {
                     let message = format!("a string shows String, Int, Float and Bool, found {ty}");
                     return Err(error(Code::TypeMismatch, expr.span, message));
@@ -3104,6 +3120,30 @@ impl<'a> FnLower<'a> {
             Rvalue::Text(TextOp::Join(whole(parts), nothing), at),
             Ty::String,
         ))
+    }
+
+    /// The name of the case that a value of a plain enum has. The program contains each name,
+    /// so this needs no allocator.
+    fn case_name(&mut self, value: Operand, ty: &Ty, out: &mut Vec<Stmt>) -> Operand {
+        let (Operand::Local(id) | Operand::Take(id)) = value else {
+            unreachable!("an enum stands in a slot");
+        };
+        let name = self.temp(Ty::String);
+        let mut arms = Vec::new();
+        for tag in 0..ty.case_count() {
+            let value = Rvalue::Use(self.fixed(ty.case(tag).0));
+            arms.push(crate::ir::MatchArm {
+                tag: Some(tag),
+                binding: None,
+                body: vec![Stmt::Assign { dst: name, value }],
+            });
+        }
+        out.push(Stmt::Match {
+            source: whole(id),
+            mode: MatchMode::Copy,
+            arms,
+        });
+        Operand::Local(name)
     }
 
     /// A text that the program contains.

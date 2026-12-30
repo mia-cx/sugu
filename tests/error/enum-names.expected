@@ -1,0 +1,7 @@
+status 1
+--- stderr
+{program}:11:11: error: only an enum whose cases all carry no value shows its name. Use `match` and show what you need
+{program}:15:18: error: only an enum whose cases all carry no value shows its name. Use `match` and show what you need
+{program}:19:11: error: only an enum whose cases all carry no value shows its name. Use `match` and show what you need
+{program}:23:11: error: take the value out with `match` or `try`, and print that
+{program}:27:11: error: print individual fields or array elements

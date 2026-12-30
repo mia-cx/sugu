@@ -100,8 +100,9 @@ class Writer:
     def declare_cases(self, n):
         """An enum with an option or result of something."""
         random = self.random
+        plain = random.random() < 0.4
         kinds = random.choices([None, None, *KINDS, *self.types], k=random.randint(1, 5))
-        kinds = [None if kind and self.words(kind) > 7 else kind for kind in kinds]
+        kinds = [None if plain or kind and self.words(kind) > 7 else kind for kind in kinds]
         name = f"E{n}"
         self.cases[name] = [(f"C{at}", kind) for at, kind in enumerate(kinds)]
         if random.random() < 0.2 or any(kind and self.single(kind) for kind in kinds):
@@ -121,6 +122,11 @@ class Writer:
                 ty = f"Result<{kind or 'Nothing'}, {self.error}>"
                 self.cases[ty] = [("Ok", kind), ("Err", self.error)]
             self.types.append(ty)
+
+    def named(self):
+        """The enums that `print` and strings show by name."""
+        return [name for name, cases in self.cases.items()
+                if name[0] == "E" and name not in self.owners and not any(kind for _, kind in cases)]
 
     def declare_map(self, kind):
         """A map to these values, and the option that taking one out gives."""
@@ -367,7 +373,7 @@ class Writer:
                 return f"String#fixed({inner('Float')}, digits: {random.choice([0, 1, 2, 5, 20])})"
             if random.random() < 0.3:
                 # At most one text, for the same reason.
-                kinds = random.choices(["Int", "Int", "Bool", "Float"], k=random.randint(0, 2))
+                kinds = random.choices(["Int", "Int", "Bool", "Float", *self.named()], k=random.randint(0, 2))
                 kinds.insert(random.randint(0, len(kinds)), random.choice(["String", "Int"]))
                 between = lambda: random.choice(["", "", ": ", "é", "\\\\", " (", ")", "\\\""])
                 return '"' + "".join(f"{between()}\\({inner(kind)})" for kind in kinds) + between() + '"'
@@ -795,7 +801,7 @@ class Writer:
             return [f"let {self.new(scope, ty)} = {value}"]
 
         def show():
-            kinds = random.choices(KINDS, k=random.randint(1, 4))
+            kinds = random.choices([*KINDS, *self.named()], k=random.randint(1, 4))
             to = random.choice(["print"] * 5 + ["printError"])
             return [f"{to}({', '.join(self.expression(scope, ty, 1) for ty in kinds)})"]
 
