@@ -271,6 +271,50 @@ fn a_reader_that_leaves_ends_the_program_quietly() {
 }
 
 #[test]
+fn a_test_can_provide_both_services_and_keeps_the_map() {
+    let source = |body: &str| {
+        format!(
+            "import std::files\nimport std::input\ntest \"t\" {{\nlet m: Map<String, String> = Map()\nm[\"a\"] = \"file\"\n\
+             provide {{Input = \"line\", FileRead = &m}} {{\n{body}\n}}\n}}\nfn main() {{}}\n"
+        )
+    };
+    let good = "expect(input#line(), Some(\"line\"))\nexpect(files#read(\"a\"), Ok(\"file\"))\n\
+                provide {Input = \"inner\"} {\nexpect(files#read(\"a\"), Ok(\"file\"))\nexpect(input#line(), Some(\"inner\"))\n}";
+    let program = Program::new("both", &source(good));
+    let output = program.sugu().args(["test", "a.sg"]).output().unwrap();
+    assert_eq!(text(&output.stdout), "1 passed, 0 failed\n");
+    // Each value is what it was when its turn came.
+    let order = "import std::files\nimport std::input\nfn pick(s: &mut String) -> Int {\ns = \"new\"\nreturn 0\n}\n\
+                 test \"t\" {\nlet s = \"old\"\nlet m: Map<String, String> = Map()\nlet a = [move m]\n\
+                 provide {Input = s, FileRead = &a[pick(&mut s)]} {\nexpect(input#line(), Some(\"old\"))\n}\n}\nfn main() {}\n";
+    fs::write(program.0.join("a.sg"), order).unwrap();
+    let output = program.sugu().args(["test", "a.sg"]).output().unwrap();
+    assert_eq!(text(&output.stdout), "1 passed, 0 failed\n", "{output:?}");
+    // Nothing can change the files while a block has them.
+    for change in [
+        "m[\"b\"] = \"\"",
+        "Map#remove(&mut m, \"a\")",
+        "m = Map()",
+        "let n = move m",
+    ] {
+        fs::write(
+            program.0.join("a.sg"),
+            source(&format!("expect(input#line(), None)\n{change}")),
+        )
+        .unwrap();
+        let output = program.sugu().args(["test", "a.sg"]).output().unwrap();
+        let stderr = text(&output.stderr);
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{change}: {}",
+            text(&output.stdout)
+        );
+        assert!(stderr.contains("`m`"), "{change}: {stderr}");
+    }
+}
+
+#[test]
 fn a_test_that_fails_inside_provide_says_why() {
     let source = "import std::input\ntest \"t\" {\nlet a = \"a\"\nprovide {Input = a + \"b\"} {\nexpect(input#line(), Some(\"x\"))\n}\n}\nfn main() {}\n";
     let program = Program::new("fails", source);

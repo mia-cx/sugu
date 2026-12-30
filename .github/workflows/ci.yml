@@ -43,7 +43,7 @@ jobs:
       - run: python3 fuzz/direct.py --seconds 20
       # The other jobs cover these on Linux.
       - if: runner.os == 'macOS'
-        run: cargo test --test input
+        run: cargo test --test files --test input
       - if: runner.os == 'Linux'
         run: sh bench/direct-size.sh
 

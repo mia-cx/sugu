@@ -5,8 +5,8 @@ use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::diag::{Diagnostic, Span};
-use crate::interp::{self, Env, Trap};
-use crate::ir::{HostSig, Mode, Ty};
+use crate::interp::{self, Env, FileError, Trap};
+use crate::ir::{HostSig, Mode, Services, Ty};
 use crate::lexer::is_identifier;
 
 /// Fuel for each call unless the host sets a budget.
@@ -95,6 +95,7 @@ pub struct Runtime {
     output: Vec<u8>,
     errors: Vec<u8>,
     input: Option<interp::Input>,
+    files: Option<Box<interp::ReadFile<'static>>>,
     fuel: u64,
     heap_limit: usize,
 }
@@ -121,6 +122,7 @@ impl Default for Runtime {
             output: Vec::new(),
             errors: Vec::new(),
             input: None,
+            files: None,
             fuel: DEFAULT_FUEL,
             heap_limit: interp::DEFAULT_HEAP_LIMIT,
         }
@@ -152,6 +154,20 @@ impl Runtime {
     /// where the last one stopped reading.
     pub fn set_input(&mut self, input: impl std::io::Read + 'static) {
         self.input = Some(interp::Input::new(input));
+    }
+
+    /// Offers files to later calls, which read them with `files#read(name)`. `read` gets
+    /// names with parts between `/`, none of them empty, `.`, `..` or longer than 255 bytes. `Folder::read` is
+    /// one for a folder on disk that it never leaves:
+    ///
+    /// ```no_run
+    /// let mut runtime = sugu::Runtime::new();
+    /// let folder = sugu::Folder::open("logs")?;
+    /// runtime.set_files(move |name| folder.read(name));
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn set_files(&mut self, read: impl FnMut(&str) -> Result<String, FileError> + 'static) {
+        self.files = Some(Box::new(read));
     }
 
     /// Bounds live arrays, maps and computed text in each subsequent call.
@@ -278,10 +294,17 @@ impl Runtime {
             }
         }
 
-        if !func.code.needs.is_empty() && self.input.is_none() {
+        let mut missing = func.code.needs;
+        if self.input.is_some() {
+            missing = missing.without(Services::INPUT);
+        }
+        if self.files.is_some() {
+            missing = missing.without(Services::FILE_READ);
+        }
+        if !missing.is_empty() {
             return Err(CallError::MissingService {
                 function: name.into(),
-                service: func.code.needs.to_string(),
+                service: missing.to_string(),
             });
         }
 
@@ -292,6 +315,7 @@ impl Runtime {
             out: &mut self.output,
             err: Some(&mut self.errors),
             input: self.input.as_mut(),
+            files: self.files.as_deref_mut().map(|files| files as _),
             host: &mut host,
             fuel: Some(self.fuel),
             heap_limit: self.heap_limit,
@@ -483,7 +507,7 @@ pub enum CallError {
     /// The script was compiled by a different runtime. Nothing ran.
     ForeignScript,
     /// The function needs a service that the host doesn't offer, such as
-    /// [`Runtime::set_input`]. Nothing ran.
+    /// [`Runtime::set_input`] or [`Runtime::set_files`]. Nothing ran.
     MissingService { function: String, service: String },
     /// A Sugu panic at the operation or call that caused it, including
     /// an index out of range or a request beyond the heap limit.

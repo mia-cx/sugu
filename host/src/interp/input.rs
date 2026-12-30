@@ -89,10 +89,8 @@ pub fn text(bytes: Vec<u8>) -> String {
     }
 }
 
-/// What `provide` gives a test, up to the end of its block.
+/// Text that a test gives as its input.
 pub(super) struct Provided {
-    /// How many blocks were open when it began.
-    pub blocks: usize,
     pub text: super::Text,
     pub at: usize,
 }

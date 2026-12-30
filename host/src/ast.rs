@@ -127,10 +127,9 @@ pub enum Stmt {
         over: Over,
         body: Vec<Stmt>,
     },
-    /// `provide {Input = value} { ... }`, only in tests.
+    /// `provide {Input = value, FileRead = &files} { ... }`, only in tests.
     Provide {
-        service: (String, Span),
-        value: Expr,
+        services: Vec<((String, Span), Arg)>,
         body: Vec<Stmt>,
     },
     /// Leaves the innermost loop.

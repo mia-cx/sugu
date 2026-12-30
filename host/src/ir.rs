@@ -227,6 +227,11 @@ impl Ty {
         }
     }
 
+    /// Whether it is a `Map<String, String>`, which stands for files in a test.
+    pub fn maps_text(&self) -> bool {
+        matches!(self, Ty::Map(types) if types.key == Ty::String && types.value == Ty::String)
+    }
+
     pub fn plain_enum(&self) -> bool {
         matches!(self, Ty::Named(def) if !def.move_only && !def.members.cases().is_empty()
             && def.members.cases().iter().all(|(_, payload)| payload.is_none()))
@@ -365,7 +370,7 @@ impl Module {
                     ..
                 } => op.result() == Ty::String,
                 Stmt::Assign {
-                    value: Rvalue::ReadLine(_),
+                    value: Rvalue::ReadLine(_) | Rvalue::ReadFile(..),
                     ..
                 } => true,
                 Stmt::If {
@@ -418,11 +423,16 @@ pub struct Services(u8);
 
 impl Services {
     pub const INPUT: Self = Self(1);
-    const NAMES: [(&str, Self); 1] = [("Input", Self::INPUT)];
+    pub const FILE_READ: Self = Self(2);
+    const NAMES: [(&str, Self); 2] = [("Input", Self::INPUT), ("FileRead", Self::FILE_READ)];
 
     pub fn named(name: &str) -> Option<Self> {
         let found = Self::NAMES.iter().find(|(known, _)| *known == name);
         found.map(|(_, service)| *service)
+    }
+
+    pub fn has(self, other: Self) -> bool {
+        other.without(self).is_empty()
     }
 
     pub fn is_empty(self) -> bool {
@@ -611,6 +621,8 @@ pub enum Rvalue {
     Text(TextOp, Offset),
     /// The next line of the input, as an option.
     ReadLine(Offset),
+    /// The text of the file with this name, or a number that says why not.
+    ReadFile(Operand, Offset),
     EmptyArray(Ty, Offset),
     EmptyMap(Rc<MapTypes>, Offset),
     Map {
@@ -736,9 +748,11 @@ pub enum Stmt {
         /// Whether they go to standard error.
         error: bool,
     },
-    /// Everything in the body reads this text as its input. Only in tests.
+    /// Everything in the body reads this text as its input, and its files from this map.
+    /// Only in tests.
     Provide {
-        text: Operand,
+        text: Option<Operand>,
+        files: Option<Place>,
         body: Vec<Stmt>,
     },
     If {
@@ -787,7 +801,7 @@ impl Function {
                 ..
             } if op.result() == Ty::String => Some(span.at(self.origin)),
             Stmt::Assign {
-                value: Rvalue::ReadLine(span),
+                value: Rvalue::ReadLine(span) | Rvalue::ReadFile(_, span),
                 ..
             } => Some(span.at(self.origin)),
             // Storing through a borrow releases the caller's old value even
@@ -881,7 +895,7 @@ impl Function {
             }
             Stmt::Assign {
                 dst,
-                value: Rvalue::ReadLine(_),
+                value: Rvalue::ReadLine(_) | Rvalue::ReadFile(..),
             } => result(*dst),
             Stmt::Assign {
                 dst,
