@@ -129,16 +129,19 @@ owned data, is under way.
 
 ## Immediate priority
 
-Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29:
-borrowed list elements with the undo test, counting loops and loops over lists, then text.
-The standard library grows alongside. After that, measure again whether Sugu saves tokens.
+Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29.
+Lists, loops and text work. Next come failures with `Result`, `try` and a small `match`,
+and with them finding text and reading numbers. The standard library grows alongside.
+Measure again whether Sugu saves tokens, with changes to existing code.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.
 
-Stage zero uses Rust. A cheap port to Sugu remains a hypothesis, so try one parser and
-checking pass in Sugu before investing much more in the Rust version. Stable F# is the
-fallback if Rust needs too much scaffolding. Repeat the replaced-state measurements with
-the compiler's own output and on Apple silicon.
+Stage zero uses Rust. A first parser and checking pass
+[written in Sugu](https://github.com/mia-cx/sugu/pull/120) agrees with it on every input
+tried, with 19% more tokens and about half the speed of the same subset in Rust. So a port
+looks feasible, and the Rust version stays the main one until the language can report
+failures. Stable F# is the fallback if Rust needs too much scaffolding. Repeat the
+replaced-state measurements with the compiler's own output and on Apple silicon.
 
 ## Design decisions
 
@@ -176,6 +179,11 @@ Mia settled these on 2026-12-29. Each links to the research behind it.
   The app owns background jobs, started with `jobs#start(run:, with:, then:)`.
   There is no `async` or `await`. Jobs that use many cores at once are designed
   later. ([research](docs/research/failure.md))
+- **Failures in code.** A function that can fail returns `Result<T, E>`, and one that may
+  find nothing returns `Option<T>`. `try` passes a failure on, with exactly the same error
+  type and without conversions. `match` looks at both outcomes, and ignoring a `Result` is
+  an error. A panic is for mistakes in the program and can't be caught. Decided by Claude
+  and Astra on 2026-12-30, after writing the parser without it.
 - **Plugin packages.** One `.sugupkg` works on every platform. The app checks it
   and compiles or interprets it locally. Packages carry source at first. Whether
   readable source or a particular licence is required is each host's policy, so a
