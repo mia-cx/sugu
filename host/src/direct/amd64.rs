@@ -9,10 +9,18 @@ pub(super) const FP: u8 = 5;
 pub(super) const ARGS: &[u8] = &[7, 6, 2, 1, 8, 9];
 
 impl Code {
-    pub fn enter(&mut self, frame: u32) {
+    pub fn enter(&mut self) {
         self.bytes.extend([0x55, 0x48, 0x89, 0xe5]); // push rbp, mov rbp,rsp
-        self.bytes.extend([0x48, 0x81, 0xec]);
-        self.bytes.extend(frame.to_le_bytes());
+    }
+
+    pub fn grow_page(&mut self) {
+        self.grow(super::PAGE as u32);
+        self.bytes.extend([0x48, 0x83, 0x0c, 0x24, 0]); // or qword [rsp],0
+    }
+
+    pub fn grow(&mut self, bytes: u32) {
+        self.bytes.extend([0x48, 0x81, 0xec]); // sub rsp,bytes
+        self.bytes.extend(bytes.to_le_bytes());
     }
 
     pub fn leave(&mut self) {

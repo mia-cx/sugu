@@ -67,7 +67,7 @@ borrowed fields and elements. Each procedure gets a stack frame sized
 for its arguments, locals and temporaries. Once a statement finishes,
 the next one can reuse space for temporary values with the same layout.
 The generator refuses a program before it starts if any frame needs
-more than 4,080 bytes. Generated code
+more than 32,752 bytes. Generated code
 is limited to 512 KiB per function and 128 MiB for the whole program.
 
 Try a range or `while` loop with `break`, `continue`, `if`/`else` and early

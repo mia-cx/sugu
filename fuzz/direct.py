@@ -31,7 +31,7 @@ REPO = Path(__file__).resolve().parent.parent
 # Large ones make an overflow likely at any plus sign.
 NUMBERS = [0, 1, -1, 7, 2**31 - 1, -(2**31) + 1, "(-2147483647 - 1)"]
 # A function with very many variables is the only thing that it may refuse.
-TOO_LARGE = (1, b"", b"sugu: error: direct generator stack frame exceeds 4080 bytes\n")
+TOO_LARGE = (1, b"", b"sugu: error: direct generator stack frame exceeds 32752 bytes\n")
 # What a list can hold.
 KINDS = ["Int", "Bool", "String", "Float"]
 DECIMALS = ["0.0", "1.5", "-2.5", "0.1", "3.0", "1e16", "1e-5", "123456.789", "0.5", "-0.0"]
@@ -921,7 +921,12 @@ class Writer:
             count += self.shorten(written, "Row")
             # Only a function that counts may call others.
             scope["calls"] = "none"
-        return [f"fn f{n}({header}) {{", *count, *self.block(scope, 2), "}"]
+        return [f"fn f{n}({header}) {{", *self.pages(), *count, *self.block(scope, 2), "}"]
+
+    def pages(self):
+        """Sometimes enough variables to put what follows beyond the first pages of a frame."""
+        count = self.random.choice([500, 700, 1600]) if self.random.random() < 0.06 else 0
+        return [f"let page{i} = {i}" for i in range(count)]
 
     def program(self):
         random = self.random
