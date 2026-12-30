@@ -803,6 +803,16 @@ impl Parser {
         self.expect(Tok::Hash, "`#`")?;
         let case = self.ident("an enum case")?;
         let value = if self.eat(&Tok::LParen) {
+            if self.peek() == &Tok::RParen {
+                return Err(error_at(
+                    Code::UnexpectedToken,
+                    case.1,
+                    format!(
+                        "give `{}` a value or omit the parentheses for a case without a payload",
+                        case.0
+                    ),
+                ));
+            }
             let value = self.expr()?;
             self.eat(&Tok::Comma);
             self.expect(Tok::RParen, "`)` after the payload")?;

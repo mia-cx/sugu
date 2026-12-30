@@ -114,14 +114,14 @@ fn adding_a_public_case_invalidates_a_cached_match() {
     assert!(project.check(COMPILER, true).status.success());
     project.write(
         "lib.sg",
-        &source.replace("End", "End\n    Number(Int)\n    Space"),
+        &source.replace("End", "End\n    Space\n    Number(Int)"),
     );
     project.compare("new cases make the caller incomplete");
     let result = project.check(COMPILER, true);
     assert_eq!(result.status.code(), Some(1));
     let message = String::from_utf8_lossy(&result.stdout);
     assert!(
-        message.contains("Number") && message.contains("Space"),
+        message.contains("\"missing-case\"") && message.contains("Space => …, Number(value) => …"),
         "{message}"
     );
 }

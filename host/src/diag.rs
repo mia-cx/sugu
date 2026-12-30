@@ -199,6 +199,7 @@ codes! {
     UnnamedField "unnamed-field" "Write each field name before its value, as in `Pixel(r: 12)`."
 
     TypeMismatch "type-mismatch" "The value has another type than this place needs."
+    MissingCase "missing-case" "A match leaves out enum cases. Add the listed arms or handle the remaining cases with a final `else`."
     UnhandledResult "unhandled-result" "A Result can fail. Use `try`, `match`, return it, or store it."
     NoValue "no-value" "The function returns nothing, so its result can't be used."
     ReturnValue "return-value" "`return` needs a value exactly when the function declares a return type."

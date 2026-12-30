@@ -1527,7 +1527,24 @@ impl<'a> FnLower<'a> {
             Ty::Int => 0,
             Ty::Bool => 1,
             Ty::String => 2,
-            ty if matches!(ty, Ty::Array(_)) || ty.case_count() > 0 => {
+            Ty::Named(def) if def.members.cases().is_empty() => {
+                for (index, (name, ty)) in def.members.fields().iter().enumerate() {
+                    let name = if field.is_empty() {
+                        name.clone()
+                    } else {
+                        format!("{field}.{name}")
+                    };
+                    for path in &mut *paths {
+                        path.push(Step::Field(index));
+                    }
+                    self.compare(ty, values, paths, &name, span, out);
+                    for path in &mut *paths {
+                        path.pop();
+                    }
+                }
+                return;
+            }
+            Ty::Variant(_) | Ty::Array(_) | Ty::Named(_) => {
                 let values = [0, 1].map(|i| {
                     let (Operand::Local(root) | Operand::Take(root)) = values[i] else {
                         unreachable!("aggregate values are locals")
@@ -1543,24 +1560,6 @@ impl<'a> FnLower<'a> {
                     field: field.into(),
                     span: Offset::between(self.origin, span),
                 });
-                return;
-            }
-            Ty::Variant(_) | Ty::Array(_) => unreachable!(),
-            Ty::Named(def) => {
-                for (index, (name, ty)) in def.members.fields().iter().enumerate() {
-                    let name = if field.is_empty() {
-                        name.clone()
-                    } else {
-                        format!("{field}.{name}")
-                    };
-                    for path in &mut *paths {
-                        path.push(Step::Field(index));
-                    }
-                    self.compare(ty, values, paths, &name, span, out);
-                    for path in &mut *paths {
-                        path.pop();
-                    }
-                }
                 return;
             }
         };
@@ -1671,12 +1670,17 @@ impl<'a> FnLower<'a> {
             let (path, interface) = self.scope.types.import(alias, *at)?;
             let export = interface.export(name);
             let Some(export) = export else {
-                if interface.types.iter().any(|s| s.def.name == name) {
-                    return Err(error(
-                        Code::WrongExportKind,
-                        callee.span,
-                        format!("`{name}` is a struct. Construct it as `{alias}::{name}(...)`"),
-                    ));
+                if let Some(export) = interface.types.iter().find(|s| s.def.name == name) {
+                    let message = if let Some((case, payload)) = export.def.members.cases().first()
+                    {
+                        let arg = if payload.is_some() { "(value)" } else { "" };
+                        format!(
+                            "`{name}` is an enum. Choose a case, such as `{alias}::{name}#{case}{arg}`"
+                        )
+                    } else {
+                        format!("`{name}` is a struct. Construct it as `{alias}::{name}(...)`")
+                    };
+                    return Err(error(Code::WrongExportKind, callee.span, message));
                 }
                 let message = format!("module `{path}` does not export `{name}`");
                 return Err(error(Code::NotExported, callee.span, message));
@@ -2292,11 +2296,7 @@ impl<'a> FnLower<'a> {
         let ty = self.scope.types.named(ty)?;
         let (name, at) = case;
         let Some(tag) = (0..ty.case_count()).find(|&index| ty.case(index).0 == name) else {
-            return Err(error(
-                Code::TypeMismatch,
-                *at,
-                format!("{ty} has no case `{name}`"),
-            ));
+            return Err(error(Code::TypeMismatch, *at, unknown_case(&ty, name)));
         };
         let value = match (ty.case(tag).1, value) {
             (None, None) => None,
@@ -2829,6 +2829,19 @@ impl<'a> FnLower<'a> {
     }
 }
 
+fn unknown_case(ty: &Ty, name: &str) -> String {
+    if ty.case_count() == 0 {
+        return format!("{ty} is not an enum");
+    }
+    let names = (0..ty.case_count())
+        .map(|i| ty.case(i).0)
+        .collect::<Vec<_>>();
+    format!(
+        "{ty} has no case `{name}`. Choose from {}",
+        names.join(", ")
+    )
+}
+
 /// Associate each arm with a declaration index before checking its body.
 fn match_tags(ty: &Ty, arms: &[ast::Arm], span: Span) -> LResult<Vec<Option<usize>>> {
     if ty.case_count() == 0 {
@@ -2880,7 +2893,7 @@ fn match_tags(ty: &Ty, arms: &[ast::Arm], span: Span) -> LResult<Vec<Option<usiz
                     Code::TypeMismatch
                 },
                 arm.span,
-                format!("{ty} has no case `{name}`"),
+                unknown_case(ty, name),
             ));
         };
         if ty.case(tag).1.is_some() != arm.binding.is_some() {
@@ -2894,9 +2907,24 @@ fn match_tags(ty: &Ty, arms: &[ast::Arm], span: Span) -> LResult<Vec<Option<usiz
         tags.push(Some(tag));
     }
     if !remaining.is_empty() {
-        let missing = remaining.keys().copied().collect::<Vec<_>>().join(", ");
+        // Keep the existing diagnostic code for results and options. A suggested
+        // arm belongs in the message since only the author can fill in its body.
+        let code = if matches!(ty, Ty::Named(_)) {
+            Code::MissingCase
+        } else {
+            Code::UnexpectedToken
+        };
+        let missing = (0..ty.case_count())
+            .map(|i| ty.case(i))
+            .filter(|(name, _)| remaining.contains_key(name))
+            .map(|(name, payload)| {
+                let arg = if payload.is_some() { "(value)" } else { "" };
+                format!("{name}{arg} => …")
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
         return Err(error(
-            Code::UnexpectedToken,
+            code,
             span,
             format!("missing cases of {ty}: {missing}"),
         ));

@@ -246,6 +246,10 @@ fn every_code_names_the_mistake_it_describes() {
         ),
         (Code::UnexpectedCharacter, "fn main() { print(1 ? 2) }"),
         (Code::UnexpectedToken, "fn main( { }"),
+        (
+            Code::MissingCase,
+            "enum Token { End }\nfn main() { match Token#End {} }",
+        ),
         (Code::UnsupportedFeature, "trait Pixel"),
         (Code::EmptyStruct, "struct Pixel {}\nfn main() {}"),
         (
@@ -455,16 +459,17 @@ fn confused_import_separators_show_the_correct_call_with_the_local_alias() {
         &[
             (
                 "main.sg",
-                b"import color as c\nfn main() { c::invert() }\nfn other() { c#Pixel(r: 1) }",
+                b"import color as c\nfn main() { c::invert() }\nfn other() { c#Pixel(r: 1) }\nfn shade() { c#Tone() }",
             ),
             (
                 "color.sg",
-                b"export struct Pixel { r: Int }\nexport fn invert() {}",
+                b"export struct Pixel { r: Int }\nexport fn invert() {}\nexport enum Tone { Gray(Int) }",
             ),
         ],
     );
     assert!(json.contains("`c#invert(...)`"), "{json}");
     assert!(json.contains("`c::Pixel(...)`"), "{json}");
+    assert!(json.contains("`c::Tone#Gray(value)`"), "{json}");
 }
 
 #[test]

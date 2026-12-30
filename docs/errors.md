@@ -51,6 +51,7 @@ meaning between versions; messages can change.
 | `duplicate-field` | Give each field a value only once. |
 | `unnamed-field` | Write each field name before its value, as in `Pixel(r: 12)`. |
 | `type-mismatch` | The value has another type than this place needs. |
+| `missing-case` | A match leaves out enum cases. Add the listed arms or handle the remaining cases with a final `else`. |
 | `unhandled-result` | A Result can fail. Use `try`, `match`, return it, or store it. |
 | `no-value` | The function returns nothing, so its result can't be used. |
 | `return-value` | `return` needs a value exactly when the function declares a return type. |
