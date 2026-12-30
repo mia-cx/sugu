@@ -469,3 +469,31 @@ fn builds_at_the_same_time_share_a_cache_safely() {
     }
     assert_eq!(project.entries().len(), 2);
 }
+
+#[test]
+fn a_cache_that_others_can_write_to_is_not_used() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let project = Project::new("open");
+    let caches = project.0.join("caches/sugu");
+    let mode = |folder: &Path, mode| {
+        fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    assert_eq!(project.build(|_| {}).0, 2);
+    assert_eq!(project.build(|_| {}).0, 0);
+    for folder in [caches.clone(), caches.join("objects")] {
+        for open in [0o777, 0o770, 0o702] {
+            mode(&folder, open);
+            assert_eq!(project.build(|_| {}).0, 2, "{folder:?} {open:o}");
+        }
+        mode(&folder, 0o755);
+        assert_eq!(project.build(|_| {}).0, 0, "{folder:?}");
+    }
+    // Whoever starts Sugu may keep the whole cache elsewhere, but not one part of it.
+    let elsewhere = project.0.join("elsewhere");
+    fs::rename(&caches, &elsewhere).unwrap();
+    symlink(&elsewhere, &caches).unwrap();
+    assert_eq!(project.build(|_| {}).0, 0);
+    fs::rename(elsewhere.join("objects"), project.0.join("moved")).unwrap();
+    symlink(project.0.join("moved"), elsewhere.join("objects")).unwrap();
+    assert_eq!(project.build(|_| {}).0, 2);
+}

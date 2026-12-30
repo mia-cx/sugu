@@ -5,7 +5,7 @@
 use std::env;
 use std::fs::{self, File};
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::SystemTime;
 
@@ -23,15 +23,18 @@ pub struct Cache {
 impl Cache {
     /// The cache for one kind of result, or `None` when it can't be used.
     pub fn open(kind: &str, limit: u64) -> Option<Self> {
-        Self::at(root()?.join(kind), limit)
+        let root = root()?;
+        create(&root)?;
+        // Whoever starts Sugu may have put the whole cache elsewhere, through a link.
+        #[cfg(unix)]
+        only_ours(&fs::metadata(&root).ok()?).then_some(())?;
+        Self::at(root.join(kind), limit)
     }
 
     pub(crate) fn at(dir: PathBuf, limit: u64) -> Option<Self> {
-        let mut builder = fs::DirBuilder::new();
-        builder.recursive(true);
+        create(&dir)?;
         #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(&dir).ok()?;
+        only_ours(&fs::symlink_metadata(&dir).ok()?).then_some(())?;
         Some(Cache {
             dir,
             limit,
@@ -109,6 +112,40 @@ impl Cache {
         let name: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
         self.dir.join(name)
     }
+}
+
+fn create(folder: &Path) -> Option<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(folder).ok()
+}
+
+/// Whether this is a folder that nobody else can put anything into. What lies in it gets
+/// linked and run.
+#[cfg(unix)]
+fn only_ours(folder: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    unsafe extern "C" {
+        safe fn geteuid() -> u32;
+    }
+    folder.is_dir() && folder.uid() == geteuid() && folder.mode() & 0o022 == 0
+}
+
+/// The numbers of the folders that hold results, by which the system knows them under any
+/// name. Nothing that a script writes may land in one.
+#[cfg(unix)]
+pub(crate) fn folders() -> Vec<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let Some(root) = root() else {
+        return Vec::new();
+    };
+    let kinds = fs::read_dir(&root).into_iter().flatten().flatten();
+    let paths = std::iter::once(root).chain(kinds.map(|kind| kind.path()));
+    let about = paths.filter_map(|path| path.metadata().ok());
+    let folders = about.filter(|about| about.is_dir());
+    folders.map(|about| (about.dev(), about.ino())).collect()
 }
 
 /// `$XDG_CACHE_HOME/sugu`, or the platform's own place for caches.

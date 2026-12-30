@@ -1,6 +1,6 @@
 //! Reads and writes files in one folder and never leaves it. The same rules as `folder.c`.
 use std::ffi::{CString, c_char, c_int};
-use std::fs::{File, OpenOptions};
+use std::fs::{File, Metadata, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
@@ -74,7 +74,18 @@ const NAME_TOO_LONG: i32 = if cfg!(target_os = "macos") { 63 } else { 36 };
 
 /// A folder that was opened once. Whoever moves or replaces it later changes nothing
 /// about which folder this is.
-pub struct Folder(OwnedFd);
+pub struct Folder {
+    folder: OwnedFd,
+    /// The numbers of this folder and of those that it lies in.
+    above: Vec<Number>,
+}
+
+/// The disk and the number on it, by which the system knows a folder under any name.
+type Number = (u64, u64);
+
+fn number(about: &Metadata) -> Number {
+    (about.dev(), about.ino())
+}
 
 impl Folder {
     /// The way to the folder may lead through links, because the caller chose it.
@@ -84,14 +95,21 @@ impl Folder {
         let folder = OpenOptions::new()
             .read(true)
             .custom_flags(flags)
-            .open(path)?;
-        Ok(Self(folder.into()))
+            .open(&path)?;
+        let path = path.as_ref().canonicalize()?;
+        let above = path.ancestors().map(|path| Ok(number(&path.metadata()?)));
+        let mut above = above.collect::<io::Result<Vec<_>>>()?;
+        above.push(number(&folder.metadata()?));
+        Ok(Self {
+            folder: folder.into(),
+            above,
+        })
     }
 
     /// The text of a file, by a name with parts between `/`.
     pub fn read(&self, name: &str) -> Result<String, FileError> {
-        let (folder, last) = self.reach(name)?;
-        let folder = folder.as_ref().unwrap_or(&self.0);
+        let (folder, last) = self.reach(name, &[])?;
+        let folder = folder.as_ref().unwrap_or(&self.folder);
         let file =
             open(folder, &last, flag::NONBLOCK).map_err(|error| match error.raw_os_error() {
                 Some(flag::LOOP) => FileError::Disallowed,
@@ -108,12 +126,14 @@ impl Folder {
         if text.len() > LARGEST_FILE {
             return Err(WriteError::TooLarge);
         }
-        let (folder, last) = self.reach(name).map_err(|error| match error {
+        // Sugu links and runs what lies in its own cache.
+        let cache = crate::cache::folders();
+        let (folder, last) = self.reach(name, &cache).map_err(|error| match error {
             FileError::Disallowed => WriteError::Disallowed,
             FileError::Missing => WriteError::Missing,
             _ => WriteError::Failed,
         })?;
-        let folder = folder.as_ref().unwrap_or(&self.0);
+        let folder = folder.as_ref().unwrap_or(&self.folder);
         let old = match how {
             WriteMode::Create if exists(folder, &last) => return Err(WriteError::AlreadyExists),
             WriteMode::Create => None,
@@ -131,8 +151,16 @@ impl Folder {
         hidden.publish(&last, how)
     }
 
-    /// The folder that the last part of a name lies in, or `None` for this one.
-    fn reach(&self, name: &str) -> Result<(Option<OwnedFd>, CString), FileError> {
+    /// The folder that the last part of a name lies in, or `None` for this one. The way
+    /// there must not lead through a `closed` folder.
+    fn reach(
+        &self,
+        name: &str,
+        closed: &[Number],
+    ) -> Result<(Option<OwnedFd>, CString), FileError> {
+        if self.above.iter().any(|folder| closed.contains(folder)) {
+            return Err(FileError::Disallowed);
+        }
         let mut parts = name.split('/').peekable();
         let mut folder: Option<OwnedFd> = None;
         while let Some(part) = parts.next() {
@@ -144,7 +172,12 @@ impl Folder {
             if parts.peek().is_none() {
                 return Ok((folder, part));
             }
-            folder = Some(enter(folder.as_ref().unwrap_or(&self.0), &part)?);
+            let next = File::from(enter(folder.as_ref().unwrap_or(&self.folder), &part)?);
+            let about = next.metadata().map_err(|_| FileError::Failed)?;
+            if closed.contains(&number(&about)) {
+                return Err(FileError::Disallowed);
+            }
+            folder = Some(next.into());
         }
         unreachable!("splitting gives at least one part")
     }
