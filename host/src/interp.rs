@@ -343,7 +343,7 @@ pub(crate) fn trace(
     interp.locals.clear();
     // A computed string can outlive the stack when returned to the host.
     let returned_bytes = match &returned {
-        Ok(Some(Value::Str(s @ Text::Computed(_)))) => s.len(),
+        Ok(Some(Value::Str(s @ Text::Computed(_)))) => s.len() + text::BUFFER_OVERHEAD,
         _ => 0,
     };
     debug_assert_eq!(
@@ -399,7 +399,7 @@ impl<'a> Interp<'a, '_> {
             .extend(function.code.locals.iter().map(|local| match local.ty {
                 Ty::Int => Value::Int(0),
                 Ty::Bool => Value::Bool(false),
-                Ty::String => Value::Str("".into()),
+                Ty::String => Value::Str(Text::Empty),
                 Ty::Struct(_) => Value::Struct(Box::default()),
                 Ty::Array(_) => Value::Moved,
             }));

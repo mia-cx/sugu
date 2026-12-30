@@ -11,6 +11,7 @@ use crate::ir::{Operand, PANIC_BOUNDARY, PANIC_INDEX, PANIC_MEMORY, PANIC_SLICE,
 
 #[derive(Clone)]
 pub enum Text {
+    Empty,
     Shared(Rc<str>),
     Computed(Rc<Buffer>),
 }
@@ -20,9 +21,14 @@ pub struct Buffer {
     remaining: Rc<Cell<usize>>,
 }
 
+// Account for the reference counts, the buffer descriptor and allocator
+// overhead. These dominate the cost of a list of short strings.
+pub(super) const BUFFER_OVERHEAD: usize = 96;
+
 impl Drop for Buffer {
     fn drop(&mut self) {
-        self.remaining.set(self.remaining.get() + self.data.len());
+        self.remaining
+            .set(self.remaining.get() + self.data.len() + BUFFER_OVERHEAD);
     }
 }
 
@@ -31,6 +37,7 @@ impl Deref for Text {
 
     fn deref(&self) -> &str {
         match self {
+            Self::Empty => "",
             Self::Shared(s) => s,
             Self::Computed(s) => &s.data,
         }
@@ -89,7 +96,7 @@ pub(super) fn evaluate(
     };
     let number = |v| int(&read(locals, v));
     let allocate = |len: usize, fuel: &mut Option<u64>| {
-        if len > i32::MAX as usize || len > remaining.get() {
+        if len > i32::MAX as usize || len > remaining.get().saturating_sub(BUFFER_OVERHEAD) {
             return Err(panic(PANIC_MEMORY, at));
         }
         charge(fuel, len)?;
@@ -165,9 +172,9 @@ pub(super) fn evaluate(
         }
     };
     if data.is_empty() {
-        return Ok(Value::Str("".into()));
+        return Ok(Value::Str(Text::Empty));
     }
-    remaining.set(remaining.get() - data.len());
+    remaining.set(remaining.get() - data.len() - BUFFER_OVERHEAD);
     Ok(Value::Str(Text::Computed(Rc::new(Buffer {
         data,
         remaining: remaining.clone(),

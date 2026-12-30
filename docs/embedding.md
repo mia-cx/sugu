@@ -130,8 +130,10 @@ fuel bounds how many lines one call can print.
   of equal length costs the same for one string. Joining a list also costs
   one unit per part, even for empty parts. Host callbacks that return a
   string over 2,147,483,647 bytes fail with `CallError::Host`.
-- **Heap storage** counts the bytes of each computed string once until the
-  last copy goes away. Literal and host-provided text use no heap budget.
+- **Heap storage** counts each non-empty computed string once until the
+  last copy goes away. It costs its UTF-8 length plus 96 bytes for the
+  buffer and reference counts. Empty, literal and host-provided strings
+  use no heap budget.
   Arrays count capacity in interpreter bytes, including space for
   each element's fields. Removing an element keeps the outer capacity.
   Replacing an array needs room for both versions until the new one is ready.

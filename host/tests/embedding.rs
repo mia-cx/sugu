@@ -26,7 +26,9 @@ fn title() -> String {
 "#,
         )
         .unwrap();
-    runtime.set_heap_limit(9);
+    // Both the eight-byte line and two-byte slice need their own buffer.
+    let two_buffers = 2 * 96;
+    runtime.set_heap_limit(two_buffers + 9);
     assert!(matches!(
         runtime.call(&script, "title", &[]),
         Err(CallError::Panic {
@@ -35,7 +37,7 @@ fn title() -> String {
             ..
         })
     ));
-    runtime.set_heap_limit(12);
+    runtime.set_heap_limit(two_buffers + 12);
     assert_eq!(
         runtime.call(&script, "title", &[]).unwrap(),
         Some("bc12345678".into())
