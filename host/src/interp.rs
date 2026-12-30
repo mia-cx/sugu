@@ -201,7 +201,7 @@ pub(crate) struct LinkedFunction {
 const STACK: usize = 64 << 20;
 
 /// The memory a value takes here, which is much more than its native layout.
-fn memory(ty: &Ty) -> usize {
+pub fn memory(ty: &Ty) -> usize {
     let inside = match ty {
         // The same named type can occur in many alternatives at each level.
         Ty::Named(def) => *def.interpreter_bytes.get_or_init(|| {

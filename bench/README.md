@@ -53,9 +53,10 @@ when each of the three text buffers loses its last owner.
 
 The experimental command generates machine code in memory from checked Sugu.
 Start with a parameterless `main` that can return an integer exit status.
-Functions can pass and return `Int`, `Bool`, `String` and lists of these types.
-They can call each other recursively and pass borrowed flat structs on to
-other functions. The same 10,000-call
+Functions can pass and return `Int`, `Bool`, `String`, structs and lists.
+Structs and lists can contain one another. Try
+`cargo run --features direct -- direct tests/run/for-array-fields.sg` to
+edit one field of a tile while reading another. The same 10,000-call
 limit applies as in the interpreter. Each procedure gets a stack frame sized
 for its arguments, locals and temporaries. The generator refuses a program
 before it starts if any frame needs more than 4,080 bytes. Generated code

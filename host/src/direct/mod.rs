@@ -7,10 +7,12 @@ mod arch;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "arm64.rs"]
 mod arch;
+mod layout;
 mod memory;
 mod runtime;
 
 use arch::{A, ARGS, B, FP, SP};
+use layout::{Kind, Layout, Layouts};
 use runtime::Runtime;
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -59,24 +61,6 @@ enum Branch {
     Equal,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
-    Word,
-    Text,
-    List,
-}
-
-impl Kind {
-    fn of(ty: &Ty) -> Result<Self> {
-        match ty {
-            Ty::Int | Ty::Bool => Ok(Self::Word),
-            Ty::String => Ok(Self::Text),
-            Ty::Array(item) if matches!(**item, Ty::Int | Ty::Bool | Ty::String) => Ok(Self::List),
-            _ => Err(UNSUPPORTED),
-        }
-    }
-}
-
 #[derive(Default)]
 struct Code(Vec<u8>);
 
@@ -98,7 +82,7 @@ impl Code {
         self.host(address);
     }
 
-    fn put(&mut self, base: u8, slot: usize, kind: Kind) {
+    fn put(&mut self, base: u8, slot: usize, kind: Kind, take: bool) {
         if kind == Kind::Word {
             self.store(A, base, slot);
             return;
@@ -107,9 +91,30 @@ impl Code {
         self.address(ARGS[1], base, slot);
         self.helper(if kind == Kind::List {
             runtime::move_list as *const () as usize
+        } else if take {
+            runtime::move_text as *const () as usize
         } else {
             runtime::assign as *const () as usize
         });
+    }
+
+    // ARGS[1] points to the destination and ARGS[2] to the source.
+    // Helpers can clobber both, so keep them in the idle outgoing area.
+    fn transfer(&mut self, layout: &Layout, take: bool) {
+        self.store(ARGS[1], SP, 0);
+        self.store(ARGS[2], SP, STATUS);
+        for (i, &kind) in layout.words.iter().enumerate() {
+            self.load(B, SP, STATUS);
+            self.load(A, B, i);
+            if take && kind != Kind::Word {
+                self.copy(ARGS[2], A);
+                self.constant(0);
+                self.store(A, B, i);
+                self.copy(A, ARGS[2]);
+            }
+            self.load(B, SP, 0);
+            self.put(B, i, kind, take);
+        }
     }
 }
 
@@ -141,6 +146,7 @@ pub(super) fn run(
     let mut targets = BTreeMap::new();
     let mut runtime = Runtime::new(output);
     let mut literals = BTreeMap::new();
+    let mut layouts = Layouts::new();
     let mut pending = vec![entry];
     while let Some(symbol) = pending.pop() {
         let key = (&symbol.module, &symbol.name);
@@ -152,13 +158,14 @@ pub(super) fn run(
             .entry(&symbol.module)
             .or_insert_with(|| runtime.literals(&file.strings));
         let function = &file.functions[&symbol.name];
-        let start = generator.function(&symbol.module, function, *first)?;
+        let start = generator.function(&symbol.module, function, *first, &mut layouts)?;
         if generator.code.0.len() > MAX_CODE {
             return Err("direct generator code limit exceeded".into());
         }
         targets.insert(key, start);
         pending.extend(&function.callees);
     }
+    runtime.layouts = layouts.entries;
     for (at, symbol) in generator.calls {
         generator
             .code
@@ -201,9 +208,15 @@ pub(super) fn run(
 }
 
 impl<'p> Generator<'p> {
-    fn function(&mut self, module: &Rc<str>, f: &'p Function, literals: usize) -> Result<usize> {
+    fn function(
+        &mut self,
+        module: &Rc<str>,
+        f: &'p Function,
+        literals: usize,
+        layouts: &mut Layouts,
+    ) -> Result<usize> {
         if let Some(ty) = &f.ret {
-            Kind::of(ty)?;
+            layouts.check(ty)?;
         }
         if f.param_modes.len() > MAX_PARAMS {
             return Err(UNSUPPORTED);
@@ -214,33 +227,18 @@ impl<'p> Generator<'p> {
         for (id, local) in f.locals.iter().enumerate() {
             locals.push(next);
             let mode = f.param_modes.get(id);
-            match (&local.ty, mode) {
-                (Ty::Named(def), None | Some(Mode::Read | Mode::Mut)) => {
-                    let fields = def.members.fields();
-                    // A borrowed row takes one word. Its field offsets still
-                    // need to fit even in a procedure with no callers.
-                    if fields.is_empty() || (mode.is_some() && fields.len() > MAX_FRAME / WORD) {
-                        return Err(UNSUPPORTED);
-                    }
-                    for (index, (_, ty)) in fields.iter().enumerate() {
-                        match ty {
-                            Ty::String if mode.is_none() => owned.push((next + index, Kind::Text)),
-                            Ty::Int | Ty::Bool | Ty::String => {}
-                            _ => return Err(UNSUPPORTED),
-                        }
-                    }
-                    if mode.is_none() {
-                        next += fields.len() - 1;
+            layouts.check(&local.ty)?;
+            let layout = layouts.get(&local.ty);
+            if matches!(mode, Some(Mode::Read | Mode::Mut)) {
+                next += 1;
+            } else {
+                for (i, &kind) in layout.words.iter().enumerate() {
+                    if kind != Kind::Word {
+                        owned.push((next + i, kind));
                     }
                 }
-                (ty, _) => {
-                    let kind = Kind::of(ty)?;
-                    if kind != Kind::Word && matches!(mode, None | Some(Mode::Value)) {
-                        owned.push((next, kind));
-                    }
-                }
+                next += layout.words.len();
             }
-            next += 1;
             if next > MAX_FRAME / WORD {
                 return Err(FRAME_TOO_LARGE);
             }
@@ -267,18 +265,43 @@ impl<'p> Generator<'p> {
         }
         // Save every incoming register before calling helpers. Each text
         // argument owns a reference even when two refer to the same buffer.
-        let params = owned.partition_point(|&(slot, _)| slot < FIRST_LOCAL + f.param_modes.len());
-        for &(slot, kind) in &owned[..params] {
-            if kind == Kind::Text {
-                self.code.load(ARGS[1], SP, slot);
-                self.code.helper(runtime::retain as *const () as usize);
+        // A whole struct travels as a pointer to the caller's slot.
+        // Consume or duplicate its fields before any user code runs.
+        for (i, &mode) in f.param_modes.iter().enumerate() {
+            if mode != Mode::Value {
+                continue;
+            }
+            let slot = locals[i];
+            let ty = &f.locals[i].ty;
+            match ty {
+                Ty::Named(_) => {
+                    let layout = layouts.get(ty);
+                    self.code.load(ARGS[2], SP, slot);
+                    self.code.constant(0);
+                    for (j, &kind) in layout.words.iter().enumerate() {
+                        if kind != Kind::Word {
+                            self.code.store(A, SP, slot + j);
+                        }
+                    }
+                    self.code.address(ARGS[1], SP, slot);
+                    self.code.transfer(layout, ty.move_only());
+                }
+                Ty::String => {
+                    self.code.load(ARGS[1], SP, slot);
+                    self.code.helper(runtime::retain as *const () as usize);
+                }
+                _ => {}
             }
         }
+        let first = locals.get(f.param_modes.len()).copied().unwrap_or(next);
         self.code.constant(0);
-        for &(slot, _) in &owned[params..] {
-            self.code.store(A, SP, slot);
+        for &(slot, _) in &owned {
+            if slot >= first {
+                self.code.store(A, SP, slot);
+            }
         }
         let mut body = Body {
+            layouts,
             start,
             code: &mut self.code,
             calls: &mut self.calls,
@@ -299,7 +322,7 @@ impl<'p> Generator<'p> {
         self.code.store(A, SP, STATUS);
         for (slot, kind) in owned {
             self.code.constant(0);
-            self.code.put(SP, slot, kind);
+            self.code.put(SP, slot, kind, false);
         }
         self.code.load(A, SP, STATUS);
         self.code.leave();
@@ -316,6 +339,7 @@ struct Loop {
 }
 
 struct Body<'a, 'p> {
+    layouts: &'a Layouts,
     start: usize,
     code: &'a mut Code,
     calls: &'a mut Vec<(usize, &'p Symbol)>,
@@ -374,55 +398,83 @@ impl Body<'_, '_> {
     }
 
     fn list(&mut self, place: &Place) -> Result<()> {
-        if !place.path.is_empty() {
-            return Err(UNSUPPORTED);
-        }
-        self.operand(Operand::Local(place.root))?;
-        self.code.argument(1);
+        self.address(place)?;
+        self.code.load(ARGS[1], ARGS[1], 0);
         Ok(())
     }
 
-    // Resolve a place only when it is used. A store's right hand side
-    // may have grown or shortened the list since the index was saved.
-    fn address(&mut self, root: usize, path: &[Step]) -> Result<(u8, usize, Kind)> {
-        let (index, kind) = match (&self.f.locals[root].ty, path) {
-            (Ty::Named(def), [Step::Field(i)]) => (*i, Kind::of(&def.members.fields()[*i].1)?),
-            (Ty::Array(item), &[Step::Index(index, span)]) => {
-                self.operand(Operand::Local(root))?;
-                self.code.argument(1);
-                self.operand(index)?;
-                self.code.argument(2);
-                self.code.helper(runtime::element as *const () as usize);
-                self.require(Branch::Address, span, PANIC_INDEX);
-                self.code.copy(B, A);
-                return Ok((B, 0, Kind::of(item)?));
-            }
-            (ty, []) => (0, Kind::of(ty)?),
-            _ => return Err(UNSUPPORTED),
-        };
-        if self.borrowed(root) {
-            self.code.load(B, SP, self.locals[root]);
-            Ok((B, index, kind))
+    // Leave the selected address in ARGS[1]. Resolve it only when used,
+    // since the right side of a store can change a list after indexing.
+    fn address(&mut self, place: &Place) -> Result<()> {
+        self.pointer(ARGS[1], place.root);
+        let mut ty = &self.f.locals[place.root].ty;
+        for step in &place.path {
+            ty = match (ty, *step) {
+                (Ty::Named(def), Step::Field(i)) => {
+                    let offset = self.layouts.get(ty).offsets[i];
+                    self.code.address(ARGS[1], ARGS[1], offset);
+                    &def.members.fields()[i].1
+                }
+                (Ty::Array(item), Step::Index(index, span)) => {
+                    self.code.load(ARGS[1], ARGS[1], 0);
+                    self.operand(index)?;
+                    self.code.argument(2);
+                    self.code.helper(runtime::element as *const () as usize);
+                    self.require(Branch::Address, span, PANIC_INDEX);
+                    self.code.argument(1);
+                    item
+                }
+                _ => return Err(UNSUPPORTED),
+            };
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, op: Operand) -> Result<()> {
+        let ty = self.f.operand_ty(op);
+        let layout = self.layouts.get(&ty);
+        if let Operand::Local(id) | Operand::Take(id) = op
+            && matches!(ty, Ty::Named(_))
+        {
+            self.pointer(ARGS[2], id);
+            self.code.transfer(layout, matches!(op, Operand::Take(_)));
         } else {
-            Ok((SP, self.locals[root] + index, kind))
+            self.operand(op)?;
+            self.code.put(ARGS[1], 0, layout.words[0], false);
         }
+        Ok(())
     }
 
-    fn store(&mut self, root: usize, path: &[Step]) -> Result<()> {
-        let (base, index, kind) = self.address(root, path)?;
-        self.code.put(base, index, kind);
-        Ok(())
+    fn store(&mut self, dst: usize) {
+        let kind = self.layouts.get(&self.f.locals[dst].ty).words[0];
+        if self.borrowed(dst) {
+            self.code.load(B, SP, self.locals[dst]);
+            self.code.put(B, 0, kind, false);
+        } else {
+            self.code.put(SP, self.locals[dst], kind, false);
+        }
     }
 
     fn assign(&mut self, dst: usize, value: &Rvalue) -> Result<()> {
+        let ty = &self.f.locals[dst].ty;
         match value {
+            Rvalue::Use(op) if matches!(ty, Ty::Named(_)) => {
+                self.pointer(ARGS[1], dst);
+                return self.write(*op);
+            }
             Rvalue::Use(op) => self.operand(*op)?,
-            Rvalue::Field(Place { root, path }) => {
-                let (base, index, _) = self.address(*root, path)?;
-                self.code.load(A, base, index);
+            Rvalue::Field(place) => {
+                self.address(place)?;
+                if matches!(ty, Ty::Named(_)) {
+                    self.code.copy(ARGS[2], ARGS[1]);
+                    self.pointer(ARGS[1], dst);
+                    self.code.transfer(self.layouts.get(ty), false);
+                    return Ok(());
+                }
+                self.code.load(A, ARGS[1], 0);
             }
             Rvalue::EmptyArray(item, _) => {
-                self.code.constant((item == &Ty::String).into());
+                self.code.constant(self.layouts.id(item) as u32);
                 self.code.argument(1);
                 self.code.helper(runtime::empty as *const () as usize);
             }
@@ -439,15 +491,24 @@ impl Body<'_, '_> {
                 self.list(place)?;
                 self.operand(*index)?;
                 self.code.argument(2);
-                self.code.address(ARGS[3], SP, STATUS);
-                self.code.helper(runtime::remove as *const () as usize);
-                self.require(Branch::Nonzero, *span, PANIC_INDEX);
-                self.code.load(A, SP, STATUS);
+                self.code.store(ARGS[1], SP, 1);
+                self.code.store(ARGS[2], SP, 2);
+                self.code.helper(runtime::element as *const () as usize);
+                self.require(Branch::Address, *span, PANIC_INDEX);
+                self.code.argument(2);
+                self.pointer(ARGS[1], dst);
+                self.code.transfer(self.layouts.get(ty), true);
+                self.code.load(ARGS[1], SP, 1);
+                self.code.load(ARGS[2], SP, 2);
+                self.code.helper(runtime::erase as *const () as usize);
+                return Ok(());
             }
             Rvalue::Struct { fields, .. } => {
                 for (i, &op) in fields.iter().enumerate() {
-                    self.operand(op)?;
-                    self.store(dst, &[Step::Field(i)])?;
+                    self.pointer(ARGS[1], dst);
+                    self.code
+                        .address(ARGS[1], ARGS[1], self.layouts.get(ty).offsets[i]);
+                    self.write(op)?;
                 }
                 return Ok(());
             }
@@ -501,7 +562,8 @@ impl Body<'_, '_> {
             }
             _ => return Err(UNSUPPORTED),
         }
-        self.store(dst, &[])
+        self.store(dst);
+        Ok(())
     }
 
     fn text(&mut self, dst: usize, op: &TextOp, span: Offset) -> Result<()> {
@@ -536,7 +598,8 @@ impl Body<'_, '_> {
             TextOp::Equal(..) | TextOp::Len(_) => {}
             _ => self.require(Branch::Nonzero, span, PANIC_MEMORY),
         }
-        self.store(dst, &[])
+        self.store(dst);
+        Ok(())
     }
 
     fn call(
@@ -557,9 +620,8 @@ impl Body<'_, '_> {
             if let Argument::Borrow { place, .. } = arg
                 && !place.path.is_empty()
             {
-                let (base, offset, _) = self.address(place.root, &place.path)?;
-                self.code.address(A, base, offset);
-                self.code.store(A, SP, saved(i));
+                self.address(place)?;
+                self.code.store(ARGS[1], SP, saved(i));
             }
         }
         // The current frame counts towards the limit. No global counter
@@ -572,6 +634,11 @@ impl Body<'_, '_> {
         self.code.argument(1);
         for (i, arg) in args.iter().enumerate() {
             match arg {
+                Argument::Value(Operand::Local(id) | Operand::Take(id))
+                    if matches!(self.f.locals[*id].ty, Ty::Named(_)) =>
+                {
+                    self.pointer(A, *id)
+                }
                 Argument::Value(op) => self.operand(*op)?,
                 Argument::Borrow { place, .. } if place.path.is_empty() => {
                     self.pointer(A, place.root)
@@ -599,45 +666,42 @@ impl Body<'_, '_> {
             }
             match stmt {
                 Stmt::Assign { dst, value } => self.assign(*dst, value)?,
-                Stmt::CheckBorrow(place) => {
-                    self.address(place.root, &place.path)?;
-                }
+                Stmt::CheckBorrow(place) => self.address(place)?,
                 Stmt::Push { place, value, span } => {
                     self.list(place)?;
-                    self.operand(*value)?;
-                    self.code.argument(2);
                     self.code.helper(runtime::push as *const () as usize);
-                    self.require(Branch::Nonzero, *span, PANIC_MEMORY);
+                    self.require(Branch::Address, *span, PANIC_MEMORY);
+                    self.code.argument(1);
+                    self.write(*value)?;
                 }
                 Stmt::SetField { place, value } => {
-                    let (base, offset, kind) = self.address(place.root, &place.path)?;
-                    self.operand(*value)?;
-                    self.code.put(base, offset, kind);
+                    self.address(place)?;
+                    self.write(*value)?;
                 }
                 Stmt::Replace { dst, place, next } => {
-                    let (base, offset, kind) = self.address(place.root, &place.path)?;
-                    self.code.address(ARGS[1], base, offset);
-                    self.operand(*next)?;
-                    // The old owner goes straight into a fresh temporary.
-                    self.code.load(B, ARGS[1], 0);
-                    self.code.store(B, SP, self.locals[*dst]);
-                    self.code.store(A, ARGS[1], 0);
-                    if kind == Kind::Text {
-                        self.code.argument(1);
-                        self.code.helper(runtime::retain as *const () as usize);
+                    // Materialize the replacement before changing the old
+                    // slot. The two values can share text, or be identical.
+                    self.address(place)?;
+                    self.code.store(ARGS[1], SP, 3);
+                    self.pointer(ARGS[1], *dst);
+                    self.write(*next)?;
+                    self.code.load(ARGS[1], SP, 3);
+                    let width = self.layouts.get(&self.f.locals[*dst].ty).words.len();
+                    for i in 0..width {
+                        let slot = self.locals[*dst] + i;
+                        self.code.load(A, SP, slot);
+                        self.code.load(B, ARGS[1], i);
+                        self.code.store(A, ARGS[1], i);
+                        self.code.store(B, SP, slot);
                     }
                 }
                 Stmt::Drop(id) => {
-                    if let Ty::Named(def) = &self.f.locals[*id].ty {
-                        for (i, (_, ty)) in def.members.fields().iter().enumerate() {
-                            if ty == &Ty::String {
-                                self.code.constant(0);
-                                self.store(*id, &[Step::Field(i)])?;
-                            }
+                    let layout = self.layouts.get(&self.f.locals[*id].ty);
+                    for (i, &kind) in layout.words.iter().enumerate() {
+                        if kind != Kind::Word {
+                            self.code.constant(0);
+                            self.code.put(SP, self.locals[*id] + i, kind, false);
                         }
-                    } else if self.f.locals[*id].ty.needs_drop() {
-                        self.code.constant(0);
-                        self.store(*id, &[])?;
                     }
                 }
                 // Discarded scalar results may use the status slot. Its
@@ -692,9 +756,8 @@ impl Body<'_, '_> {
                 }
                 Stmt::Return(value) => {
                     if let Some(value) = value {
-                        self.operand(*value)?;
-                        self.code.load(B, SP, RESULT);
-                        self.code.put(B, 0, Kind::of(self.f.ret.as_ref().unwrap())?);
+                        self.code.load(ARGS[1], SP, RESULT);
+                        self.write(*value)?;
                     }
                     self.code.constant(0);
                     self.exits.push(self.code.branch(Branch::Always));

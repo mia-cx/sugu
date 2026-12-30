@@ -14,6 +14,7 @@ pub(super) struct Runtime<'a> {
     free: Vec<usize>,
     arrays: Vec<array::Array>,
     free_arrays: Vec<usize>,
+    pub layouts: Vec<super::layout::Layout>,
     remaining: usize,
     #[cfg(test)]
     lines: usize,
@@ -55,6 +56,7 @@ impl<'a> Runtime<'a> {
             free: Vec::new(),
             arrays: Vec::new(),
             free_arrays: Vec::new(),
+            layouts: Vec::new(),
             remaining: DEFAULT_HEAP_LIMIT,
             #[cfg(test)]
             lines: 0,
@@ -119,6 +121,10 @@ pub(super) extern "C" fn retain(rt: &mut Runtime, handle: usize) {
 /// because the new value may also be the old one.
 pub(super) extern "C" fn assign(rt: &mut Runtime, slot: &mut usize, next: usize) {
     retain(rt, next);
+    move_text(rt, slot, next);
+}
+
+pub(super) extern "C" fn move_text(rt: &mut Runtime, slot: &mut usize, next: usize) {
     release(rt, std::mem::replace(slot, next));
 }
 
