@@ -236,21 +236,28 @@ impl Runtime {
             host: &mut host,
             fuel: Some(self.fuel),
         };
-        match interp::call(program, func, args, env).map_err(|(_, trap)| trap) {
-            Ok(value) => Ok(value.map(Value::from_interp)),
-            Err(Trap::Panic { message, span }) => Err(CallError::Panic { message, span }),
-            Err(Trap::OutOfFuel) => Err(CallError::OutOfFuel),
-            Err(Trap::Host {
+        let (module, trap) = match interp::call(program, func, args, env) {
+            Ok(value) => return Ok(value.map(Value::from_interp)),
+            Err(trap) => trap,
+        };
+        Err(match trap {
+            Trap::Panic { message, span } => CallError::Panic {
+                message,
+                span,
+                module: module.to_string(),
+            },
+            Trap::OutOfFuel => CallError::OutOfFuel,
+            Trap::Host {
                 host,
                 message,
                 span,
-            }) => Err(CallError::Host {
+            } => CallError::Host {
                 function: program.hosts[host].name.clone(),
                 message,
                 span,
-            }),
-            Err(Trap::Output(_)) => unreachable!("writing to a Vec cannot fail"),
-        }
+            },
+            Trap::Output(_) => unreachable!("writing to a Vec cannot fail"),
+        })
     }
 
     /// Returns the text `print` has written since the last call to this
@@ -412,7 +419,13 @@ pub enum CallError {
     ForeignScript,
     /// A Sugu panic: `integer overflow`, `division by zero`, or
     /// `call depth limit exceeded`, at the operation or call that caused it.
-    Panic { message: &'static str, span: Span },
+    Panic {
+        message: &'static str,
+        span: Span,
+        /// The library module that `span` belongs to, such as `std::math`. Empty
+        /// for the script itself.
+        module: String,
+    },
     /// The call used up its fuel.
     OutOfFuel,
     /// The host function called at `span` returned an error.
@@ -453,8 +466,14 @@ impl fmt::Display for CallError {
             CallError::UnknownFunction(name) => write!(f, "the script has no function `{name}`"),
             CallError::Arguments(message) => f.write_str(message),
             CallError::ForeignScript => f.write_str("the script was compiled by another runtime"),
-            CallError::Panic { message, span } => {
-                write!(f, "panic: {message} at {}:{}", span.line, span.col)
+            CallError::Panic {
+                message,
+                span,
+                module,
+            } => {
+                let place = if module.is_empty() { "" } else { ":" };
+                let (line, col) = (span.line, span.col);
+                write!(f, "panic: {message} at {module}{place}{line}:{col}")
             }
             CallError::OutOfFuel => f.write_str("the call ran out of fuel"),
             CallError::Host {

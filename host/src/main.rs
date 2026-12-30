@@ -24,6 +24,7 @@ Usage:
   sugu test --faults PATH     plant faults and list those that no test notices
   sugu fmt [--check] PATH     lay out a file or package, or list what isn't
   sugu interface PATH         print what a file or package exports
+  sugu interface std          print what the standard library offers
   sugu emit c PATH            print the generated C to stdout
   sugu build PATH -o OUTPUT   compile a program to a native executable
   sugu help                   show this help

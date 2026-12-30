@@ -14,7 +14,9 @@ use crate::incremental::{self, Checks};
 use crate::interface::{Interface, public_imports};
 use crate::ir::{Program, Symbol};
 use crate::native::Unit;
-use crate::{Code, CompileError, Diagnostic, Span, ast, fmt, lexer, lower, parser, validate};
+use crate::{
+    Code, CompileError, Diagnostic, Span, ast, fmt, lexer, library, lower, parser, validate,
+};
 
 /// Everything wrong with a program, or a compiler bug.
 #[derive(Debug)]
@@ -53,6 +55,9 @@ pub fn source_path(root: &Path, module: &str) -> PathBuf {
     if module.is_empty() {
         return root.to_owned();
     }
+    if library::owns(module) {
+        return module.into();
+    }
     let mut path = root.to_owned();
     path.extend(module.split("::"));
     path.set_extension("sg");
@@ -63,19 +68,19 @@ pub fn source_path(root: &Path, module: &str) -> PathBuf {
 pub fn check(path: &Path, reuse: bool) -> Result<(), Error> {
     if path.is_dir() {
         let checks = reuse.then(Checks::open).flatten();
-        package(path, true, checks.as_ref(), false)?;
+        package(path, Purpose::Check, checks.as_ref())?;
     } else {
         file_with_tests(path, true)?;
     }
     Ok(())
 }
 
-/// Compiles a file or a whole package, with its tests. A file needs no `main`.
+/// Compiles a file or a whole package, with its tests. Neither needs a `main`.
 pub fn compile_tests(path: &Path) -> Result<Program, Error> {
     if path.is_dir() {
-        Ok(package(path, true, None, false)?.program)
+        Ok(package(path, Purpose::Test, None)?.program)
     } else {
-        file_with_tests(path, false)
+        Ok(file_with_tests(path, false)?.program)
     }
 }
 
@@ -91,16 +96,13 @@ pub fn parts(path: &Path) -> Result<Parts, Error> {
             program,
             interfaces,
             ..
-        } = package(path, true, None, false)?;
+        } = package(path, Purpose::Test, None)?;
         return Ok(Parts {
             program,
             interfaces,
         });
     }
-    Ok(Parts {
-        program: file_with_tests(path, false)?,
-        interfaces: lower::Interfaces::new(),
-    })
+    file_with_tests(path, false)
 }
 
 /// The text of one module of the program at `root`.
@@ -108,14 +110,19 @@ pub fn source(root: &Path, module: &str) -> Result<String, Error> {
     Ok(read(&source_path(root, module))?)
 }
 
-fn file_with_tests(path: &Path, require_main: bool) -> Result<Program, Error> {
-    crate::compile_tests(&read(path)?, require_main).map_err(|error| in_file(path, error))
+fn file_with_tests(path: &Path, require_main: bool) -> Result<Parts, Error> {
+    let compiled = crate::compile_tests(&read(path)?, require_main);
+    let (program, interfaces) = compiled.map_err(|error| in_file(path, error))?;
+    Ok(Parts {
+        program,
+        interfaces,
+    })
 }
 
 /// Compiles a single file or the modules reachable from a package's main.sg.
 pub fn compile(path: &Path) -> Result<Program, Error> {
     if path.is_dir() {
-        Ok(package(path, false, None, false)?.program)
+        Ok(package(path, Purpose::Run, None)?.program)
     } else {
         compile_file(path)
     }
@@ -126,17 +133,16 @@ pub fn compile(path: &Path) -> Result<Program, Error> {
 pub fn build_inputs(path: &Path, reuse: bool) -> Result<Vec<(PathBuf, Unit)>, Error> {
     if !path.is_dir() {
         let program = compile_file(path)?;
-        let c = emit_c::unit(
-            &program,
-            &Default::default(),
-            "",
-            &program.modules[""],
-            &path.to_string_lossy(),
-        );
-        return Ok(vec![(path.to_owned(), Unit::Source(c))]);
+        let units = program.modules.iter().map(|(name, module)| {
+            let path = source_path(path, name);
+            let interfaces = Default::default();
+            let c = emit_c::unit(&program, &interfaces, name, module, &path.to_string_lossy());
+            (path, Unit::Source(c))
+        });
+        return Ok(units.collect());
     }
     let checks = reuse.then(Checks::open).flatten();
-    let compiled = package(path, false, checks.as_ref(), true)?;
+    let compiled = package(path, Purpose::Build, checks.as_ref())?;
     Ok(compiled.into_inputs(path))
 }
 
@@ -208,13 +214,24 @@ fn replace(path: &Path, old: &str, text: &str) -> std::io::Result<()> {
     })
 }
 
-/// Compiles a standalone file without resolving any imports.
+/// Compiles a standalone file, which may import from the standard library.
 pub fn compile_file(path: &Path) -> Result<Program, Error> {
     crate::compile(&read(path)?, &[], true).map_err(|error| in_file(path, error))
 }
 
 /// What a file, or every module of a package that exports anything, publishes.
+/// Also takes the name of a library module, or `std` for all of them.
 pub fn interfaces(path: &Path) -> Result<Vec<(PathBuf, Interface)>, Error> {
+    if let Some(name) = path.to_str()
+        && library::owns(name)
+        && !path.exists()
+    {
+        let modules = library::interfaces(name);
+        if !modules.is_empty() {
+            let named = modules.into_iter().map(|(name, i)| (name.into(), i));
+            return Ok(named.collect());
+        }
+    }
     if !path.is_dir() {
         let interface = crate::publish("", &read(path)?).map_err(|error| in_file(path, error))?;
         return Ok(vec![(path.to_owned(), interface)]);
@@ -242,6 +259,7 @@ pub fn interfaces(path: &Path) -> Result<Vec<(PathBuf, Interface)>, Error> {
     }
     let published = loaded.interfaces.into_iter();
     Ok(published
+        .filter(|(name, _)| !library::owns(name))
         .filter_map(|(name, interface)| Some((source_path(path, &name), interface?)))
         .filter(|(_, interface)| !interface.exports.is_empty() || !interface.structs.is_empty())
         .collect())
@@ -283,6 +301,7 @@ struct Input {
 fn lookup(checks: &Checks, inputs: &mut [Input], tests: bool) {
     let fill = |chunk: &mut [Input]| {
         for input in chunk {
+            let tests = tests && !library::owns(&input.name);
             let key = checks.key(&input.path, &input.name, &input.source, tests);
             input.checked = Some((key, checks.load(&key)));
         }
@@ -325,10 +344,21 @@ fn load(root: &Path, all: bool, checks: Option<&Checks>) -> Result<Loaded, Error
         let mut inputs = Vec::new();
         for name in std::mem::take(&mut pending) {
             // A missing import is diagnosed at the import itself by the checker.
+            let path = source_path(root, &name);
+            if library::owns(&name) {
+                if let Some(source) = library::source(&name) {
+                    inputs.push(Input {
+                        name,
+                        path,
+                        source: source.into(),
+                        checked: None,
+                    });
+                }
+                continue;
+            }
             if !all && !has_module(root, &name, &mut directories)? {
                 continue;
             }
-            let path = source_path(root, &name);
             match read(&path) {
                 Ok(source) => inputs.push(Input {
                     name,
@@ -350,9 +380,8 @@ fn load(root: &Path, all: bool, checks: Option<&Checks>) -> Result<Loaded, Error
             if let Some((key, record)) = input.checked {
                 loaded.keys.insert(name.clone(), key);
                 if let Some(record) = record.filter(|record| all || record.c_digest.is_some()) {
-                    if !all {
-                        pending.extend(record.imports.iter().cloned());
-                    }
+                    let imports = record.imports.iter().cloned();
+                    pending.extend(imports.filter(|name| !all || library::owns(name)));
                     // Reserve its name until we know who needs the interface.
                     loaded.interfaces.insert(name.clone(), None);
                     cached.push(Hit {
@@ -374,9 +403,9 @@ fn load(root: &Path, all: bool, checks: Option<&Checks>) -> Result<Loaded, Error
                 }
             };
             loaded.interfaces.insert(name.clone(), None);
-            if !all {
-                pending.extend(file.imports.iter().map(|import| import.path.join("::")));
-            }
+            // The files of a package are all known when `all` is set.
+            let imports = file.imports.iter().map(|import| import.path.join("::"));
+            pending.extend(imports.filter(|name| !all || library::owns(name)));
             loaded.files.insert(name, file);
         }
         pending.retain(|name| !loaded.interfaces.contains_key(name.as_str()));
@@ -519,20 +548,29 @@ impl Compiled {
     }
 }
 
-fn package(
-    root: &Path,
-    check_all: bool,
-    checks: Option<&Checks>,
-    build: bool,
-) -> Result<Compiled, Error> {
+/// What a package is compiled for.
+#[derive(Clone, Copy, PartialEq)]
+enum Purpose {
+    /// Every file, with its tests.
+    Check,
+    /// The same, but a package of functions alone will do.
+    Test,
+    /// What `main` can reach, without tests.
+    Run,
+    Build,
+}
+
+fn package(root: &Path, purpose: Purpose, checks: Option<&Checks>) -> Result<Compiled, Error> {
+    // Tests are checked with everything else, and left out of what runs.
+    let tests = matches!(purpose, Purpose::Check | Purpose::Test);
     let Loaded {
         files,
         interfaces,
         keys,
         mut units,
         mut problems,
-    } = load(root, check_all, checks)?;
-    if !interfaces.contains_key("main") {
+    } = load(root, tests, checks)?;
+    if purpose != Purpose::Test && !interfaces.contains_key("main") {
         problems.push(Problem::File {
             code: Code::MissingMainFile,
             path: source_path(root, "main"),
@@ -540,8 +578,6 @@ fn package(
         });
     }
 
-    // Tests are checked with everything else, and left out of what runs.
-    let tests = check_all;
     let hosts = if tests {
         lower::expectations()
     } else {
@@ -551,6 +587,8 @@ fn package(
     let mut entries = Vec::new();
     for (name, file) in files {
         let main = name.as_ref() == "main";
+        // The library is tested with the compiler.
+        let tests = tests && !library::owns(&name);
         match lower::module(&name, &file, &interfaces, &hosts, main, tests) {
             Ok(module) => {
                 // Drop each syntax tree as its IR takes its place.
@@ -573,7 +611,7 @@ fn package(
     };
     validate::partial(&program, &interfaces)
         .map_err(|error| Error::Internal(format!("invalid IR {error}")))?;
-    if build && problems.is_empty() {
+    if purpose == Purpose::Build && problems.is_empty() {
         for (name, module) in &program.modules {
             let path = source_path(root, name);
             let c = emit_c::unit(&program, &interfaces, name, module, &path.to_string_lossy());
@@ -702,7 +740,18 @@ fn module_name(root: &Path, path: &Path) -> Result<String, Problem> {
         };
         parts.push(name);
     }
-    Ok(parts.join("::"))
+    let name = parts.join("::");
+    if library::owns(&name) {
+        return Err(Problem::File {
+            code: Code::ReservedModule,
+            path: path.to_owned(),
+            message: format!(
+                "`{name}` belongs to the standard library, so `{}` can't be a module",
+                path.display()
+            ),
+        });
+    }
+    Ok(name)
 }
 
 fn unreadable(path: &Path, error: std::io::Error) -> Problem {
@@ -760,7 +809,7 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let cache = crate::cache::Cache::at(root.join(".checks"), 1 << 20).unwrap();
         let checks = Checks::new(cache).unwrap();
-        let prepare = || package(&root, false, Some(&checks), true).unwrap();
+        let prepare = || package(&root, Purpose::Build, Some(&checks)).unwrap();
         fs::write(
             root.join("main.sg"),
             "import lib\nfn main() { print(lib#f()) }",
@@ -793,7 +842,9 @@ mod tests {
         let cache = crate::cache::Cache::at(root.join(".cache"), 1 << 20).unwrap();
         let checks = Checks::new(cache).unwrap();
         let checked = || {
-            let program = package(&root, true, Some(&checks), false).unwrap().program;
+            let program = package(&root, Purpose::Check, Some(&checks))
+                .unwrap()
+                .program;
             program
                 .modules
                 .keys()
@@ -832,7 +883,9 @@ mod tests {
         let cache = crate::cache::Cache::at(root.join(".cache"), 1 << 20).unwrap();
         let checks = Checks::new(cache).unwrap();
         let checked = || {
-            let program = package(&root, true, Some(&checks), false).unwrap().program;
+            let program = package(&root, Purpose::Check, Some(&checks))
+                .unwrap()
+                .program;
             program
                 .modules
                 .keys()
@@ -872,7 +925,7 @@ mod tests {
             .unwrap();
         }
         assert!(matches!(
-            package(&root, true, Some(&checks), false),
+            package(&root, Purpose::Check, Some(&checks)),
             Err(Error::Program(_))
         ));
         let loaded = load(&root, true, Some(&checks)).unwrap();

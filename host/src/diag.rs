@@ -144,6 +144,7 @@ macro_rules! codes {
 codes! {
     UnreadableFile "unreadable-file" "The file or folder doesn't exist or can't be opened."
     MissingMainFile "missing-main-file" "A package needs a `main.sg` in its top folder."
+    ReservedModule "reserved-module" "Names that start with `std` belong to the standard library. Move the file to another folder."
     InvalidModulePath "invalid-module-path" "Folder and file names become module names, so each must be a Sugu name such as `color_mix`."
     InvalidUtf8 "invalid-utf8" "Source files are UTF-8 text. Save the file in that encoding."
 
@@ -167,7 +168,7 @@ codes! {
     UnimportedModule "unimported-module" "Import the module at the top of the file, then call it by its last name, such as `http#get()`."
     NotExported "not-exported" "The module has no exported declaration of this kind with this name."
     WrongExportKind "wrong-export-kind" "The module exports a different kind of declaration. Use `#` for functions and `::` for structs."
-    NeedsPackage "needs-package" "Imports and exports work only in a folder with `main.sg`. Pass the folder instead of the file."
+    NeedsPackage "needs-package" "In a single file, only modules of the standard library can be imported, such as `std::math`. For anything else, and for exports, make a folder with `main.sg` and pass that."
 
     MissingMain "missing-main" "A program needs `fn main()`."
     InvalidMain "invalid-main" "`main` takes no parameters and returns no value."

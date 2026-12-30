@@ -1,0 +1,148 @@
+//! The standard library: its own tests, and how programs import it.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str, files: &[(&str, &str)]) -> Self {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("library-{name}-{}", std::process::id()));
+        for (file, text) in files {
+            let path = dir.join(file);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        Folder(dir)
+    }
+
+    fn sugu(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .args(args)
+            .current_dir(&self.0)
+            .env("XDG_CACHE_HOME", self.0.join(".caches"))
+            .output()
+            .unwrap()
+    }
+
+    /// The exit status with stdout, or with stderr when stdout is empty.
+    fn answer(&self, args: &[&str]) -> (Option<i32>, String) {
+        let output = self.sugu(args);
+        let text = if output.stdout.is_empty() {
+            output.stderr
+        } else {
+            output.stdout
+        };
+        (output.status.code(), String::from_utf8(text).unwrap())
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn every_module_passes_its_tests_and_ships() {
+    let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
+    let dir = Folder::new("own", &[("a.sg", "")]);
+    let path = std.to_str().unwrap();
+    let (status, text) = dir.answer(&["test", path]);
+    assert!(
+        status == Some(0) && text.ends_with(", 0 failed\n"),
+        "{text}"
+    );
+    assert_eq!(dir.sugu(&["fmt", "--check", path]).status.code(), Some(0));
+    let (_, shipped) = dir.answer(&["interface", "std"]);
+    for file in fs::read_dir(std).unwrap() {
+        let file = file.unwrap().path();
+        let name = file.file_stem().unwrap().to_str().unwrap();
+        assert!(
+            shipped.contains(&format!("std::{name}\n")),
+            "{name}: {shipped}"
+        );
+    }
+}
+
+const PROGRAM: &str = "import std::math as m\n\nfn main() {\n    print(m#clamp(300, low: 0, high: 255))\n    print(m#abs(-2147483648))\n}\n\ntest \"t\" {\n    expect(m#max(1, 2), 2)\n}\n";
+
+#[test]
+fn files_and_packages_import_it_in_every_way_of_running() {
+    let dir = Folder::new("use", &[("a.sg", PROGRAM), ("pkg/main.sg", PROGRAM)]);
+    for program in ["a.sg", "pkg"] {
+        assert_eq!(dir.answer(&["check", program]), (Some(0), String::new()));
+        // Its tests ran with the compiler's, so only the program's own run here.
+        let tested = dir.answer(&["test", program]);
+        assert_eq!(tested, (Some(0), "1 passed, 0 failed\n".into()));
+        let faults = dir.answer(&["test", "--faults", program]);
+        assert_eq!(
+            faults,
+            (Some(0), "0 faults planted, 0 not noticed\n".into())
+        );
+
+        let ran = dir.sugu(&["run", program]);
+        assert_eq!(ran.status.code(), Some(101));
+        assert_eq!(ran.stdout, b"255\n");
+        let stderr = String::from_utf8_lossy(&ran.stderr);
+        assert!(stderr.contains("at std::math:"), "{stderr}");
+        // The second build takes everything from the cache.
+        for _ in 0..2 {
+            let built = dir.sugu(&["build", program, "-o", "program"]);
+            assert!(built.status.success(), "{built:?}");
+            let native = Command::new(dir.0.join("program")).output().unwrap();
+            assert_eq!(
+                (native.stdout, native.stderr),
+                (ran.stdout.clone(), ran.stderr.clone())
+            );
+        }
+    }
+    let (_, own) = dir.answer(&["interface", "pkg"]);
+    assert!(!own.contains("std::math"), "{own}");
+}
+
+#[test]
+fn a_program_contains_only_what_it_imports() {
+    let dir = Folder::new(
+        "size",
+        &[("a.sg", "fn main() { print(1) }\n"), ("b.sg", PROGRAM)],
+    );
+    assert!(!dir.answer(&["emit", "c", "a.sg"]).1.contains("clamp"));
+    assert!(dir.answer(&["emit", "c", "b.sg"]).1.contains("clamp"));
+}
+
+#[test]
+fn nobody_else_can_provide_a_library_module() {
+    let main = "import std::own\nfn main() {}\n";
+    let dir = Folder::new("taken", &[("main.sg", main), ("std/own.sg", "fn x() {}\n")]);
+    let (status, text) = dir.answer(&["run", "."]);
+    assert_eq!(status, Some(1));
+    assert!(text.contains("no module named `std::own`"), "{text}");
+    let (status, text) = dir.answer(&["check", "--json", "."]);
+    assert_eq!(status, Some(1));
+    assert!(text.contains(r#""code":"reserved-module""#), "{text}");
+}
+
+#[test]
+fn an_embedded_script_uses_it_and_a_panic_names_its_module() {
+    let mut runtime = sugu::Runtime::new();
+    // A host function may have the name of one in the library.
+    runtime
+        .register("max", |a: i32| Ok::<_, String>(a * 100))
+        .unwrap();
+    let source = "import std::math\nfn f(n: Int) -> Int { return max(math#max(n, 2)) }\nfn g(n: Int) -> Int { return math#abs(n) }";
+    let script = runtime.compile(source).unwrap_or_else(|e| panic!("{e}"));
+    let two = runtime.call(&script, "f", &[sugu::Value::Int(1)]);
+    assert!(matches!(two, Ok(Some(sugu::Value::Int(200)))), "{two:?}");
+    let error = runtime
+        .call(&script, "g", &[sugu::Value::Int(i32::MIN)])
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with("panic: integer overflow at std::math:"),
+        "{error}"
+    );
+}
