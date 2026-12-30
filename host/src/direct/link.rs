@@ -1,0 +1,149 @@
+//! A module has its own numbering until it joins the program. Only calls
+//! between Sugu functions need to wait for the last module.
+use super::stack::{Loan, Summary};
+use super::{Code, Helper, Layout, Layouts, MAX_CODE, Result, Runtime, Site, UNSUPPORTED};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+use sugu::Span;
+use sugu::ir::{Module, Symbol};
+use sugu::package::Plan;
+
+pub(super) enum Reference {
+    Literal(usize),
+    Layout(usize),
+    Trap(Span, &'static str),
+    Host(Helper),
+}
+
+impl Code {
+    pub(super) fn reference(&mut self, reference: Reference) {
+        let host = matches!(reference, Reference::Host(_));
+        self.references.push((self.bytes.len(), reference));
+        if host {
+            self.call_host(0);
+        } else {
+            self.constant(0);
+        }
+    }
+
+    pub(super) fn host(&mut self, helper: Helper) {
+        self.reference(Reference::Host(helper));
+    }
+
+    // Both encoders use a fixed width for each kind of instruction.
+    fn replace(&mut self, at: usize, patch: &mut Code) {
+        self.bytes[at..at + patch.bytes.len()].copy_from_slice(&patch.bytes);
+        patch.bytes.clear();
+    }
+}
+
+pub(super) struct Call {
+    pub at: usize,
+    pub target: Symbol,
+    pub check: Option<(usize, Box<[Loan]>)>,
+}
+
+#[derive(Default)]
+pub(super) struct Object {
+    pub code: Code,
+    pub check_stack: bool,
+    pub calls: Vec<Call>,
+    definitions: Vec<(Rc<str>, usize)>,
+    layouts: Vec<Layout>,
+}
+
+impl Object {
+    fn generate(
+        file: &Module,
+        names: &BTreeMap<Rc<str>, usize>,
+        check_stack: bool,
+        remaining: usize,
+    ) -> Result<Self> {
+        let mut object = Self {
+            check_stack,
+            ..Self::default()
+        };
+        let mut layouts = Layouts::new();
+        for name in names.keys() {
+            let start = object.function(&file.functions[name], &mut layouts)?;
+            if object.code.bytes.len() > remaining {
+                return Err("direct generator code limit exceeded");
+            }
+            object.definitions.push((name.clone(), start));
+        }
+        object.layouts = layouts.entries;
+        Ok(object)
+    }
+}
+
+pub(super) struct Image {
+    pub bytes: Vec<u8>,
+    pub start: usize,
+    pub traps: Vec<Site>,
+}
+
+pub(super) fn build<'p>(plan: &'p Plan, runtime: &mut Runtime<'p>) -> Result<Image> {
+    let entry = plan.main();
+    let load = |name: &str| {
+        plan.module(name)
+            .map_err(|_| "module changed since checking")
+    };
+    let mut code = Code::default();
+    let mut patch = Code::default();
+    let mut targets = BTreeMap::new();
+    let mut calls = Vec::new();
+    let mut traps = Vec::new();
+    runtime.layouts = Layouts::new().entries;
+    // The runtime uses the same fixed indices for primitive kinds everywhere.
+    let fixed = runtime.layouts.len();
+    let sizes = runtime.stack.plan(entry, |symbol| {
+        let module = load(&symbol.module)?;
+        Ok(Summary::of(&module.functions[&symbol.name]))
+    })?;
+    for (module, names) in &sizes {
+        let file = load(module)?;
+        let base = code.bytes.len();
+        let object = Object::generate(file, names, runtime.stack.needs_check(), MAX_CODE - base)?;
+        let first = runtime.literals(&file.strings);
+        let extra = runtime.layouts.len() - fixed;
+        runtime
+            .layouts
+            .extend(object.layouts.into_iter().skip(fixed));
+        code.bytes.extend(object.code.bytes);
+        for (name, start) in object.definitions {
+            targets.insert((module.clone(), name), base + start);
+        }
+        for (at, reference) in object.code.references {
+            match reference {
+                Reference::Host(helper) => patch.call_host(helper.address()),
+                Reference::Literal(id) => {
+                    patch.constant((first + id).try_into().map_err(|_| UNSUPPORTED)?)
+                }
+                Reference::Layout(id) => {
+                    patch.constant(if id < fixed { id } else { extra + id } as u32)
+                }
+                Reference::Trap(span, message) => {
+                    traps.push((module.clone(), span, message));
+                    patch.constant(traps.len() as u32);
+                }
+            }
+            code.replace(base + at, &mut patch);
+        }
+        for call in object.calls {
+            if let Some((at, loans)) = call.check {
+                let size = sizes[&call.target.module][&call.target.name];
+                patch.constant(runtime.stack.site(size, loans));
+                code.replace(base + at, &mut patch);
+            }
+            calls.push((base + call.at, call.target));
+        }
+    }
+    for (at, symbol) in calls {
+        code.patch_to(at, targets[&(symbol.module, symbol.name)]);
+    }
+    Ok(Image {
+        bytes: code.bytes,
+        start: targets[&(entry.module.clone(), entry.name.clone())],
+        traps,
+    })
+}
