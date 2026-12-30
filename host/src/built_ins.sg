@@ -108,6 +108,24 @@ fn sink(array: &mut Array<T>, from: Int, end: Int) {
     }
 }
 
+fn sortDown(array: &mut Array<T>, descending: Bool) {
+    sort(&mut array)
+    if descending {
+        reverse(&mut array)
+    }
+}
+
+// Turned around twice, equal elements end up in the order that they had.
+fn sortByDown(array: &mut Array<T>, descending: Bool) {
+    if descending {
+        reverse(&mut array)
+    }
+    sortBy(&mut array)
+    if descending {
+        reverse(&mut array)
+    }
+}
+
 // Sorts short runs, then merges neighbours in place. Equal rows never pass each other.
 fn sortBy(array: &mut Array<T>) {
     let count = Array#len(&array)

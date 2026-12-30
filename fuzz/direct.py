@@ -561,10 +561,11 @@ class Writer:
     def order(self, text, item):
         """A list that is sorted or turned around."""
         keys = self.sortable(item)
+        down = self.random.choice(["", "", ", descending: true", ", descending: false"])
         if keys and self.random.random() < 0.8:
-            return f"Array#sortBy(&mut {text}, by: .{self.random.choice(keys)})"
+            return f"Array#sortBy(&mut {text}, by: .{self.random.choice(keys)}{down})"
         if item in ("Int", "Float", "String") and self.random.random() < 0.7:
-            return f"Array#sort(&mut {text})"
+            return f"Array#sort(&mut {text}{down})"
         return f"Array#reverse(&mut {text})"
 
     def unused(self, scope, value, ty):

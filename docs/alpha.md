@@ -843,9 +843,11 @@ test "print the keys of a map in order" {
 
 - **Order.** Numbers go by value. Text goes by its bytes, so `"Z"` comes before `"a"`, and
   `"10"` before `"9"`. `min` and `max` use the same order.
-- **Equal elements keep their order** in `sortBy`. To sort by two fields, sort by the less
-  important one first. To get the largest first, call `Array#reverse` afterwards. That also turns
-  around the order of equal elements.
+- **`descending: true`** turns the order of `sort` and `sortBy` around, as in
+  `Array#sortBy(&mut rows, by: .count, descending: true)`. It can be any `Bool`, and always
+  has its name.
+- **Equal elements keep their order** in `sortBy`, in both directions. To sort by two fields,
+  sort by the less important one first.
 - **`by:` takes a field** of the struct, or one inside it, such as `.person.age`. The dot
   stands for each element. The field must be an `Int`, `Float` or `String` that this module
   may read. The path can't lead through an array, a map or a payload. It is no value, so it

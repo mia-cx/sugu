@@ -3301,6 +3301,15 @@ impl<'a> FnLower<'a> {
         if matches!(name, "contains" | "find") {
             params.push(("value".into(), item.clone()));
         }
+        let named = |arg: &&Arg| matches!(&arg.name, Some((name, _)) if name == "descending");
+        let function = match name {
+            "sort" if args.iter().any(named) => "sortDown",
+            "sortBy" if args.iter().any(named) => "sortByDown",
+            _ => name,
+        };
+        if function != name {
+            params.push(("descending".into(), Ty::Bool));
+        }
         let ret = match name {
             "sum" => Some(item.clone()),
             "min" | "max" => Some(Ty::Variant(Variants::option(item.clone()).into())),
@@ -3309,7 +3318,7 @@ impl<'a> FnLower<'a> {
             _ => None,
         };
         let function = BuiltIn {
-            name: name.into(),
+            name: function.into(),
             types: vec![("T", item.clone())],
             key,
             at: span,
