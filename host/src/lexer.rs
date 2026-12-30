@@ -94,7 +94,8 @@ impl PartialEq for Token {
     }
 }
 
-/// How deep syntax may nest.
+/// Deepest nesting of blocks and expressions; keeps the recursive passes off
+/// the end of the host stack.
 pub const MAX_NESTING: u32 = 200;
 
 /// Largest literal magnitude: `2147483648`, valid only after a unary minus.

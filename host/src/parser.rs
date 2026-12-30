@@ -8,9 +8,6 @@ use crate::diag::{Code, Diagnostic, Span};
 use crate::ir::Mode;
 use crate::lexer::{EXPORT, MAX_LITERAL_MAGNITUDE, MAX_NESTING, Tok, Token};
 
-/// Deepest nesting of blocks and expressions; keeps the recursive passes off
-/// the end of the host stack.
-
 /// Boxed, because every nested expression keeps room for one on the stack.
 type PResult<T> = Result<T, Box<Diagnostic>>;
 
