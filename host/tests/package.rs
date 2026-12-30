@@ -352,6 +352,58 @@ fn interface_prints_the_exports_of_a_file_or_of_every_module() {
 }
 
 #[test]
+fn one_file_resolves_only_its_public_imports_from_the_nearest_package() {
+    let dir = Package::new("one-interface");
+    dir.write("main.sg", "fn main() {}");
+    dir.write("pkg/main.sg", "unfinished");
+    dir.write("pkg/private.sg", "unfinished");
+    dir.write("pkg/channel.sg", "export struct Channel { value: Int }");
+    dir.write(
+        "pkg/color.sg",
+        "import channel\nexport struct Pixel { r: channel::Channel }",
+    );
+    dir.write(
+        "pkg/net/plugin.sg",
+        "import color as c\nimport private\nexport fn paint(p: c::Pixel) { private#missing() }",
+    );
+    let file = Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .current_dir(dir.0.join("pkg/net"))
+        .args(["interface", "./plugin.sg"])
+        .output()
+        .unwrap();
+    assert!(file.status.success(), "{file:?}");
+    assert_eq!(
+        file.stdout,
+        b"// ./plugin.sg\nimport color as c\n\nfn paint(p: c::Pixel)\n"
+    );
+}
+
+#[test]
+fn a_missing_public_dependency_names_its_importer_and_the_inferred_package() {
+    let dir = Package::new("missing-dependency");
+    dir.write("main.sg", "fn main() {}");
+    dir.write(
+        "plugin.sg",
+        "import image::color\nexport fn paint(p: color::Pixel) {}",
+    );
+    dir.write(
+        "image/color.sg",
+        "import channel\nexport struct Pixel { r: channel::Channel }",
+    );
+    let file = sugu("interface", &dir.0.join("plugin.sg"));
+    let root = dir.0.canonicalize().unwrap();
+    assert_eq!(file.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(file.stderr).unwrap(),
+        format!(
+            "{}:1:8: error: no module named `channel` in package `{}`\n",
+            root.join("image/color.sg").display(),
+            root.display()
+        )
+    );
+}
+
+#[test]
 fn an_exported_struct_cannot_share_a_name_with_a_private_one() {
     let dir = Package::new("duplicate-struct");
     let public = "export struct Pixel { b: Bool }";
