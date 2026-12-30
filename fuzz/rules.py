@@ -707,7 +707,7 @@ def attack(random, sugu, failure):
         if random.random() < 0.15:
             counts["built"] = 1
             built = sugu("build", "--no-cache", "a.sg", "-o", "program", seconds=60)
-            native = built and built.returncode == 0 and sugu.start(["./program"])
+            native = built and built.returncode == 0 and sugu.finished()
             if not native or differs(native.returncode, native.stdout, native.stderr):
                 raise failure(f"the model prints:\n{(expected + end).decode()}\nbuilt: {built}\nnative: {native}\n{text}")
         yield counts
