@@ -1,6 +1,5 @@
 //! The only transition from compiler data to executable instructions.
 use super::Runtime;
-use crate::ir::MAX_CALL_DEPTH;
 use std::ffi::c_void;
 use std::{io, ptr};
 
@@ -70,12 +69,13 @@ pub(super) fn map(code: &[u8]) -> io::Result<Mapping> {
 
 impl Mapping {
     /// The caller must supply a linked entry in this mapping with the generated ABI,
-    /// its own runtime, a zeroed result slot and one word per parameter. The unused
-    /// trailing words are ignored. The entry returns zero or a trap number.
+    /// its own runtime, a frame limit that fits the caller's stack, a zeroed result
+    /// slot and one word per parameter. Unused trailing words are ignored.
     pub(super) unsafe fn call(
         &self,
         start: usize,
         runtime: &mut Runtime,
+        frames: usize,
         result: &mut usize,
         [a, b, c, d]: [usize; 4],
     ) -> usize {
@@ -92,7 +92,7 @@ impl Mapping {
         // executable and the runtime exclusively borrowed for the whole call.
         unsafe {
             let entry: Entry = std::mem::transmute(self.0.byte_add(start));
-            entry(runtime, MAX_CALL_DEPTH as usize, result, a, b, c, d)
+            entry(runtime, frames, result, a, b, c, d)
         }
     }
 }

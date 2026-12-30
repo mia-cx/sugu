@@ -3,6 +3,7 @@ use super::{BinOp, Branch, Code};
 
 pub(super) const A: u8 = 0;
 pub(super) const B: u8 = 10;
+pub(super) const FUEL: u8 = 15;
 pub(super) const SP: u8 = 4;
 pub(super) const FP: u8 = 5;
 pub(super) const ARGS: &[u8] = &[7, 6, 2, 1, 8, 9];
@@ -117,8 +118,9 @@ impl Code {
         self.bytes.extend([0x44, 0x01, 0xd0]); // add eax,r10d
     }
 
-    pub fn decrement_word(&mut self) {
-        self.bytes.extend([0x48, 0xff, 0xc8]); // dec rax
+    pub fn charge(&mut self) -> usize {
+        self.bytes.extend([0x49, 0x83, 0xef, 0x01]); // sub r15,1
+        self.branch(Branch::Borrow)
     }
 
     pub fn subtract(&mut self) {
@@ -174,6 +176,7 @@ impl Code {
         match when {
             Branch::Call => self.bytes.push(0xe8),
             Branch::Always => self.bytes.push(0xe9),
+            Branch::Borrow => self.bytes.extend([0x0f, 0x82]), // jb
             Branch::NoOverflow => self.bytes.extend([0x0f, 0x81]),
             Branch::Equal => self.bytes.extend([0x0f, 0x84]),
             Branch::NotEqual => self.bytes.extend([0x0f, 0x85]),

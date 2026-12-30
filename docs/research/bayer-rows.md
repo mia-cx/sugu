@@ -1,16 +1,16 @@
 # What an image plugin costs
 
-As machine code, a Bayer plugin takes **92 ms for a megapixel**. In the interpreter, the same
+As machine code, a Bayer plugin takes **42 ms for a megapixel**. In the interpreter, the same
 file takes 1.1 seconds. Both give the same bytes.
 
 | One megapixel | Interpreter | Machine code |
 | --- | --- | --- |
 | Each row unchanged | 26 ms | 5 ms |
-| [Bayer](../../examples/photo/bayer.sg) | 1.1 s | 92 ms |
-| [Half the size](../../examples/photo/half.sg) | 582 ms | 50 ms |
+| [Bayer](../../examples/photo/bayer.sg) | 1.1 s | 42 ms |
+| [Half the size](../../examples/photo/half.sg) | 550 ms | 22 ms |
 
-A photo of 3462 × 2309 pixels, made half its size and then dithered, took 0.67 s instead of
-6.6 s. That is the whole command, with reading the JPEG, matching the colours and writing the PNG.
+A photo of 3462 × 2309 pixels, made half its size and then dithered, took 0.35 s instead of
+6.5 s. That is the whole command, with reading the JPEG, matching the colours and writing the PNG.
 
 ## Run it
 
@@ -25,10 +25,18 @@ integers and back, one call per row (or per two rows), checking the results and 
 image. File handling and palette matching are outside the measurement. It takes the middle one
 of five runs, and stops if the two ways differ or a supported system uses the interpreter for both.
 
-The table is from Linux amd64 with a Ryzen 9 7950X. Three runs of the benchmark differed by at
-most 2 ms for machine code. Apple silicon isn't measured yet.
+The table is from Linux amd64 with a Ryzen 9 7950X and gives the middle one of three runs of the
+benchmark. For Bayer as machine code they gave 41, 42 and 48 ms. Apple silicon isn't measured yet.
 
 [Which functions get machine code](../embedding.md#machine-code) is in the embedding guide.
+
+## What counting costs
+
+Every statement and every round of a loop counts, so that a loop without an end stops. The count
+first lived in memory. Then Bayer took 92 ms, and a loop like it took 91 ms with the count and
+38 ms without. Now the count stays in a register of the processor for the whole call, and the
+same loop takes 38 ms with it. Reading and writing the three colours of each pixel in the list
+is now the largest part, about 17 ms.
 
 ## What matched
 
