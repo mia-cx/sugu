@@ -662,7 +662,7 @@ impl Parser {
             return Err(error_at(
                 Code::UnexpectedToken,
                 span,
-                "`if let` looks for the value of an option, as in `if let Some(x) = y`. Use `match` for anything else",
+                "`if let` looks for the value of an option, as in `if let Some(x) = y`. For a result, use `match`, or `try` with `else`",
             ));
         }
         self.bump();
