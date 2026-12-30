@@ -583,7 +583,10 @@ pub const MAX_STRUCT: usize = 4 << 10;
 pub const MAX_FRAME: usize = 64 << 10;
 /// Up to this size, `MAX_CALL_DEPTH` alone keeps calls within the stack, so they
 /// skip a check that would make them a quarter slower.
-pub const SMALL_FRAME: usize = 128;
+///
+/// C compilers have taken up to 2.5 times as much as `Function::frame` says. This leaves
+/// room for that below `SMALL_CALL`, and the fuzzer compares both in every program it builds.
+pub const SMALL_FRAME: usize = 96;
 /// The stack that a call of a small function takes at the very most, with what
 /// the C compiler adds for registers and alignment.
 pub const SMALL_CALL: usize = 256;
