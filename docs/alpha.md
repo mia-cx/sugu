@@ -963,6 +963,7 @@ test "print the keys of a map in order" {
 | `Array#contains(&xs, value)` | Whether an element equals the value, as a `Bool` | whatever `==` compares |
 | `Array#find(&xs, value)` | `Some` with the index of the first such element, or `None` | whatever `==` compares |
 | `Map#keys(&map)` | A new array with the keys, in the order of the map | |
+| `Map#sortBy(&mut map, by: .key)`, or `.value` | Puts the entries of a [map](#sorting-a-map) in order | |
 
 - **Order.** Numbers go by value. Text goes by its bytes, so `"Z"` comes before `"a"`, and
   `"10"` before `"9"`. `min` and `max` use the same order.
@@ -971,13 +972,13 @@ test "print the keys of a map in order" {
   has its name.
 - **Equal elements keep their order** in `sortBy`, in both directions. To sort by two fields,
   sort by the less important one first.
-- **`by:` takes a field** of the struct, or one inside it, such as `.person.age`. The dot
+- **`by:` takes a field** of the struct in `Array#sortBy`, or one inside it, such as `.person.age`. The dot
   stands for each element. The field must be an `Int`, `Float` or `String` that this module
   may read. The path can't lead through an array, a map or a payload. It is no value, so it
   can't be stored or given to a function of your own.
 - `sum` checks each step. It panics with `integer overflow` or `float overflow`, even if later elements would bring it back.
-- Sorting and reversing happen in place. They move elements and copy none, need no
-  allocator and can't run out of memory. Only `Map#keys` makes storage.
+- Sorting and reversing an array happen in place. They move elements and copy none, need no
+  allocator and can't run out of memory. `Map#keys` and `Map#sortBy` make storage.
 - These functions are written in Sugu, and each call gets its own copy for its types. So
   whatever goes wrong inside names the place of the call. A call counts as one level of the [call depth](#runtime-behavior), and
   `sortBy` takes a few more for many rows.
@@ -1063,7 +1064,7 @@ fn main() {
 
 `for key in &m` visits the live keys in insertion order. `for key, value in &m`
 also gives the value at each key. Replacing a value keeps its place. Removing
-and reinserting a key puts it last.
+and reinserting a key puts it last. [`Map#sortBy`](#sorting-a-map) changes the order.
 
 - Both forms evaluate the map once and borrow it for reading until the loop
   ends. The body can read `m[key]`, but cannot change or move the map or any
@@ -1087,6 +1088,37 @@ and reinserting a key puts it last.
   It counts toward the interpreter's heap limit. A map holds at most
   2,147,483,647 entries. Exceeding that limit or failing to obtain storage
   panics with `out of memory`.
+
+#### Sorting a map
+
+`Map#sortBy` puts the entries of a map in order by their keys or their values. Loops and
+`Map#keys` then go through them in that order.
+
+```sugu
+test "the most frequent word first" {
+    let counts: Map<String, Int> = Map()
+    for word in &["pear", "fig", "kiwi", "fig"] {
+        counts[word] = Map#getOr(&counts, word, 0) + 1
+    }
+    Map#sortBy(&mut counts, by: .key)
+    Map#sortBy(&mut counts, by: .value, descending: true)
+    expect(Map#keys(&counts), ["fig", "kiwi", "pear"])
+}
+```
+
+- `by:` takes `.key` or `.value` and nothing else, so no field of a value. By `.key`, the values
+  can have any type, also a move-only one. By `.value`, they must be `Int`, `Float` or `String`.
+- Keys and values are compared as `Array#sort` compares them. `descending: true` turns the order
+  around. It can be any `Bool` and always has its name.
+- Entries with equal values keep the order that they have in the map, in both directions. So
+  sort by key first and by value second to have equal values in the order of their keys.
+- It only changes the order. Every key keeps its value. Afterwards the map works as always:
+  replacing a value keeps its place, and a new key goes last, whatever its size.
+- It needs memory for a list of the entries while it sorts, but not for the values when it sorts
+  by key. If that is missing, it panics with `out of memory`, and the program ends.
+- `Map#sortBy` takes an entry out to put it at its place. So it refuses a type of value that
+  [`Map#remove`](#borrowing-and-removing-values) refuses, because an option of it would take more
+  than 4,096 bytes.
 
 ### Loops over arrays
 

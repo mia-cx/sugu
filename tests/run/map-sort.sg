@@ -1,0 +1,52 @@
+move struct Group {
+    people: Array<String>
+}
+
+fn show(map: &Map<String, Int>) {
+    for key, value in &map {
+        print(key, value)
+    }
+    print("--")
+}
+
+fn main() {
+    let counts: Map<String, Int> = Map()
+    for word in &["pear", "fig", "kiwi", "fig", "lime", "kiwi"] {
+        counts[word] = Map#getOr(&counts, word, 0) + 1
+    }
+    Map#sortBy(&mut counts, by: .value)
+    show(&counts)
+    Map#sortBy(&mut counts, by: .key)
+    Map#sortBy(&mut counts, by: .value, descending: true)
+    show(&counts)
+    // Afterwards the map works as before.
+    counts["fig"] = 9
+    counts["apple"] = 0
+    Map#remove(&mut counts, "kiwi")
+    counts["kiwi"] = 5
+    show(&counts)
+    let down = Map#len(&counts) > 100
+    Map#sortBy(&mut counts, by: .key, descending: down)
+    print(String#join(&Map#keys(&counts), " "))
+
+    let groups: Map<Int, Group> = Map()
+    groups[3] = Group(people: ["Bo", "Cy"])
+    groups[-1] = Group(people: [])
+    groups[2] = Group(people: ["Al"])
+    Map#sortBy(&mut groups, by: .key)
+    for id, group in &groups {
+        print(id, String#join(&group.people, " "))
+    }
+
+    let shares: Map<Int, Float> = Map()
+    for i in 0..4 {
+        shares[i] = Float#fromInt(i % 2) / 2.0
+    }
+    Map#sortBy(&mut shares, by: .value, descending: true)
+    for id, share in &shares {
+        print(id, share)
+    }
+    let empty: Map<Int, String> = Map()
+    Map#sortBy(&mut empty, by: .value)
+    print(Map#len(&empty))
+}

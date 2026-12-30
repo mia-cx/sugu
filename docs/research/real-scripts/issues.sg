@@ -13,11 +13,6 @@ move struct Issue {
     labels: Array<Label>
 }
 
-struct Count {
-    name: String
-    count: Int
-}
-
 fn main(args: Array<String>) -> Result<Nothing, String> {
     let text = try files#read(args[0]) else e => Err("cannot read \(args[0]): \(e)")
     let all: Array<Issue> = try json#decode(text) else e => Err(e.reason)
@@ -32,14 +27,10 @@ fn main(args: Array<String>) -> Result<Nothing, String> {
         }
     }
     print(Array#len(&all), "issues,", open, "open")
-    let rows: Array<Count> = []
+    Map#sortBy(&mut counts, by: .key)
+    Map#sortBy(&mut counts, by: .value, descending: true)
     for name, count in &counts {
-        Array#push(&mut rows, Count(name: name, count: count))
-    }
-    Array#sortBy(&mut rows, by: .name)
-    Array#sortBy(&mut rows, by: .count, descending: true)
-    for row in &rows {
-        print(row.count, row.name)
+        print(count, name)
     }
     Array#sortBy(&mut all, by: .createdAt)
     let shown = 0

@@ -946,6 +946,17 @@ impl Function {
                     },
                 ..
             } if self.callees[*id].name.starts_with("0decode") => Some(span.at(self.origin)),
+            // Sorting a map makes a list of its entries, and gives nothing back.
+            Stmt::Call {
+                callee: Callee::Fn(id),
+                span,
+                ..
+            } if ["0sortKeys", "0sortValues"]
+                .iter()
+                .any(|name| self.callees[*id].name.starts_with(name)) =>
+            {
+                Some(span.at(self.origin))
+            }
             Stmt::Assign {
                 value: Rvalue::Text(op, span),
                 ..
