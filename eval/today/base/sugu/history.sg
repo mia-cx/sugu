@@ -1,0 +1,74 @@
+import pixels
+import std::math
+
+/// One tile as it was before an edit.
+export move struct Change {
+    tile: Int
+    before: pixels::Pixels
+}
+
+/// Undo and redo steps for one document.
+export move struct History {
+    done: Array<Change>
+    undone: Array<Change>
+    limit: Int
+}
+
+/// An empty history that keeps the latest `limit` changes.
+export fn create(limit: Int) -> History {
+    return History(done: [], undone: [], limit: math#max(limit, 1))
+}
+
+/// Records a change that was just made, and forgets every step that could be redone.
+export fn record(history: &mut History, change: Change) {
+    history.undone = []
+    Array#push(&mut history.done, move change)
+    if Array#len(&history.done) > history.limit {
+        Array#remove(&mut history.done, 0)
+    }
+}
+
+export fn canUndo(history: &History) -> Bool {
+    return Array#len(&history.done) > 0
+}
+
+export fn canRedo(history: &History) -> Bool {
+    return Array#len(&history.undone) > 0
+}
+
+/// Takes back the latest change. Does nothing when there is none.
+export fn undo(history: &mut History, tiles: &mut Array<pixels::Pixels>) {
+    if canUndo(&history) {
+        let change = Array#remove(&mut history.done, Array#len(&history.done) - 1)
+        Array#push(&mut history.undone, exchange(&mut tiles, move change))
+    }
+}
+
+/// Makes the latest undone change again. Does nothing when there is none.
+export fn redo(history: &mut History, tiles: &mut Array<pixels::Pixels>) {
+    if canRedo(&history) {
+        let change = Array#remove(&mut history.undone, Array#len(&history.undone) - 1)
+        Array#push(&mut history.done, exchange(&mut tiles, move change))
+    }
+}
+
+/// How many pixels the recorded steps keep in memory.
+export fn storedPixels(history: &History) -> Int {
+    return count(&history.done) + count(&history.undone)
+}
+
+// Installs the saved tile and returns a change that holds the one it replaced.
+fn exchange(tiles: &mut Array<pixels::Pixels>, change: Change) -> Change {
+    let empty = pixels::Pixels(size: pixels::Size(width: 0, height: 0), channels: [])
+    let saved = replace(&mut change.before, move empty)
+    change.before = replace(&mut tiles[change.tile], move saved)
+    return move change
+}
+
+fn count(changes: &Array<Change>) -> Int {
+    let total = 0
+    for change in &changes {
+        total = total + change.before.size.width * change.before.size.height
+    }
+    return total
+}

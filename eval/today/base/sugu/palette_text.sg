@@ -1,0 +1,78 @@
+import palette
+import std::text
+
+/// What `parse` could and could not read.
+export move struct Parsed {
+    palette: palette::Palette
+    /// Line numbers, from 1, that are not colours.
+    badLines: Array<Int>
+}
+
+/// Reads a palette with one `#rrggbb` colour per line. Blank lines and lines starting with `;` are skipped.
+export fn parse(content: String, name: String) -> Parsed {
+    let result = Parsed(palette: palette::Palette(name: name, colors: []), badLines: [])
+    let lines = text#lines(content)
+    for at in 0..Array#len(&lines) {
+        let line = lines[at]
+        if line != "" and not text#startsWith(line, prefix: ";") {
+            if isColor(line) {
+                let color = palette::Color(
+                    red: pair(line, 1),
+                    green: pair(line, 3),
+                    blue: pair(line, 5),
+                )
+                palette#add(&mut result.palette, color)
+            } else {
+                Array#push(&mut result.badLines, at + 1)
+            }
+        }
+    }
+    return move result
+}
+
+/// Writes a palette in the format `parse` reads.
+export fn format(colors: &palette::Palette) -> String {
+    let lines: Array<String> = []
+    for color in &colors.colors {
+        Array#push(&mut lines, "#" + hex(color.red) + hex(color.green) + hex(color.blue) + "\n")
+    }
+    return String#join(&lines, separator: "")
+}
+
+fn isColor(line: String) -> Bool {
+    if String#len(line) != 7 or not text#startsWith(line, prefix: "#") {
+        return false
+    }
+    for at in 1..7 {
+        if digit(line, at) < 0 {
+            return false
+        }
+    }
+    return true
+}
+
+fn pair(line: String, at: Int) -> Int {
+    return digit(line, at) * 16 + digit(line, at + 1)
+}
+
+// The value of the hexadecimal digit at a position, or -1.
+fn digit(line: String, at: Int) -> Int {
+    let byte = String#byteAt(line, at)
+    if byte >= 48 and byte <= 57 {
+        return byte - 48
+    }
+    if byte >= 97 and byte <= 102 {
+        return byte - 87
+    }
+    if byte >= 65 and byte <= 70 {
+        return byte - 55
+    }
+    return -1
+}
+
+fn hex(value: Int) -> String {
+    let digits = "0123456789abcdef"
+    let high = value / 16
+    let low = value % 16
+    return String#slice(digits, high, high + 1) + String#slice(digits, low, low + 1)
+}

@@ -1,0 +1,89 @@
+import std::math
+
+/// Width and height in pixels.
+export struct Size {
+    width: Int
+    height: Int
+}
+
+/// An image as rows of RGBA values from 0 to 255.
+export move struct Pixels {
+    size: Size
+    // Four entries per pixel, row by row.
+    channels: Array<Int>
+}
+
+/// A new image with every pixel set to one RGBA colour.
+export fn create(size: Size, red: Int, green: Int, blue: Int, alpha: Int) -> Pixels {
+    let channels: Array<Int> = []
+    for pixel in 0..size.width * size.height {
+        Array#push(&mut channels, level(red))
+        Array#push(&mut channels, level(green))
+        Array#push(&mut channels, level(blue))
+        Array#push(&mut channels, level(alpha))
+    }
+    return Pixels(size: size, channels: move channels)
+}
+
+/// One channel of one pixel: 0 red, 1 green, 2 blue, 3 alpha. Outside the image it reads the nearest edge.
+export fn read(image: &Pixels, x: Int, y: Int, channel: Int) -> Int {
+    let column = math#clamp(x, low: 0, high: image.size.width - 1)
+    let row = math#clamp(y, low: 0, high: image.size.height - 1)
+    return image.channels[offset(&image, column, row) + channel]
+}
+
+/// Sets one channel, clamped to 0 to 255. Outside the image it does nothing.
+export fn write(image: &mut Pixels, x: Int, y: Int, channel: Int, value: Int) {
+    if contains(&image, x, y) {
+        image.channels[offset(&image, x, y) + channel] = level(value)
+    }
+}
+
+/// Reverses red, green and blue. Alpha stays.
+export fn invert(image: &mut Pixels) {
+    for at in 0..Array#len(&image.channels) {
+        if at % 4 != 3 {
+            image.channels[at] = 255 - image.channels[at]
+        }
+    }
+}
+
+/// Copies `source` into `target` with its top left corner at `x`, `y`. Parts outside are dropped.
+export fn paste(target: &mut Pixels, source: &Pixels, x: Int, y: Int) {
+    for row in 0..source.size.height {
+        for column in 0..source.size.width {
+            if contains(&target, x + column, y + row) {
+                let from = offset(&source, column, row)
+                let to = offset(&target, x + column, y + row)
+                for channel in 0..4 {
+                    target.channels[to + channel] = source.channels[from + channel]
+                }
+            }
+        }
+    }
+}
+
+/// How many pixels have each value from 0 to 255 in one channel.
+export fn histogram(image: &Pixels, channel: Int) -> Array<Int> {
+    let counts: Array<Int> = []
+    for value in 0..256 {
+        Array#push(&mut counts, 0)
+    }
+    for pixel in 0..image.size.width * image.size.height {
+        let value = image.channels[pixel * 4 + channel]
+        counts[value] = counts[value] + 1
+    }
+    return move counts
+}
+
+fn contains(image: &Pixels, x: Int, y: Int) -> Bool {
+    return x >= 0 and y >= 0 and x < image.size.width and y < image.size.height
+}
+
+fn offset(image: &Pixels, x: Int, y: Int) -> Int {
+    return (y * image.size.width + x) * 4
+}
+
+fn level(value: Int) -> Int {
+    return math#clamp(value, low: 0, high: 255)
+}
