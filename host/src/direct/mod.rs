@@ -172,8 +172,15 @@ pub fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<Outcome,
     // SAFETY: all calls target complete procedures. Main takes the
     // three hidden arguments and at most one list, which it owns from then on. At MAX_CALL_DEPTH, 10,000 calls of at most
     // 4 KiB use less than 40 MiB of the CLI worker's 512 MiB stack.
-    let status =
-        unsafe { mapping.call(image.start, &mut runtime, &mut result, [argument, 0, 0, 0]) };
+    let status = unsafe {
+        mapping.call(
+            image.start,
+            &mut runtime,
+            crate::ir::MAX_CALL_DEPTH as usize,
+            &mut result,
+            [argument, 0, 0, 0],
+        )
+    };
     let leaked = !runtime.all_released(crate::interp::DEFAULT_HEAP_LIMIT);
     let result = if let Some(error) = runtime.error {
         Err((entry.module.clone(), Trap::Output(error)))

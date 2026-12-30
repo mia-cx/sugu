@@ -159,7 +159,10 @@ impl Entry {
         // SAFETY: prepare only accepts a bounded chain of linked functions.
         // Each parameter gets one checked word or a fresh owned list handle.
         // The entry takes the handles and returns one owned list on success.
-        let status = unsafe { self.code.call(self.start, &mut rt, &mut result, words) };
+        let status = unsafe {
+            self.code
+                .call(self.start, &mut rt, MAX_FRAMES, &mut result, words)
+        };
         if status != 0 {
             debug_assert!(rt.all_released(heap_limit));
             if status == OUT_OF_FUEL as usize {
