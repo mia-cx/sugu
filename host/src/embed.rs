@@ -219,6 +219,9 @@ impl Runtime {
     /// **A real program can do everything that your app can**, so offer one only to scripts
     /// that you trust as much as the app itself.
     ///
+    /// `Programs` waits for each program. If your app ignores the signal `SIGCHLD`, the
+    /// system forgets how a program ended, and one that ran gives `RunError::Failed`.
+    ///
     /// ```no_run
     /// let mut runtime = sugu::Runtime::new();
     /// let mut programs = sugu::Programs::default();

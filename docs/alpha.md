@@ -1436,7 +1436,7 @@ A status other than 0 is no `RunError`, because the program did run. These are:
 | `NotAllowed` | the script wasn't started with this name |
 | `BadArgument` | an argument contains a NUL character, which no program can receive |
 | `TooLarge` | both outputs together went past 16,777,216 bytes. The program was killed |
-| `Failed` | the system couldn't start it |
+| `Failed` | the system couldn't start it, such as a text file without a first line like `#!/bin/sh`. macOS runs such a file with `/bin/sh` |
 
 - **There is no shell.** Each text in `args` arrives as one argument, exactly as it is, also with
   spaces, quotes or `*`, and also when it is empty. So a file name never becomes a command.
@@ -1444,6 +1444,8 @@ A status other than 0 is no `RunError`, because the program did run. These are:
   started it, and an empty input. The environment can include secrets, such as access tokens.
   The script can't ask for it directly, but it sees whatever a program prints, and programs
   such as `env` print all of it.
+- The input is empty, but a program can still ask you something in your terminal, as `ssh` does
+  for a password.
 - What the script printed before is written out before the program starts. The outputs of the
   program go only to the script.
 - `run` waits until the program has ended and both its outputs are closed. If it leaves
@@ -1467,8 +1469,8 @@ use it at your keyboard.
   Folders in it that don't begin with `/` are ignored. `--run NAME=/PATH/TO/PROGRAM` names one
   directly, by its full path. From then on the script knows only the name.
 - The option stands once for each program, before the path of the script. A program that isn't
-  there or can't be run is a mistake in the command, with status 2.
-- If the program lies in the folder of `--write`, also through a link, the script doesn't start.
+  there or that you can't run is a mistake in the command, with status 2.
+- If the program lies in the folder of `--write`, by whatever way, the script doesn't start.
   It could replace the program with another one.
 - A script whose `main` needs `Programs` doesn't start without the option, and says so.
 - A native program has no such options. It looks a name without `/` up in the `PATH` of its own

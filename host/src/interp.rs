@@ -27,7 +27,9 @@ pub use held::Held;
 pub use input::{Input, ReadError, text as valid_text};
 use map::Map;
 #[cfg(unix)]
-pub use processes::{Programs, find as find_program, runs as is_program};
+pub use processes::{
+    Programs, find as find_program, lies_in, remember_endings, runs as is_program,
+};
 pub use programs::{LARGEST_OUTPUT, Ran, RunError};
 use text::Text;
 pub use text::longest_text;

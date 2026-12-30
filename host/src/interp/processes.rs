@@ -1,11 +1,11 @@
 //! Starts the programs that whoever starts a script has allowed. The same rules as
 //! `process.c`.
 use std::collections::BTreeMap;
-use std::ffi::{OsStr, c_int, c_short};
+use std::ffi::{CString, OsStr, c_char, c_int, c_short};
 use std::io::Read;
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -73,10 +73,33 @@ pub fn find(name: &str, path: &OsStr) -> Option<PathBuf> {
         .find(|path| runs(path))
 }
 
-/// Whether this is a file that someone may execute.
+/// Whether this is a file that this user may execute.
 pub fn runs(path: &Path) -> bool {
-    let about = path.metadata();
-    about.is_ok_and(|about| about.is_file() && about.permissions().mode() & 0o111 != 0)
+    const EXECUTE: c_int = 1; // X_OK
+    let Ok(name) = CString::new(path.as_os_str().as_bytes()) else {
+        return false;
+    };
+    // SAFETY: the name ends with a zero byte and lives through the call.
+    path.is_file() && unsafe { access(name.as_ptr(), EXECUTE) } == 0
+}
+
+/// Whether a file lies in this folder, however the way to it is written. Two names of one
+/// folder have the same number.
+pub fn lies_in(file: &Path, folder: &Path) -> bool {
+    let number = |path: &Path| path.metadata().map(|about| (about.dev(), about.ino()));
+    let (Ok(file), Ok(folder)) = (file.canonicalize(), number(folder)) else {
+        return false;
+    };
+    let mut above = file.ancestors().skip(1);
+    above.any(|path| number(path).is_ok_and(|number| number == folder))
+}
+
+/// Without this, the system forgets the status of a program if whoever started us ignored
+/// the signal for it. Then one that ran would look as if it hadn't.
+pub fn remember_endings() {
+    const CHILD: c_int = if cfg!(target_os = "macos") { 20 } else { 17 }; // SIGCHLD
+    // SAFETY: this only sets the default, which has no handler.
+    unsafe { signal(CHILD, 0) };
 }
 
 #[repr(C)]
@@ -96,6 +119,8 @@ type Count = std::ffi::c_ulong;
 
 unsafe extern "C" {
     fn poll(files: *mut Waiting, count: Count, milliseconds: c_int) -> c_int;
+    fn access(path: *const c_char, mode: c_int) -> c_int;
+    fn signal(number: c_int, handler: usize) -> usize;
 }
 
 /// Reads until both are closed. Whichever has something is read, so a program that fills

@@ -15,14 +15,16 @@ static char *sugu_find_program(sugu_str name) {
     const char *folders = getenv("PATH");
     while (folders && *folders) {
         size_t size = strcspn(folders, ":");
-        char *path = *folders == '/' ? malloc(size + name.len + 2) : NULL;
-        if (path) {
+        if (*folders == '/') {
+            char *path = malloc(size + name.len + 2);
+            /* Without memory, another folder must not win. */
+            if (!path) return NULL;
             struct stat about;
             __builtin_memcpy(path, folders, size);
             path[size] = '/';
             __builtin_memcpy(path + size + 1, name.ptr, name.len);
             path[size + 1 + name.len] = 0;
-            if (!stat(path, &about) && S_ISREG(about.st_mode) && (about.st_mode & 0111)) return path;
+            if (!stat(path, &about) && S_ISREG(about.st_mode) && !access(path, X_OK)) return path;
             free(path);
         }
         folders += size + (folders[size] == ':');
@@ -39,7 +41,10 @@ static bool sugu_pipe(int ends[2]) {
         close(low[i]);
     }
     if (ends[0] >= 0 && ends[1] >= 0) return true;
-    for (int i = 0; i < 2; ++i) if (ends[i] >= 0) close(ends[i]);
+    for (int i = 0; i < 2; ++i) {
+        if (ends[i] >= 0) close(ends[i]);
+        ends[i] = -1;
+    }
     return false;
 }
 
@@ -102,6 +107,9 @@ static int sugu_run_program(sugu_str name, const sugu_str *args, int32_t count, 
         *to++ = 0;
     }
     given[count + 1] = NULL;
+    /* If whoever started us ignored this signal, the system would forget the status, and a
+       program that ran would look as if it hadn't. */
+    signal(SIGCHLD, SIG_DFL);
     int out[2] = {-1, -1}, err[2] = {-1, -1}, failed = 4;
     pid_t child;
     posix_spawn_file_actions_t actions;
@@ -109,7 +117,9 @@ static int sugu_run_program(sugu_str name, const sugu_str *args, int32_t count, 
         if (!posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
             && !posix_spawn_file_actions_adddup2(&actions, out[1], 1)
             && !posix_spawn_file_actions_adddup2(&actions, err[1], 2)
-            && !posix_spawn(&child, path, &actions, NULL, given, environ)) failed = 0;
+            /* With `p`, because Rust uses that one, and macOS treats a script without `#!`
+               differently in both. The path has a `/`, so nothing is looked up. */
+            && !posix_spawnp(&child, path, &actions, NULL, given, environ)) failed = 0;
         posix_spawn_file_actions_destroy(&actions);
     }
     free(path);

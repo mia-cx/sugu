@@ -357,7 +357,10 @@ fn allow(programs: &mut interp::Programs, given: &OsString) -> Result<(), String
             ));
         }
         Some(path) if !interp::is_program(path) => {
-            return Err(format!("`{}` is not a program", path.display()));
+            return Err(format!(
+                "`{}` is not a program that you can run",
+                path.display()
+            ));
         }
         Some(path) => path.into(),
     };
@@ -707,6 +710,7 @@ fn run(
             return ExitCode::from(USAGE_ERROR);
         }
     }
+    interp::remember_endings();
     let programs = &grants.run;
     if main.needs.has(ir::Services::PROGRAMS) && programs.iter().next().is_none() {
         complain(&format!(
@@ -715,12 +719,9 @@ fn run(
         return ExitCode::from(USAGE_ERROR);
     }
     // The script could replace such a program with another one.
-    let folder = grants.write.as_ref().and_then(|f| f.canonicalize().ok());
-    let inside = programs.iter().find(|(_, program)| {
-        let program = program.canonicalize();
-        folder
-            .as_ref()
-            .is_some_and(|f| program.is_ok_and(|p| p.starts_with(f)))
+    let inside = grants.write.as_ref().and_then(|folder| {
+        let mut programs = programs.iter();
+        programs.find(|(_, program)| interp::lies_in(program, folder))
     });
     if let Some((name, _)) = inside {
         complain(&format!(

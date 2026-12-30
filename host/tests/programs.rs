@@ -425,3 +425,48 @@ fn main() {
         }
     }
 }
+
+#[test]
+fn an_ignored_signal_never_hides_that_a_program_ran() {
+    let program = Program::new("signal", SHOW);
+    for command in program.lanes() {
+        let mut ignoring = Command::new("sh");
+        ignoring
+            .args(["-c", "trap '' CHLD; exec \"$@\"", "sh"])
+            .arg(command.get_program())
+            .args(command.get_args())
+            .current_dir(&program.0)
+            .arg("exit 7");
+        let output = ignoring.output().unwrap();
+        assert_eq!(text(&output.stdout), "before\n7 0 0  \n", "{command:?}");
+    }
+}
+
+#[test]
+fn a_file_that_this_user_cannot_run_is_no_program() {
+    let program = Program::new("mode", SHOW);
+    let [first, second] = ["one", "two"].map(|name| program.0.join(name));
+    for (folder, mode) in [(&first, 0o611), (&second, 0o755)] {
+        fs::create_dir(folder).unwrap();
+        fs::write(folder.join("tool"), "#!/bin/sh\necho second\n").unwrap();
+        let mode = fs::Permissions::from_mode(mode);
+        fs::set_permissions(folder.join("tool"), mode).unwrap();
+    }
+    // The administrator may run what anyone may run.
+    if Command::new(first.join("tool")).output().is_ok() {
+        return;
+    }
+    let path = format!("{}:{}", first.display(), second.display());
+    let mut native = Command::new(program.0.join("a"));
+    let mut script = program.command();
+    script.args(["--run", "tool", "a.sg"]);
+    for command in [&mut native, &mut script] {
+        let output = command.env("PATH", &path).args(["x", "tool"]).output();
+        let printed = text(&output.unwrap().stdout);
+        assert_eq!(printed, "before\n0 7 0 second\n \n");
+    }
+    let named = format!("tool={}", first.join("tool").display());
+    let output = program.sugu(&["--run", &named, "a.sg", "x", "tool"]);
+    assert_eq!(output.status.code(), Some(2));
+    assert!(text(&output.stderr).contains("is not a program"));
+}
