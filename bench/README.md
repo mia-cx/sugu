@@ -40,7 +40,7 @@ cargo run --features direct -- direct tests/run/bayer.sg
 cargo run --features direct -- direct tests/run/text-calls
 cargo run --features direct -- direct tests/run/row.sg
 cargo test --features direct --bin sugu --test direct
-cargo test --features direct --test conformance direct_matches_the_written_scalar_results
+cargo test --features direct --test conformance direct_matches_every_run_and_panic
 ```
 
 The first command prints `36 37` twice. The second prints all 64 ranks of
@@ -53,7 +53,7 @@ when each of the three text buffers loses its last owner.
 
 The experimental command generates machine code in memory from checked Sugu.
 `main` can take arguments and return an integer exit status.
-Functions can pass and return `Int`, `Bool`, `String`, structs, lists, maps,
+Functions can pass and return `Int`, `Float`, `Bool`, `String`, structs, lists, maps,
 enums, `Option` and `Result`. These can nest. Try
 `cargo run --features direct -- direct tests/run/variant-lists.sg` to
 borrow the contents of an enum with `match` and pass failures on with `try`.
@@ -67,13 +67,16 @@ before it starts if any frame needs more than 4,080 bytes. Generated code
 is limited to 512 KiB per function and 128 MiB for the whole program.
 
 Try a range or `while` loop with `break`, `continue`, `if`/`else` and early
-`return`. The generator supports checked integer arithmetic, comparisons,
-boolean logic and printing integers, booleans and text, also with `printError`.
+`return`. The generator supports checked arithmetic, comparisons,
+boolean logic and printing numbers, booleans and text, also with `printError`.
+Run `cargo run --features direct -- direct tests/run/float.sg` to see decimal
+arithmetic, rounding and parsing.
 Programs read their input and use files as with `sugu run`. Try
 `cargo run --features direct -- direct --write reports examples/keep.sg today.txt`
 with the errors of a build as its input.
-Strings support literals, `+`, `==`, `!=`, `String#fromInt`, `String#len`,
-`String#byteAt`, `String#slice` and `String#join`. Lists support indexing,
+Strings support literals, `+`, `==`, `!=`, `String#fromInt`, `String#fromFloat`,
+`String#fixed`, `String#len`, `String#byteAt`, `String#slice` and `String#join`.
+Lists support indexing,
 iteration, moves, element borrows, `replace`, `Array#len`, `Array#push`,
 `Array#remove` and `Array#copy`. Maps support integer and text keys,
 entry borrows, insertion, replacement, removal and lookup. Run
