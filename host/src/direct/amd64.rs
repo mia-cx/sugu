@@ -23,6 +23,65 @@ impl Code {
         self.0.extend(value.to_le_bytes());
     }
 
+    pub fn float_bits(&mut self, bits: u64) {
+        self.0.extend([0x48, 0xb8]); // movabs rax,bits
+        self.0.extend(bits.to_le_bytes());
+    }
+
+    pub fn discard_sign(&mut self) {
+        self.0.extend([0x48, 0x01, 0xc0]); // add rax,rax
+    }
+
+    fn float_result(&mut self) {
+        self.0.extend([0x66, 0x48, 0x0f, 0x7e, 0xc0]); // movq rax,xmm0
+    }
+
+    pub fn int_to_float(&mut self) {
+        self.0.extend([0xf2, 0x0f, 0x2a, 0xc0]); // cvtsi2sd xmm0,eax
+        self.float_result();
+    }
+
+    pub fn sqrt(&mut self) {
+        self.0.extend([0x66, 0x48, 0x0f, 0x6e, 0xc0]); // movq xmm0,rax
+        self.0.extend([0xf2, 0x0f, 0x51, 0xc0]); // sqrtsd xmm0,xmm0
+        self.float_result();
+    }
+
+    pub fn float_binary(&mut self, op: BinOp) {
+        self.0.extend([0x66, 0x48, 0x0f, 0x6e, 0xc0]); // movq xmm0,rax
+        self.0.extend([0x66, 0x49, 0x0f, 0x6e, 0xca]); // movq xmm1,r10
+        let opcode = match op {
+            BinOp::Add => 0x58,
+            BinOp::Sub => 0x5c,
+            BinOp::Mul => 0x59,
+            BinOp::Div => 0x5e,
+            _ => {
+                self.0.extend([0x66, 0x0f, 0x2e, 0xc1]); // ucomisd xmm0,xmm1
+                // Both inputs are finite. UCOMISD sets the unsigned flags.
+                self.set_bool(match op {
+                    BinOp::Eq => 0x94,
+                    BinOp::Ne => 0x95,
+                    BinOp::Lt => 0x92,
+                    BinOp::Ge => 0x93,
+                    BinOp::Le => 0x96,
+                    BinOp::Gt => 0x97,
+                    _ => unreachable!(),
+                });
+                return;
+            }
+        };
+        self.0.extend([0xf2, 0x0f, opcode, 0xc1]);
+        self.float_result();
+    }
+
+    pub fn finite(&mut self) {
+        // A finite number has at least one zero in its eleven exponent bits.
+        self.copy(B, A);
+        self.0.extend([0x49, 0xf7, 0xd2]); // not r10
+        self.0.extend([0x49, 0xc1, 0xea, 52]); // shr r10,52
+        self.0.extend([0x41, 0xf7, 0xc2, 0xff, 0x07, 0, 0]); // test r10d,0x7ff
+    }
+
     fn op(&mut self, opcode: u8, reg: u8, base: u8, mode: u8) {
         let rex = 0x48 | (reg >> 3) << 2 | (base >> 3);
         self.0
@@ -99,8 +158,12 @@ impl Code {
             BinOp::Gt => 0x9f,
             _ => unreachable!(),
         };
-        self.0
-            .extend([0x44, 0x39, 0xd0, 0x0f, set, 0xc0, 0x0f, 0xb6, 0xc0]); // cmp eax,r10d; setcc al; movzx eax,al
+        self.0.extend([0x44, 0x39, 0xd0]); // cmp eax,r10d
+        self.set_bool(set);
+    }
+
+    fn set_bool(&mut self, set: u8) {
+        self.0.extend([0x0f, set, 0xc0, 0x0f, 0xb6, 0xc0]); // setcc al; movzx eax,al
     }
 
     pub fn branch(&mut self, when: Branch) -> usize {
@@ -109,9 +172,10 @@ impl Code {
             Branch::Always => self.0.push(0xe9),
             Branch::NoOverflow => self.0.extend([0x0f, 0x81]),
             Branch::Equal => self.0.extend([0x0f, 0x84]),
+            Branch::NotEqual => self.0.extend([0x0f, 0x85]),
             Branch::Zero => self.0.extend([0x85, 0xc0, 0x0f, 0x84]),
             Branch::Nonzero => self.0.extend([0x85, 0xc0, 0x0f, 0x85]),
-            Branch::Address => self.0.extend([0x48, 0x85, 0xc0, 0x0f, 0x85]), // test rax,rax; jnz
+            Branch::Nonzero64 => self.0.extend([0x48, 0x85, 0xc0, 0x0f, 0x85]), // test rax,rax; jnz
         }
         let at = self.0.len();
         self.0.extend([0; 4]);
