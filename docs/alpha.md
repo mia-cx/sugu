@@ -1271,7 +1271,7 @@ fn main() {
 - `std::input` has [`line`](#reading-lines), and `std::files` has [`read`](#reading-a-file),
   [`list`](#listing-a-folder), and [`create` and `overwrite`](#writing-a-file).
 - `std::process` has [`run`](#starting-programs).
-- `std::path` has [`join`, `name`, `parent` and `extension`](#working-with-paths).
+- `std::path` has [`join`, `normalize`, `name`, `parent` and `extension`](#working-with-paths).
 - `std::json` [reads JSON and quotes strings](#reading-json).
 - `std::text` has `startsWith`, `endsWith`, `contains`, `find`, `findFrom`, `split`,
   `splitOnce`, `lines`, `trim`, `replaceAll`, `parseInt` and `parseFloat`. They compare exact bytes, like `==`.
@@ -1303,6 +1303,9 @@ empty. An empty separator or one that doesn't occur gives `None`.
 | `path#join("photos", "été.png")` | `"photos/été.png"` |
 | `path#join(".", "été.png")` | `"été.png"` |
 | `path#join("", "été.png")` | `"été.png"` |
+| `path#normalize("photos//./raw/../été.png")` | `"photos/été.png"` |
+| `path#normalize("photos/../../été.png")` | `"../été.png"` |
+| `path#normalize("//../photos/")` | `"/photos"` |
 | `path#name("photos/été.png")` | `"été.png"` |
 | `path#parent("photos/été.png")` | `Some("photos")` |
 | `path#parent("été.png")` | `None` |
@@ -1315,6 +1318,12 @@ For `"."` (the [root of the allowed folder](#listing-a-folder)) or `""`, `join` 
 name unchanged. Otherwise it puts one `/` between the parts as written. Only
 [file operations](#reading-a-file) check the path. For example, `path#join("photos", "/a")`
 gives `"photos//a"`, which `files#read` refuses.
+
+`normalize` removes empty parts and `.`. Each `..` cancels the last ordinary part, if any.
+A relative path keeps any remaining `..` and gives `"."` if nothing is left, even for `""`.
+An absolute path keeps one leading `/` and stops at the root. The function only looks at
+the text. If `a` is a symbolic link, another program may follow it and reach a different
+file through `a/../b` than through `b`. Sugu's file operations follow no links.
 
 #### Reading JSON
 
