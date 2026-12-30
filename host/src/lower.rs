@@ -32,7 +32,7 @@ struct Scope<'a> {
 }
 
 /// Functions every program has. No other function or type may take their names.
-pub const PRELUDE: [&str; 3] = ["print", "expect", "replace"];
+pub const PRELUDE: [&str; 5] = ["print", "expect", "replace", "Ok", "Err"];
 
 /// Keep array lengths distinct from integer fields named `length`.
 pub const EXPECT_LENGTH: usize = 3;
@@ -318,10 +318,10 @@ impl<'a> Types<'a> {
     }
 
     fn resolve(&self, ty: &TypeName) -> LResult<Ty> {
-        crate::structs::arrays(self.named(ty)?, ty.arrays, ty.span).map_err(|d| Some(Box::new(d)))
+        crate::structs::resolve_type(ty, 0, &mut |name, _| self.named(name))
     }
 
-    fn named(&self, ty: &TypeName) -> LResult<Ty> {
+    fn named(&self, ty: &ast::Callee) -> LResult<Ty> {
         let name = &ty.name;
         if let Some((alias, at)) = &ty.qualifier {
             let (path, interface) = self.import(alias, *at)?;
@@ -366,7 +366,10 @@ impl<'a> Types<'a> {
     }
 
     fn constructor(&self, callee: &ast::Callee) -> bool {
-        callee.is_type || (callee.qualifier.is_none() && self.local.contains_key(&callee.name))
+        callee.is_type
+            || (callee.qualifier.is_none()
+                && (self.local.contains_key(&callee.name)
+                    || matches!(callee.name.as_str(), "Ok" | "Err")))
     }
 }
 
@@ -463,6 +466,7 @@ fn lower_function(
 fn always_returns(stmts: &[ast::Stmt]) -> bool {
     stmts.iter().any(|stmt| match stmt {
         ast::Stmt::Return { .. } => true,
+        ast::Stmt::Match { arms, .. } => arms.iter().all(|arm| always_returns(&arm.body)),
         ast::Stmt::If {
             then_body,
             else_body,
@@ -479,6 +483,7 @@ fn always_returns(stmts: &[ast::Stmt]) -> bool {
 /// Whether an `expect` stands anywhere in these statements.
 fn checks_something(stmts: &[ast::Stmt]) -> bool {
     stmts.iter().any(|stmt| match stmt {
+        ast::Stmt::Match { arms, .. } => arms.iter().any(|arm| checks_something(&arm.body)),
         ast::Stmt::Expr(expr) => {
             matches!(&expr.kind, ExprKind::Call { callee, .. } if is_expect(callee))
         }
@@ -571,6 +576,10 @@ impl<'a> FnLower<'a> {
 
     fn block(&mut self, stmts: &[ast::Stmt]) -> LResult<Vec<Stmt>> {
         self.scopes.push(Vec::new());
+        self.scoped(stmts)
+    }
+
+    fn scoped(&mut self, stmts: &[ast::Stmt]) -> LResult<Vec<Stmt>> {
         let mut out = Vec::new();
         for stmt in stmts {
             self.stmt(stmt, &mut out)?;
@@ -651,22 +660,25 @@ impl<'a> FnLower<'a> {
                 else_body,
             } => {
                 let cond = self.condition(cond, "if", out)?;
-                let entry = self.moved.clone();
-                let yes = self.block(then_body)?;
-                let after_yes = std::mem::replace(&mut self.moved, entry);
-                let no = self.block(else_body)?;
-                if always_returns(else_body) {
-                    self.moved.clear();
-                }
-                if !always_returns(then_body) {
-                    self.moved.extend(after_yes);
-                }
-                let (then_body, else_body) = (yes, no);
-                out.push(Stmt::If {
-                    cond,
-                    then_body,
-                    else_body,
+                self.branches(cond, then_body, else_body, None, out)?;
+            }
+            ast::Stmt::Match { value, arms } => {
+                let (value, types) = self.result_operand(value, "match", out)?;
+                let tag = self.temp(Ty::Bool);
+                let payloads = [0, 1].map(|i| self.push_local(&arms[i].name, types[i].clone()));
+                out.push(Stmt::Unpack {
+                    value,
+                    tag,
+                    payloads,
                 });
+                self.finish_temps(out, None);
+                self.branches(
+                    Operand::Local(tag),
+                    &arms[0].body,
+                    &arms[1].body,
+                    Some((arms, payloads)),
+                    out,
+                )?;
             }
             ast::Stmt::While { cond, body } => {
                 // The condition is lowered inside the loop so it reruns before
@@ -725,21 +737,133 @@ impl<'a> FnLower<'a> {
                 ExprKind::Call { callee, args } if !self.scope.types.constructor(callee) => {
                     self.call_stmt(callee, args, expr.span, out)?
                 }
-                ExprKind::Array(..)
-                | ExprKind::Index(..)
-                | ExprKind::Field(..)
-                | ExprKind::Call { .. }
-                | ExprKind::Int(_)
-                | ExprKind::Bool(_)
-                | ExprKind::Str(_)
-                | ExprKind::Var(..)
-                | ExprKind::Move(_)
-                | ExprKind::Neg(_)
-                | ExprKind::Not(_)
-                | ExprKind::Binary(..) => {
-                    self.operand(expr, out)?;
+                _ => {
+                    let (_, ty) = self.operand(expr, out)?;
+                    Self::discardable(&ty, expr.span)?;
                 }
             },
+        }
+        Ok(())
+    }
+
+    /// Both if and match join only the paths that can continue.
+    fn branches(
+        &mut self,
+        cond: Operand,
+        yes: &[ast::Stmt],
+        no: &[ast::Stmt],
+        bindings: Option<(&[ast::Arm; 2], [LocalId; 2])>,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<()> {
+        let branch = |this: &mut Self, i: usize, body: &[ast::Stmt]| {
+            this.scopes.push(Vec::new());
+            if let Some((arms, ids)) = bindings {
+                let arm = &arms[i];
+                this.unused(&arm.name, arm.span)?;
+                this.bind(&arm.name, ids[i]);
+            }
+            this.scoped(body)
+        };
+        let entry = self.moved.clone();
+        let then_body = branch(self, 0, yes)?;
+        let after_yes = std::mem::replace(&mut self.moved, entry);
+        let else_body = branch(self, 1, no)?;
+        if always_returns(no) {
+            self.moved.clear();
+        }
+        if !always_returns(yes) {
+            self.moved.extend(after_yes);
+        }
+        out.push(Stmt::If {
+            cond,
+            then_body,
+            else_body,
+        });
+        Ok(())
+    }
+
+    fn result_operand(
+        &mut self,
+        expr: &Expr,
+        keyword: &str,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<(Operand, Rc<[Ty; 2]>)> {
+        let (operand, ty) = self.operand(expr, out)?;
+        let Ty::Result(types) = ty else {
+            return Err(error(
+                Code::TypeMismatch,
+                expr.span,
+                format!("`{keyword}` expects a Result, found {ty}"),
+            ));
+        };
+        Ok((operand, types))
+    }
+
+    fn propagate(&mut self, expr: &Expr, span: Span, out: &mut Vec<Stmt>) -> LResult<(Rvalue, Ty)> {
+        let Some(Ty::Result(ret)) = &self.sig.ret else {
+            return Err(error(
+                Code::TypeMismatch,
+                span,
+                "`try` needs a function returning Result. Handle both outcomes with `match` here",
+            ));
+        };
+        let (value, types) = self.result_operand(expr, "try", out)?;
+        if types[1] != ret[1] {
+            return Err(error(
+                Code::TypeMismatch,
+                span,
+                format!(
+                    "`try` would return an error of type {}, but `{}` expects {}",
+                    types[1], self.name, ret[1]
+                ),
+            ));
+        }
+        let tag = self.temp(Ty::Bool);
+        let ok = self.temp(types[0].clone());
+        let err = self.push_local("error", types[1].clone());
+        out.push(Stmt::Unpack {
+            value,
+            tag,
+            payloads: [ok, err],
+        });
+
+        // On failure only, repack the error with the caller's success type.
+        // Earlier argument temporaries still belong to the successful path.
+        let ty = Ty::Result(ret.clone());
+        let dst = self.push_local("failure", ty.clone());
+        let mut failure = vec![Stmt::Assign {
+            dst,
+            value: Rvalue::Result {
+                types: ret.clone(),
+                ok: false,
+                value: owned(err, &types[1]),
+            },
+        }];
+        if types[1].needs_drop() {
+            failure.push(Stmt::Drop(err));
+        }
+        for &id in self.temps.iter().rev() {
+            failure.push(Stmt::Drop(id));
+        }
+        self.release_owners(&mut failure, None);
+        failure.push(Stmt::Return(Some(owned(dst, &ty))));
+        out.push(Stmt::If {
+            cond: Operand::Local(tag),
+            then_body: vec![],
+            else_body: failure,
+        });
+        Ok((Rvalue::Use(owned(ok, &types[0])), types[0].clone()))
+    }
+
+    fn discardable(ty: &Ty, span: Span) -> LResult<()> {
+        if matches!(ty, Ty::Result(_)) {
+            return Err(error(
+                Code::UnhandledResult,
+                span,
+                format!(
+                    "this {ty} can fail. Use `try` to pass the error on or `match` to handle it"
+                ),
+            ));
         }
         Ok(())
     }
@@ -905,6 +1029,7 @@ impl<'a> FnLower<'a> {
         }
         if is_array_call(callee) {
             if let Some((value, ty)) = self.array_call(callee, args, span, out)? {
+                Self::discardable(&ty, span)?;
                 let dst = self.discard(ty);
                 out.push(Stmt::Assign { dst, value });
             }
@@ -919,11 +1044,14 @@ impl<'a> FnLower<'a> {
             return self.expect(args, span, out);
         }
         if callee.qualifier.is_none() && callee.name == "replace" {
-            self.replace(callee, args, span, out)?;
-            return Ok(());
+            let (_, ty) = self.replace(callee, args, span, out)?;
+            return Self::discardable(&ty, span);
         }
         let (target, sig) = self.function(callee)?;
         let args = self.arguments(callee, &sig.params, &sig.modes, args, span, out)?;
+        if let Some(ty) = &sig.ret {
+            Self::discardable(ty, span)?;
+        }
         let span = Offset::between(self.origin, span);
         // A native call needs room for a struct it returns, also when nobody
         // looks at it. As a variable it counts towards the size of the function.
@@ -1076,17 +1204,17 @@ impl<'a> FnLower<'a> {
             Ty::Int => 0,
             Ty::Bool => 1,
             Ty::String => 2,
-            Ty::Array(_) => {
+            Ty::Array(_) | Ty::Result(_) => {
                 let values = [0, 1].map(|i| {
                     let (Operand::Local(root) | Operand::Take(root)) = values[i] else {
-                        unreachable!("arrays are locals")
+                        unreachable!("arrays and results are locals")
                     };
                     Place {
                         root,
                         path: paths[i].clone(),
                     }
                 });
-                out.push(Stmt::CompareArray {
+                out.push(Stmt::CompareOwned {
                     values,
                     ty: ty.clone(),
                     field: field.into(),
@@ -1201,7 +1329,7 @@ impl<'a> FnLower<'a> {
                 return Err(unsupported());
             }
             let (operand, ty) = self.value_before(&arg.value, position < last_write, None, out)?;
-            if matches!(ty, Ty::Struct(_) | Ty::Array(_)) {
+            if matches!(ty, Ty::Struct(_) | Ty::Array(_) | Ty::Result(_)) {
                 return Err(unsupported());
             }
             values.push(operand);
@@ -1548,7 +1676,8 @@ impl<'a> FnLower<'a> {
                 "give an empty array a type, as in `let xs: Array<Int> = []`",
             ));
         };
-        let ty = crate::structs::arrays(item.clone(), 1, span).map_err(|d| Some(Box::new(d)))?;
+        let ty = crate::structs::container(Ty::Array(Rc::new(item.clone())), span)
+            .map_err(|d| Some(Box::new(d)))?;
         let root = self.temp(ty.clone());
         let span = Offset::between(self.origin, span);
         out.push(Stmt::Assign {
@@ -1705,6 +1834,7 @@ impl<'a> FnLower<'a> {
     ) -> LResult<(Rvalue, Ty)> {
         let span = expr.span;
         Ok(match &expr.kind {
+            ExprKind::Try(inner) => return self.propagate(inner, span, out),
             ExprKind::Array(values) => return self.array(values, expected, span, out),
             ExprKind::Int(n) => (Rvalue::Use(Operand::Int(*n)), Ty::Int),
             ExprKind::Bool(b) => (Rvalue::Use(Operand::Bool(*b)), Ty::Bool),
@@ -1796,8 +1926,49 @@ impl<'a> FnLower<'a> {
                 if callee.qualifier.is_none() && name == "replace" {
                     return self.replace(callee, args, span, out);
                 }
+                if callee.qualifier.is_none() && matches!(name.as_str(), "Ok" | "Err") {
+                    let Some(Ty::Result(types)) = expected else {
+                        return Err(error(
+                            Code::TypeMismatch,
+                            span,
+                            format!(
+                                "give `{name}` a result type, as in `let r: Result<Int, String> = Ok(3)`"
+                            ),
+                        ));
+                    };
+                    let [arg] = args.as_slice() else {
+                        return Err(error(
+                            if args.is_empty() {
+                                Code::MissingArgument
+                            } else {
+                                Code::TooManyArguments
+                            },
+                            span,
+                            format!("`{name}` takes one value"),
+                        ));
+                    };
+                    if let Some((_, at)) = arg.name {
+                        return Err(error(
+                            Code::NamedArgument,
+                            at,
+                            format!("pass the value to `{name}` by position"),
+                        ));
+                    }
+                    Self::check_mode(arg, Mode::Value, "value")?;
+                    let ok = name == "Ok";
+                    let value =
+                        self.typed_operand(&arg.value, types[usize::from(!ok)].clone(), name, out)?;
+                    return Ok((
+                        Rvalue::Result {
+                            types: types.clone(),
+                            ok,
+                            value,
+                        },
+                        Ty::Result(types.clone()),
+                    ));
+                }
                 if self.scope.types.constructor(callee) {
-                    let ty = self.scope.types.resolve(callee)?;
+                    let ty = self.scope.types.named(callee)?;
                     let Ty::Struct(def) = &ty else {
                         unreachable!("a constructor names a struct")
                     };
@@ -2044,7 +2215,13 @@ impl<'a> FnLower<'a> {
     }
 
     fn declare(&mut self, name: &str, ty: Ty) -> LocalId {
-        let id = self.push_local(name, ty.clone());
+        let id = self.push_local(name, ty);
+        self.bind(name, id);
+        id
+    }
+
+    fn bind(&mut self, name: &str, id: LocalId) {
+        let ty = self.locals[id].ty.clone();
         let named = Named {
             place: whole(id),
             ty,
@@ -2055,7 +2232,6 @@ impl<'a> FnLower<'a> {
             .last_mut()
             .expect("a function always has a scope")
             .push((name.to_string(), named));
-        id
     }
 
     fn temp(&mut self, ty: Ty) -> LocalId {

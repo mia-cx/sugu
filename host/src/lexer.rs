@@ -20,6 +20,9 @@ pub enum Tok {
     For,
     In,
     Return,
+    Match,
+    Try,
+    FatArrow,
     True,
     False,
     And,
@@ -31,8 +34,8 @@ pub enum Tok {
     RParen,
     LBracket,
     RBracket,
-    ArrayOpen,
-    ArrayClose,
+    TypeOpen,
+    TypeClose,
     LBrace,
     RBrace,
     Comma,
@@ -80,8 +83,8 @@ pub const MAX_LITERAL_MAGNITUDE: u32 = 1 << 31;
 /// tested with alternatives, so nothing else spells it out.
 pub const EXPORT: &str = "export";
 
-const RESERVED: [&str; 10] = [
-    "enum", "match", "break", "continue", "try", "async", "await", "region", "trait", "mut",
+const RESERVED: [&str; 8] = [
+    "enum", "break", "continue", "async", "await", "region", "trait", "mut",
 ];
 
 /// A single identifier, including no whitespace, comments or reserved words.
@@ -125,7 +128,7 @@ struct Lexer {
     line: u32,
     col: u32,
     paren_depth: u32,
-    array_depth: u32,
+    type_depth: u32,
     brace_depth: u32,
     tokens: Vec<Token>,
     pieces: Option<Vec<Piece>>,
@@ -140,7 +143,7 @@ impl Lexer {
             line: 1,
             col: 1,
             paren_depth: 0,
-            array_depth: 0,
+            type_depth: 0,
             brace_depth: 0,
             tokens: Vec::new(),
             pieces,
@@ -231,11 +234,12 @@ impl Lexer {
         let next = self.peek(1);
         let (tok, len) = match (c, next) {
             ('-', Some('>')) => (Tok::Arrow, 2),
+            ('=', Some('>')) => (Tok::FatArrow, 2),
             ('=', Some('=')) => (Tok::EqEq, 2),
             ('!', Some('=')) => (Tok::NotEq, 2),
             ('<', Some('=')) => (Tok::Le, 2),
-            ('<', _) if self.opens_array_type() => (Tok::ArrayOpen, 1),
-            ('>', _) if self.array_depth > 0 => (Tok::ArrayClose, 1),
+            ('<', _) if self.opens_type() => (Tok::TypeOpen, 1),
+            ('>', _) if self.type_depth > 0 => (Tok::TypeClose, 1),
             ('>', Some('=')) => (Tok::Ge, 2),
             (':', Some(':')) => (Tok::ColonColon, 2),
             ('&', Some('&')) => return self.word_operator("and", span),
@@ -280,8 +284,8 @@ impl Lexer {
             }
         };
         match tok {
-            Tok::ArrayOpen => self.array_depth += 1,
-            Tok::ArrayClose => self.array_depth -= 1,
+            Tok::TypeOpen => self.type_depth += 1,
+            Tok::TypeClose => self.type_depth -= 1,
             Tok::LParen | Tok::LBracket => self.paren_depth += 1,
             Tok::RParen | Tok::RBracket => self.paren_depth = self.paren_depth.saturating_sub(1),
             Tok::LBrace => self.brace_depth += 1,
@@ -295,11 +299,12 @@ impl Lexer {
     }
 
     // Inside a function call, `x: Array < y` compares a variable named Array.
-    fn opens_array_type(&self) -> bool {
+    fn opens_type(&self) -> bool {
         matches!(&self.tokens[..], [.., before, name]
-            if matches!(&name.tok, Tok::Ident(s) if s == "Array")
+            if matches!(&name.tok, Tok::Ident(s) if s == "Array" || s == "Result")
                 && (self.brace_depth == 0 || self.paren_depth == 0)
-                && matches!(before.tok, Tok::Colon | Tok::Arrow | Tok::Amp | Tok::Mut | Tok::ArrayOpen))
+                && (matches!(before.tok, Tok::Colon | Tok::Arrow | Tok::Amp | Tok::Mut | Tok::TypeOpen)
+                    || self.type_depth > 0 && before.tok == Tok::Comma))
     }
 
     fn word(&mut self, span: Span) -> Tok {
@@ -324,6 +329,8 @@ impl Lexer {
             "for" => Tok::For,
             "in" => Tok::In,
             "return" => Tok::Return,
+            "match" => Tok::Match,
+            "try" => Tok::Try,
             "true" => Tok::True,
             "false" => Tok::False,
             "and" => Tok::And,
@@ -521,7 +528,7 @@ fn unsupported(what: &str, span: Span) -> Tok {
 
 /// Whether a newline after this token ends a statement, outside parentheses.
 pub fn ends_statement(tok: &Tok) -> bool {
-    ends_operand(tok) || matches!(tok, Tok::Return | Tok::RBrace | Tok::ArrayClose)
+    ends_operand(tok) || matches!(tok, Tok::Return | Tok::RBrace | Tok::TypeClose)
 }
 
 pub fn ends_operand(tok: &Tok) -> bool {

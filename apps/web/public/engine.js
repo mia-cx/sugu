@@ -7,8 +7,8 @@ export async function loadSugu(module) {
   const check = ok => {
     if (!ok) throw new Error(new TextDecoder().decode(new Uint8Array(sugu.memory.buffer, sugu.error(), sugu.error_len())))
   }
-  const put = text => {
-    const bytes = new TextEncoder().encode(text)
+  const put = data => {
+    const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : new Uint8Array(data.buffer)
     const at = sugu.alloc(bytes.length)
     new Uint8Array(sugu.memory.buffer, at, bytes.length).set(bytes)
     return [at, bytes.length]
@@ -19,11 +19,10 @@ export async function loadSugu(module) {
     compile(source) {
       check(sugu.compile(...put(source)))
     },
-    /** What `name(number, t)` returns for each number from 0 to `count`, or
-     * `name(t)` when `count` is 0. Throws when a call fails. */
-    call(name, count, t) {
-      check(sugu.call(...put(name), count, t))
-      return new Int32Array(sugu.memory.buffer, sugu.results(), count || 1).slice()
+    /** What the function `name` returns for each list of arguments. Throws when a call fails. */
+    call(name, lists) {
+      check(sugu.call(...put(name), ...put(Int32Array.from(lists.flat())), lists[0].length))
+      return new Int32Array(sugu.memory.buffer, sugu.results(), lists.length).slice()
     },
   }
 }
