@@ -166,6 +166,13 @@ impl Group<'_> {
         file: &File,
         ty: &TypeName,
     ) -> Result<Ty, Option<Diagnostic>> {
+        if ty.arrays != 0 {
+            return Err(Some(Diagnostic::new(
+                Code::UnsupportedFeature,
+                ty.span,
+                "array type",
+            )));
+        }
         let name = &ty.name;
         let module = if let Some((alias, at)) = &ty.qualifier {
             let Some(import) = file.imports.iter().find(|i| i.name == *alias) else {

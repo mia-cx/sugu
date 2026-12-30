@@ -275,7 +275,7 @@ fn ends_line(tok: &Tok, piece: &Piece, next: &Piece) -> bool {
 
 fn in_brackets(code: &[(&Tok, &Piece)]) -> bool {
     let count = |bracket: Tok| code.iter().filter(|(tok, _)| **tok == bracket).count();
-    count(Tok::LParen) > count(Tok::RParen)
+    count(Tok::LParen) + count(Tok::LBracket) > count(Tok::RParen) + count(Tok::RBracket)
 }
 
 /// The last piece of a statement that only changes something, so a program can
@@ -287,8 +287,8 @@ fn effect<'a>(code: &[(&Tok, &'a Piece)]) -> Option<&'a Piece> {
     let mut depth = 0;
     for (at, (tok, piece)) in code.iter().enumerate() {
         match tok {
-            Tok::LParen => depth += 1,
-            Tok::RParen => depth -= 1,
+            Tok::LParen | Tok::LBracket => depth += 1,
+            Tok::RParen | Tok::RBracket => depth -= 1,
             _ => {}
         }
         let (next_tok, next) = code.get(at + 1)?;

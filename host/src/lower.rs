@@ -308,6 +308,9 @@ impl<'a> Types<'a> {
     }
 
     fn resolve(&self, ty: &TypeName) -> LResult<Ty> {
+        if ty.arrays != 0 {
+            return Err(error(Code::UnsupportedFeature, ty.span, "array type"));
+        }
         let name = &ty.name;
         if let Some((alias, at)) = &ty.qualifier {
             let (path, interface) = self.import(alias, *at)?;
@@ -538,7 +541,11 @@ impl<'a> FnLower<'a> {
             ast::Stmt::Assign { target, value } => {
                 let (base, fields) = target.projection();
                 let ExprKind::Var(name, _) = &base.kind else {
-                    unreachable!("the parser requires a variable")
+                    return Err(error(
+                        Code::UnsupportedFeature,
+                        base.span,
+                        "indexed assignment",
+                    ));
                 };
                 let Some(dst) = self.lookup(name) else {
                     return Err(unknown_variable(name, base.span));
@@ -643,7 +650,9 @@ impl<'a> FnLower<'a> {
                 ExprKind::Call { callee, args } if !self.scope.types.constructor(callee) => {
                     self.call_stmt(callee, args, expr.span, out)?
                 }
-                ExprKind::Field(..)
+                ExprKind::Array(..)
+                | ExprKind::Index(..)
+                | ExprKind::Field(..)
                 | ExprKind::Call { .. }
                 | ExprKind::Int(_)
                 | ExprKind::Bool(_)
@@ -1201,6 +1210,9 @@ impl<'a> FnLower<'a> {
     fn rvalue(&mut self, expr: &Expr, out: &mut Vec<Stmt>) -> LResult<(Rvalue, Ty)> {
         let span = expr.span;
         Ok(match &expr.kind {
+            ExprKind::Array(..) | ExprKind::Index(..) => {
+                return Err(error(Code::UnsupportedFeature, span, "array expression"));
+            }
             ExprKind::Int(n) => (Rvalue::Use(Operand::Int(*n)), Ty::Int),
             ExprKind::Bool(b) => (Rvalue::Use(Operand::Bool(*b)), Ty::Bool),
             ExprKind::Str(text) => {

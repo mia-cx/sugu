@@ -88,6 +88,23 @@ fn links_and_permissions_survive() {
 }
 
 #[test]
+fn arrays_distinguish_literals_indices_and_comparisons() {
+    let dir = Folder::new("arrays");
+    dir.write(
+        "main.sg",
+        "fn main(){let a:Array < Array<Int>>=[[1,\n2,],[]]\na [0][ 1 ]=3\nprint(a[0][1]>0)}",
+    );
+    let path = dir.0.join("main.sg");
+    let result = fmt(&[], &path);
+    assert!(result.status.success(), "{result:?}");
+    assert_eq!(
+        dir.read("main.sg"),
+        "fn main() {\n    let a: Array<Array<Int>> = [[1, 2], []]\n    a[0][1] = 3\n    print(a[0][1] > 0)\n}\n"
+    );
+    assert!(fmt(&["--check"], &path).status.success());
+}
+
+#[test]
 fn the_examples_are_formatted() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
     let check = fmt(&["--check"], &examples);

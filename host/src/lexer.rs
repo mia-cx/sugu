@@ -27,6 +27,10 @@ pub enum Tok {
     Mut,
     LParen,
     RParen,
+    LBracket,
+    RBracket,
+    ArrayOpen,
+    ArrayClose,
     LBrace,
     RBrace,
     Comma,
@@ -119,6 +123,7 @@ struct Lexer {
     line: u32,
     col: u32,
     paren_depth: u32,
+    array_depth: u32,
     brace_depth: u32,
     tokens: Vec<Token>,
     pieces: Option<Vec<Piece>>,
@@ -133,6 +138,7 @@ impl Lexer {
             line: 1,
             col: 1,
             paren_depth: 0,
+            array_depth: 0,
             brace_depth: 0,
             tokens: Vec::new(),
             pieces,
@@ -226,6 +232,10 @@ impl Lexer {
             ('=', Some('=')) => (Tok::EqEq, 2),
             ('!', Some('=')) => (Tok::NotEq, 2),
             ('<', Some('=')) => (Tok::Le, 2),
+            ('<', _) if matches!(self.tokens.last().map(|t| &t.tok), Some(Tok::Ident(name)) if name == "Array") => {
+                (Tok::ArrayOpen, 1)
+            }
+            ('>', _) if self.array_depth > 0 => (Tok::ArrayClose, 1),
             ('>', Some('=')) => (Tok::Ge, 2),
             (':', Some(':')) => (Tok::ColonColon, 2),
             ('&', Some('&')) => return self.word_operator("and", span),
@@ -248,7 +258,8 @@ impl Lexer {
             ('&', _) => (Tok::Amp, 1),
             ('#', _) => (Tok::Hash, 1),
             ('.', _) => (Tok::Dot, 1),
-            ('[' | ']', _) => return unsupported("arrays and indexing", span),
+            ('[', _) => (Tok::LBracket, 1),
+            (']', _) => (Tok::RBracket, 1),
             (';', _) => {
                 return self.semicolon(span);
             }
@@ -268,8 +279,10 @@ impl Lexer {
             }
         };
         match tok {
-            Tok::LParen => self.paren_depth += 1,
-            Tok::RParen => self.paren_depth = self.paren_depth.saturating_sub(1),
+            Tok::ArrayOpen => self.array_depth += 1,
+            Tok::ArrayClose => self.array_depth -= 1,
+            Tok::LParen | Tok::LBracket => self.paren_depth += 1,
+            Tok::RParen | Tok::RBracket => self.paren_depth = self.paren_depth.saturating_sub(1),
             Tok::LBrace => self.brace_depth += 1,
             Tok::RBrace => self.brace_depth = self.brace_depth.saturating_sub(1),
             _ => {}
@@ -497,12 +510,18 @@ fn unsupported(what: &str, span: Span) -> Tok {
 
 /// Whether a newline after this token ends a statement, outside parentheses.
 pub fn ends_statement(tok: &Tok) -> bool {
-    ends_operand(tok) || matches!(tok, Tok::Return | Tok::RBrace)
+    ends_operand(tok) || matches!(tok, Tok::Return | Tok::RBrace | Tok::ArrayClose)
 }
 
 pub fn ends_operand(tok: &Tok) -> bool {
     matches!(
         tok,
-        Tok::Ident(_) | Tok::Int(_) | Tok::Str(_) | Tok::True | Tok::False | Tok::RParen
+        Tok::Ident(_)
+            | Tok::Int(_)
+            | Tok::Str(_)
+            | Tok::True
+            | Tok::False
+            | Tok::RParen
+            | Tok::RBracket
     )
 }
