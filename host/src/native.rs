@@ -3,14 +3,14 @@
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use crate::cache::{Cache, Digest, sha256};
+use crate::cache::{self, Cache, Digest, sha256};
 use crate::emit_c;
 
 /// Functions start on a cache line of their own. Elsewhere, the same code can be a
@@ -77,11 +77,12 @@ pub fn build(inputs: &Inputs, output: &Path, reuse: bool) -> Result<bool, String
             source.display()
         ));
     }
-    let objects = TempDir::new().map_err(|error| format!("cannot store object files: {error}"))?;
+    let objects = cache::workspace().map(TempDir);
+    let objects = objects.map_err(|error| format!("cannot store object files: {error}"))?;
     let paths: Vec<PathBuf> = (0..units.len())
         .map(|index| objects.0.join(format!("{index}.o")))
         .collect();
-    let compiler = Compiler::from_env(inputs.counted);
+    let compiler = Compiler::from_env(inputs.counted, &objects.0);
     let program = reuse.then(|| compiler.cacheable_program()).flatten();
     let open = || ObjectCache::open(&compiler, program.as_deref()?);
     // Start the driver for a lone changed module while asking about the
@@ -140,7 +141,7 @@ impl ObjectCache {
     /// `None` leads to an ordinary build.
     fn open(compiler: &Compiler, program: &Path) -> Option<Self> {
         Some(ObjectCache {
-            files: Cache::open("objects", CACHE_LIMIT)?,
+            files: Cache::open("objects-2", CACHE_LIMIT)?,
             compiler: compiler.identity(program)?,
         })
     }
@@ -153,11 +154,13 @@ impl ObjectCache {
 
 struct Compiler {
     program: OsString,
+    /// Where it keeps its own unfinished files.
+    folder: PathBuf,
     text_mode: &'static str,
 }
 
 impl Compiler {
-    fn from_env(counted: bool) -> Self {
+    fn from_env(counted: bool, folder: &Path) -> Self {
         let program = env::var_os("CC")
             .filter(|cc| !cc.is_empty())
             .unwrap_or_else(|| OsString::from("cc"));
@@ -166,11 +169,27 @@ impl Compiler {
         } else {
             "-DSUGU_COUNTED=0"
         };
-        Compiler { program, text_mode }
+        Compiler {
+            program,
+            folder: folder.into(),
+            text_mode,
+        }
     }
 
-    /// A script may call anything. Never start one speculatively.
+    /// A script may call anything. Never start one speculatively. And in folders that only
+    /// the environment names, a file can change between asking and compiling.
     fn cacheable_program(&self) -> Option<PathBuf> {
+        const SEARCHED: [&str; 6] = [
+            "CPATH",
+            "C_INCLUDE_PATH",
+            "COMPILER_PATH",
+            "GCC_EXEC_PREFIX",
+            "CCC_OVERRIDE_OPTIONS",
+            "SDKROOT",
+        ];
+        if SEARCHED.iter().any(|name| env::var_os(name).is_some()) {
+            return None;
+        }
         let program = resolve(&self.program)?;
         let mut start = [0; 2];
         fs::File::open(&program).ok()?.read_exact(&mut start).ok()?;
@@ -191,8 +210,16 @@ impl Compiler {
             command.spawn().ok()
         };
         // The text of every header with all macros, including those that tell
-        // the compiler's version and target.
-        let headers = ask(&[FLAGS, &["-E", "-dD", "-x", "c", "-"]].concat());
+        // the compiler's version and target. Generated C uses them in both ways.
+        let ask_for_headers = |mode: &str| {
+            let mut child = ask(&[FLAGS, &["-E", "-dD", "-x", "c", "-"]].concat())?;
+            let text = [mode, &emit_c::headers()].concat();
+            // Short enough to fit in the pipe while nothing reads the output yet.
+            let mut stdin = child.stdin.take().expect("stdin is piped");
+            stdin.write_all(text.as_bytes()).ok()?;
+            Some(child)
+        };
+        let headers = ["", emit_c::EXTENDED].map(ask_for_headers);
         // The exact commands behind a compilation, with the options that come from
         // configuration files and the environment. `-pipe` keeps GCC from naming
         // a temporary file, which would differ every time. The output has a name that
@@ -204,33 +231,28 @@ impl Compiler {
         // their own. Clang answers with a name when the program is built in.
         let parts = ["-print-prog-name=cc1", "-print-prog-name=as"].map(|part| ask(&[part]));
 
-        let mut headers = headers?;
-        // Short enough to fit in the pipe while nothing reads the output yet.
-        let sent = headers
-            .stdin
-            .take()
-            .expect("stdin is piped")
-            .write_all([emit_c::HEADERS, emit_c::HOST_HEADERS].concat().as_bytes());
-        let headers = headers.wait_with_output().ok()?;
         let commands = commands?.wait_with_output().ok()?;
         let parts = parts.map(|child| {
             let name = String::from_utf8(child?.wait_with_output().ok()?.stdout).ok()?;
             file_facts(&resolve(OsStr::new(name.trim_end()))?)
         });
-        sent.ok()?;
-        if !headers.status.success() || !commands.status.success() {
+        let [strict, extended] = headers.map(|child| {
+            let output = child?.wait_with_output().ok()?;
+            output.status.success().then(|| sha256(&[&output.stdout]))
+        });
+        if !commands.status.success() {
             return None;
         }
 
         let named = named_files(&String::from_utf8_lossy(&commands.stderr));
         let files = format!("{:?} {parts:?} {named:?}", file_facts(program)?);
         // Hashed one by one, so nothing can move from one fact to the next.
-        let [files, commands, headers] =
-            [files.as_bytes(), &commands.stderr, &headers.stdout].map(|fact| sha256(&[fact]));
+        let [files, commands] = [files.as_bytes(), &commands.stderr].map(|fact| sha256(&[fact]));
         Some(sha256(&[
             &files,
             &commands,
-            &headers,
+            &strict?,
+            &extended?,
             self.text_mode.as_bytes(),
         ]))
     }
@@ -369,6 +391,7 @@ impl Compiler {
 
     fn spawn(&self, command: &mut Command) -> Result<Child, String> {
         command
+            .env("TMPDIR", &self.folder)
             .spawn()
             .map_err(|error| format!("cannot run the C compiler `{self}`: {error}"))
     }
@@ -451,35 +474,12 @@ fn resolve(program: &OsStr) -> Option<PathBuf> {
         .and_then(|file| fs::canonicalize(file).ok())
 }
 
-/// A new, private folder that is removed when dropped.
+/// The folder of one build, removed when dropped.
 struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new() -> io::Result<Self> {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        loop {
-            let name = format!(
-                "sugu-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            );
-            let path = env::temp_dir().join(name);
-            let mut builder = fs::DirBuilder::new();
-            // Other users could otherwise replace an object before it is linked.
-            #[cfg(unix)]
-            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-            match builder.create(&path) {
-                Ok(()) => return Ok(TempDir(path)),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error),
-            }
-        }
-    }
-}
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        // Leftovers in the system's temporary folder do no harm.
+        // A later build removes what is left.
         let _ = fs::remove_dir_all(&self.0);
     }
 }

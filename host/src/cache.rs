@@ -3,11 +3,16 @@
 //! what gets linked. The folder can be deleted at any time.
 
 use std::env;
+#[cfg(unix)]
+use std::ffi::OsString;
 use std::fs::{self, File};
-use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::hash::{BuildHasher, RandomState};
+use std::io::{self, Read, Write};
+#[cfg(unix)]
+use std::path::Component;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 /// SHA-256, because untrusted source decides what is hashed. With a weaker hash,
 /// a plugin could be written to take the place of another module's entry.
@@ -23,15 +28,12 @@ pub struct Cache {
 impl Cache {
     /// The cache for one kind of result, or `None` when it can't be used.
     pub fn open(kind: &str, limit: u64) -> Option<Self> {
-        Self::at(root()?.join(kind), limit)
+        let root = safe_root()?;
+        Self::at(root.join(kind), limit)
     }
 
     pub(crate) fn at(dir: PathBuf, limit: u64) -> Option<Self> {
-        let mut builder = fs::DirBuilder::new();
-        builder.recursive(true);
-        #[cfg(unix)]
-        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-        builder.create(&dir).ok()?;
+        create(&dir)?;
         Some(Cache {
             dir,
             limit,
@@ -41,9 +43,16 @@ impl Cache {
 
     /// The bytes stored under `key`. A damaged entry counts as missing.
     pub fn load(&self, key: &Digest) -> Option<Vec<u8>> {
+        let path = self.path(key);
+        // The checksum finds damage and has no secret, so anyone could make a right one.
+        #[cfg(unix)]
+        {
+            let about = fs::symlink_metadata(&path).ok()?;
+            (about.is_file() && only_ours(&about)).then_some(())?;
+        }
         // Writable, so that the entry can be marked as used.
         let mut options = File::options();
-        let mut file = options.read(true).write(true).open(self.path(key)).ok()?;
+        let mut file = options.read(true).write(true).open(path).ok()?;
         let mut checksum = Digest::default();
         file.read_exact(&mut checksum).ok()?;
         let mut bytes = Vec::new();
@@ -64,7 +73,11 @@ impl Cache {
             .dir
             .join(format!("unfinished-{}-{number}", std::process::id()));
         let write = || {
-            let mut file = File::create_new(&unfinished)?;
+            let mut options = File::options();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let mut file = options.open(&unfinished)?;
             file.write_all(&sha256(&[key, bytes]))?;
             file.write_all(bytes)?;
             drop(file);
@@ -111,6 +124,197 @@ impl Cache {
     }
 }
 
+/// Makes a folder that only we can use. `None` if there is one that others can change.
+fn create(folder: &Path) -> Option<()> {
+    let mut builder = fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(folder).ok()?;
+    #[cfg(unix)]
+    {
+        let about = fs::symlink_metadata(folder).ok()?;
+        (about.is_dir() && only_ours(&about)).then_some(())?;
+    }
+    Some(())
+}
+
+/// The folder for everything that Sugu keeps, if nobody else can change what is in it or
+/// put another one in its place. What lies there gets linked and run.
+fn safe_root() -> Option<PathBuf> {
+    let root = root()?;
+    #[cfg(unix)]
+    let root = follow(&root)?;
+    create(&root)?;
+    Some(root)
+}
+
+/// A new folder for the unfinished parts of one build. They get linked too, so they lie
+/// where no script writes. Without a safe place, nobody can guess the name.
+pub(crate) fn workspace() -> io::Result<PathBuf> {
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+    let builds = safe_root().map(|root| root.join("builds"));
+    let builds = builds.filter(|builds| create(builds).is_some());
+    // A build that was stopped leaves its folder behind.
+    for entry in builds.iter().filter_map(|builds| fs::read_dir(builds).ok()) {
+        for entry in entry.flatten() {
+            let changed = entry.metadata().and_then(|about| about.modified());
+            let age = changed.ok().and_then(|changed| changed.elapsed().ok());
+            if age.is_some_and(|age| age > DAY) {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+    // A cache that can only be read still leaves the temporary folder.
+    let inside = builds.and_then(|builds| unique(&builds).ok());
+    inside.map_or_else(|| unique(&env::temp_dir()), Ok)
+}
+
+const WORKSPACE: &str = "sugu-";
+
+/// Whether a build outside the cache might use a folder of this name.
+#[cfg(unix)]
+pub(crate) fn is_workspace(name: &str) -> bool {
+    // Some disks don't tell capital letters apart.
+    let Some((start, number)) = name.split_at_checked(WORKSPACE.len()) else {
+        return false;
+    };
+    let hexadecimal = number.len() == 32 && number.bytes().all(|b| b.is_ascii_hexdigit());
+    hexadecimal && start.eq_ignore_ascii_case(WORKSPACE)
+}
+
+fn unique(parent: &Path) -> io::Result<PathBuf> {
+    loop {
+        // The system gives every thread a secret of its own for its hash maps.
+        let [a, b] = [0, 1].map(|_| RandomState::new().hash_one(std::process::id()));
+        let folder = parent.join(format!("{WORKSPACE}{a:016x}{b:016x}"));
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        match builder.create(&folder) {
+            Ok(()) => return Ok(folder),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+#[cfg(unix)]
+fn user() -> u32 {
+    unsafe extern "C" {
+        safe fn geteuid() -> u32;
+    }
+    geteuid()
+}
+
+/// Whether nobody else can change this.
+#[cfg(unix)]
+fn only_ours(about: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    about.uid() == user() && about.mode() & 0o022 == 0
+}
+
+/// Whether nobody else can replace what lies in this folder. Its path has no links.
+#[cfg(unix)]
+fn out_of_reach(folder: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let mut above: Vec<_> = folder.ancestors().collect();
+    // From the top, because nobody else gets below a folder that is closed to them. Another
+    // disk further down may also be reachable from elsewhere.
+    above.reverse();
+    let mut closed = None;
+    for path in above {
+        let Ok(about) = path.symlink_metadata() else {
+            return false;
+        };
+        let (mode, owner) = (about.mode(), about.uid());
+        if closed == Some(about.dev()) {
+            continue;
+        }
+        closed = (owner == user() && mode & 0o011 == 0).then_some(about.dev());
+        if closed.is_some() {
+            continue;
+        }
+        // In a sticky folder such as `/tmp`, only the owner of something replaces it.
+        let shared = mode & 0o022 != 0 && mode & 0o1000 == 0;
+        if shared || (owner != 0 && owner != user()) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Where a path leads, part by part. `None` if somebody else decides about one of them. What
+/// doesn't exist yet stays as it is.
+#[cfg(unix)]
+fn follow(path: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let mut rest: Vec<OsString> = Vec::new();
+    let add = |rest: &mut Vec<OsString>, path: &Path| {
+        let parts = path.components().rev();
+        rest.extend(parts.filter_map(|part| match part {
+            Component::Normal(_) | Component::ParentDir => Some(part.as_os_str().to_owned()),
+            _ => None,
+        }));
+    };
+    add(&mut rest, path);
+    let mut real = PathBuf::from("/");
+    let mut links = 0;
+    while let Some(part) = rest.pop() {
+        if part == ".." {
+            real.pop();
+            continue;
+        }
+        if !out_of_reach(&real) {
+            return None;
+        }
+        let next = real.join(&part);
+        match next.symlink_metadata() {
+            Ok(about) if about.is_symlink() => {
+                links += 1;
+                // As many as Linux follows.
+                if links > 40 || (about.uid() != 0 && about.uid() != user()) {
+                    return None;
+                }
+                let target = fs::read_link(&next).ok()?;
+                if target.is_absolute() {
+                    real = PathBuf::from("/");
+                }
+                add(&mut rest, &target);
+            }
+            Ok(about) if about.is_dir() => real = next,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if rest.iter().any(|part| part == "..") {
+                    return None;
+                }
+                real = next;
+                real.extend(rest.into_iter().rev());
+                return Some(real);
+            }
+            _ => return None,
+        }
+    }
+    Some(real)
+}
+
+/// The numbers of the folders that hold results, by which the system knows them under any
+/// name. Nothing that a script writes may land in one.
+#[cfg(unix)]
+pub(crate) fn folders() -> Vec<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    // Another start may have other variables, and then uses the default.
+    let default = env::home_dir().map(below_home);
+    let roots = root().into_iter().chain(default);
+    let paths = roots.flat_map(|root| {
+        let kinds = fs::read_dir(&root).into_iter().flatten().flatten();
+        let kinds: Vec<_> = kinds.map(|kind| kind.path()).collect();
+        std::iter::once(root).chain(kinds)
+    });
+    let about = paths.filter_map(|path| path.metadata().ok());
+    let folders = about.filter(|about| about.is_dir());
+    folders.map(|about| (about.dev(), about.ino())).collect()
+}
+
 /// `$XDG_CACHE_HOME/sugu`, or the platform's own place for caches.
 fn root() -> Option<PathBuf> {
     let absolute = |path: PathBuf| path.is_absolute().then_some(path);
@@ -118,12 +322,16 @@ fn root() -> Option<PathBuf> {
         return Some(caches.join("sugu"));
     }
     let home = env::var_os("HOME").and_then(|path| absolute(path.into()))?;
+    Some(below_home(home))
+}
+
+fn below_home(home: PathBuf) -> PathBuf {
     let caches = if cfg!(target_os = "macos") {
         "Library/Caches"
     } else {
         ".cache"
     };
-    Some(home.join(caches).join("sugu"))
+    home.join(caches).join("sugu")
 }
 
 /// Hashes the parts one after another (FIPS 180-4).

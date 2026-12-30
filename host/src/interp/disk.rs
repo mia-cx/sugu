@@ -1,6 +1,6 @@
 //! Reads and writes files in one folder and never leaves it. The same rules as `folder.c`.
 use std::ffi::{CString, c_char, c_int};
-use std::fs::{File, OpenOptions};
+use std::fs::{File, Metadata, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
@@ -74,7 +74,20 @@ const NAME_TOO_LONG: i32 = if cfg!(target_os = "macos") { 63 } else { 36 };
 
 /// A folder that was opened once. Whoever moves or replaces it later changes nothing
 /// about which folder this is.
-pub struct Folder(OwnedFd);
+pub struct Folder {
+    folder: OwnedFd,
+    /// The numbers of this folder and of those that it lies in, if the way there is open.
+    above: Option<Vec<Number>>,
+    /// Whether it belongs to a build.
+    workspace: bool,
+}
+
+/// The disk and the number on it, by which the system knows a folder under any name.
+type Number = (u64, u64);
+
+fn number(about: &Metadata) -> Number {
+    (about.dev(), about.ino())
+}
 
 impl Folder {
     /// The way to the folder may lead through links, because the caller chose it.
@@ -84,14 +97,30 @@ impl Folder {
         let folder = OpenOptions::new()
             .read(true)
             .custom_flags(flags)
-            .open(path)?;
-        Ok(Self(folder.into()))
+            .open(&path)?;
+        let this = number(&folder.metadata()?);
+        let path = path.as_ref().canonicalize();
+        let workspace = path.as_ref().is_ok_and(|path| {
+            let mut parts = path.iter().filter_map(|part| part.to_str());
+            parts.any(crate::cache::is_workspace)
+        });
+        let above = path.and_then(|path| {
+            let above = path.ancestors().map(|path| Ok(number(&path.metadata()?)));
+            above.chain([Ok(this)]).collect::<io::Result<_>>()
+        });
+        // Only writing needs to know what lies above.
+        let above = above.ok();
+        Ok(Self {
+            folder: folder.into(),
+            above,
+            workspace,
+        })
     }
 
     /// The text of a file, by a name with parts between `/`.
     pub fn read(&self, name: &str) -> Result<String, FileError> {
-        let (folder, last) = self.reach(name)?;
-        let folder = folder.as_ref().unwrap_or(&self.0);
+        let (folder, last) = self.reach(name, None)?;
+        let folder = folder.as_ref().unwrap_or(&self.folder);
         let file =
             open(folder, &last, flag::NONBLOCK).map_err(|error| match error.raw_os_error() {
                 Some(flag::LOOP) => FileError::Disallowed,
@@ -108,12 +137,24 @@ impl Folder {
         if text.len() > LARGEST_FILE {
             return Err(WriteError::TooLarge);
         }
-        let (folder, last) = self.reach(name).map_err(|error| match error {
+        let mut passed = self.above.clone().ok_or(WriteError::Failed)?;
+        // Without a safe cache, a build links what lies in such a folder.
+        if self.workspace || name.split('/').any(crate::cache::is_workspace) {
+            return Err(WriteError::Disallowed);
+        }
+        let reached = self.reach(name, Some(&mut passed));
+        let (folder, last) = reached.map_err(|error| match error {
             FileError::Disallowed => WriteError::Disallowed,
             FileError::Missing => WriteError::Missing,
             _ => WriteError::Failed,
         })?;
-        let folder = folder.as_ref().unwrap_or(&self.0);
+        // Sugu links and runs what lies in its own cache. Asked only now, because another
+        // Sugu may have made the cache while we were on the way.
+        let cache = crate::cache::folders();
+        if passed.iter().any(|folder| cache.contains(folder)) {
+            return Err(WriteError::Disallowed);
+        }
+        let folder = folder.as_ref().unwrap_or(&self.folder);
         let old = match how {
             WriteMode::Create if exists(folder, &last) => return Err(WriteError::AlreadyExists),
             WriteMode::Create => None,
@@ -131,8 +172,13 @@ impl Folder {
         hidden.publish(&last, how)
     }
 
-    /// The folder that the last part of a name lies in, or `None` for this one.
-    fn reach(&self, name: &str) -> Result<(Option<OwnedFd>, CString), FileError> {
+    /// The folder that the last part of a name lies in, or `None` for this one. Adds the
+    /// numbers of the folders on the way to `passed`.
+    fn reach(
+        &self,
+        name: &str,
+        mut passed: Option<&mut Vec<Number>>,
+    ) -> Result<(Option<OwnedFd>, CString), FileError> {
         let mut parts = name.split('/').peekable();
         let mut folder: Option<OwnedFd> = None;
         while let Some(part) = parts.next() {
@@ -144,7 +190,12 @@ impl Folder {
             if parts.peek().is_none() {
                 return Ok((folder, part));
             }
-            folder = Some(enter(folder.as_ref().unwrap_or(&self.0), &part)?);
+            let next = File::from(enter(folder.as_ref().unwrap_or(&self.folder), &part)?);
+            if let Some(passed) = &mut passed {
+                let about = next.metadata().map_err(|_| FileError::Failed)?;
+                passed.push(number(&about));
+            }
+            folder = Some(next.into());
         }
         unreachable!("splitting gives at least one part")
     }

@@ -27,7 +27,7 @@ pub struct Record {
 
 impl Checks {
     pub fn open() -> Option<Self> {
-        Self::new(Cache::open("check", 64 << 20)?)
+        Self::new(Cache::open("check-2", 64 << 20)?)
     }
 
     pub fn new(cache: Cache) -> Option<Self> {
