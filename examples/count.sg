@@ -9,17 +9,10 @@ fn main() -> Result<Nothing, String> {
 
 fn count(folder: String) -> Result<Int, files::ListError> {
     let total = 0
-    let entries = try files#list(folder)
-    for entry in &entries {
+    for entry in &(try files#list(folder)) {
         match entry.kind {
             File => total += 1
-            Folder => {
-                let inside = entry.name
-                if folder != "." {
-                    inside = path#join(folder, entry.name)
-                }
-                total += try count(inside)
-            }
+            Folder => total += try count(path#join(folder, entry.name))
             else => {}
         }
     }
