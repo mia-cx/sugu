@@ -21,9 +21,12 @@ pub(super) struct Stack<'p> {
 }
 
 impl<'p> Stack<'p> {
-    pub fn plan(&mut self, program: &'p Program, entry: &'p Symbol) -> Vec<&'p Symbol> {
+    pub fn plan(
+        &mut self,
+        program: &'p Program,
+        entry: &'p Symbol,
+    ) -> BTreeMap<&'p Rc<str>, Vec<&'p Rc<str>>> {
         let mut pending = vec![entry];
-        let mut reachable = Vec::new();
         let mut largest = 0;
         let mut deepest = 0;
         let mut most_borrows = 0;
@@ -41,7 +44,6 @@ impl<'p> Stack<'p> {
             }
             let loans = f.param_modes.iter().filter(|&&m| m != Mode::Value);
             most_borrows = most_borrows.max(loans.count());
-            reachable.push(symbol);
             pending.extend(&f.callees);
         }
         // Even a reborrow can't be deeper than the type of its owner.
@@ -52,17 +54,24 @@ impl<'p> Stack<'p> {
                 ..Frame::default()
             });
         }
-        reachable
+        // The same set of functions gives the same object, whatever order
+        // the calls in another module happen to reach them in.
+        let mut modules = BTreeMap::<_, Vec<_>>::new();
+        for &(module, name) in self.sizes.keys() {
+            modules.entry(module).or_default().push(name);
+        }
+        modules
     }
 
-    pub fn site(&mut self, target: &Symbol, args: &'p [Argument]) -> Option<u32> {
-        if self.frames.is_empty() {
-            return None;
-        }
+    pub fn needs_check(&self) -> bool {
+        !self.frames.is_empty()
+    }
+
+    pub fn site(&mut self, target: &Symbol, args: &'p [Argument]) -> u32 {
         let id = self.sites.len();
         self.sites
             .push((self.sizes[&(&target.module, &target.name)], args));
-        Some(id as u32)
+        id as u32
     }
 }
 
