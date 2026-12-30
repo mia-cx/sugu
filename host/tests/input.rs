@@ -1,0 +1,257 @@
+//! Programs that read input, take arguments and choose their exit status, as a script and
+//! as a native program. The expected results come from `docs/alpha.md`.
+
+use std::ffi::OsStr;
+use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+struct Program(PathBuf);
+
+impl Program {
+    fn new(name: &str, source: &str) -> Self {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("input-{name}-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a.sg"), source).unwrap();
+        let program = Program(dir);
+        let built = program.sugu().args(["build", "a.sg", "-o", "a"]).output();
+        let built = built.unwrap();
+        assert!(built.status.success(), "{}", text(&built.stderr));
+        program
+    }
+
+    fn sugu(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sugu"));
+        command.current_dir(&self.0);
+        command.env("XDG_CACHE_HOME", self.0.join(".caches"));
+        command
+    }
+
+    /// The script and the native program.
+    fn both(&self) -> [Command; 2] {
+        let mut script = self.sugu();
+        script.arg("./a.sg");
+        [script, Command::new(self.0.join("a"))]
+    }
+
+    /// Status, stdout and stderr of both.
+    fn run(&self, args: &[&[u8]], input: &[u8]) -> [(Option<i32>, Vec<u8>, String); 2] {
+        self.both().map(|mut command| {
+            let mut child = command
+                .args(args.iter().map(|arg| OsStr::from_bytes(arg)))
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut stdin = child.stdin.take().unwrap();
+            let input = input.to_vec();
+            // A program that doesn't read closes the pipe early.
+            let writer = std::thread::spawn(move || drop(stdin.write_all(&input)));
+            let Output {
+                status,
+                stdout,
+                stderr,
+            } = child.wait_with_output().unwrap();
+            writer.join().unwrap();
+            (status.code(), stdout, text(&stderr))
+        })
+    }
+}
+
+impl Drop for Program {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+const ECHO: &str = r#"
+import std::input
+fn main() {
+    while true {
+        match input#line() {
+            Some(line) => print(String#len(line), line)
+            None => break
+        }
+    }
+    match input#line() {
+        Some(line) => print("more")
+        None => print("end")
+    }
+}
+"#;
+
+#[test]
+fn lines_end_as_the_language_says() {
+    let program = Program::new("lines", ECHO);
+    // One more than a part that is read at once.
+    let long = "x".repeat(65_536);
+    let ends_in_next_part = format!("{}\r\nb", &long[1..]);
+    let cases: [(&[u8], &[&str]); 14] = [
+        (b"", &[]),
+        (b"\n", &[""]),
+        (b"a\n\nb", &["a", "", "b"]),
+        (b"a\nb\n", &["a", "b"]),
+        (b"a\r\nb\r\n", &["a", "b"]),
+        // Only the last carriage return belongs to the line end.
+        (b"a\rb\r\r\n", &["a\rb\r"]),
+        (b"a\r", &["a\r"]),
+        (b"a\0b\n", &["a\0b"]),
+        (long.as_bytes(), &[&long]),
+        (ends_in_next_part.as_bytes(), &[&long[1..], "b"]),
+        (b"\xff\xfe\n", &["\u{fffd}\u{fffd}"]),
+        // A character cut short is one mistake, a surrogate three.
+        (b"\xf0\x9f\x98x", &["\u{fffd}x"]),
+        (b"\xe2\x82\n\xac", &["\u{fffd}", "\u{fffd}"]),
+        (b"\xed\xa0\x80", &["\u{fffd}\u{fffd}\u{fffd}"]),
+    ];
+    for (input, lines) in cases {
+        let mut expected: String = lines
+            .iter()
+            .map(|line| format!("{} {line}\n", line.len()))
+            .collect();
+        expected.push_str("end\n");
+        for (status, stdout, stderr) in program.run(&[], input) {
+            let what = text(&input[..input.len().min(20)]);
+            assert_eq!((status, stderr.as_str()), (Some(0), ""), "{what:?}");
+            assert!(stdout == expected.as_bytes(), "{what:?}");
+        }
+    }
+}
+
+#[test]
+fn arguments_and_the_exit_status_go_through_main() {
+    let program = Program::new(
+        "status",
+        r#"
+fn main(args: Array<String>) -> Int {
+    for arg in &args {
+        print(String#len(arg), arg)
+    }
+    printError("last", Array#len(&args))
+    return Array#len(&args) * 100 - 100
+}
+"#,
+    );
+    // Options after the path belong to the program.
+    for run in program.run(&[b"--json", b"\xff"], b"") {
+        let expected = (
+            Some(100),
+            "6 --json\n3 \u{fffd}\n".as_bytes().to_vec(),
+            "last 2\n".to_string(),
+        );
+        assert_eq!(run, expected);
+    }
+    for (count, status) in [(1, Some(0)), (3, Some(200)), (4, Some(101)), (0, Some(101))] {
+        for (found, _, stderr) in program.run(&vec![b"" as &[u8]; count], b"") {
+            assert_eq!(found, status, "{count} arguments");
+            let out_of_range = stderr.contains("panic: exit status out of range\n  at ");
+            assert_eq!(out_of_range, status == Some(101), "{stderr}");
+        }
+    }
+}
+
+#[test]
+fn a_main_without_parameters_refuses_arguments() {
+    let program = Program::new("refuse", "fn main() { print(1) }");
+    for run in program.run(&[b"x"], b"") {
+        let message = "this program takes no arguments\n".to_string();
+        assert_eq!(run, (Some(2), Vec::new(), message));
+    }
+}
+
+#[test]
+fn output_shows_before_the_program_waits() {
+    let program = Program::new(
+        "prompt",
+        r#"
+import std::input
+fn main() {
+    print("name?")
+    match input#line() {
+        Some(name) => print("hi", name)
+        None => print("nobody")
+    }
+}
+"#,
+    );
+    for mut command in program.both() {
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        // This would wait forever if the question were still in a buffer.
+        assert_eq!(lines.next().unwrap().unwrap(), "name?");
+        let mut stdin = child.stdin.take().unwrap();
+        stdin.write_all(b"Mia\n").unwrap();
+        assert_eq!(lines.next().unwrap().unwrap(), "hi Mia");
+        assert!(child.wait().unwrap().success());
+    }
+}
+
+#[test]
+fn a_reader_that_leaves_ends_the_program_quietly() {
+    let program = Program::new(
+        "closed",
+        "fn main() { for i in 0..1000000 { print(\"line\", i) } }",
+    );
+    for mut command in program.both() {
+        let mut child = command
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        drop(child.stdout.take());
+        let output = child.wait_with_output().unwrap();
+        // A shell shows 141 for both.
+        let status = output.status;
+        let shown = status.code().or(status.signal().map(|signal| 128 + signal));
+        assert_eq!((shown, text(&output.stderr)), (Some(141), String::new()));
+    }
+}
+
+#[test]
+fn a_test_reads_what_the_nearest_block_provides() {
+    let source = r#"
+import std::input
+fn next() -> String {
+    match input#line() {
+        Some(line) => return line
+        None => return "end"
+    }
+}
+test "blocks" {
+    let text = "a\nb\nc"
+    provide {Input = text} {
+        text = "changed"
+        expect(next(), "a")
+        for i in 0..2 {
+            provide {Input = "inner"} {
+                expect(next(), "inner")
+                if i == 0 { continue }
+                expect(next(), "end")
+                break
+            }
+        }
+        expect(next(), "b")
+        provide {Input = ""} { expect(next(), "end") }
+        expect(next(), "c")
+        expect(next(), "end")
+    }
+}
+fn main() {}
+"#;
+    let program = Program::new("provide", source);
+    let output = program.sugu().args(["test", "a.sg"]).output().unwrap();
+    assert_eq!(text(&output.stdout), "1 passed, 0 failed\n");
+}
