@@ -121,11 +121,14 @@ fn execute(args: &[OsString]) -> ExitCode {
                 Ok(outcome) => outcome,
                 Err(message) => return fail(&message),
             };
-            let status = write_stdout(outcome.output.as_bytes());
+            let written = flush_stdout(outcome.output.as_bytes());
             if let Some((module, span)) = outcome.panic {
                 return panic_at(&source, &module, span, ir::PANIC_OVERFLOW);
             }
-            status
+            match written {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => program_output_error(error),
+            }
         }
         Cli::Help => write_stdout(format!("{USAGE}\n").as_bytes()),
         Cli::Version => write_stdout(format!("sugu {}\n", env!("CARGO_PKG_VERSION")).as_bytes()),
@@ -588,12 +591,7 @@ fn run(program: ir::Program, arguments: Vec<OsString>, path: &Path) -> ExitCode 
     let flushed = out.flush();
     match (result, flushed) {
         (Err((module, Trap::Panic { message, span })), _) => panic_at(path, &module, span, message),
-        (Err((_, Trap::Output(error))), _) | (Ok(_), Err(error)) => {
-            if error.kind() == io::ErrorKind::BrokenPipe {
-                return ExitCode::from(CLOSED_PIPE);
-            }
-            fail(&format!("cannot write output: {error}"))
-        }
+        (Err((_, Trap::Output(error))), _) | (Ok(_), Err(error)) => program_output_error(error),
         (Err((_, Trap::OutOfFuel | Trap::Host { .. })), _) => {
             unreachable!("the CLI runs with unlimited fuel and no host functions")
         }
@@ -611,9 +609,21 @@ fn panic_at(path: &Path, module: &str, span: Span, message: &str) -> ExitCode {
     ExitCode::from(PANIC_STATUS)
 }
 
-fn write_stdout(bytes: &[u8]) -> ExitCode {
+fn program_output_error(error: io::Error) -> ExitCode {
+    if error.kind() == io::ErrorKind::BrokenPipe {
+        return ExitCode::from(CLOSED_PIPE);
+    }
+    fail(&format!("cannot write output: {error}"))
+}
+
+fn flush_stdout(bytes: &[u8]) -> io::Result<()> {
     let mut stdout = io::stdout().lock();
-    match stdout.write_all(bytes).and_then(|()| stdout.flush()) {
+    stdout.write_all(bytes)?;
+    stdout.flush()
+}
+
+fn write_stdout(bytes: &[u8]) -> ExitCode {
+    match flush_stdout(bytes) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => fail(&format!("cannot write output: {error}")),
     }

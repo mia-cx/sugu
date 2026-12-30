@@ -6,6 +6,20 @@ use std::process::Command;
 
 #[cfg(feature = "direct")]
 #[test]
+fn direct_exits_quietly_when_the_reader_has_closed_the_pipe() {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .args(["direct", "tests/direct"])
+        .stdout(writer)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(141), "{output:?}");
+    assert!(output.stderr.is_empty());
+}
+
+#[cfg(feature = "direct")]
+#[test]
 fn an_unsupported_operation_refuses_the_program_before_any_output() {
     let path =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("skip-{}.sg", std::process::id()));
