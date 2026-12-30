@@ -53,8 +53,11 @@ when each of the three text buffers loses its last owner.
 
 The experimental command generates machine code in memory from checked Sugu.
 Start with a parameterless `main` that can return an integer exit status.
-Functions can pass and return `Int`, `Bool`, `String`, structs and lists.
-Structs and lists can contain one another. Try
+Functions can pass and return `Int`, `Bool`, `String`, structs, lists,
+enums, `Option` and `Result`. These can nest. Try
+`cargo run --features direct -- direct tests/run/variant-lists.sg` to
+borrow the contents of an enum with `match` and pass failures on with `try`.
+Run
 `cargo run --features direct -- direct tests/run/for-array-fields.sg` to
 edit one field of a tile while reading another. Active calls share the
 interpreter's limits of 10,000 calls and 64 MiB, including the paths of
