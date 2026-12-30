@@ -2,8 +2,9 @@
 //!
 //!     cargo run --release -- photo.jpg poster.png
 //!     cargo run --release -- photo.jpg poster.png other.sg
+//!     cargo run --release -- photo.jpg poster.png --plugin bayer.sg 700
 //!
-//! The pixels stay here. The script only holds the picture and says what happens to it.
+//! A poster script directs the engine. A colour plugin gets one row of pixels at a time.
 
 use std::error::Error;
 use std::process::ExitCode;
@@ -11,6 +12,7 @@ use std::process::ExitCode;
 use sugu::Runtime;
 
 mod picture;
+mod plugin;
 use picture::{OpenError, Picture};
 
 fn runtime() -> Result<Runtime, sugu::RegisterError> {
@@ -39,29 +41,100 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
+    const USAGE: &str = "usage: photo INPUT OUTPUT [SCRIPT | --plugin FILE STRENGTH]";
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (input, output, script) = match args.as_slice() {
-        [input, output] => (input, output, include_str!("../poster.sg").to_string()),
-        [input, output, script] => (input, output, std::fs::read_to_string(script)?),
-        _ => return Err("give a photo, the PNG to write and, if you like, a script".into()),
+    let [input, output, options @ ..] = args.as_slice() else {
+        return Err(USAGE.into());
     };
-    let mut runtime = runtime()?;
-    let script = runtime.compile(&script)?;
-    let made = runtime.call_as(&script, "poster", (input.clone(),));
-    print!("{}", runtime.take_output());
-    let made: Result<Picture, OpenError> = made?;
-    match made {
-        Ok(picture) => picture.save(output)?,
-        Err(OpenError::Missing) => return Err(format!("there is no `{input}`").into()),
-        Err(OpenError::TooLarge) => return Err(format!("`{input}` is too large").into()),
-        Err(OpenError::NotAnImage) => return Err(format!("`{input}` isn't a picture").into()),
-    }
+    let picture = match options {
+        [] => poster(input, include_str!("../poster.sg"))?,
+        [path] if path != "--plugin" => poster(input, &std::fs::read_to_string(path)?)?,
+        [flag, path, strength] if flag == "--plugin" => {
+            let source = std::fs::read_to_string(path)?;
+            let strength = strength.parse()?;
+            let mut picture = opened(Picture::open(input), input)?;
+            picture.pixels = plugin::apply(&source, &picture.pixels, picture.width, strength)?;
+            picture.match_palette();
+            picture
+        }
+        _ => return Err(USAGE.into()),
+    };
+    picture.save(output)?;
     Ok(())
+}
+
+fn poster(input: &str, source: &str) -> Result<Picture, Box<dyn Error>> {
+    let mut runtime = runtime()?;
+    let script = runtime.compile(source)?;
+    let made = runtime.call_as(&script, "poster", (input.to_string(),));
+    print!("{}", runtime.take_output());
+    opened(made?, input)
+}
+
+fn opened(made: Result<Picture, OpenError>, input: &str) -> Result<Picture, Box<dyn Error>> {
+    match made {
+        Ok(picture) => Ok(picture),
+        Err(OpenError::Missing) => Err(format!("there is no `{input}`").into()),
+        Err(OpenError::TooLarge) => Err(format!("`{input}` is too large").into()),
+        Err(OpenError::NotAnImage) => Err(format!("`{input}` isn't a picture").into()),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bayer_matches_the_engine_before_palette_matching() {
+        use ditherette_wasm::image::{ImageDimensions, ImageView, Rgba8};
+        use ditherette_wasm::spec::contract::request::{
+            BayerSize, Field, PerturbPolicy, Placement, WorkingSpace,
+        };
+        use ditherette_wasm::spec::dither::perturb::perturb;
+
+        // Every rank sees every red byte. Alpha varies independently and includes zero.
+        let mut pixels = Vec::new();
+        for y in 0..8 {
+            for x in 0..2048 {
+                let k = x / 8;
+                pixels.extend([
+                    k as u8,
+                    (255 - k) as u8,
+                    (k + 17 * y) as u8,
+                    (x + 31 * y) as u8,
+                ]);
+            }
+        }
+        let image =
+            ImageView::<Rgba8>::packed(&pixels, ImageDimensions::new(2048, 8).unwrap()).unwrap();
+        for strength in [0, 1, 125, 300, 500, 733, 999, 1000] {
+            let expected = perturb(
+                image,
+                PerturbPolicy {
+                    field: Field::Bayer {
+                        size: BayerSize::Eight,
+                    },
+                    space: WorkingSpace::Srgb,
+                    strength: strength as f32 / 1000.0,
+                    placement: Placement::Everywhere {},
+                },
+            )
+            .unwrap();
+            let bytes =
+                plugin::apply(include_str!("../bayer.sg"), &pixels, 2048, strength).unwrap();
+            assert_eq!(bytes.len(), expected.data().len());
+            for (at, (got, want)) in bytes.iter().zip(expected.data()).enumerate() {
+                assert_eq!(got, want, "strength {strength}, byte {at}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_full_width_row_fits_the_plugin_budget() {
+        let pixels = [0, 255, 0, 128].repeat(16_384);
+        let result = plugin::apply(include_str!("../bayer.sg"), &pixels, 16_384, 0).unwrap();
+        assert_eq!(result, pixels);
+    }
 
     fn edit(source: &str, picture: Picture) -> Picture {
         let mut runtime = runtime().unwrap();

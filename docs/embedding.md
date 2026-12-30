@@ -252,12 +252,38 @@ let name = "cat.png".to_string();
 let photo: Result<Photo, OpenError> = runtime.call_as(&script, "poster", (name,))?;
 ```
 
-[`examples/photo`](../examples/photo) is this app with the real Ditherette engine:
+[`examples/photo`](../examples/photo) runs this kind of script with the Ditherette engine.
 
 ```sh
 cd examples/photo
 cargo run --release -- photo.jpg poster.png
 ```
+
+### A plugin that changes the pixels
+
+The same binary can load a [Bayer plugin](../examples/photo/bayer.sg) from disk.
+From `examples/photo`, run the following command. Edit the plugin and run it
+again to try a different pattern. The host needs no rebuild.
+
+```sh
+target/release/photo photo.jpg bayer.png --plugin bayer.sg 700
+```
+
+The host opens the photo at its original size. It calls
+`apply(row: Array<Int>, y: Int, strength: Int) -> Array<Int>` once per row.
+Each pixel takes four integers in red, green, blue and alpha order. The first
+row has `y = 0`. Strength runs from 0 to 1000. At zero, Bayer leaves the pixels
+alone. Rust still matches them to the same 16 colours and writes the PNG.
+
+The plugin has no host modules or services. Each row gets the default fuel
+and heap limits. This colour operation expects a row of the same width, with
+every channel in 0 to 255. If the plugin fails or gives an invalid row, the
+host discards the draft before opening the output file.
+
+Run `cargo test --release` in the same folder to compare all 524,288 bytes
+of eight Bayer results with Ditherette before palette matching. The [row
+benchmark](research/bayer-rows.md) separates the cost of passing pixels
+from the cost of changing them.
 
 ### The interface
 
@@ -317,8 +343,8 @@ cargo run --release -- photo.jpg poster.png
 - A panic in the host's function goes through to whoever called the script. The values that
   the script had are dropped on the way.
 
-`Runtime::register` stays as it is, for single functions without a module. Pixels can't be
-read in Sugu yet, and native programs can't use host modules.
+`Runtime::register` stays as it is, for single functions without a module.
+Native programs can't use host modules.
 
 ## Trust model
 
