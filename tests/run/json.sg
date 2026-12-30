@@ -1,0 +1,29 @@
+import std::json
+
+fn show(doc: &json::Document) -> Option<String> {
+    let rows = try json#items(&doc, doc.root)
+    let lines: Array<String> = []
+    for row in &rows {
+        let title = try json#string(try json#field(&doc, row, "title"))
+        let id = try json#number(try json#field(&doc, row, "id"))
+        Array#push(&mut lines, id + " " + json#quote(title))
+    }
+    return Some(String#join(&lines, "\n"))
+}
+
+fn main() {
+    let samples = [
+        "[{\"id\":9007199254740993,\"title\":\"hi\\n\\uD83C\\uDF4B\"},{\"id\":2,\"title\":\"a\\\"b\"}]",
+        "[{\"title\":\"missing id\"}]",
+        "[1,]",
+    ]
+    for sample in &samples {
+        match json#parse(sample) {
+            Ok(doc) => match show(&doc) {
+                Some(lines) => print(lines)
+                None => print("expected titles and ids")
+            }
+            Err(error) => print(error.at, error.reason)
+        }
+    }
+}
