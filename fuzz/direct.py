@@ -4,7 +4,7 @@
     python3 fuzz/direct.py --seed 1234      # a failure again
 
 Every program stays inside what the generator accepts today: structs, enums, options, results,
-lists and maps in one another, with and without a single owner, `match` and `try`, functions that take, lend, change and give any of these,
+lists and maps in one another, with and without a single owner, sorted, added up and searched, `match` and `try`, functions that take, lend, change and give any of these,
 moves, `replace`, all operators, everything in `Float`, `String`, `Array` and `Map`, `if`, loops, `return`,
 `print` and `printError`, arguments and lines of input. Status, output and the place of a panic must be the same. The generator itself
 reports text, lists and maps that are still alive at the end.
@@ -250,6 +250,11 @@ class Writer:
 
     def found(self, scope, ty):
         """A copy of what a map has under some key."""
+        if ty in ("Option<Int>", "Option<Float>", "Option<String>") and self.random.random() < 0.3:
+            if ty == "Option<Int>" and self.random.random() < 0.5 and (some := self.pick(scope, self.compared)):
+                return f"Array#find(&{some[0]}, {self.sought(scope, some)})"
+            if some := self.pick(scope, lambda has: has == f"Array<{ty[7:-1]}>"):
+                return f"Array#{self.random.choice(['min', 'max'])}(&{some[0]})"
         if self.single(ty):
             return None
         if ty.startswith("Option<") and (some := self.pick(scope, lambda has: has in self.maps and self.maps[has][1] == ty[7:-1])):
@@ -261,6 +266,17 @@ class Writer:
             self.nested -= 1
             return f"Map#getOr(&{some[0]}, {key}, {other})"
         return None
+
+    def compared(self, has):
+        """Whether this is a list whose elements `==` can compare."""
+        item = has[6:-1] if has.startswith("Array<") else ""
+        return item in KINDS or item[:1] == "E" and item not in self.owners and not any(kind for _, kind in self.cases[item])
+
+    def sought(self, scope, some):
+        self.nested += 1
+        value = self.expression(self.reading(scope, some[0]), some[1][6:-1], 1)
+        self.nested -= 1
+        return value
 
     def passed(self, scope, ty):
         """`try` on a call or a variable, if this function can pass on what goes wrong."""
@@ -297,6 +313,10 @@ class Writer:
             return self.part(text[0], ty)
         if ty == "Int" and random.random() < 0.15 and (some := self.pick(scope, lambda has: has.startswith(("Array<", "Map<")))):
             return f"{some[1].split('<')[0]}#len(&{some[0]})"
+        if ty in ("Int", "Float") and random.random() < 0.08 and (some := self.pick(scope, lambda has: has == f"Array<{ty}>")):
+            return f"Array#sum(&{some[0]})"
+        if ty == "Bool" and random.random() < 0.1 and (some := self.pick(scope, self.compared)):
+            return f"Array#contains(&{some[0]}, {self.sought(scope, some)})"
         if ty == "Bool" and random.random() < 0.15 and (some := self.pick(scope, lambda has: has in self.maps)):
             return f"Map#has(&{some[0]}, {self.key(self.reading(scope, some[0]), some[1])})"
         if ty == "String" and random.random() < 0.15 and (words := self.pick(scope, lambda has: has == "Array<String>")):
@@ -335,7 +355,8 @@ class Writer:
             return f"({inner(kind)} {random.choice(['<', '<=', '>', '>=', '==', '!='])} {inner(kind)})"
         if chance < 0.7:
             kind = random.choice(["Bool", "String", "String"])
-            return f"({inner(kind)} {random.choice(['==', '!='])} {inner(kind)})"
+            signs = ["==", "!="] if kind == "Bool" else ["==", "!=", "<", "<=", ">", ">="]
+            return f"({inner(kind)} {random.choice(signs)} {inner(kind)})"
         plain = lambda ty: ty[0] == "E" and ty not in self.owners and not any(kind for _, kind in self.cases[ty])
         if chance < 0.75 and (some := self.pick(scope, plain)):
             return f"({some[0]} {random.choice(['==', '!='])} {self.constant(some[1])})"
@@ -412,6 +433,9 @@ class Writer:
                 return known[0]
             if ty.startswith("Array<") and not self.single(ty[6:-1]):
                 return f"Array#copy(&{known[0]})"
+        if ty in ("Array<Int>", "Array<String>") and random.random() < 0.3:
+            if some := self.pick(scope, lambda has: has in self.maps and self.maps[has][0] == ty[6:-1]):
+                return f"Map#keys(&{some[0]})"
         if self.nested > 2 or ty in self.maps:
             return self.constant(ty)
         if ty in self.cases and random.random() < 0.8:
@@ -450,6 +474,8 @@ class Writer:
             return [self.unused(scope, f"Map#remove(&mut {text}, {key})", f"Option<{value}>")]
         if chance < 0.6 and (many := self.pick(scope, lambda ty: ty.startswith("Array<"), writes=True)):
             text, item = many[0], many[1][6:-1]
+            if random.random() < 0.3:
+                return [self.order(text, item)]
             if chance < 0.45:
                 return [f"Array#push(&mut {text}, {self.expression(self.reading(scope, text), item)})"]
             removed = f"Array#remove(&mut {text}, {self.element(text)})"
@@ -458,6 +484,19 @@ class Writer:
             old = f"replace(&mut {text}, {self.fresh(self.reading(scope, text), ty)})"
             return [self.unused(scope, old, ty)]
         return self.assign(scope, text, ty)
+
+    def order(self, text, item):
+        """A list that is sorted or turned around."""
+        fields = [(field, kind) for field, kind in self.structs[item][0]] if item in self.structs else []
+        keys = [field for field, kind in fields if kind in ("Int", "Float", "String")]
+        for field, kind in fields:
+            if kind in self.structs:
+                keys += [f"{field}.{inner}" for inner, kind in self.structs[kind][0] if kind in ("Int", "Float", "String")]
+        if keys and self.random.random() < 0.8:
+            return f"Array#sortBy(&mut {text}, by: .{self.random.choice(keys)})"
+        if item in ("Int", "Float", "String") and self.random.random() < 0.7:
+            return f"Array#sort(&mut {text})"
+        return f"Array#reverse(&mut {text})"
 
     def unused(self, scope, value, ty):
         """Nobody has to look at a value, except at a result."""
@@ -522,6 +561,14 @@ class Writer:
     def assign(self, scope, text, ty):
         # A part can only be stored while the whole is there.
         self.kept = None if text in scope else self.root(text)
+        update = ty in ("Int", "Float", "String") and text not in self.moved and self.random.random() < 0.3
+        if update:
+            sign = "+" if ty == "String" else self.random.choice("++--*/%")
+            # As in `expression`: short texts, small products.
+            small = {"Int": ["2", "-3", "7", "1"], "Float": ["1.5", "0.25", "-3.0"]}.get(ty)
+            value = self.random.choice(small) if sign in "*/%" else self.expression(scope, ty) if small else self.constant(ty)
+            self.kept = None
+            return [f"{text} {sign}= {value}"]
         value = self.expression(scope, ty)
         self.kept = None
         if text in self.moved:
