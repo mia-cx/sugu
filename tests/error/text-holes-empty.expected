@@ -1,0 +1,3 @@
+status 1
+--- stderr
+{program}:3:14: error: put a value between `\(` and `)`

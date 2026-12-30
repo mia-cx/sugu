@@ -87,6 +87,25 @@ a.sg:5:10: `>` can be `>=` and no test fails
 }
 
 #[test]
+fn faults_are_planted_in_the_values_of_a_string() {
+    let source = r#"fn show(n: Int, m: Int) -> String {
+    return "\(n + 1)\(-m) \("<\(m * 2)>")"
+}
+test "only one of the values is looked at" {
+    let shown = show(2, 5)
+    expect(String#slice(shown, 0, 1), "3")
+    expect(String#len(shown), 8)
+}
+"#;
+    let dir = Folder::new("values", &[("a.sg", source)]);
+    let (status, text) = dir.test(&["--faults", "a.sg"]);
+    assert_eq!(status, Some(1), "{text}");
+    // Two of the values have another length after every other fault.
+    let only = "a.sg:2:37: `2` can be `3` and no test fails\n7 faults planted, 1 not noticed\n";
+    assert_eq!(text, only);
+}
+
+#[test]
 fn each_kind_of_fault_is_planted_across_modules_and_noticed() {
     let lib = r#"export struct P { n: Int }
 export fn count(p: &mut P, by: Int) {

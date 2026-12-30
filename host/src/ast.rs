@@ -195,6 +195,14 @@ pub enum Over {
     Array(Arg),
 }
 
+/// A string with values in it, as in `"\(n) files"`: the text before each value, the value,
+/// and the text after the last one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Holes<T> {
+    pub values: Vec<(String, T)>,
+    pub last: String,
+}
+
 pub enum ExprKind {
     Int(i32),
     /// The bits of a decimal number.
@@ -202,6 +210,8 @@ pub enum ExprKind {
     Bool(bool),
     None,
     Str(String),
+    /// Boxed, because a larger `Expr` overflows a 2 MiB host stack.
+    Holes(Box<Holes<Expr>>),
     Var(String, usize),
     Move(String),
     Array(Vec<Expr>),
