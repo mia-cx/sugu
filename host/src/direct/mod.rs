@@ -35,12 +35,16 @@ use link::{Call, Object, Reference};
 use runtime::Runtime;
 use std::rc::Rc;
 
-// Leave space for the saved frame pointer and return address in 4 KiB.
-// The frame size and every local address fit in ARM64's 12-bit immediate.
 const ALIGNMENT: usize = 16;
 const WORD: usize = 8;
-const MAX_FRAME: usize = 4096 - 2 * WORD;
-const FRAME_TOO_LARGE: &str = "direct generator stack frame exceeds 4080 bytes";
+/// The smallest page of memory. A stack ends with one that nothing may touch.
+const PAGE: usize = 4096;
+// Leave space for the saved frame pointer and return address. ARM64 loads and stores
+// reach 4,095 words from the stack pointer.
+const MAX_FRAME: usize = 8 * PAGE - 2 * WORD;
+/// An app calls an entry on a stack of its own, which can be small.
+const MAX_ENTRY_FRAME: usize = PAGE - 2 * WORD;
+const FRAME_TOO_LARGE: &str = "direct generator stack frame exceeds 32752 bytes";
 // SP points at outgoing stack arguments. Both ABIs have enough argument
 // registers to leave room for the result pointer and three private words.
 const MAX_PARAMS: usize = 16;
@@ -170,9 +174,9 @@ pub fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<Outcome,
         });
     }
     let mut result = 0;
-    // SAFETY: all calls target complete procedures. Main takes the
-    // three hidden arguments and at most one list, which it owns from then on. At MAX_CALL_DEPTH, 10,000 calls of at most
-    // 4 KiB use less than 40 MiB of the CLI worker's 512 MiB stack.
+    // SAFETY: all calls target complete procedures. Main takes the three hidden arguments
+    // and at most one list, which it owns from then on. MAX_CALL_DEPTH allows 10,000 calls of
+    // at most 32 KiB, so they use less than 320 MiB of the CLI worker's 512 MiB stack.
     let status = unsafe {
         mapping.call(
             image.start,
@@ -228,6 +232,10 @@ impl Object {
         let mut owned = Vec::new();
         let mut temporaries = Vec::<usize>::new();
         let mut next = FIRST_LOCAL + usize::from(fuel == Fuel::Entry);
+        let most = match fuel {
+            Fuel::Unmetered => MAX_FRAME,
+            _ => MAX_ENTRY_FRAME,
+        };
         for (id, local) in f.locals.iter().enumerate() {
             let mode = f.param_modes.get(id);
             layouts.check(&local.ty)?;
@@ -256,15 +264,19 @@ impl Object {
                 }
                 next += layout.words.len();
             }
-            if next > MAX_FRAME / WORD {
+            if next > most / WORD {
                 return Err(FRAME_TOO_LARGE);
             }
         }
 
         let start = self.code.bytes.len();
         let frame = (next * WORD).next_multiple_of(ALIGNMENT);
-        self.code.enter(frame as u32);
-        // Touch the new frame immediately so calls cannot skip a guard page.
+        // Touch every page of the new frame in order, so that no step skips a guard page.
+        self.code.enter();
+        for _ in 0..frame / PAGE {
+            self.code.grow_page();
+        }
+        self.code.grow((frame % PAGE) as u32);
         self.code.store(ARGS[0], SP, CONTEXT);
         self.code.store(ARGS[1], SP, DEPTH);
         // Rust helpers preserve this register. Generated callees share it, so
