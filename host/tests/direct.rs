@@ -377,13 +377,13 @@ fn what_is_read_fits_up_to_the_same_byte() {
     let folder =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("room-{}", std::process::id()));
     fs::create_dir(&folder).unwrap();
-    // Two texts leave fewer than 100 bytes. The sizes below go past that, one by one.
+    // Two texts leave a few hundred bytes.
     let source = r#"import std::files
 import std::input
 fn main(args: Array<String>) {
     let text = "a"
     for i in 0..25 { text = text + text }
-    let held = [text, String#slice(text, 0, 33554432 - 400)]
+    let held = [text, String#slice(text, 0, 33554432 - 800)]
     print("ready", Array#len(&held))
     if Array#len(&args) == 0 {
         match input#line() {
@@ -398,29 +398,38 @@ fn main(args: Array<String>) {
     }
 }"#;
     fs::write(folder.join("a.sg"), source).unwrap();
-    let mut outcomes = Vec::new();
-    for size in 1..=100 {
+    let read = |lane: &str, name: &[&str], size: usize| {
         fs::write(folder.join("file"), "x".repeat(size)).unwrap();
-        for name in [&[][..], &["file"]] {
-            let [run, direct] = ["run", "direct"].map(|lane| {
-                let mut child = Command::new(env!("CARGO_BIN_EXE_sugu"))
-                    .current_dir(&folder)
-                    .args([lane, "--read", ".", "a.sg"])
-                    .args(name)
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn()
-                    .unwrap();
-                let line = "x".repeat(size) + "\nmore\n";
-                let _ = child.stdin.take().unwrap().write_all(line.as_bytes());
-                child.wait_with_output().unwrap()
-            });
+        let mut child = Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .current_dir(&folder)
+            .args([lane, "--read", ".", "a.sg"])
+            .args(name)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let line = "x".repeat(size) + "\nmore\n";
+        // A program that has stopped closes the pipe early.
+        let _ = child.stdin.take().unwrap().write_all(line.as_bytes());
+        child.wait_with_output().unwrap()
+    };
+    for name in [&[][..], &["file"]] {
+        // Halve the range until the last size that fits is known.
+        let (mut fits, mut fails) = (1, 800);
+        assert!(read("run", name, fits).status.success());
+        assert_eq!(read("run", name, fails).status.code(), Some(101));
+        while fails - fits > 1 {
+            let size = fits.midpoint(fails);
+            match read("run", name, size).status.success() {
+                true => fits = size,
+                false => fails = size,
+            }
+        }
+        for size in [fits - 1, fits, fails, fails + 1] {
+            let [run, direct] = ["run", "direct"].map(|lane| read(lane, name, size));
             assert_eq!(run, direct, "{size} {name:?}");
-            outcomes.push(run.status.code());
         }
     }
     fs::remove_dir_all(folder).unwrap();
-    // The sizes lie on both sides of the limit.
-    assert!(outcomes.contains(&Some(0)) && outcomes.contains(&Some(101)));
 }
