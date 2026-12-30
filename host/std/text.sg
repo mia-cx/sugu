@@ -1,0 +1,144 @@
+/// Whether `text` begins with `prefix`. Every text begins with `""`.
+export fn startsWith(text: String, prefix: String) -> Bool {
+    return matches(text, part: prefix, at: 0)
+}
+
+test "startsWith" {
+    expect(startsWith("café", prefix: "caf"), true)
+    expect(startsWith("café", prefix: "café au lait"), false)
+    expect(startsWith("café", prefix: "af"), false)
+    expect(startsWith("", prefix: ""), true)
+}
+
+/// Whether `text` finishes with `suffix`. Every text finishes with `""`.
+export fn endsWith(text: String, suffix: String) -> Bool {
+    let at = String#len(text) - String#len(suffix)
+    return at >= 0 and matches(text, part: suffix, at: at)
+}
+
+test "endsWith" {
+    expect(endsWith("photo.png", suffix: ".png"), true)
+    expect(endsWith("photo.png", suffix: ".jpg"), false)
+    expect(endsWith("png", suffix: ".png"), false)
+    expect(endsWith("é", suffix: ""), true)
+}
+
+/// Whether `part` occurs anywhere in `text`. Every text contains `""`.
+export fn contains(text: String, part: String) -> Bool {
+    for at in 0..String#len(text) - String#len(part) + 1 {
+        if matches(text, part: part, at: at) {
+            return true
+        }
+    }
+    return false
+}
+
+test "contains" {
+    expect(contains("a café here", part: "fé"), true)
+    expect(contains("aab", part: "ab"), true)
+    expect(contains("a", part: "aa"), false)
+    expect(contains("abc", part: "ac"), false)
+    expect(contains("", part: ""), true)
+}
+
+/// The parts of `text` between separators, without them. There is always at least one
+/// part. An empty separator splits nothing.
+export fn split(text: String, separator: String) -> Array<String> {
+    let parts: Array<String> = []
+    let size = String#len(separator)
+    let start = 0
+    let at = 0
+    while size > 0 and at <= String#len(text) - size {
+        if matches(text, part: separator, at: at) {
+            Array#push(&mut parts, String#slice(text, start: start, end: at))
+            at = at + size
+            start = at
+        } else {
+            at = at + 1
+        }
+    }
+    Array#push(&mut parts, String#slice(text, start: start, end: String#len(text)))
+    return move parts
+}
+
+test "split" {
+    expect(split("a, é, c", separator: ", "), ["a", "é", "c"])
+    expect(split(",a,,", separator: ","), ["", "a", "", ""])
+    expect(split("aaa", separator: "aa"), ["", "a"])
+    expect(split("a", separator: ","), ["a"])
+    expect(split("", separator: ","), [""])
+    expect(split("ab", separator: ""), ["ab"])
+}
+
+/// The lines of `text`, without their line ends. A line ends with `\n` or `\r\n`, and
+/// the last one may end with the text.
+export fn lines(text: String) -> Array<String> {
+    let found = split(text, separator: "\n")
+    let last = Array#len(&found) - 1
+    if found[last] == "" {
+        Array#remove(&mut found, last)
+    }
+    for line in &mut found {
+        if endsWith(line, suffix: "\r") {
+            line = String#slice(line, start: 0, end: String#len(line) - 1)
+        }
+    }
+    return move found
+}
+
+test "lines" {
+    expect(lines("a\nb"), ["a", "b"])
+    expect(lines("a\r\n\r\nb\n"), ["a", "", "b"])
+    expect(lines("\n"), [""])
+    expect(lines(""), [])
+}
+
+/// `text` without the spaces, tabs and line ends around it.
+export fn trim(text: String) -> String {
+    let start = 0
+    let end = String#len(text)
+    while start < end and isBlank(String#byteAt(text, index: start)) {
+        start = start + 1
+    }
+    while start < end and isBlank(String#byteAt(text, index: end - 1)) {
+        end = end - 1
+    }
+    return String#slice(text, start: start, end: end)
+}
+
+test "trim" {
+    expect(trim(" \t a é \r\n"), "a é")
+    expect(trim("é"), "é")
+    expect(trim(" \n "), "")
+    expect(trim(""), "")
+}
+
+/// `text` with `new` in place of every `old`. An empty `old` replaces nothing.
+export fn replaceAll(text: String, old: String, new: String) -> String {
+    let parts = split(text, separator: old)
+    return String#join(&parts, separator: new)
+}
+
+test "replaceAll" {
+    expect(replaceAll("a-b-c", old: "-", new: " é "), "a é b é c")
+    expect(replaceAll("aaa", old: "a", new: "aa"), "aaaaaa")
+    expect(replaceAll("aaa", old: "aa", new: ""), "a")
+    expect(replaceAll("abc", old: "", new: "-"), "abc")
+}
+
+/// Whether the bytes of `part` stand in `text` from the byte `at`.
+fn matches(text: String, part: String, at: Int) -> Bool {
+    if String#len(part) > String#len(text) - at {
+        return false
+    }
+    for i in 0..String#len(part) {
+        if String#byteAt(text, index: at + i) != String#byteAt(part, index: i) {
+            return false
+        }
+    }
+    return true
+}
+
+fn isBlank(byte: Int) -> Bool {
+    return byte == 32 or byte == 9 or byte == 10 or byte == 13
+}
