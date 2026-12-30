@@ -1,0 +1,69 @@
+move struct Tile {
+    shade: Int
+    dots: Array<Int>
+}
+
+struct Point {
+    x: Int
+    y: Int
+}
+
+fn set(slot: &mut Int, to: Int) {
+    slot = to
+}
+
+fn darken(tile: &mut Tile, by: Int) {
+    tile.shade = tile.shade - by
+    for dot in &mut tile.dots {
+        dot = dot + by
+    }
+}
+
+fn total(tiles: &Array<Tile>) -> Int {
+    let sum = 0
+    for tile in &tiles {
+        for dot in &tile.dots {
+            sum = sum + tile.shade * dot
+        }
+    }
+    return sum
+}
+
+fn first_over(xs: &Array<Int>, limit: Int) -> Int {
+    for x in &xs {
+        if x > limit {
+            return x
+        }
+    }
+    return -1
+}
+
+fn main() {
+    let xs = [3, 1, 2]
+    for x in &mut xs {
+        set(&mut x, xs[0] + x)
+        x = x * 2
+    }
+    for x in &xs {
+        print(x, Array#len(&xs))
+    }
+    let tiles = [Tile(shade: 9, dots: [1, 2]), Tile(shade: 5, dots: [])]
+    for tile in &mut tiles {
+        darken(&mut tile, by: 2)
+        Array#push(&mut tile.dots, tile.shade)
+        let old = replace(&mut tile, Tile(shade: tile.shade, dots: [tile.dots[0], 7]))
+        print(old.shade, Array#len(&old.dots))
+    }
+    print(total(&tiles), first_over(&xs, 7), first_over(&xs, 99))
+    let ps = [Point(x: 1, y: 2), Point(x: 3, y: 4)]
+    for p in &mut ps {
+        let q = p
+        p.x = q.y
+        p = Point(x: p.x * 10, y: q.x)
+    }
+    print(ps[0].x, ps[0].y, ps[1].x, ps[1].y)
+    let none: Array<Int> = []
+    for x in &none {
+        print("never", x)
+    }
+}

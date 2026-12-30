@@ -76,12 +76,10 @@ pub enum Stmt {
         cond: Expr,
         body: Vec<Stmt>,
     },
-    /// `for name in from..to`, without `to` itself.
     For {
         name: String,
         span: Span,
-        from: Expr,
-        to: Expr,
+        over: Over,
         body: Vec<Stmt>,
     },
     Return {
@@ -105,17 +103,25 @@ pub struct Expr {
 }
 
 impl Expr {
-    /// Peel off the field selectors, leaving the expression evaluated once.
-    pub fn projection(&self) -> (&Expr, Vec<(&str, Span)>) {
+    /// Peel off selectors and return them in evaluation order.
+    pub fn projection(&self) -> (&Expr, Vec<&Expr>) {
         let mut base = self;
-        let mut fields = Vec::new();
-        while let ExprKind::Field(inner, name) = &base.kind {
-            fields.push((name.as_str(), base.span));
+        let mut selectors = Vec::new();
+        while let ExprKind::Field(inner, _) | ExprKind::Index(inner, _) = &base.kind {
+            selectors.push(base);
             base = inner;
         }
-        fields.reverse();
-        (base, fields)
+        selectors.reverse();
+        (base, selectors)
     }
+}
+
+/// What a `for` loop runs over.
+pub enum Over {
+    /// `from..to`, without `to` itself.
+    Range(Expr, Expr),
+    /// The elements of a borrowed array.
+    Array(Arg),
 }
 
 pub enum ExprKind {

@@ -1,0 +1,29 @@
+// Separate fields of an element can be used side by side.
+move struct Tile {
+    shade: Int
+    dots: Array<Int>
+    seen: Array<Int>
+}
+
+fn add(to: &mut Int, dots: &Array<Int>) {
+    for dot in &dots {
+        to = to + dot
+    }
+}
+
+fn main() {
+    let tiles = [Tile(shade: 1, dots: [2, 3], seen: []), Tile(shade: 4, dots: [5], seen: [])]
+    for tile in &mut tiles {
+        for dot in &tile.dots {
+            tile.shade = tile.shade * 10 + dot
+            Array#push(&mut tile.seen, tile.shade)
+        }
+        add(&mut tile.shade, &tile.dots)
+    }
+    for tile in &tiles {
+        for n in &tile.seen {
+            print(n)
+        }
+        print(tile.shade)
+    }
+}
