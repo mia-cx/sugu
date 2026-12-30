@@ -190,6 +190,8 @@ class Writer:
                     lines[-1:] = ["} else {", *self.block(scope, depth - 1), "}"]
             elif chance < 0.82 and depth:
                 lines += self.loop(scope, depth)
+            elif chance < 0.84 and (unused := self.result(scope, random.choice(["Int", "Bool", "String"]))):
+                lines.append(unused)
             elif chance < 0.88 and self.functions and "calls" in scope:
                 lines += self.call(scope, random.randrange(len(self.functions)))
             else:
