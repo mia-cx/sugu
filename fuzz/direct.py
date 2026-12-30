@@ -3,10 +3,11 @@
     python3 fuzz/direct.py --seconds 60
     python3 fuzz/direct.py --seed 1234      # a failure again
 
-Every program stays inside what the generator accepts today: functions that call each
-other and give a number, a boolean, text, a list of these or nothing, structs, borrows, all
-operators, everything in `String` and `Array`, `if`, loops, `return` and `print`. Status, output
-and the place of a panic must be the same. The generator itself reports text that is still alive at the end.
+Every program stays inside what the generator accepts today: structs and lists in one another,
+with and without a single owner, functions that take, lend, change and give any of these,
+moves, `replace`, all operators, everything in `String` and `Array`, `if`, loops, `return` and
+`print`. Status, output and the place of a panic must be the same. The generator itself
+reports text and lists that are still alive at the end.
 
 Every program ends. Loops have few rounds, and a row counts the calls it went through.
 
@@ -17,6 +18,7 @@ silicon.
 import argparse
 import os
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -32,8 +34,6 @@ NUMBERS = [0, 1, -1, 7, 2**31 - 1, -(2**31) + 1, "(-2147483647 - 1)"]
 TOO_LARGE = (1, b"", b"sugu: error: direct generator stack frame exceeds 4080 bytes\n")
 # What a list can hold.
 KINDS = ["Int", "Bool", "String"]
-# Parameters that take, lend or change a list or a single value.
-LENT = [f"{mode}Array<{kind}>" for kind in KINDS for mode in ("", "&", "&mut ")] + ["&mut Int", "&mut String", "&String"]
 # Empty, short, longer than a word of memory, and with characters of several bytes.
 TEXTS = ["", "a", "b", "ab", "0", "seventeen letters", "é", "日本", "👍", 'say \\"hi\\"\\n']
 # A call beyond this many returns at once.
@@ -41,6 +41,9 @@ CALLS = 200
 
 
 class Writer:
+    """Writes one program. A scope maps each name to its type, with `&` or `&mut ` in front if
+    it is borrowed. A name can also be a field, such as `r0.n`, when only that part is free."""
+
     def __init__(self, random):
         self.random, self.names, self.loops, self.nested = random, 0, 0, 0
         self.functions = []
@@ -48,9 +51,35 @@ class Writer:
         self.results = []
         # What `return` gives in the function that is being written.
         self.returns = None
-        fields = [(f"a{n}", random.choice(["Int", "Int", "Bool", "String"])) for n in range(random.randint(1, 7))]
-        self.fields = [*fields, ("n", "Int"), ("s", "String"), ("calls", "Int")]
-        random.shuffle(self.fields)
+        # Variables that this statement moved away, those it must leave alone, and those that
+        # an outer block needs back. Only simple statements move anything.
+        self.moved, self.kept, self.outer, self.moving = [], None, set(), False
+        self.origins = {}
+        # Each struct holds only earlier ones. The fields, and whether it has one owner.
+        self.structs, self.types = {}, [f"Array<{kind}>" for kind in KINDS]
+        for n in range(random.randint(0, 3)):
+            kinds = random.choices(KINDS * 2 + self.types, k=random.randint(1, 5))
+            while sum(map(self.words, kinds)) > 8:
+                kinds.pop()
+            fields = [(f"b{at}", kind) for at, kind in enumerate(kinds)]
+            single = random.random() < 0.2 or any(map(self.single, kinds))
+            self.structs[f"S{n}"] = fields, single
+            self.types += [f"S{n}", f"S{n}", f"Array<S{n}>"]
+        if random.random() < 0.3:
+            self.types.append(f"Array<{random.choice(self.types)}>")
+        kinds = random.choices(["Int", "Int", "Bool", "String"], k=random.randint(1, 7))
+        kinds += random.sample(self.types, random.choice([0, 0, 1, 2]))
+        fields = [*((f"a{n}", kind) for n, kind in enumerate(kinds)), ("n", "Int"), ("s", "String"), ("calls", "Int")]
+        random.shuffle(fields)
+        self.structs["Row"] = fields, any(map(self.single, kinds))
+
+    def words(self, ty):
+        """The size, roughly."""
+        return sum(self.words(kind) for _, kind in self.structs[ty][0]) if ty in self.structs else 1 if ty in ("Int", "Bool") else 2
+
+    def single(self, ty):
+        """Whether it has one owner and moves."""
+        return ty.startswith("Array<") or ty in self.structs and self.structs[ty][1]
 
     def constant(self, ty):
         if ty == "Int":
@@ -58,20 +87,76 @@ class Writer:
             return str(self.random.choice(NUMBERS) if odd else self.random.randint(-1000, 1000))
         if ty == "Bool":
             return self.random.choice(["true", "false"])
+        if ty in self.structs:
+            return f"{ty}({', '.join(f'{field}: {self.constant(kind)}' for field, kind in self.structs[ty][0])})"
+        if ty.startswith("Array<"):
+            return f"[{', '.join(self.constant(ty[6:-1]) for _ in range(self.random.choice([0] + [1, 2, 3] * 7)))}]"
         if self.random.random() < 0.6:
             return f'"{self.random.choice(TEXTS)}"'
         return f"String#fromInt({self.random.randint(-99, 99_999)})"
 
+    def places(self, scope):
+        """All that can be named, at any depth, as (name in the scope, text, type, may
+        change). Elements of a list get a random index, which can be out of range."""
+        found = []
+
+        def walk(name, text, ty, writes):
+            found.append((name, text, ty, writes))
+            if ty in self.structs:
+                for field, kind in self.structs[ty][0]:
+                    # It ends the program, so only the calls count it.
+                    if field != "calls":
+                        walk(name, f"{text}.{field}", kind, writes)
+            elif ty.startswith("Array<"):
+                walk(name, f"{text}[{self.element(text)}]", ty[6:-1], writes)
+
+        for name, has in scope.items():
+            if has != "none" and self.root(name) not in self.moved:
+                mode, ty = borrowed(has)
+                # The counter of a loop stays its own.
+                walk(name, name, ty, mode != "&" and name[0] != "i")
+        return found
+
+    def root(self, text):
+        """The variable that a place is in. An element of a loop belongs to that of its list."""
+        name = re.match(r"\w+", text)[0]
+        return self.origins.get(name, name)
+
+    def pick(self, scope, fits, writes=False):
+        """One place whose type fits, as (text, type), or None. Each variable is as likely."""
+        found = {}
+        for name, text, ty, may in self.places(scope):
+            if fits(ty) and (may or not writes):
+                found.setdefault(name, []).append((text, ty))
+        return self.random.choice(self.random.choice(list(found.values()))) if found else None
+
+    def beside(self, scope, text):
+        """What is still free while `text` is borrowed to change it: other variables and the
+        fields beside it, but nothing else in the same list."""
+        name = max((name for name in scope if text == name or text.startswith((f"{name}.", f"{name}["))), key=len)
+        rest = dict(scope)
+        mode, ty = borrowed(rest.pop(name))
+        while field := re.match(r"\.(\w+)", text[len(name):]):
+            fields = self.structs[ty][0]
+            rest |= {f"{name}.{other}": f"{mode or '&mut '}{kind}" for other, kind in fields if other not in (field[1], "calls")}
+            name, ty = f"{name}.{field[1]}", dict(fields)[field[1]]
+        return rest
+
+    def reading(self, scope, text):
+        """What later arguments can use while `text` is borrowed. They can read the variable
+        that it is in, but not change any part of it."""
+        return {name: f"&{borrowed(has)[1]}" if self.root(name) == self.root(text) else has for name, has in scope.items()}
+
     def value(self, scope, ty):
-        """Something of this type: a variable, a field of a row, or something new."""
-        found = [name for name, has in scope.items() if has in (ty, f"&{ty}", f"&mut {ty}")]
-        # An element of a list, which can be missing.
-        found += [f"{name}[{self.element(name)}]" for name, has in scope.items() if has.endswith(f"Array<{ty}>")]
-        found += [f"{row}.{field}" for row, has in scope.items() if has.endswith("Row")
-                  for field, kind in self.fields if kind == ty and field != "calls"]
+        """Something of this type: a variable, a part of one, or something new."""
+        if self.nested < 3 and self.random.random() < 0.04 and (taken := self.taken(scope, ty)):
+            return taken
+        if self.single(ty) or ty in self.structs:
+            return self.fresh(scope, ty)
         if ty == "String" and self.random.random() < 0.2:
             return f"String#fromInt({self.value(scope, 'Int')})"
-        return self.random.choice(found) if found and self.random.random() < 0.85 else self.constant(ty)
+        found = self.pick(scope, lambda has: has == ty) if self.random.random() < 0.85 else None
+        return found[0] if found else self.constant(ty)
 
     def new(self, scope, ty):
         self.names += 1
@@ -81,34 +166,33 @@ class Writer:
     def expression(self, scope, ty, depth=2):
         """Operators around values and calls. The calls print, so their order shows."""
         random, chance = self.random, self.random.random()
-        if depth == 0 or chance < 0.25:
+        if depth == 0 or chance < 0.25 or ty not in KINDS:
             return self.value(scope, ty)
         if chance < 0.4 and (call := self.result(scope, ty)):
             return call
         inner = lambda kind: self.expression(scope, kind, depth - 1)
-        # Text in a variable, so its length can say where it ends.
-        texts = [name for name, has in scope.items() if has in ("String", "&String", "&mut String")]
-        if texts and ty != "Bool" and random.random() < 0.15:
-            return self.part(random.choice(texts), ty)
-        lists = [name for name, has in scope.items() if "Array<" in has]
-        if ty == "Int" and lists and random.random() < 0.15:
-            return f"Array#len(&{random.choice(lists)})"
-        words = [name for name in lists if scope[name].endswith("Array<String>")]
-        if ty == "String" and words and random.random() < 0.15:
-            return f"String#join(&{random.choice(words)}, {self.constant('String')})"
+        # Text that has a name, so its length can say where it ends.
+        if ty != "Bool" and random.random() < 0.15 and (text := self.pick(scope, lambda has: has == "String")):
+            return self.part(text[0], ty)
+        if ty == "Int" and random.random() < 0.15 and (some := self.pick(scope, lambda has: has.startswith("Array<"))):
+            return f"Array#len(&{some[0]})"
+        if ty == "String" and random.random() < 0.15 and (words := self.pick(scope, lambda has: has == "Array<String>")):
+            return f"String#join(&{words[0]}, {self.constant('String')})"
         if ty == "String":
             # Mostly something short, so text in a loop grows without doubling each time.
-            more = inner("String") if random.random() < 0.15 else self.constant("String")
-            return f"({inner('String')} + {more})" if chance < 0.8 else f"({more} + {inner('String')})"
+            more = lambda: inner("String") if random.random() < 0.15 else self.constant("String")
+            return f"({inner('String')} + {more()})" if chance < 0.8 else f"({more()} + {inner('String')})"
         if ty == "Int" and random.random() < 0.15:
             return f"String#len({inner('String')})"
         if ty == "Int":
             sign = random.choice("++--*/%-")
             if chance > 0.95:
                 return f"-({inner('Int')})"
+            left = inner("Int")
+            if sign not in "*/%":
+                return f"({left} {sign} {inner('Int')})"
             # Small divisors and products keep most programs alive.
-            right = self.value(scope, "Int") if random.random() < 0.3 else str(random.choice([-3, -1, 1, 2, 7, 10]))
-            return f"({inner('Int')} {sign} {right if sign in '*/%' else inner('Int')})"
+            return f"({left} {sign} {self.value(scope, 'Int') if random.random() < 0.3 else random.choice([-3, -1, 1, 2, 7, 10])})"
         if chance < 0.6:
             return f"({inner('Int')} {random.choice(['<', '<=', '>', '>=', '==', '!='])} {inner('Int')})"
         if chance < 0.7:
@@ -139,32 +223,31 @@ class Writer:
         return None if arguments is None else f"g{n}({', '.join(arguments)})"
 
     def arguments(self, scope, kinds):
-        """One for each parameter, or None if this place can't lend what is needed. What is
-        lent is not used by the others. The same text often goes in twice."""
-        random, free, lent = self.random, dict(scope), {}
+        """One for each parameter, or None if this place can't lend what is needed. Values can
+        still read what is lent. The same text often goes in twice."""
+        free, seen, lent = dict(scope), dict(scope), {}
         for at, kind in enumerate(kinds):
-            if kind.startswith("&"):
-                mode = "mut " if kind.startswith("&mut ") else ""
-                place = self.lendable(free, kind.removeprefix(f"&{mode}"), writes=bool(mode))
+            mode, ty = borrowed(kind)
+            if mode:
+                place = self.pick(free, lambda has: has == ty, writes=mode == "&mut ")
                 if not place:
                     return None
-                name, text = place
-                del free[name]
-                lent[at] = f"&{mode}{text}"
-        return [lent.get(at) or (self.list(free, kind) if kind.startswith("Array<") else self.value(free, kind))
-                for at, kind in enumerate(kinds)]
+                lent[at] = mode + place[0]
+                # Two may read the same.
+                free = self.beside(free, place[0]) | ({place[0]: kind} if mode == "&" else {})
+                seen = self.reading(seen, place[0])
+        return [lent.get(at) or self.value(seen, kind) for at, kind in enumerate(kinds)]
 
-    def lendable(self, scope, ty, writes):
-        """A variable of this type or an element of a list, with the name that is then taken."""
-        fits = lambda has, ty: has in (ty, f"&mut {ty}") or not writes and has == f"&{ty}"
-        # The counter of a loop stays its own.
-        places = [(name, name) for name, has in scope.items() if fits(has, ty) and name[0] != "i"]
-        places += [(name, f"{name}[{self.random.choice(['0', '0', f'Array#len(&{name}) - 1', '1'])}]")
-                   for name, has in scope.items() if ty in KINDS and fits(has, f"Array<{ty}>")]
-        return self.random.choice(places) if places else None
+    def taken(self, scope, ty):
+        """What a place held, with something else left there, or an element that goes."""
+        if self.random.random() < 0.4 and (some := self.pick(scope, lambda has: has == f"Array<{ty}>", writes=True)):
+            return f"Array#remove(&mut {some[0]}, {self.element(some[0])})"
+        if place := self.pick(scope, lambda has: has == ty, writes=True):
+            return f"replace(&mut {place[0]}, {self.fresh(self.reading(scope, place[0]), ty)})"
+        return None
 
-    def list(self, scope, ty):
-        """A new list: written out, copied, or from a function."""
+    def fresh(self, scope, ty):
+        """A value that belongs to nobody yet: built, copied, moved or from a function."""
         self.nested += 1
         try:
             return self.made(scope, ty)
@@ -172,65 +255,98 @@ class Writer:
             self.nested -= 1
 
     def made(self, scope, ty):
-        random, item = self.random, ty[6:-1]
-        known = [name for name, has in scope.items() if has.endswith(ty)]
-        if known and random.random() < 0.4:
-            return f"Array#copy(&{random.choice(known)})"
-        if self.nested < 3 and random.random() < 0.2 and (call := self.result(scope, ty)):
+        random = self.random
+        if ty in KINDS:
+            return self.value(scope, ty)
+        owned = [name for name, has in scope.items() if has == ty and name not in self.moved and name != self.kept]
+        if self.single(ty) and self.moving and owned and random.random() < 0.4:
+            self.moved.append(random.choice(owned))
+            return f"move {self.moved[-1]}"
+        if random.random() < 0.35 and (known := self.pick(scope, lambda has: has == ty)):
+            if not self.single(ty):
+                return known[0]
+            if ty.startswith("Array<") and not self.single(ty[6:-1]):
+                return f"Array#copy(&{known[0]})"
+        if self.nested > 2:
+            return self.constant(ty)
+        if random.random() < 0.2 and (call := self.result(scope, ty)):
             return call
-        return f"[{', '.join(self.expression(scope, item, int(self.nested < 3)) for _ in range(random.choice([1, 2, 3, 3, 5])))}]"
+        if random.random() < 0.1 and (taken := self.taken(scope, ty)):
+            return taken
+        if ty.startswith("Array<"):
+            return f"[{', '.join(self.expression(scope, ty[6:-1], 1) for _ in range(random.choice([0] + [1, 2, 3, 5] * 5)))}]"
+        # They run in the order written, whatever the struct says.
+        fields = random.sample(self.structs[ty][0], len(self.structs[ty][0]))
+        return f"{ty}({', '.join(f'{field}: {self.expression(scope, kind, 1)}' for field, kind in fields)})"
 
     def element(self, name):
         """An index that is mostly right."""
-        return self.random.choice(["0"] * 8 + [f"Array#len(&{name}) - 1"] * 8 + ["1", "1", "2", "-1", f"Array#len(&{name})"])
+        return self.random.choice(["0"] * 60 + [f"Array#len(&{name}) - 1"] * 40 + ["1", "-1", f"Array#len(&{name})"])
 
-    def edit(self, scope, depth):
-        """A statement about a list, if there is one."""
-        random = self.random
-        item = random.choice(KINDS)
-        ty = f"Array<{item}>"
-        owned = [name for name, has in scope.items() if has == ty]
-        changed = owned + [name for name, has in scope.items() if has == f"&mut {ty}"]
-        seen = changed + [name for name, has in scope.items() if has == f"&{ty}"]
-        chance = random.random()
-        if not changed or chance < 0.15:
-            made = self.list(scope, ty)
+    def edit(self, scope):
+        """A statement about something that isn't only a number, a boolean or text."""
+        random, chance = self.random, self.random.random()
+        some = lambda ty: ty != "Row" and ty not in KINDS
+        place = self.pick(scope, some, writes=True)
+        if chance < 0.2 or not place:
+            ty = random.choice(self.types)
+            made = self.fresh(scope, ty)
             return [f"let {self.new(scope, ty)}: {ty} = {made}"]
-        name = random.choice(changed)
-        others = {known: has for known, has in scope.items() if known != name}
-        if chance < 0.35:
-            return [f"Array#push(&mut {name}, {self.expression(others, item)})"]
-        if chance < 0.45:
-            removed = f"Array#remove(&mut {name}, {self.element(name)})"
+        text, ty = place
+        if chance < 0.6 and (many := self.pick(scope, lambda ty: ty.startswith("Array<"), writes=True)):
+            text, item = many[0], many[1][6:-1]
+            if chance < 0.45:
+                return [f"Array#push(&mut {text}, {self.expression(self.reading(scope, text), item)})"]
+            removed = f"Array#remove(&mut {text}, {self.element(text)})"
             return [removed if random.random() < 0.5 else f"let {self.new(scope, item)} = {removed}"]
-        if chance < 0.6:
-            return [f"{name}[{self.element(name)}] = {self.expression(scope, item)}"]
-        if chance < 0.68:
-            fresh = self.list(others, ty)
-            return [f"let {self.new(scope, ty)} = replace(&mut {name}, {fresh})"]
-        if chance < 0.74 and owned:
-            # It is whole again before anything else can look at it.
-            name = random.choice(owned)
-            others = {known: has for known, has in scope.items() if known != name}
-            fresh = self.list(others, ty)
-            return [f"let {self.new(scope, ty)} = move {name}", f"{name} = {fresh}"]
-        if chance < 0.8:
-            return [f"{name} = {self.list(scope, ty)}"]
-        if not depth:
-            return [f"print(Array#len(&{name}))"]
+        if chance < 0.75:
+            old = f"replace(&mut {text}, {self.fresh(self.reading(scope, text), ty)})"
+            return [old if random.random() < 0.3 else f"let {self.new(scope, ty)} = {old}"]
+        return self.assign(scope, text, ty)
+
+    def assign(self, scope, text, ty):
+        # A part can only be stored while the whole is there.
+        self.kept = None if text in scope else self.root(text)
+        value = self.expression(scope, ty)
+        self.kept = None
+        if text in self.moved:
+            self.moved.remove(text)
+        return [f"{text} = {value}"]
+
+    def simple(self, scope, write):
+        """A statement that may move variables away. Each gets a new value, or is not used again."""
+        self.moving = True
+        lines = write()
+        self.moving = False
+        while self.moved:
+            name = self.moved[-1]
+            if name not in self.outer and self.random.random() < 0.5:
+                del scope[name]
+            else:
+                lines.append(f"{name} = {self.fresh(scope, scope[name])}")
+            self.moved.pop()
+        return lines
+
+    def each(self, scope, depth):
+        """A loop over a list, which can be a part of something."""
+        random = self.random
+        writes = random.random() < 0.5
+        place = self.pick(scope, lambda ty: ty.startswith("Array<"), writes)
+        if not place:
+            return []
+        text, item = place[0], place[1][6:-1]
         self.names += 1
-        each, writes = f"e{self.names}", random.random() < 0.5
-        name = random.choice(changed if writes else seen)
-        inner = {known: has for known, has in scope.items() if known != name}
+        name = f"e{self.names}"
+        self.origins[name] = self.root(text)
+        inner = {**self.beside(scope, text), name: f"&mut {item}" if writes else f"&{item}"}
         if not writes:
-            inner[name] = f"&{ty}"
-        inner[each] = f"&mut {item}" if writes else f"&{item}"
+            inner[text] = f"&{place[1]}"
         self.loops += 1
         body = self.block(inner, depth - 1)
         if writes:
-            body.insert(0, f"{each} = {self.expression(inner, item)}")
+            body[:0] = self.assign(inner, name, item)
         self.loops -= 1
-        return [f"for {each} in &{'mut ' * writes}{name} {{", *body, "}"]
+        return [f"for {name} in &{'mut ' * writes}{text} {{", *body, "}"]
 
     def loop(self, scope, depth):
         """A few rounds, now and then with an end that lies before the start."""
@@ -255,41 +371,50 @@ class Writer:
         return [] if arguments is None else [f"f{into}({', '.join(arguments)})"]
 
     def block(self, scope, depth):
-        random, lines, scope = self.random, [], dict(scope)
-        for _ in range(random.randint(1, 6)):
-            chance, rows = random.random(), [name for name, ty in scope.items() if ty in ("Row", "&mut Row")]
-            if chance < 0.35 and rows:
-                field, ty = random.choice([known for known in self.fields if known[0] != "calls"])
-                value = self.expression(scope, ty)
-                lines.append(f"{random.choice(rows)}.{field} = {value}")
-            elif chance < 0.5:
-                ty = random.choice(["Int", "Int", "Bool"])
-                value = self.expression(scope, ty)
-                lines.append(f"let {self.new(scope, ty)} = {value}")
+        outer, self.outer = self.outer, set(scope)
+        lines = self.statements(dict(scope), depth)
+        self.outer = outer
+        return lines
+
+    def statements(self, scope, depth):
+        random, lines = self.random, []
+
+        def store():
+            place = self.pick(scope, lambda ty: ty in KINDS, writes=True)
+            return self.assign(scope, *place) if place else []
+
+        def declare():
+            ty = random.choice(["Int", "Int", "Bool", "String", "String"])
+            value = self.expression(scope, ty)
+            return [f"let {self.new(scope, ty)} = {value}"]
+
+        def show():
+            kinds = random.choices(KINDS, k=random.randint(1, 4))
+            return [f"print({', '.join(self.expression(scope, ty, 1) for ty in kinds)})"]
+
+        for _ in range(random.choice([1, 2, 3, 4, 4])):
+            chance = random.random()
+            if chance < 0.25:
+                lines += self.simple(scope, store)
+            elif chance < 0.4:
+                lines += self.simple(scope, declare)
             elif chance < 0.6:
-                # Replace a variable while others may still have its text.
-                known = [name for name, ty in scope.items() if ty in ("String", "&mut String")]
-                if known and random.random() < 0.4:
-                    lines.append(f"{random.choice(known)} = {self.expression(scope, 'String')}")
-                    continue
-                text = self.expression(scope, "String")
-                lines.append(f"let {self.new(scope, 'String')} = {text}")
-            elif chance < 0.68:
-                lines += self.edit(scope, depth)
-            elif chance < 0.76 and depth:
+                lines += self.simple(scope, lambda: self.edit(scope))
+            elif chance < 0.68 and depth:
                 lines += [f"if {self.expression(scope, 'Bool')} {{", *self.block(scope, depth - 1), "}"]
                 if random.random() < 0.4:
                     lines[-1:] = ["} else {", *self.block(scope, depth - 1), "}"]
-            elif chance < 0.82 and depth:
+            elif chance < 0.74 and depth:
                 lines += self.loop(scope, depth)
-            elif chance < 0.84 and (unused := self.result(scope, random.choice(KINDS + ["Array<Int>", "Array<String>"]))):
-                lines.append(unused)
+            elif chance < 0.8 and depth:
+                lines += self.each(scope, depth)
+            elif chance < 0.83:
+                unused = random.choice([gives for _, gives in self.results] or [None])
+                lines += self.simple(scope, lambda: [call] if (call := self.result(scope, unused)) else [])
             elif chance < 0.88 and self.functions and "calls" in scope:
-                lines += self.call(scope, random.randrange(len(self.functions)))
+                lines += self.simple(scope, lambda: self.call(scope, random.randrange(len(self.functions))))
             else:
-                kinds = random.choices(["Int", "Bool", "String"], k=random.randint(1, 4))
-                values = [self.expression(scope, ty, 1) for ty in kinds]
-                lines.append(f"print({', '.join(values)})")
+                lines += self.simple(scope, show)
         if self.loops and random.random() < 0.15:
             lines.append(random.choice(["break", "continue"]))
         elif depth < 2 and random.random() < 0.06:
@@ -300,36 +425,52 @@ class Writer:
         if self.returns == "status":
             # Now and then it is out of range, which is a panic.
             return f"return {self.random.choice([0, 0, 1, 3, 101, 255, 256, -1])}"
-        if self.returns and self.returns.startswith("Array<"):
-            owned = [name for name, has in scope.items() if has == self.returns]
-            if owned and self.random.random() < 0.6:
-                return f"return move {self.random.choice(owned)}"
-            return f"return {self.list(scope, self.returns)}"
-        return f"return {self.expression(scope, self.returns)}" if self.returns else "return"
+        if not self.returns:
+            return "return"
+        self.moving = True
+        value = self.expression(scope, self.returns)
+        self.moving, self.moved = False, []
+        return f"return {value}"
+
+    def kinds(self, count):
+        """Types of parameters that take, lend or change something."""
+        lent = [f"{mode}{ty}" for ty in KINDS + self.types * 2 for mode in ("", "&", "&mut ")]
+        return [self.random.choice(["Int", "Int", "Bool", "String"] if self.random.random() < 0.5 else lent) for _ in range(count)]
 
     def parameters(self):
         """Up to 15, so some travel on the stack on both processors. A row that can be
         written is the only row."""
-        kinds = [self.random.choice(["Int", "Int", "Bool", "String", "&Row"] * 2 + LENT) for _ in range(self.random.randint(0, 15))]
+        kinds = self.kinds(self.random.randint(0, 15))
         if kinds and self.random.random() < 0.6:
-            kinds = ["Int" if kind == "&Row" else kind for kind in kinds]
             kinds[self.random.randrange(len(kinds))] = "&mut Row"
+        else:
+            kinds = [self.random.choice([kind] * 5 + ["&Row"]) for kind in kinds]
         return {f"p{n}": kind for n, kind in enumerate(kinds)}
 
-    def shorten(self, row):
-        """Text that grows in every call would soon fill the output."""
-        return [line for field, ty in self.fields if ty == "String"
-                for line in (f"if String#len({row}.{field}) > 500 {{", f'{row}.{field} = ""', "}")]
+    def shorten(self, text, ty):
+        """Text and lists that grow in every call would soon fill the output."""
+        if ty == "String":
+            return [f"if String#len({text}) > 500 {{", f'{text} = ""', "}"]
+        if ty in self.structs:
+            return [line for field, kind in self.structs[ty][0] for line in self.shorten(f"{text}.{field}", kind)]
+        if not ty.startswith("Array<"):
+            return []
+        self.names += 1
+        name = f"e{self.names}"
+        inner = self.shorten(name, ty[6:-1])
+        return [f"while Array#len(&{text}) > 9 {{", f"Array#remove(&mut {text}, 0)", "}",
+                *([f"for {name} in &mut {text} {{", *inner, "}"] if inner else [])]
 
     def with_result(self):
         random = self.random
-        kinds = random.choices(["Int", "Int", "Bool", "String", "String"] * 2 + LENT, k=random.randint(0, 9))
+        kinds = self.kinds(random.randint(0, 7))
         if random.random() < 0.4:
             kinds.insert(random.randint(0, len(kinds)), "&mut Row")
-        parameters, gives = {f"q{n}": kind for n, kind in enumerate(kinds)}, random.choice(["Int", "Bool", "String", "String", "Array<Int>", "Array<Bool>", "Array<String>"])
+        parameters, gives = {f"q{n}": kind for n, kind in enumerate(kinds)}, random.choice(KINDS + self.types)
         self.returns = gives
         header = ", ".join(f"{name}: {ty}" for name, ty in parameters.items())
-        written = [line for name, ty in parameters.items() if ty == "&mut Row" for line in self.shorten(name)]
+        written = [line for name, ty in parameters.items() if ty == "&mut Row" for line in self.shorten(name, "Row")]
+        self.outer = set(parameters)
         body = [*written, *self.block(parameters, 2), self.leave(parameters)]
         self.returns = None
         self.results.append((parameters, gives))
@@ -342,14 +483,16 @@ class Writer:
         count, scope = [], dict(parameters)
         if written:
             count = [f"{written}.calls = {written}.calls + 1", f"if {written}.calls > {CALLS} {{", "return", "}"]
-            count += self.shorten(written)
+            count += self.shorten(written, "Row")
             # Only a function that counts may call others.
             scope["calls"] = "none"
         return [f"fn f{n}({header}) {{", *count, *self.block(scope, 2), "}"]
 
     def program(self):
         random = self.random
-        lines = ["struct Row {", *(f"{field}: {ty}" for field, ty in self.fields), "}"]
+        lines = []
+        for name, (fields, single) in random.sample(list(self.structs.items()), len(self.structs)):
+            lines += [f"{'move ' * single}struct {name} {{", *(f"{field}: {ty}" for field, ty in fields), "}"]
         for _ in range(random.randint(0, 3)):
             lines += self.with_result()
         self.functions = [self.parameters() for _ in range(random.randint(1, 4))]
@@ -359,21 +502,25 @@ class Writer:
         lines += ["fn deep(n: Int) {", "if n > 0 {", "deep(n - 1)", "}", "}"]
         self.returns = "status" if random.random() < 0.3 else None
         lines.append("fn main() -> Int {" if self.returns else "fn main() {")
-        rows = {"r0": "Row", "r1": "Row", "calls": "none"}
+        scope = {"r0": "Row", "r1": "Row", "calls": "none"}
         for row in ("r0", "r1"):
-            fields = ", ".join(f"{field}: {'0' if field == 'calls' else self.constant(ty)}" for field, ty in self.fields)
+            fields = ", ".join(f"{field}: {'0' if field == 'calls' else self.constant(ty)}" for field, ty in self.structs["Row"][0])
             lines.append(f"let {row} = Row({fields})")
+        for ty in random.choices(self.types, k=random.randint(0, 4)):
+            lines.append(f"let {self.new(scope, ty)}: {ty} = {self.constant(ty)}")
+        self.outer = set(scope)
         for _ in range(random.randint(1, 4)):
             # A block of its own, whose variables end before the call.
-            lines += ["if true {", *self.block(rows, 2), "}"]
-            lines += self.call(rows, random.randrange(len(self.functions)))
+            lines += ["if true {", *self.block(scope, 2), "}"]
+            lines += self.simple(scope, lambda: self.call(scope, random.randrange(len(self.functions))))
         if random.random() < 0.1:
             # Text that is replaced this often must not pile up.
             lines += ["for i in 0..3000 {", "r0.s = String#fromInt(i)", "}"]
-        if random.random() < 0.02:
+        if random.random() < 0.04:
             # Grows until the memory for lists is used up.
-            some = random.choice(['7', 'true', '"text"', "String#fromInt(i)"])
-            lines += [f"let many = [{some.replace('(i)', '(1)')}]", f"for i in 0..{random.choice([10, 5000, 9000000])} {{",
+            ty = random.choice(KINDS + self.types)
+            some = self.constant(ty)
+            lines += [f"let many: Array<{ty}> = []", f"for i in 0..{random.choice([10, 5000, 9000000])} {{",
                       f"Array#push(&mut many, {some})", "}", "print(Array#len(&many))"]
         if random.random() < 0.03:
             # Doubles until the memory for text is used up, unless it stops before.
@@ -382,8 +529,14 @@ class Writer:
                       "print(String#len(long))"]
         if random.random() < 0.1:
             lines.append(f"deep({random.choice([9000, 9998, 9999, 20_000])})")
-        lines += ["print(r0.n, r0.s, r1.n, r1.s)", *([self.leave(rows)] if self.returns else []), "}"]
+        lines += ["print(r0.n, r0.s, r1.n, r1.s)", *([self.leave(scope)] if self.returns else []), "}"]
         return "\n".join(lines) + "\n"
+
+
+def borrowed(has):
+    """`&mut Int` as `&mut ` and `Int`. The first is empty for an owner."""
+    mode = next((mode for mode in ("&mut ", "&") if has.startswith(mode)), "")
+    return mode, has.removeprefix(mode)
 
 
 def compare(sugu, folder, seed):
