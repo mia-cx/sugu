@@ -38,3 +38,13 @@ The [command test](../../examples/photo/tests/plugin.rs) changes the plugin
 file between calls to the same binary. A loop that runs out of fuel on the
 second row, a short row, an invalid channel and a request for standard
 input all leave the input and the previous output intact.
+
+## Half the size
+
+[Half the size](../../examples/photo/half.sg) takes two rows and returns a shorter one. The same
+megapixel took 571 ms (567 to 575 in three runs), again nearly all of it in the interpreter.
+On opaque noise with even sides, all bytes matched Ditherette's area resize.
+
+A fixed budget didn't fit both plugins. The default of 1,000,000 units of fuel was enough for
+Bayer on the widest row, but not for two such rows here. So the host gives 500 units per pixel
+of width now. A loop without an end still stops.
