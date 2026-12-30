@@ -15,7 +15,7 @@ use sugu::Runtime;
 mod picture;
 mod plugin;
 use picture::{OpenError, Picture};
-use plugin::Run;
+use plugin::{Plugin, Run};
 
 fn runtime() -> Result<Runtime, sugu::RegisterError> {
     let mut runtime = Runtime::new();
@@ -67,15 +67,13 @@ fn run() -> Result<(), Box<dyn Error>> {
             for half in halves.chunks(2) {
                 let half = std::fs::read_to_string(&half[1])?;
                 let (width, height, pixels) =
-                    plugin::shrink(&half, &picture.pixels, picture.width, run)?;
+                    Plugin::new(&half, "shrink", run)?.shrink(&picture.pixels, picture.width)?;
                 picture = Picture::new(width, height, pixels);
             }
-            picture.pixels = plugin::apply(
-                &source,
+            picture.pixels = Plugin::new(&source, "apply", run)?.apply(
                 &picture.pixels,
                 picture.width,
                 strength,
-                Run::Generated,
             )?;
             picture.match_palette();
             picture
@@ -110,7 +108,10 @@ mod tests {
     /// Runs the plugin both ways, which must agree also when it fails.
     fn apply(source: &str, pixels: &[u8], width: u32, strength: i32) -> Result<Vec<u8>, String> {
         let [slow, fast] = [Run::Interpreted, Run::Generated].map(|run| {
-            plugin::apply(source, pixels, width, strength, run).map_err(|e| e.to_string())
+            let mut plugin = Plugin::new(source, "apply", run).map_err(|e| e.to_string())?;
+            plugin
+                .apply(pixels, width, strength)
+                .map_err(|e| e.to_string())
         });
         assert!(slow == fast, "the two ways differ");
         fast
@@ -119,8 +120,10 @@ mod tests {
     type Shrunk = (u32, u32, Vec<u8>);
 
     fn shrink(source: &str, pixels: &[u8], width: u32) -> Result<Shrunk, String> {
-        let [slow, fast] = [Run::Interpreted, Run::Generated]
-            .map(|run| plugin::shrink(source, pixels, width, run).map_err(|e| e.to_string()));
+        let [slow, fast] = [Run::Interpreted, Run::Generated].map(|run| {
+            let mut plugin = Plugin::new(source, "shrink", run).map_err(|e| e.to_string())?;
+            plugin.shrink(pixels, width).map_err(|e| e.to_string())
+        });
         assert!(slow == fast, "the two ways differ");
         fast
     }

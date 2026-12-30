@@ -7,10 +7,10 @@ file takes 1.1 seconds. Both give the same bytes.
 | --- | --- | --- |
 | Each row unchanged | 26 ms | 5 ms |
 | [Bayer](../../examples/photo/bayer.sg) | 1.1 s | 92 ms |
-| [Half the size](../../examples/photo/half.sg) | 541 ms | 50 ms |
+| [Half the size](../../examples/photo/half.sg) | 582 ms | 50 ms |
 
 A photo of 3462 × 2309 pixels, made half its size and then dithered, took 0.67 s instead of
-5.1 s. That is the whole command, with reading the JPEG, matching the colours and writing the PNG.
+6.6 s. That is the whole command, with reading the JPEG, matching the colours and writing the PNG.
 
 ## Run it
 
@@ -26,7 +26,7 @@ image. File handling and palette matching are outside the measurement. It takes 
 of five runs, and stops if the two ways differ or a supported system uses the interpreter for both.
 
 The table is from Linux amd64 with a Ryzen 9 7950X. Three runs of the benchmark differed by at
-most 1 ms for machine code. Apple silicon isn't measured yet.
+most 2 ms for machine code. Apple silicon isn't measured yet.
 
 [Which functions get machine code](../embedding.md#machine-code) is in the embedding guide.
 

@@ -102,7 +102,7 @@ let script = runtime.compile_entry("fn half(row: Array<Int>) -> Array<Int> {
 let row: Vec<i32> = runtime.call_as(&script, "half", (vec![8, 6],))?;
 ```
 
-The function gets machine code if all of this holds:
+Only functions like these can get machine code:
 
 - It takes up to four parameters, each an `Int` or an `Array<Int>`, and returns an
   `Array<Int>`. None of them is a borrow.
@@ -117,10 +117,11 @@ The function gets machine code if all of this holds:
   on x86-64 and macOS on Apple silicon.
 - The system allows new executable memory.
 
-Functions that it never calls don't matter. In every other case, also if no function has that
-name, the script compiles as usual and the interpreter runs it. Results, fuel, limits and
-errors are the same both ways. The generated functions use at most 64 KiB of the calling
-thread's stack, plus what the runtime's own helpers need.
+Functions that it never calls don't matter. A function with very many variables or a lot of
+code can still be too large. In that and every other case, also if no function has that name,
+the script compiles as usual and the interpreter runs it. Results, fuel, limits and errors
+are the same both ways. The generated functions use at most 64 KiB of the calling thread's
+stack, plus what the runtime's own helpers need.
 
 `compile` never makes executable memory, also in a build that has the generator. The
 [trust model](#trust-model) says when to prefer it.

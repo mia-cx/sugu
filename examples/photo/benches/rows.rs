@@ -5,7 +5,7 @@ mod plugin;
 
 use std::time::{Duration, Instant};
 
-use plugin::Run;
+use plugin::{Plugin, Run};
 
 const SIDE: u32 = 1000;
 const IDENTITY: &str =
@@ -28,10 +28,12 @@ fn median<T: PartialEq>(run: impl Fn() -> T) -> (Duration, T) {
     (time, result)
 }
 
-fn compare<T: PartialEq>(name: &str, source: &str, entry: &str, run: impl Fn(Run) -> T) {
-    let (slow, expected) = median(|| run(Run::Interpreted));
-    let script = sugu::Runtime::new().compile_entry(source, entry).unwrap();
-    if !script.generated() {
+/// `run` tells whether the plugin that it timed had machine code, and what it made.
+fn compare<T: PartialEq>(name: &str, run: impl Fn(Run) -> (bool, T)) {
+    let (slow, (_, expected)) = median(|| run(Run::Interpreted));
+    let (fast, (generated, got)) = median(|| run(Run::Generated));
+    assert!(got == expected, "{name} differs");
+    if !generated {
         println!("{name}: {slow:.1?} interpreted, no machine code here");
         // Falling back without a word would look like a slow generator.
         let supported = cfg!(all(target_os = "linux", target_arch = "x86_64"))
@@ -39,8 +41,6 @@ fn compare<T: PartialEq>(name: &str, source: &str, entry: &str, run: impl Fn(Run
         assert!(!supported, "{name} should have machine code on this system");
         return;
     }
-    let (fast, got) = median(|| run(Run::Generated));
-    assert!(got == expected, "{name} differs");
     println!("{name}: {slow:.1?} interpreted, {fast:.1?} as machine code");
 }
 
@@ -48,11 +48,15 @@ fn main() {
     let pixels: Vec<u8> = (0..SIDE * SIDE * 4).map(|i| (i * 73) as u8).collect();
     let pixels = &pixels;
     for (name, source) in [("identity", IDENTITY), ("Bayer", BAYER)] {
-        compare(name, source, "apply", |run| {
-            plugin::apply(source, pixels, SIDE, 1000, run).unwrap()
+        compare(name, |run| {
+            let mut plugin = Plugin::new(source, "apply", run).unwrap();
+            let made = plugin.apply(pixels, SIDE, 1000).unwrap();
+            (plugin.script.generated(), made)
         });
     }
-    compare("half size", HALF, "shrink", |run| {
-        plugin::shrink(HALF, pixels, SIDE, run).unwrap()
+    compare("half size", |run| {
+        let mut plugin = Plugin::new(HALF, "shrink", run).unwrap();
+        let made = plugin.shrink(pixels, SIDE).unwrap();
+        (plugin.script.generated(), made)
     });
 }
