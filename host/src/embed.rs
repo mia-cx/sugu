@@ -173,6 +173,7 @@ impl Runtime {
     /// statement and loop iteration costs one unit. Removing an element
     /// costs one more per group of up to 64 elements shifted. Copying an
     /// array costs one more per element and per field, including nested fields.
+    /// Sending or receiving a `Vec<i32>` with [`Runtime::call_as`] costs one per item.
     /// Copying a struct of more than 8 values costs one more per 8 further ones,
     /// and so does a constructor, call or `print` with more than 8 of them.
     /// Building, comparing, printing or exporting text costs one per started

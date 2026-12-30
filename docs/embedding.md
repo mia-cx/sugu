@@ -123,7 +123,7 @@ when there is one certain edit. `CompileError::Internal` reports a compiler bug.
 | Variant | Meaning | Did anything run? |
 | --- | --- | --- |
 | `UnknownFunction` | The script has no function by that name. | No |
-| `Arguments` | Wrong argument count or types, a string over 2,147,483,647 bytes, or a non-scalar result. | No |
+| `Arguments` | Wrong argument count, unsupported types, a string over 2,147,483,647 bytes, or an integer array over 2,147,483,647 items. | No |
 | `ForeignScript` | Another runtime compiled the script. | No |
 | `MissingService` | The function [needs input or files](alpha.md#what-a-function-needs), itself or through what it calls, and the host set none. | No |
 | `Panic { message, span, module }` | `integer overflow`, `division by zero`, `index out of range`, `slice out of range`, `slice splits a character`, `call depth limit exceeded`, `out of memory`, `out of stack space` or `cannot read input`. | Yes |
@@ -367,7 +367,7 @@ thread.
 
 ## Not included
 
-Imports from other files, structs and arrays as arguments or results, host functions with
-more than four parameters,
+Imports from other files, script-defined structs or arrays other than `Array<Int>`
+as arguments or results, host functions with more than four parameters,
 reentrant callbacks, async or suspended execution, hot reloading, a JIT, and
 total process memory or wall-clock time budgets.
