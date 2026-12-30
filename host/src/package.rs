@@ -534,7 +534,14 @@ struct Input {
     name: String,
     path: PathBuf,
     source: String,
-    checked: Option<(Digest, Option<incremental::Record>)>,
+    checked: Option<Checked>,
+}
+
+struct Checked {
+    // Machine code can move between packages. Only the check key includes the path.
+    source: Digest,
+    key: Digest,
+    record: Option<incremental::Record>,
 }
 
 /// Reading and hashing the whole package costs most of a warm check. Use a
@@ -542,8 +549,13 @@ struct Input {
 fn lookup(checks: &Checks, inputs: &mut [Input], kind: Kind) {
     let fill = |chunk: &mut [Input]| {
         for input in chunk {
-            let key = checks.key(&input.path, &input.name, &input.source, kind);
-            input.checked = Some((key, checks.load(&key)));
+            let source = sha256(&[input.source.as_bytes()]);
+            let key = checks.key(&input.path, &input.name, &source, kind);
+            input.checked = Some(Checked {
+                source,
+                key,
+                record: checks.load(&key),
+            });
         }
     };
     if inputs.len() < 8 {
@@ -644,10 +656,13 @@ fn load(root: &Path, scope: Scope, checks: Option<&Checks>) -> Result<Loaded, Er
         for input in inputs {
             let name: Rc<str> = input.name.into();
             if matches!(scope, Scope::Run) {
-                let digest = sha256(&[input.source.as_bytes()]);
+                let digest = input.checked.as_ref().map_or_else(
+                    || sha256(&[input.source.as_bytes()]),
+                    |checked| checked.source,
+                );
                 loaded.sources.insert(name.clone(), digest);
             }
-            if let Some((key, record)) = input.checked {
+            if let Some(Checked { key, record, .. }) = input.checked {
                 loaded.keys.insert(name.clone(), key);
                 if let Some(record) = record
                     .filter(|record| !matches!(scope, Scope::Main) || record.c_digest.is_some())
