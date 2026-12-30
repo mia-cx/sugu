@@ -69,17 +69,19 @@ pub(super) extern "C" fn assign(rt: &mut Runtime, slot: &mut usize, next: usize)
     }
 }
 
+pub(super) const INT: u32 = 0;
+pub(super) const TEXT: u32 = 1;
+pub(super) const BOOL: u32 = 2;
+
 /// A failed write uses the same cleanup path as a panic.
-pub(super) extern "C" fn print(
-    rt: &mut Runtime,
-    value: usize,
-    string: usize,
-    last: usize,
-) -> usize {
-    let result = if string == 0 {
-        write!(rt.output, "{}", value as i32)
-    } else {
-        rt.output.write_all(rt.strings[value - 1].value.as_bytes())
+pub(super) extern "C" fn print(rt: &mut Runtime, value: usize, kind: u32, last: usize) -> usize {
+    let result = match kind {
+        INT => write!(rt.output, "{}", value as i32),
+        TEXT => rt.output.write_all(rt.strings[value - 1].value.as_bytes()),
+        BOOL => rt
+            .output
+            .write_all(if value == 0 { b"false" } else { b"true" }),
+        _ => unreachable!(),
     };
     let separator = if last == 0 { b' ' } else { b'\n' };
     if let Err(error) = result.and_then(|()| rt.output.write_all(&[separator])) {

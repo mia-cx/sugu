@@ -125,11 +125,7 @@ fn execute(args: &[OsString]) -> ExitCode {
                 Ok(outcome) => outcome,
                 Err(message) => return fail(&message),
             };
-            match (outcome.result, out.flush()) {
-                (Ok(Some((module, span, message))), _) => panic_at(&source, &module, span, message),
-                (Err(error), _) | (Ok(None), Err(error)) => program_output_error(error),
-                (Ok(None), Ok(())) => ExitCode::SUCCESS,
-            }
+            finish_run(&source, outcome.result, &mut out)
         }
         Cli::Help => write_stdout(format!("{USAGE}\n").as_bytes()),
         Cli::Version => write_stdout(format!("sugu {}\n", env!("CARGO_PKG_VERSION")).as_bytes()),
@@ -634,6 +630,14 @@ fn run(
         &mut err,
     );
     drop(err);
+    finish_run(path, result, &mut out)
+}
+
+fn finish_run(
+    path: &Path,
+    result: Result<u8, (std::rc::Rc<str>, Trap)>,
+    out: &mut impl Write,
+) -> ExitCode {
     // Flush before reporting a panic so stdout output precedes it.
     let flushed = out.flush();
     match (result, flushed) {

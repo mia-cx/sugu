@@ -36,27 +36,31 @@ On Linux amd64 or Apple silicon, run the two-module program from
 
 ```sh
 cargo run --features direct -- direct host/tests/direct
+cargo run --features direct -- direct tests/run/bayer.sg
 cargo test --features direct --bin sugu --test direct
+cargo test --features direct --test conformance direct_matches_the_written_scalar_results
 ```
 
-The first command prints `36 37` twice. The second also tries the call with
-its final argument set to `true`. That run prints one line, then panics at
+The first command prints `36 37` twice. The second prints all 64 ranks of
+Ditherette's Bayer matrix. The tests also try the first program with its
+final argument set to `true`. That run prints one line, then panics at
 `edit.sg:23:23`. The tests check both runs against written results and record
 when each of the three text buffers loses its last owner.
 
 The experimental command generates machine code in memory from checked Sugu.
-Start with a parameterless `main`. Procedures can call each other recursively
-and pass borrowed flat structs on to other procedures. The same 10,000-call
+Start with a parameterless `main` that can return an integer exit status.
+Functions can return `Int` or `Bool`, call each other recursively and pass
+borrowed flat structs on to other functions. The same 10,000-call
 limit applies as in the interpreter. Each procedure gets a stack frame sized
 for its arguments, locals and temporaries. The generator refuses a program
-before it starts if any frame needs more than 4,080 bytes.
+before it starts if any frame needs more than 4,080 bytes. Generated code
+is limited to 512 KiB per function and 128 MiB for the whole program.
 
 Try a range or `while` loop with `break`, `continue`, `if`/`else` and early
-`return`. The generator supports checked addition, integer comparisons, boolean
-equality, `String#fromInt` and printing integers and text. It refuses unsupported
-operations before execution. Use only trusted inputs. Normal builds omit this
-command.
+`return`. The generator supports checked integer arithmetic, comparisons,
+boolean logic, `String#fromInt` and printing integers, booleans and text.
+It refuses unsupported operations before execution. Use only trusted inputs.
+Normal builds omit this command.
 
 On Linux amd64, `sh bench/direct-size.sh` builds the same revision twice.
 The enabled compiler must fit in 2 MiB and the difference in 128 KiB.
-This proof leaves the 50,000-line development build timings open.

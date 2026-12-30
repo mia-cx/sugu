@@ -42,6 +42,7 @@ pub(super) unsafe fn execute(
     code: &[u8],
     start: usize,
     runtime: &mut Runtime,
+    result: &mut usize,
 ) -> io::Result<usize> {
     #[cfg(target_os = "linux")]
     let (access, flags) = (READ | WRITE, PRIVATE | 0x20); // MAP_ANONYMOUS
@@ -71,8 +72,8 @@ pub(super) unsafe fn execute(
         }
         // SAFETY: the encoder supplies the entry ABI. The mapping remains
         // executable and the runtime exclusively borrowed for the whole call.
-        let entry: unsafe extern "C" fn(&mut Runtime, usize) -> usize =
+        let entry: unsafe extern "C" fn(&mut Runtime, usize, &mut usize) -> usize =
             std::mem::transmute(address.byte_add(start));
-        Ok(entry(runtime, MAX_CALL_DEPTH as usize))
+        Ok(entry(runtime, MAX_CALL_DEPTH as usize, result))
     }
 }

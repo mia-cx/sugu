@@ -1,4 +1,5 @@
-//! A call passes the runtime, remaining depth and one word per argument.
+//! A call passes the runtime, remaining depth, a pointer to the caller's
+//! result slot and one word per argument.
 //! A nonzero return unwinds through every caller's cleanup block.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[path = "amd64.rs"]
@@ -12,12 +13,14 @@ mod runtime;
 use arch::{A, ARGS, B, FP, SP};
 use runtime::Runtime;
 use std::collections::BTreeMap;
-use std::io::{self, Write};
+use std::io::Write;
 use std::rc::Rc;
 use sugu::Span;
+use sugu::interp::Trap;
 use sugu::ir::{
-    Argument, BinOp, Callee, Function, Mode, Offset, Operand, PANIC_CALL_DEPTH, PANIC_OVERFLOW,
-    Place, Program, Rvalue, Step, Stmt, Symbol, TextOp, Ty,
+    Argument, BinOp, Callee, Function, Mode, Offset, Operand, PANIC_CALL_DEPTH,
+    PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, PANIC_STATUS, Place, Program, Rvalue, Step, Stmt, Symbol,
+    TextOp, Ty,
 };
 
 // Leave space for the saved frame pointer and return address in 4 KiB.
@@ -26,13 +29,20 @@ const ALIGNMENT: usize = 16;
 const WORD: usize = 8;
 const MAX_FRAME: usize = 4096 - 2 * WORD;
 const FRAME_TOO_LARGE: &str = "direct generator stack frame exceeds 4080 bytes";
-// SP points at outgoing stack arguments. Three private words follow them.
-const CONTEXT: usize = 16;
+// SP points at outgoing stack arguments. Both ABIs have enough argument
+// registers to leave room for the result pointer and three private words.
+const MAX_PARAMS: usize = 16;
+const HIDDEN: usize = 3;
+const RESULT: usize = 15;
+const _: () = assert!(MAX_PARAMS + HIDDEN <= ARGS.len() + RESULT);
+const CONTEXT: usize = RESULT + 1;
 const DEPTH: usize = CONTEXT + 1;
 const STATUS: usize = DEPTH + 1;
 const FIRST_LOCAL: usize = STATUS + 1;
-// Even conditional branches can reach across the whole mapping on ARM64.
-const MAX_CODE: usize = 512 * 1024;
+// Only calls cross function boundaries. On ARM64, BL has a signed
+// 26-bit word displacement and conditional branches have 19 bits.
+const MAX_FUNCTION: usize = 512 * 1024;
+const MAX_CODE: usize = 128 * 1024 * 1024;
 const UNSUPPORTED: &str = "program outside the direct generator's supported subset";
 type Result<T> = std::result::Result<T, &'static str>;
 type Site = (Rc<str>, Span, &'static str);
@@ -43,6 +53,7 @@ enum Branch {
     Zero,
     Nonzero,
     NoOverflow,
+    Equal,
 }
 
 #[derive(Default)]
@@ -75,7 +86,7 @@ struct Generator<'a> {
 }
 
 pub(super) struct Outcome {
-    pub result: io::Result<Option<Site>>,
+    pub result: std::result::Result<u8, (Rc<str>, Trap)>,
     #[cfg(test)]
     releases: Vec<(String, usize)>,
 }
@@ -96,6 +107,9 @@ pub(super) fn run(
     for (module, file) in &program.modules {
         for (name, function) in &file.functions {
             let start = generator.function(module, function)?;
+            if generator.code.0.len() > MAX_CODE {
+                return Err("direct generator code limit exceeded".into());
+            }
             targets.insert((module, name), start);
         }
     }
@@ -106,19 +120,33 @@ pub(super) fn run(
     }
     let start = targets[&(&entry.module, &entry.name)];
     let mut runtime = Runtime::new(output);
+    let mut result = 0;
     // SAFETY: all calls target complete procedures. Main takes only the
-    // two hidden arguments. At MAX_CALL_DEPTH, 10,000 calls of at most
+    // three hidden arguments. At MAX_CALL_DEPTH, 10,000 calls of at most
     // 4 KiB use less than 40 MiB of the CLI worker's 512 MiB stack.
-    let status = unsafe { memory::execute(&generator.code.0, start, &mut runtime) }
+    let status = unsafe { memory::execute(&generator.code.0, start, &mut runtime, &mut result) }
         .map_err(|error| format!("cannot run generated code: {error}"))?;
     if !runtime.all_released() {
         return Err("direct generator left owned text alive".into());
     }
+    let result = if let Some(error) = runtime.error {
+        Err((entry.module.clone(), Trap::Output(error)))
+    } else if let Some(id) = status.checked_sub(1) {
+        let (module, span, message) = generator.traps[id].clone();
+        Err((module, Trap::Panic { message, span }))
+    } else {
+        u8::try_from(result as i32).map_err(|_| {
+            (
+                entry.module.clone(),
+                Trap::Panic {
+                    message: PANIC_STATUS,
+                    span: main.origin,
+                },
+            )
+        })
+    };
     Ok(Outcome {
-        result: match runtime.error {
-            Some(error) => Err(error),
-            None => Ok(status.checked_sub(1).map(|id| generator.traps[id].clone())),
-        },
+        result,
         #[cfg(test)]
         releases: runtime.releases,
     })
@@ -126,7 +154,7 @@ pub(super) fn run(
 
 impl<'p> Generator<'p> {
     fn function(&mut self, module: &Rc<str>, f: &'p Function) -> Result<usize> {
-        if f.ret.is_some() || f.param_modes.len() > CONTEXT {
+        if !matches!(f.ret, None | Some(Ty::Int | Ty::Bool)) || f.param_modes.len() > MAX_PARAMS {
             return Err(UNSUPPORTED);
         }
         let mut locals = Vec::new();
@@ -170,8 +198,11 @@ impl<'p> Generator<'p> {
         // Touch the new frame immediately so calls cannot skip a guard page.
         self.code.store(ARGS[0], SP, CONTEXT);
         self.code.store(ARGS[1], SP, DEPTH);
+        if f.ret.is_some() {
+            self.code.store(ARGS[2], SP, RESULT);
+        }
         for (i, &slot) in locals.iter().take(f.param_modes.len()).enumerate() {
-            let arg = i + 2;
+            let arg = i + HIDDEN;
             if let Some(&reg) = ARGS.get(arg) {
                 self.code.store(reg, SP, slot);
             } else {
@@ -185,6 +216,7 @@ impl<'p> Generator<'p> {
             self.code.store(A, SP, slot);
         }
         let mut body = Body {
+            start,
             code: &mut self.code,
             calls: &mut self.calls,
             traps: &mut self.traps,
@@ -209,8 +241,8 @@ impl<'p> Generator<'p> {
         }
         self.code.load(A, SP, STATUS);
         self.code.leave();
-        if self.code.0.len() > MAX_CODE {
-            return Err("direct generator code limit exceeded");
+        if self.code.0.len() - start > MAX_FUNCTION {
+            return Err("direct generator function limit exceeded");
         }
         Ok(start)
     }
@@ -222,6 +254,7 @@ struct Loop {
 }
 
 struct Body<'a, 'p> {
+    start: usize,
     code: &'a mut Code,
     calls: &'a mut Vec<(usize, &'p Symbol)>,
     traps: &'a mut Vec<Site>,
@@ -305,8 +338,28 @@ impl Body<'_, '_> {
                 self.code.argument(1);
                 self.code.helper(runtime::from_int as *const () as usize);
             }
+            Rvalue::Call {
+                callee: Callee::Fn(id),
+                args,
+                span,
+                ..
+            } => {
+                return self.call(*id, args, *span, self.locals[dst]);
+            }
+            Rvalue::Neg { operand, span } => {
+                self.operand(*operand)?;
+                self.code.negate();
+                self.require(Branch::NoOverflow, *span, PANIC_OVERFLOW);
+            }
+            Rvalue::Not(operand) => {
+                self.operand(*operand)?;
+                self.code.invert_bool();
+            }
             Rvalue::Binary { op, lhs, rhs, span } => {
                 self.operand(*rhs)?;
+                if matches!(op, BinOp::Div | BinOp::Rem) {
+                    self.require(Branch::Nonzero, *span, PANIC_DIVIDE_BY_ZERO);
+                }
                 self.code.copy(B, A);
                 self.operand(*lhs)?;
                 match op {
@@ -314,10 +367,22 @@ impl Body<'_, '_> {
                         self.code.add();
                         self.require(Branch::NoOverflow, *span, PANIC_OVERFLOW);
                     }
+                    BinOp::Sub => {
+                        self.code.subtract();
+                        self.require(Branch::NoOverflow, *span, PANIC_OVERFLOW);
+                    }
+                    BinOp::Mul => {
+                        let fits = self.code.multiply();
+                        self.require(fits, *span, PANIC_OVERFLOW);
+                    }
+                    BinOp::Div => {
+                        self.code.divide(false);
+                        self.require(Branch::Equal, *span, PANIC_OVERFLOW);
+                    }
+                    BinOp::Rem => self.code.divide(true),
                     BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::Eq | BinOp::Ne => {
                         self.code.compare(*op)
                     }
-                    _ => return Err(UNSUPPORTED),
                 }
             }
             _ => return Err(UNSUPPORTED),
@@ -325,8 +390,8 @@ impl Body<'_, '_> {
         self.store(dst, None)
     }
 
-    fn call(&mut self, id: usize, args: &[Argument], span: Offset) -> Result<()> {
-        if args.len() > CONTEXT {
+    fn call(&mut self, id: usize, args: &[Argument], span: Offset, result: usize) -> Result<()> {
+        if args.len() > MAX_PARAMS {
             return Err(UNSUPPORTED);
         }
         // Load the lowest registers last. The result register doubles as
@@ -344,8 +409,9 @@ impl Body<'_, '_> {
                 }
                 _ => return Err(UNSUPPORTED),
             }
-            self.code.argument(i + 2);
+            self.code.argument(i + HIDDEN);
         }
+        self.code.address(ARGS[2], SP, result);
         // The current frame counts towards the limit. No global counter
         // needs restoring on early returns or panics.
         self.code.constant(u32::MAX);
@@ -363,8 +429,8 @@ impl Body<'_, '_> {
 
     fn statements(&mut self, body: &[Stmt], mut enclosing: Option<&mut Loop>) -> Result<()> {
         for stmt in body {
-            if self.code.0.len() > MAX_CODE {
-                return Err("direct generator code limit exceeded");
+            if self.code.0.len() - self.start > MAX_FUNCTION {
+                return Err("direct generator function limit exceeded");
             }
             match stmt {
                 Stmt::Assign { dst, value } => self.assign(*dst, value)?,
@@ -388,11 +454,13 @@ impl Body<'_, '_> {
                         self.store(*id, None)?;
                     }
                 }
+                // Discarded scalar results may use the status slot. Its
+                // value is written only once this procedure is exiting.
                 Stmt::Call {
                     callee: Callee::Fn(id),
                     args,
                     span,
-                } => self.call(*id, args, *span)?,
+                } => self.call(*id, args, *span, STATUS)?,
                 Stmt::If {
                     cond,
                     then_body,
@@ -436,7 +504,12 @@ impl Body<'_, '_> {
                     let back = self.code.branch(Branch::Always);
                     self.code.patch_to(back, current.start);
                 }
-                Stmt::Return(None) => {
+                Stmt::Return(value) => {
+                    if let Some(value) = value {
+                        self.operand(*value)?;
+                        self.code.load(B, SP, RESULT);
+                        self.code.store(A, B, 0);
+                    }
                     self.code.constant(0);
                     self.exits.push(self.code.branch(Branch::Always));
                 }
@@ -445,13 +518,15 @@ impl Body<'_, '_> {
                     error: false,
                 } if !values.is_empty() => {
                     for (i, &op) in values.iter().enumerate() {
-                        let ty = self.f.operand_ty(op);
-                        if !matches!(ty, Ty::Int | Ty::String) {
-                            return Err(UNSUPPORTED);
-                        }
+                        let kind = match self.f.operand_ty(op) {
+                            Ty::Int => runtime::INT,
+                            Ty::String => runtime::TEXT,
+                            Ty::Bool => runtime::BOOL,
+                            _ => return Err(UNSUPPORTED),
+                        };
                         self.code.constant((i + 1 == values.len()).into());
                         self.code.argument(3);
-                        self.code.constant((ty == Ty::String).into());
+                        self.code.constant(kind);
                         self.code.argument(2);
                         self.operand(op)?;
                         self.code.argument(1);
