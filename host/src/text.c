@@ -3,6 +3,7 @@
    receive its own copy of the bytes. */
 #if defined(SUGU_COUNTED) && !SUGU_COUNTED
 #define retain_sugu_str(s) (s)
+#define copy_sugu_str(p, src) (*(p) = *(src))
 #define drop_sugu_str(p) ((void)(p))
 #define store_sugu_str(slot, next) (*(slot) = (next))
 #else
@@ -23,6 +24,15 @@ static inline void drop_sugu_str(sugu_str *s) {
 static inline void store_sugu_str(sugu_str *slot, sugu_str next) {
     sugu_str old = *slot;
     *slot = next;
+    drop_sugu_str(&old);
+}
+
+/* Keep the copy together. Reading the ownership bit from the source can
+   make GCC split an entire struct on every iteration of a preceding loop. */
+static inline void copy_sugu_str(sugu_str *slot, const sugu_str *src) {
+    sugu_str old = *slot;
+    *slot = *src;
+    retain_sugu_str(slot);
     drop_sugu_str(&old);
 }
 
