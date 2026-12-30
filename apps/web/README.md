@@ -1,14 +1,15 @@
 # sugu.sh
 
-One static page. The waves in the picture are a Sugu function that visitors can
-edit; the interpreter from `host/` runs it in their browser as WebAssembly.
+One static page. Everything that moves in the picture is moved by Sugu functions that
+visitors can edit. The interpreter from `host/` runs them in their browser as WebAssembly.
+`sun-*.webp` is the sun without the hills in front of it; `ridge.webp` hides what they cover.
 
 Once: `pnpm install` and `rustup target add wasm32-unknown-unknown`. Then, in this
 folder:
 
 ```sh
 pnpm dev                 # builds the interpreter and serves the page
-pnpm build && pnpm test  # runs the starting waves and checks the redirects
+pnpm build && pnpm test  # runs the starting functions and checks the redirects
 ```
 
 ## Publishing
@@ -22,4 +23,4 @@ pnpm build && pnpm test  # runs the starting waves and checks the redirects
 The version here is the website's, not the language's.
 
 GPT-6.3 Astra designed the page. Claude Opus 5.6 built the engine and redrew the
-boat with gpt-image-2.5.
+boat with gpt-image-2.5, then cut the print into layers so that it can move.

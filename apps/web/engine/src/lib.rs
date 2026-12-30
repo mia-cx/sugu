@@ -4,15 +4,15 @@
 use std::cell::RefCell;
 use sugu::{CompileError, Runtime, Script, Value};
 
-/// Steps one row may take before it is stopped, so a slip in the editor ends
+/// Steps one call may take before it is stopped, so a slip in the editor ends
 /// with a message.
-const FUEL_PER_ROW: u64 = 20_000;
+const FUEL_PER_CALL: u64 = 20_000;
 
 #[derive(Default)]
 struct State {
     runtime: Runtime,
     script: Option<Script>,
-    rows: Vec<i32>,
+    results: Vec<i32>,
     error: String,
 }
 
@@ -53,26 +53,32 @@ pub unsafe extern "C" fn compile(source: *mut u8, len: usize) -> bool {
     })
 }
 
-/// Calls the script's `pixel(x: 0, y, t)` for each row from the top. False
-/// when a call fails, with the reason in the error text.
+/// Calls `name(number, t)` for each number from 0 to `count`, or `name(t)` once
+/// when `count` is 0. False when a call fails, with the reason in the error text.
+///
+/// # Safety
+/// `name` comes from [`alloc`] with the same `len` and isn't used again.
 #[unsafe(no_mangle)]
-pub extern "C" fn move_rows(count: i32, t: i32) -> bool {
+pub unsafe extern "C" fn call(name: *mut u8, len: usize, count: i32, t: i32) -> bool {
+    let name = unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(name, len)) };
+    let name = String::from_utf8_lossy(&name);
     STATE.with_borrow_mut(|state| {
         let Some(script) = &state.script else {
             state.error = "nothing has compiled yet".into();
             return false;
         };
-        state.runtime.set_fuel(FUEL_PER_ROW);
-        state.rows.clear();
-        for y in 0..count {
-            let args = [0.into(), y.into(), t.into()];
-            let result = state.runtime.call(script, "pixel", &args);
+        state.runtime.set_fuel(FUEL_PER_CALL);
+        state.results.clear();
+        for number in 0..count.max(1) {
+            let args = [number.into(), t.into()];
+            let args = if count == 0 { &args[1..] } else { &args };
+            let result = state.runtime.call(script, &name, args);
             // The page has nowhere to show what a script prints.
             state.runtime.take_output();
             match result {
-                Ok(Some(Value::Int(shift))) => state.rows.push(shift),
+                Ok(Some(Value::Int(n))) => state.results.push(n),
                 Ok(_) => {
-                    state.error = "`pixel` must return an Int".into();
+                    state.error = format!("`{name}` must return an Int");
                     return false;
                 }
                 Err(error) => {
@@ -86,8 +92,8 @@ pub extern "C" fn move_rows(count: i32, t: i32) -> bool {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn rows() -> *const i32 {
-    STATE.with_borrow(|state| state.rows.as_ptr())
+pub extern "C" fn results() -> *const i32 {
+    STATE.with_borrow(|state| state.results.as_ptr())
 }
 
 #[unsafe(no_mangle)]
