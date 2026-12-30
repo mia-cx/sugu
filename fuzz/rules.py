@@ -1,4 +1,4 @@
-"""Random programs with structs and borrows, against a model of docs/alpha.md.
+"""Random programs with structs, borrows and moves, against a model of docs/alpha.md.
 
 The model was written from that document alone. It decides which programs break a rule
 and what the others print. Nothing here may be copied from the compiler, or both could
@@ -12,16 +12,19 @@ An expression is a tuple that starts with its kind:
     ("struct", type, [(field, expression)])
     ("math", left, right, operator)
     ("call", function, [(parameter, mode, expression or place)], named)
+    ("move", name)
 
-A mode is "", "&" or "&mut ".
+A mode is "", "&" or "&mut ". `replace` is a call like any other.
 """
 
 STRUCTS = {
     "Point": [("x", "Int"), ("y", "Int")],
     "Line": [("a", "Point"), ("n", "Int"), ("b", "Point")],
-    "Plan": [("line", "Line"), ("n", "Int"), ("spot", "Point")],
+    "Tile": [("n", "Int"), ("spot", "Point")],
+    "Board": [("tile", "Tile"), ("n", "Int"), ("line", "Line"), ("spare", "Tile")],
 }
-TYPES = ["Int", "Int", *STRUCTS]
+MOVE_ONLY = {"Tile", "Board"}
+TYPES = ["Int", "Int", *STRUCTS, "Tile"]
 
 
 def inside(ty):
@@ -38,11 +41,38 @@ class Writer:
     def __init__(self, random):
         self.random = random
         self.functions = {}
+        # What was probably moved, so that most programs don't use it again.
+        self.gone = set()
+        # Variables that enclosing calls have borrowed, which can't change now.
+        self.held = frozenset()
+        self.names = 0
 
-    def place(self, scope, ty, allowed=lambda mode: True):
-        places = [(name, *path) for name, (has, mode) in scope.items() if allowed(mode)
+    def place(self, scope, ty, allowed=lambda mode: True, avoid=frozenset()):
+        places = [(name, *path) for name, (has, mode) in scope.items()
+                  if allowed(mode) and name not in avoid and (name not in self.gone or self.random.random() < 0.01)
                   for path, found in inside(has) if found == ty]
         return self.random.choice(places) if places else None
+
+    def owner(self, scope, ty):
+        """A variable to move. Now and then one that is borrowed."""
+        names = [name for name, (has, mode) in scope.items() if has == ty and name not in self.gone
+                 and (not mode and name not in self.held or self.random.random() < 0.02)]
+        if not names:
+            return None
+        name = self.random.choice(names)
+        self.gone.add(name)
+        return "move", name
+
+    def replaced(self, scope, ty, depth):
+        if not (place := self.place(scope, ty, lambda mode: mode != "&", self.held)):
+            return None
+        outside, self.held = self.held, self.held | {place[0]}
+        arguments = [("slot", "&mut ", place), ("next", "", self.expression(scope, ty, depth - 1))]
+        self.held = outside
+        named = self.random.random() < 0.3
+        if named:
+            self.random.shuffle(arguments)
+        return "call", "replace", arguments, named
 
     def expression(self, scope, ty, depth):
         random, chance = self.random, self.random.random()
@@ -56,8 +86,19 @@ class Writer:
             if call := self.call(scope, name, depth):
                 paths = [path for path, found in inside(self.functions[name]["returns"]) if found == "Int"]
                 return "field", call, random.choice(paths)
+        if depth > 0 and chance < 0.52:
+            if call := self.replaced(scope, ty, depth):
+                return call
         place = self.place(scope, ty)
+        if ty in MOVE_ONLY:
+            if place and random.random() < 0.005:
+                return "place", place
+            place = None
+            if chance < 0.85 and (owner := self.owner(scope, ty)):
+                return owner
         if ty != "Int":
+            if place and random.random() < 0.004 and len(place) == 1:
+                return "move", place[0]
             if place and (chance < 0.8 or depth < -1):
                 return "place", place
             fields = [(field, self.expression(scope, inner, depth - 1)) for field, inner in STRUCTS[ty]]
@@ -71,30 +112,89 @@ class Writer:
 
     def call(self, scope, name, depth):
         """None when there is nothing to borrow."""
-        arguments = []
+        random, outside = self.random, self.held
+        arguments, written, read = [], set(), set()
         for parameter, (ty, mode) in self.functions[name]["parameters"].items():
-            value = self.place(scope, ty) if mode else self.expression(scope, ty, depth - 1)
-            if value is None:
-                return None
+            if not mode:
+                self.held = outside | written | read
+                value = self.expression(scope, ty, depth - 1)
+                self.held = outside
+            else:
+                writes = mode == "&mut "
+                # Two borrows of one variable are fine when they don't overlap.
+                near = (written | read if writes else written) if random.random() < 0.8 else set()
+                careful = random.random() < 0.98
+                value = self.place(scope, ty, lambda mode: not writes or mode != "&" or not careful,
+                                   near | outside if writes and careful else near)
+                if value is None:
+                    return None
+                (written if writes else read).add(value[0])
             arguments.append((parameter, mode, value))
         named = self.random.random() < 0.4
         if named:
             self.random.shuffle(arguments)
         return "call", name, arguments, named
 
-    def statement(self, scope):
+    def new_name(self, scope, ty):
+        self.names += 1
+        name = f"v{self.names}"
+        scope[name] = ty, ""
+        return name
+
+    def condition(self, scope):
+        """Two tests, of which the second may be skipped."""
+        tests = [("less", self.expression(scope, "Int", 1), random_limit) for random_limit in
+                 (self.random.choice([20, 50, 200]) for _ in range(2))]
+        return self.random.choice(["and", "or"]), *tests
+
+    def block(self, scope, returns, depth):
+        inner = dict(scope)
+        body = [self.statement(inner, returns, depth - 1) for _ in range(self.random.randint(1, 3))]
+        if returns and self.random.random() < 0.25:
+            body.append(("return", self.expression(inner, returns, 1)))
+        return body
+
+    def statement(self, scope, returns=None, depth=2):
+        """`returns` is the type of the function around it, if it returns something."""
         random, chance = self.random, self.random.random()
+        if depth > 0 and chance < 0.12:
+            condition, before = self.condition(scope), set(self.gone)
+            yes = self.block(scope, returns, depth)
+            after, self.gone = self.gone, before
+            no = self.block(scope, returns, depth) if random.random() < 0.6 else []
+            self.gone |= after
+            return "if", condition, yes, no
+        if depth > 0 and chance < 0.2:
+            # Counts by itself, so every loop ends.
+            counter = f"i{self.names}"
+            self.names += 1
+            first = random.random() < 0.5
+            test = "less", self.expression(scope, "Int", 1), 200
+            body = self.block(scope, returns, depth)
+            for name in sorted(self.gone & set(scope)):
+                if random.random() < 0.9:
+                    self.gone.discard(name)
+                    body.insert(len(body) - (body[-1][0] == "return"), (
+                        "assign", (name,), self.fresh(scope[name][0])))
+            return "while", counter, random.randint(1, 3), first, test, body
+        if self.gone and chance < 0.3:
+            if names := sorted(self.gone & set(scope)):
+                name = random.choice(names)
+                value = self.expression(scope, scope[name][0], 1)
+                self.gone.discard(name)
+                return "assign", (name,), value
         if 0.3 <= chance < 0.45:
             ty = random.choice(TYPES)
             value = self.expression(scope, ty, 2)
-            name = f"v{len(scope)}_{random.randrange(10**6)}"
-            scope[name] = ty, ""
-            return "let", name, value
+            return "let", self.new_name(scope, ty), value
         if 0.45 <= chance < 0.8:
             ty = random.choice(TYPES)
             # Now and then, one that can only be read.
             if place := self.place(scope, ty, lambda mode: mode != "&" or random.random() < 0.03):
-                return "assign", place, self.expression(scope, ty, 2)
+                value = self.expression(scope, ty, 2)
+                if len(place) == 1:
+                    self.gone.discard(place[0])
+                return "assign", place, value
         if chance >= 0.8 and self.functions:
             if call := self.call(scope, random.choice(list(self.functions)), 2):
                 return "call", call
@@ -104,24 +204,27 @@ class Writer:
         random = self.random
         parameters = {f"p{n}": (random.choice(TYPES), random.choice(["", "&", "&mut ", "&mut "]))
                       for n in range(random.randint(1, 3))}
+        self.gone = set()
         scope, returns = dict(parameters), random.choice(TYPES)
-        body = [self.statement(scope) for _ in range(random.randint(1, 3))]
+        body = [self.statement(scope, returns) for _ in range(random.randint(1, 3))]
         result = self.expression(scope, returns, 1)
         self.functions[f"f{len(self.functions)}"] = {
             "parameters": parameters, "returns": returns, "body": body, "result": result}
 
-    def main(self):
-        def filled(ty):
-            if ty == "Int":
-                return "int", self.random.randrange(50)
-            return "struct", ty, [(field, filled(inner)) for field, inner in STRUCTS[ty]]
+    def fresh(self, ty):
+        if ty == "Int":
+            return "int", self.random.randrange(50)
+        return "struct", ty, [(field, self.fresh(inner)) for field, inner in STRUCTS[ty]]
 
-        scope = {name: (ty, "") for name, ty in zip("ipls", ["Int", *STRUCTS])}
-        body = [("let", name, filled(ty)) for name, (ty, _) in scope.items()]
+    def main(self):
+        self.gone = set()
+        scope = {f"m{n}": (ty, "") for n, ty in enumerate(["Int", *STRUCTS])}
+        body = [("let", name, self.fresh(ty)) for name, (ty, _) in scope.items()]
         start = list(scope.items())
-        body += [self.statement(scope) for _ in range(self.random.randint(2, 6))]
-        ends = [("place", (name, *path)) for name, (ty, _) in start for path, found in inside(ty) if found == "Int"]
-        return [*body, ("print", ends)]
+        body += [self.statement(scope) for _ in range(self.random.randint(2, 7))]
+        ends = [("place", (name, *path)) for name, (ty, _) in start if name not in self.gone
+                for path, found in inside(ty) if found == "Int"]
+        return [*body, ("print", ends)] if ends else body
 
 
 def written(e):
@@ -136,6 +239,12 @@ def written(e):
             return f"{ty}(" + ", ".join(f"{field}: {written(value)}" for field, value in fields) + ")"
         case "math", left, right, operator:
             return f"(({written(left)} {operator} {written(right)}) % 97)"
+        case "move", name:
+            return f"move {name}"
+        case "less", value, limit:
+            return f"{written(value)} < {limit}"
+        case ("and" | "or") as word, left, right:
+            return f"{written(left)} {word} {written(right)}"
         case "call", name, arguments, named:
             return f"{name}(" + ", ".join(
                 (f"{parameter}: " if named else "") + mode + (".".join(value) if mode else written(value))
@@ -152,10 +261,19 @@ def line(statement):
             return f"{'.'.join(place)} = {written(value)}"
         case "call", call:
             return written(call)
+        case "return", value:
+            return f"return {written(value)}"
+        case "if", condition, yes, no:
+            return "\n".join([f"if {written(condition)} {{", *map(line, yes), "} else {", *map(line, no), "}"])
+        case "while", counter, times, first, test, body:
+            tests = [f"{counter} < {times}", written(test)]
+            tests = " and ".join(tests if first else tests[::-1])
+            return "\n".join([f"let {counter} = 0", f"while {tests} {{", f"{counter} = {counter} + 1",
+                              *map(line, body), "}"])
 
 
 def program(functions, main):
-    parts = [f"struct {name} {{\n" + "".join(f"{field}: {ty}\n" for field, ty in fields) + "}"
+    parts = [("move " if name in MOVE_ONLY else "") + f"struct {name} {{\n" + "".join(f"{field}: {ty}\n" for field, ty in fields) + "}"
              for name, fields in STRUCTS.items()]
     for name, f in functions.items():
         parameters = ", ".join(f"{p}: {mode}{ty}" for p, (ty, mode) in f["parameters"].items())
@@ -169,53 +287,149 @@ def overlap(a, b):
     return a[:shorter] == b[:shorter]
 
 
-def wrong(e, modes, reserved=()):
-    """Whether an expression breaks a rule about borrows. `reserved` are the places that
-    enclosing calls have borrowed already, and `modes` tells how parameters came in."""
-    match e:
-        case ("int" | "place", _):
-            return False
-        case "field", value, _:
-            return wrong(value, modes, reserved)
-        case "struct", _, fields:
-            return any(wrong(value, modes, reserved) for _, value in fields)
-        case "math", left, right, _:
-            return wrong(left, modes, reserved) or wrong(right, modes, reserved)
-        case "call", _, arguments, _:
-            mine = []
-            for _, mode, value in arguments:
-                if not mode:
-                    if wrong(value, modes, (*reserved, *(place for place, _ in mine))):
-                        return True
-                    continue
-                writes = mode == "&mut "
-                if writes and (modes.get(value[0]) == "&" or any(place[0] == value[0] for place in reserved)):
-                    return True
-                if any((writes or also) and overlap(place, value) for place, also in mine):
-                    return True
-                mine.append((value, writes))
-            return False
+class Broken(Exception):
+    """The program breaks a rule."""
 
 
-def breaks_a_rule(statements, modes):
-    for statement in statements:
+class Rules:
+    """Follows a function in the order it runs, and stops at the first broken rule."""
+
+    def __init__(self, functions):
+        self.functions = functions
+
+    def function(self, parameters, body):
+        # For each variable its type and mode, and in `moved` where it was moved, if
+        # any path to this point did that.
+        self.types = {name: ty for name, (ty, _) in parameters.items()}
+        self.modes = {name: mode for name, (_, mode) in parameters.items()}
+        self.moved = {}
+        self.block(body)
+
+    def type_of(self, place):
+        name, *path = place
+        return dict(inside(self.types[name]))[tuple(path)]
+
+    def need(self, holds):
+        if not holds:
+            raise Broken
+
+    def value(self, e, reserved=()):
+        """Checks an expression and returns its type. `reserved` are the places that
+        enclosing calls have borrowed already."""
+        match e:
+            case "int", _:
+                return "Int"
+            case "place", place:
+                self.need(place[0] not in self.moved)
+                ty = self.type_of(place)
+                self.need(ty not in MOVE_ONLY)
+                return ty
+            case "move", name:
+                self.need(name not in self.moved and self.types[name] in MOVE_ONLY)
+                self.need(not self.modes.get(name) and all(place[0] != name for place in reserved))
+                self.moved[name] = object()
+                return self.types[name]
+            case "field", value, path:
+                ty = dict(inside(self.value(value, reserved)))[tuple(path)]
+                self.need(ty not in MOVE_ONLY)
+                return ty
+            case "struct", ty, fields:
+                for _, value in fields:
+                    self.value(value, reserved)
+                return ty
+            case "math", left, right, _:
+                self.value(left, reserved)
+                self.value(right, reserved)
+                return "Int"
+            case "less", value, _:
+                self.value(value, reserved)
+            case ("and" | "or"), left, right:
+                # The right side may not run, and a move there counts all the same.
+                self.value(left, reserved)
+                self.value(right, reserved)
+            case "call", name, arguments, _:
+                mine, ty = [], None
+                for parameter, mode, value in arguments:
+                    if not mode:
+                        self.value(value, (*reserved, *(place for place, _ in mine)))
+                        continue
+                    writes = mode == "&mut "
+                    self.need(value[0] not in self.moved)
+                    if writes:
+                        self.need(self.modes.get(value[0]) != "&" and all(place[0] != value[0] for place in reserved))
+                    self.need(not any((writes or also) and overlap(place, value) for place, also in mine))
+                    mine.append((value, writes))
+                    ty = self.type_of(value)
+                return ty if name == "replace" else self.functions[name]["returns"]
+
+    def block(self, statements):
+        """Whether every path through it returns."""
+        outside = set(self.types)
+        ends = False
+        for statement in statements:
+            ends = self.statement(statement) or ends
+        for name in set(self.types) - outside:
+            del self.types[name]
+            self.moved.pop(name, None)
+        return ends
+
+    def statement(self, statement):
         match statement:
             case "print", values:
-                found = any(wrong(value, modes) for value in values)
-            case "let", _, value:
-                found = wrong(value, modes)
-            case "assign", place, value:
-                found = modes.get(place[0]) == "&" or wrong(value, modes)
+                for value in values:
+                    self.value(value)
             case "call", call:
-                found = wrong(call, modes)
-        if found:
-            return True
+                self.value(call)
+            case "let", name, value:
+                self.types[name] = self.value(value)
+            case "assign", place, value:
+                self.need(self.modes.get(place[0]) != "&")
+                self.need(len(place) == 1 or place[0] not in self.moved)
+                self.value(value)
+                if len(place) == 1:
+                    self.moved.pop(place[0], None)
+                self.need(place[0] not in self.moved)
+            case "return", value:
+                self.value(value)
+                return True
+            case "if", condition, yes, no:
+                self.value(condition)
+                before = dict(self.moved)
+                first = self.block(yes)
+                after, self.moved = self.moved, before
+                second = self.block(no)
+                # Only a branch that goes on decides what is left.
+                if second:
+                    self.moved = {}
+                if not first:
+                    self.moved |= after
+                return first and second
+            case "while", _, _, _, test, body:
+                before = dict(self.moved)
+                self.value(test)
+                left = dict(self.moved)
+                if not self.block(body):
+                    # What had a value before the loop needs one again for the next round.
+                    self.need(all(name in before for name in self.moved))
+                self.moved = left
+        return False
+
+
+def breaks_a_rule(functions, main):
+    rules = Rules(functions)
+    try:
+        for f in functions.values():
+            rules.function(f["parameters"], [*f["body"], ("return", f["result"])])
+        rules.function({}, main)
+    except Broken:
+        return True
     return False
 
 
 class Machine:
     """Runs a program. A variable is a container and a key, so a borrow is the same pair
-    in another scope. A struct is a dictionary that is copied when read as a value."""
+    in another scope. A struct is a dictionary that is copied when read as a value, and
+    handed over when moved."""
 
     def __init__(self, functions):
         self.functions, self.printed = functions, []
@@ -247,14 +461,30 @@ class Machine:
             case "math", left, right, operator:
                 left, right = self.value(left, scope), self.value(right, scope)
                 return (left + right if operator == "+" else left * right) % 97
+            case "move", name:
+                container, key = scope[name]
+                value, container[key] = container[key], None
+                return value
+            case "less", value, limit:
+                return self.value(value, scope) < limit
+            case "and", left, right:
+                return self.value(left, scope) and self.value(right, scope)
+            case "or", left, right:
+                return self.value(left, scope) or self.value(right, scope)
             case "call", name, arguments, _:
                 inner = {parameter: self.find(scope, value) if mode else ([self.value(value, scope)], 0)
                          for parameter, mode, value in arguments}
-                self.run(self.functions[name]["body"], inner)
-                return self.value(self.functions[name]["result"], inner)
+                if name == "replace":
+                    container, key = inner["slot"]
+                    old, container[key] = container[key], inner["next"][0][0]
+                    return old
+                returned = self.run(self.functions[name]["body"], inner)
+                return returned[0] if returned else self.value(self.functions[name]["result"], inner)
 
     def run(self, statements, scope):
+        """The returned value in a list, or None when it reaches the end."""
         for statement in statements:
+            returned = None
             match statement:
                 case "print", values:
                     self.printed.append(" ".join(str(self.value(value, scope)) for value in values))
@@ -266,6 +496,19 @@ class Machine:
                     container[key] = new
                 case "call", call:
                     self.value(call, scope)
+                case "return", value:
+                    returned = [self.value(value, scope)]
+                case "if", condition, yes, no:
+                    returned = self.run(yes if self.value(condition, scope) else no, scope)
+                case "while", _, times, first, test, body:
+                    count = 0
+                    while not returned:
+                        if first and count >= times or not self.value(test, scope) or count >= times:
+                            break
+                        count += 1
+                        returned = self.run(body, scope)
+            if returned:
+                return returned
 
 
 def attack(random, sugu, failure):
@@ -277,9 +520,7 @@ def attack(random, sugu, failure):
         text = program(writer.functions, main)
         (sugu.folder / "a.sg").write_text(text)
 
-        refuse = breaks_a_rule(main, {}) or any(
-            breaks_a_rule([*f["body"], ("print", [f["result"]])], {p: mode for p, (_, mode) in f["parameters"].items()})
-            for f in writer.functions.values())
+        refuse = breaks_a_rule(writer.functions, main)
         ran = sugu("run", "a.sg")
         if ran is None or ran.returncode != refuse:
             raise failure(f"the model says {'refuse' if refuse else 'accept'}: {ran}\n{text}")
