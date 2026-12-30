@@ -6,6 +6,10 @@ rust-version = "1.97"
 description = "Stage-zero Sugu compiler: interpreter and C backend for the Sugu alpha"
 publish = false
 
+[features]
+# The in-memory backend is experimental and stays out of normal builds.
+direct = []
+
 [[bin]]
 name = "sugu"
 path = "src/main.rs"

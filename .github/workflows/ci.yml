@@ -12,6 +12,7 @@ on:
       - '!.node-version'
       - '!apps/**'
       - '!bench/**'
+      - bench/direct-size.sh
       - '!docs/**'
       - '!eval/**'
       - '!package.json'
@@ -26,6 +27,22 @@ permissions:
   contents: read
 
 jobs:
+  direct:
+    name: Direct (${{ matrix.os }})
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@807c3e19403fc1e274490ad35856ac39b69c19a1 # 1.97.0
+        with:
+          components: clippy
+      - run: cargo clippy --features direct --bin sugu -- -D warnings
+      - run: cargo test --features direct --bin sugu --test direct
+      - if: runner.os == 'Linux'
+        run: sh bench/direct-size.sh
+
   alpha:
     name: Alpha (${{ matrix.cc }})
     runs-on: ubuntu-latest
@@ -37,7 +54,7 @@ jobs:
       CARGO_BUILD_JOBS: 2
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@1.97.0
+      - uses: dtolnay/rust-toolchain@807c3e19403fc1e274490ad35856ac39b69c19a1 # 1.97.0
         with:
           components: clippy, rustfmt
       - run: cargo fmt --all -- --check

@@ -1,0 +1,25 @@
+export struct Row {
+    n: Int
+    label: String
+}
+
+export fn update(
+    row: &mut Row,
+    a: Int,
+    b: Int,
+    c: Int,
+    d: Int,
+    e: Int,
+    f: Int,
+    g: Int,
+    h: Int,
+    fail: Bool,
+) {
+    row.n = row.n + a + b + c + d + e + f + g + h
+    let note = String#fromInt(row.n)
+    row.label = String#fromInt(row.n + 1)
+    print(note, row.label)
+    if fail {
+        row.n = row.n + 2147483647
+    }
+}
