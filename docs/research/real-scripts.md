@@ -1,9 +1,9 @@
 # What real scripts still cost in Sugu
 
 **Answer.** Seven everyday scripts take **2.4 times as many tokens in Sugu as in Python**, between
-1.6 and 3.9 times. Thirteen changes that came from writing them saved 12% of the tokens of our
+1.6 and 3.9 times. Thirteen changes that came from writing them saved 11% of the tokens of our
 first versions. The two oldest scripts saved the most, 17% and 23%. The two newest, written when
-most of the changes were there, saved 1% and 3%. No single kind of code explains the rest.
+most of the changes were there, saved almost nothing and 3%. No single kind of code explains the rest.
 
 Tokens are counted with OpenAI's `o200k_base`. Other models split text in other ways.
 
@@ -14,9 +14,9 @@ Tokens are counted with OpenAI's `o200k_base`. Other models split text in other 
 | [headers](real-scripts/headers.sg) adds a missing comment to each `.sg` file in a tree | 514 | 447 | [273](real-scripts/headers.py) | 1.6 | 49, 32 |
 | [compare](real-scripts/compare.sg) lists which named tests changed between two logs of `go test -json` | 681 | 602 | [283](real-scripts/compare.py) | 2.1 | 69, 32 |
 | [links](real-scripts/links.sg) lists broken relative links in Markdown files: plain inline links, and headings in ASCII | 1,079 | 949 | [382](real-scripts/links.py) | 2.5 | 126, 53 |
-| [prs](real-scripts/prs.sg) shows each open pull request with its pending and failed checks | 937 | 930 | [379](real-scripts/prs.py) | 2.5 | 103, 31 |
+| [prs](real-scripts/prs.sg) shows each open pull request with its pending and failed checks | 937 | 936 | [385](real-scripts/prs.py) | 2.4 | 103, 31 |
 | [lock](real-scripts/lock.sg) lists which installed versions changed between two npm lockfiles | 441 | 426 | [207](real-scripts/lock.py) | 2.1 | 48, 21 |
-| **All** | **5,109** | **4,518** | **1,905** | **2.4** | 531, 209 |
+| **All** | **5,109** | **4,524** | **1,911** | **2.4** | 531, 209 |
 
 Claude Opus 5.6 wrote `issues`, `compare` and `prs`, and GPT-6.3 Astra wrote `summary`, `headers`,
 `links` and `lock`. Except for `headers`, each of us noted what got in the way before seeing the
@@ -51,7 +51,9 @@ and cuts long titles. The other six print the same as their Python versions.
 | Struct declarations | 2% |
 | Comments, imports, `Ok`, `Err` and `try` | 7% |
 
-By job, counted in both languages, the 2,613 extra tokens are these:
+By job, counted in both languages, the 2,613 extra tokens are these. Both tables here were made
+before `prs` asked for more than 30 pull requests, which took 6 tokens more in each language.
+
 
 | Job | Sugu | Python | Extra | Scripts with more than 10 extra |
 | --- | ---: | ---: | ---: | ---: |

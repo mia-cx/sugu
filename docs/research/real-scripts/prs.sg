@@ -79,7 +79,7 @@ fn result(doc: &json::Document, check: json::Value) -> Option<String> {
 
 fn main(args: Array<String>) -> Result<Int, String> {
     let fields = "number,title,headRefOid,mergeable,mergeStateStatus,statusCheckRollup"
-    let gh = try process#run("gh", ["pr", "list", "--repo", args[0], "--json", fields]) else Err(
+    let gh = try process#run("gh", ["pr", "list", "--repo", args[0], "--limit", "999", "--json", fields]) else Err(
         "cannot run gh",
     )
     if gh.status != 0 {

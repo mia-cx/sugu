@@ -6,7 +6,7 @@ import sys
 FIELDS = "number,title,headRefOid,mergeable,mergeStateStatus,statusCheckRollup"
 FAILED = {"FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"}
 
-gh = subprocess.run(["gh", "pr", "list", "--repo", sys.argv[1], "--json", FIELDS], capture_output=True, text=True)
+gh = subprocess.run(["gh", "pr", "list", "--repo", sys.argv[1], "--limit", "999", "--json", FIELDS], capture_output=True, text=True)
 if gh.returncode:
     print(gh.stderr.strip(), file=sys.stderr)
     sys.exit(2)
