@@ -26,8 +26,15 @@ pub fn validate(program: &Program) -> Result<(), String> {
 pub fn partial(program: &Program, interfaces: &Interfaces) -> Result<(), String> {
     if let Some(main) = &program.main {
         let main = resolve(program, main)?;
-        if !main.param_modes.is_empty() || main.ret.is_some() {
-            return Err("`main` must take no parameters and return no value".into());
+        let arguments = Ty::Array(Ty::String.into());
+        let params = main.locals.iter().zip(&main.param_modes);
+        if main.param_modes.len() > 1
+            || !params
+                .into_iter()
+                .all(|(p, mode)| p.ty == arguments && *mode == Mode::Value)
+            || !matches!(main.ret, None | Some(Ty::Int))
+        {
+            return Err("`main` has a wrong signature".into());
         }
     }
     for (path, module) in &program.modules {
@@ -220,7 +227,11 @@ impl Checker<'_> {
                 )
             }
             Stmt::Call { callee, args, .. } => self.call(callee, args).map(|_| ()),
-            Stmt::Print(values) => {
+            Stmt::Provide { text, body } => {
+                expect(Ty::String, self.operand(*text)?, "provided input")?;
+                self.block(body, loop_depth)
+            }
+            Stmt::Print { values, .. } => {
                 for value in values {
                     if matches!(
                         self.operand(*value)?,
@@ -318,6 +329,13 @@ impl Checker<'_> {
                 }
                 Ok(op.result())
             }
+            Rvalue::ReadLine(_) => Ok(Ty::Variant(
+                Variants {
+                    value: Ty::String,
+                    error: None,
+                }
+                .into(),
+            )),
             Rvalue::EmptyArray(item, _) => Ok(Ty::Array(item.clone().into())),
             Rvalue::Len(place) => match self.place(place)? {
                 Ty::Array(_) | Ty::Map(_) => Ok(Ty::Int),
@@ -587,6 +605,7 @@ fn returns(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|stmt| match stmt {
         Stmt::Return(_) => true,
         Stmt::Match { arms, .. } => arms.iter().all(|arm| returns(&arm.body)),
+        Stmt::Provide { body, .. } => returns(body),
         Stmt::If {
             then_body,
             else_body,
@@ -602,7 +621,7 @@ fn returns(stmts: &[Stmt]) -> bool {
         | Stmt::Replace { .. }
         | Stmt::SetField { .. }
         | Stmt::Call { .. }
-        | Stmt::Print(_)
+        | Stmt::Print { .. }
         | Stmt::Loop(_)
         | Stmt::Break
         | Stmt::Continue => false,

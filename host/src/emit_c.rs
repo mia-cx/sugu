@@ -11,8 +11,8 @@ use std::fmt::Write;
 
 use crate::ir::{
     Argument, BinOp, Callee, Function, LocalId, MAX_CALL_DEPTH, MAX_FRAME, Mode, Module, Offset,
-    Operand, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, PANIC_STACK, Program, Rvalue,
-    SMALL_CALL, SMALL_FRAME, Step, Stmt, TextOp, Ty,
+    Operand, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_INPUT, PANIC_MEMORY, PANIC_OVERFLOW,
+    PANIC_STACK, PANIC_STATUS, Program, Rvalue, SMALL_CALL, SMALL_FRAME, Step, Stmt, TextOp, Ty,
 };
 use crate::lower::Interfaces;
 
@@ -81,7 +81,13 @@ pub(crate) fn unit(
         && module.functions.values().any(|f| {
             f.locals.iter().any(|l| l.ty.has_text()) || f.ret.as_ref().is_some_and(Ty::has_text)
         });
-    let heap = counted || module.functions.values().any(|f| f.allocation().is_some());
+    let reads = module.functions.values().any(|f| reads(&f.body));
+    let takes_arguments = main.is_some_and(|main| {
+        !module.functions[&main.name].locals.is_empty()
+            && !module.functions[&main.name].param_modes.is_empty()
+    });
+    let heap =
+        counted || takes_arguments || module.functions.values().any(|f| f.allocation().is_some());
     if prints || main.is_some() || heap {
         c.push_str(HOST_HEADERS);
     }
@@ -104,6 +110,16 @@ pub(crate) fn unit(
     }
     if prints {
         c.push_str(PRINT);
+    }
+    if reads || takes_arguments {
+        c.push_str(include_str!("input.c"));
+    }
+    if reads {
+        let _ = writeln!(
+            c,
+            "#include <errno.h>\n#define SUGU_INPUT \"{PANIC_INPUT}\""
+        );
+        c.push_str(include_str!("line.c"));
     }
     let imported: BTreeSet<_> = module
         .functions
@@ -144,6 +160,16 @@ pub(crate) fn unit(
     for ty in locals.chain(returns) {
         declare(&mut c, ty, &mut declared, heap, counted);
     }
+    if reads {
+        c.push_str(
+            "static inline sugu_option_sugu_str sugu_next_line(int line, int col) {
+    sugu_option_sugu_str next = {0};
+    next.tag = !sugu_read_line(&next.f0, line, col);
+    return next;
+}
+",
+        );
+    }
     c.push_str(&prototypes);
     let prefix = module_prefix(path);
     for (name, function) in &module.functions {
@@ -167,33 +193,95 @@ pub(crate) fn unit(
         emit_function(&mut c, &prefix, name, function, counted);
     }
     if let Some(main) = main {
-        let start = start();
-        let _ = write!(
-            c,
-            "\n{start}\nint main(void) {{\n    sugu_fn_{prefix}{}(sugu_start());\n    return 0;\n}}\n",
-            main.name
-        );
+        c.push_str(&start());
+        c.push_str(&entry(&prefix, &main.name, &module.functions[&main.name]));
     }
     c
 }
 
 const PRINT: &str = r#"
-static inline void sugu_print_int(int32_t value) {
-    printf("%" PRId32, value);
+static inline void sugu_print_int(FILE *to, int32_t value) {
+    fprintf(to, "%" PRId32, value);
 }
 
-static inline void sugu_print_bool(bool value) {
-    fputs(value ? "true" : "false", stdout);
+static inline void sugu_print_bool(FILE *to, bool value) {
+    fputs(value ? "true" : "false", to);
 }
 
-static inline void sugu_print_str(sugu_str value) {
-    fwrite(value.ptr, 1, value.len, stdout);
+static inline void sugu_print_str(FILE *to, sugu_str value) {
+    fwrite(value.ptr, 1, value.len, to);
 }
 "#;
 
+/// The C `main`. It hands over the arguments and turns the result into the exit status.
+fn entry(prefix: &str, name: &str, main: &Function) -> String {
+    let (line, col) = (main.origin.line, main.origin.col);
+    let mut c = String::from("\nint main(int argc, char **argv) {\n");
+    c.push_str("    uint32_t depth = sugu_start();\n");
+    let argument = if main.param_modes.is_empty() {
+        c.push_str(
+            "    (void)argv;
+    if (argc > 1) {
+        fputs(\"this program takes no arguments\\n\", stderr);
+        return 2;
+    }
+",
+        );
+        ""
+    } else {
+        let array = c_type(&main.locals[0].ty);
+        // They live as long as the program, like literals.
+        let _ = write!(
+            c,
+            "    {array} args = {{0}};
+    for (int i = 1; i < argc; ++i) {{
+        const unsigned char *given = (const unsigned char *)argv[i];
+        size_t size = __builtin_strlen(argv[i]), len = sugu_utf8(NULL, given, size);
+        char *text = malloc(len + 1);
+        if (!text || len > INT32_MAX) sugu_panic(\"{PANIC_MEMORY}\", {line}, {col});
+        sugu_utf8(text, given, size);
+        push_{array}(&args, (sugu_str){{text, (uint32_t)len, 0}}, {line}, {col});
+    }}
+"
+        );
+        "args, "
+    };
+    let call = format!("sugu_fn_{prefix}{name}({argument}depth)");
+    let _ = if main.ret.is_some() {
+        write!(
+            c,
+            "    int32_t status = {call};
+    if (status < 0 || status > 255) sugu_panic(\"{PANIC_STATUS}\", {line}, {col});
+    return sugu_finish(status);
+}}
+"
+        )
+    } else {
+        write!(c, "    {call};\n    return sugu_finish(0);\n}}\n")
+    };
+    c
+}
+
+fn reads(stmts: &[Stmt]) -> bool {
+    stmts.iter().any(|stmt| match stmt {
+        Stmt::Assign {
+            value: Rvalue::ReadLine(_),
+            ..
+        } => true,
+        Stmt::If {
+            then_body,
+            else_body,
+            ..
+        } => reads(then_body) || reads(else_body),
+        Stmt::Match { arms, .. } => arms.iter().any(|arm| reads(&arm.body)),
+        Stmt::Loop(body) => reads(body),
+        _ => false,
+    })
+}
+
 fn prints(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|stmt| match stmt {
-        Stmt::Print(_) => true,
+        Stmt::Print { .. } => true,
         Stmt::If {
             then_body,
             else_body,
@@ -427,7 +515,10 @@ static inline void drop_{name}({name} *a) {{"#
 fn start() -> String {
     const LAST: usize = 2 * MAX_FRAME + (32 << 10);
     format!(
-        r#"_Noreturn void sugu_stop(const char *message, const char *path, int line, int col) {{
+        r#"
+#include <signal.h>
+
+_Noreturn void sugu_stop(const char *message, const char *path, int line, int col) {{
     fflush(stdout);
     fprintf(stderr, "panic: %s\n  at %s:%d:%d\n", message, path, line, col);
     exit(101);
@@ -436,11 +527,20 @@ fn start() -> String {
 uintptr_t sugu_stack_end;
 
 /* Without it, the C library starts its heap to get one. */
-static char sugu_output[4096];
+static char sugu_output[4096], sugu_errors[512];
+
+static int sugu_finish(int status) {{
+    if (fflush(stdout) == 0 && !ferror(stdout)) return status;
+    fputs("sugu: cannot write the output\n", stderr);
+    return 1;
+}}
 
 /* Returns the number of calls to count from. */
 static uint32_t sugu_start(void) {{
+    /* A program whose output nobody reads any more ends at its next write. */
+    signal(SIGPIPE, SIG_DFL);
     setvbuf(stdout, sugu_output, isatty(STDOUT_FILENO) ? _IOLBF : _IOFBF, sizeof sugu_output);
+    setvbuf(stderr, sugu_errors, _IOLBF, sizeof sugu_errors);
     uintptr_t here = (uintptr_t)__builtin_frame_address(0);
     uintptr_t size = (uintptr_t)8 << 20;
     struct rlimit limit;
@@ -894,10 +994,15 @@ impl Emitter<'_> {
                 let call = self.call(callee, args, *span, None);
                 self.line(depth, &format!("{call};"));
             }
-            Stmt::Print(values) => {
+            Stmt::Provide { .. } => unreachable!("tests are interpreted"),
+            Stmt::Print { values, error } => {
+                let to = if *error { "stderr" } else { "stdout" };
+                if *error {
+                    self.line(depth, "fflush(stdout);");
+                }
                 for (i, operand) in values.iter().enumerate() {
                     if i > 0 {
-                        self.line(depth, "fputc(' ', stdout);");
+                        self.line(depth, &format!("fputc(' ', {to});"));
                     }
                     let helper = match self.function.operand_ty(*operand) {
                         Ty::Int => "sugu_print_int",
@@ -908,9 +1013,9 @@ impl Emitter<'_> {
                         }
                     };
                     let operand = self.operand(*operand);
-                    self.line(depth, &format!("{helper}({operand});"));
+                    self.line(depth, &format!("{helper}({to}, {operand});"));
                 }
-                self.line(depth, "fputc('\\n', stdout);");
+                self.line(depth, &format!("fputc('\\n', {to});"));
             }
             Stmt::If {
                 cond,
@@ -996,6 +1101,10 @@ impl Emitter<'_> {
                         format!("sugu_join({parts}.data, {parts}.len, {}, {here})", v(sep))
                     }
                 }
+            }
+            Rvalue::ReadLine(span) => {
+                let at = span.at(self.function.origin);
+                format!("sugu_next_line({}, {})", at.line, at.col)
             }
             Rvalue::EmptyArray(item, _) => format!("(sugu_array_{}){{0}}", c_type(item)),
             Rvalue::EmptyMap(types, _) => format!("({}){{0}}", c_type(&Ty::Map(types.clone()))),

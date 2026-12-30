@@ -207,6 +207,10 @@ codes! {
 
     MisplacedExpect "misplaced-expect" "`expect` works only inside a `test`."
     ComputedExpectation "computed-expectation" "Write the expected value out, second. A value calculated by code can be wrong in the same way as the code it checks."
+    MissingNeeds "missing-needs" "A function uses a service, such as `Input`, that it doesn't declare. Write `needs {Input}` after its result, or in a test, wrap the call in `provide {Input = \"text\"} { ... }`."
+    UnusedNeeds "unused-needs" "The function declares a service that neither it nor anything it calls uses."
+    UnknownService "unknown-service" "No service has this name. The only one so far is `Input`."
+    ProvideOutsideTest "provide-outside-test" "Only tests can use `provide`."
     UselessTest "useless-test" "The test or check can't fail. Compare something the code produces with the value it should be."
 
     MissingArgument "missing-argument" "The call leaves out a parameter. Every parameter needs a value."

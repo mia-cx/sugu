@@ -18,8 +18,8 @@ use sugu::{emit_c, ir, native};
 const USAGE: &str = "\
 Usage:
   sugu check [--json] PATH    check a program
-  sugu run PATH               check, then interpret a program
-  sugu PATH                   the same, when PATH ends in .sg or has a slash
+  sugu run PATH [ARGUMENT]... check, then interpret a program
+  sugu PATH [ARGUMENT]...     the same, when PATH ends in .sg or has a slash
   sugu test [--json] PATH     run the tests in a file or package
   sugu test --faults PATH     plant faults and list those that no test notices
   sugu fmt [--check] PATH     lay out a file or package, or list what isn't
@@ -37,12 +37,14 @@ modules it compiled before. Pass `--no-cache` to `check` or `build` for a fresh 
 Pass `--no-alloc` to either command to reject code that needs an allocator.
 
 Exit status: 0 success, 1 program or build error, 2 usage error,
-70 internal compiler error, 101 runtime panic.";
+70 internal compiler error, 101 runtime panic. A program can choose its own.";
 
 const PROGRAM_ERROR: u8 = 1;
 const USAGE_ERROR: u8 = 2;
 const INTERNAL_ERROR: u8 = 70;
 const PANIC_STATUS: u8 = 101;
+/// What a shell reports for a program whose output nobody reads any more.
+const CLOSED_PIPE: u8 = 141;
 
 /// Generous room for the recursive compile passes, which the 200-level
 /// nesting limit bounds. The interpreter keeps Sugu calls on the heap.
@@ -55,7 +57,11 @@ enum Cli {
         reuse: bool,
         no_alloc: bool,
     },
-    Run(PathBuf),
+    Run {
+        source: PathBuf,
+        /// Everything after the path belongs to the program.
+        arguments: Vec<OsString>,
+    },
     Test {
         source: PathBuf,
         json: bool,
@@ -113,8 +119,8 @@ fn execute(args: &[OsString]) -> ExitCode {
             (Err(error), false) => report(error),
             (Err(error), true) => report_json(error, "", ""),
         },
-        Cli::Run(path) => match package::compile(&path) {
-            Ok(program) => run(program, &path),
+        Cli::Run { source, arguments } => match package::compile(&source) {
+            Ok(program) => run(program, arguments, &source),
             Err(error) => report(error),
         },
         Cli::Test {
@@ -187,7 +193,13 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
                 no_alloc: !no_alloc.is_empty(),
             })
         }
-        Some("run") => Ok(Cli::Run(single_path("run", &rest)?)),
+        Some("run") => {
+            let (path, arguments) = rest.split_at(rest.len().min(1));
+            Ok(Cli::Run {
+                source: single_path("run", path)?,
+                arguments: arguments.iter().copied().cloned().collect(),
+            })
+        }
         Some("test") => {
             let (faults, args): (Vec<_>, Vec<_>) =
                 rest.into_iter().partition(|arg| *arg == "--faults");
@@ -225,12 +237,10 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
         Some("build") => parse_build(&rest),
         // No command looks like this. A script that starts itself comes with a
         // slash, whatever its extension.
-        _ if is_program(command) => {
-            if !rest.is_empty() {
-                return Err("programs cannot take arguments yet".into());
-            }
-            Ok(Cli::Run(command.into()))
-        }
+        _ if is_program(command) => Ok(Cli::Run {
+            source: command.into(),
+            arguments: rest.into_iter().cloned().collect(),
+        }),
         _ => Err(format!("unknown command `{}`", command.to_string_lossy())),
     }
 }
@@ -537,9 +547,20 @@ fn format_result(changed: &[PathBuf], problems: Vec<Problem>, write: bool) -> Ex
     }
 }
 
-fn run(program: ir::Program, path: &Path) -> ExitCode {
+fn run(program: ir::Program, arguments: Vec<OsString>, path: &Path) -> ExitCode {
+    let main = program.main.as_ref().expect("a program has `main`");
+    let takes = &program.modules[&main.module].functions[&main.name].param_modes;
+    if takes.is_empty() && !arguments.is_empty() {
+        eprintln!("this program takes no arguments");
+        return ExitCode::from(USAGE_ERROR);
+    }
+    let arguments = arguments.into_iter();
+    let arguments = arguments.map(|a| interp::valid_text(a.into_encoded_bytes()));
     let mut out = BufWriter::new(io::stdout().lock());
-    let result = interp::run(program, &mut out);
+    let mut err = io::LineWriter::new(io::stderr().lock());
+    let mut input = interp::Input::new(io::stdin());
+    let result = interp::run(program, arguments.collect(), &mut input, &mut out, &mut err);
+    drop(err);
     // Flush before reporting a panic so stdout output precedes it.
     let flushed = out.flush();
     match (result, flushed) {
@@ -552,13 +573,16 @@ fn run(program: ir::Program, path: &Path) -> ExitCode {
             );
             ExitCode::from(PANIC_STATUS)
         }
-        (Err((_, Trap::Output(error))), _) | (Ok(()), Err(error)) => {
+        (Err((_, Trap::Output(error))), _) | (Ok(_), Err(error)) => {
+            if error.kind() == io::ErrorKind::BrokenPipe {
+                return ExitCode::from(CLOSED_PIPE);
+            }
             fail(&format!("cannot write output: {error}"))
         }
         (Err((_, Trap::OutOfFuel | Trap::Host { .. })), _) => {
             unreachable!("the CLI runs with unlimited fuel and no host functions")
         }
-        (Ok(()), Ok(())) => ExitCode::SUCCESS,
+        (Ok(status), Ok(())) => ExitCode::from(status),
     }
 }
 

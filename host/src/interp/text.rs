@@ -96,7 +96,7 @@ pub(super) fn evaluate(
     };
     let number = |v| int(&read(locals, v));
     let allocate = |len: usize, fuel: &mut Option<u64>| {
-        if len > i32::MAX as usize || len > remaining.get().saturating_sub(BUFFER_OVERHEAD) {
+        if len > longest(remaining) {
             return Err(panic(PANIC_MEMORY, at));
         }
         charge(fuel, len)?;
@@ -171,12 +171,38 @@ pub(super) fn evaluate(
             out
         }
     };
+    Ok(Value::Str(owned(data, remaining)))
+}
+
+/// Text that counts toward the memory limit until its last copy is gone. The caller
+/// has checked that it fits.
+fn owned(data: String, remaining: &Rc<Cell<usize>>) -> Text {
     if data.is_empty() {
-        return Ok(Value::Str(Text::Empty));
+        return Text::Empty;
     }
     remaining.set(remaining.get() - data.len() - BUFFER_OVERHEAD);
-    Ok(Value::Str(Text::Computed(Rc::new(Buffer {
+    Text::Computed(Rc::new(Buffer {
         data,
         remaining: remaining.clone(),
-    }))))
+    }))
+}
+
+/// Text that came from outside.
+pub(super) fn received(
+    data: String,
+    span: Span,
+    fuel: &mut Option<u64>,
+    remaining: &Rc<Cell<usize>>,
+) -> Result<Text, Trap> {
+    if data.len() > longest(remaining) {
+        return Err(panic(PANIC_MEMORY, span));
+    }
+    charge(fuel, data.len())?;
+    Ok(owned(data, remaining))
+}
+
+/// How long a new text may be now.
+pub(super) fn longest(remaining: &Cell<usize>) -> usize {
+    let free = remaining.get().saturating_sub(BUFFER_OVERHEAD);
+    free.min(i32::MAX as usize)
 }

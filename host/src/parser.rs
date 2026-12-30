@@ -145,6 +145,7 @@ impl Parser {
             span,
             params: Vec::new(),
             ret: None,
+            needs: None,
             body: self.block()?,
         })
     }
@@ -311,6 +312,11 @@ impl Parser {
         } else {
             None
         };
+        let needs = if self.names_block("needs") {
+            Some(self.services()?)
+        } else {
+            None
+        };
         Ok(FnDecl {
             export: None,
             docs,
@@ -318,7 +324,47 @@ impl Parser {
             span,
             params,
             ret,
+            needs,
             body: Vec::new(),
+        })
+    }
+
+    /// Whether this word stands before `{`. Only then is it special, so it stays an
+    /// ordinary name everywhere else.
+    fn names_block(&self, word: &str) -> bool {
+        matches!(self.peek(), Tok::Ident(name) if name == word) && *self.peek_at(1) == Tok::LBrace
+    }
+
+    /// Reads `needs {A, B}`.
+    fn services(&mut self) -> PResult<Vec<(String, Span)>> {
+        self.bump();
+        self.bump();
+        let mut services = Vec::new();
+        loop {
+            services.push(self.ident("a service, such as `Input`")?);
+            if !self.eat(&Tok::Comma) || *self.peek() == Tok::RBrace {
+                break;
+            }
+        }
+        self.eat(&Tok::Newline);
+        self.expect(Tok::RBrace, "`,` or `}`")?;
+        Ok(services)
+    }
+
+    /// Reads `provide {Input = text} { ... }`.
+    fn provide_stmt(&mut self) -> PResult<Stmt> {
+        self.bump();
+        self.bump();
+        let service = self.ident("a service, such as `Input`")?;
+        self.expect(Tok::Assign, "`=`")?;
+        let value = self.expr()?;
+        self.eat(&Tok::Newline);
+        self.expect(Tok::RBrace, "`}` after the value")?;
+        let body = self.block()?;
+        Ok(Stmt::Provide {
+            service,
+            value,
+            body,
         })
     }
 
@@ -412,6 +458,7 @@ impl Parser {
             }
             Tok::If => self.if_stmt(),
             Tok::Match => self.match_stmt(),
+            Tok::Ident(_) if self.names_block("provide") => self.provide_stmt(),
             Tok::While => {
                 self.bump();
                 let cond = self.expr()?;

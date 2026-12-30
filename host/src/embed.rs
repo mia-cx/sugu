@@ -93,6 +93,8 @@ pub struct Runtime {
     /// Append-only, so a compiled script's host indices stay valid.
     hosts: Vec<Host>,
     output: Vec<u8>,
+    errors: Vec<u8>,
+    input: Option<interp::Input>,
     fuel: u64,
     heap_limit: usize,
 }
@@ -117,6 +119,8 @@ impl Default for Runtime {
             id: NEXT_RUNTIME.fetch_add(1, Ordering::Relaxed),
             hosts: Vec::new(),
             output: Vec::new(),
+            errors: Vec::new(),
+            input: None,
             fuel: DEFAULT_FUEL,
             heap_limit: interp::DEFAULT_HEAP_LIMIT,
         }
@@ -141,6 +145,13 @@ impl Runtime {
     /// one per key compared, plus the text cost for equal-length strings.
     pub fn set_fuel(&mut self, fuel: u64) {
         self.fuel = fuel;
+    }
+
+    /// Offers `input` to later calls, which read it with `input#line()`. Without it, a
+    /// call to a function that needs input fails before it runs. Every call goes on
+    /// where the last one stopped reading.
+    pub fn set_input(&mut self, input: impl std::io::Read + 'static) {
+        self.input = Some(interp::Input::new(input));
     }
 
     /// Bounds live arrays, maps and computed text in each subsequent call.
@@ -267,11 +278,20 @@ impl Runtime {
             }
         }
 
+        if !func.code.needs.is_empty() && self.input.is_none() {
+            return Err(CallError::MissingService {
+                function: name.into(),
+                service: func.code.needs.to_string(),
+            });
+        }
+
         let args = args.iter().cloned().map(Value::into_interp).collect();
         let hosts = &mut self.hosts;
         let mut host = |id: usize, args| (hosts[id].callback)(args);
         let env = Env {
             out: &mut self.output,
+            err: Some(&mut self.errors),
+            input: self.input.as_mut(),
             host: &mut host,
             fuel: Some(self.fuel),
             heap_limit: self.heap_limit,
@@ -304,6 +324,11 @@ impl Runtime {
     /// method, including output from calls that failed.
     pub fn take_output(&mut self) -> String {
         String::from_utf8(std::mem::take(&mut self.output)).expect("`print` writes UTF-8 text")
+    }
+
+    /// Like [`Runtime::take_output`], for what `printError` has written.
+    pub fn take_errors(&mut self) -> String {
+        String::from_utf8(std::mem::take(&mut self.errors)).expect("`printError` writes UTF-8 text")
     }
 }
 
@@ -457,6 +482,9 @@ pub enum CallError {
     Arguments(String),
     /// The script was compiled by a different runtime. Nothing ran.
     ForeignScript,
+    /// The function needs a service that the host doesn't offer, such as
+    /// [`Runtime::set_input`]. Nothing ran.
+    MissingService { function: String, service: String },
     /// A Sugu panic at the operation or call that caused it, including
     /// an index out of range or a request beyond the heap limit.
     Panic {
@@ -506,6 +534,12 @@ impl fmt::Display for CallError {
             CallError::UnknownFunction(name) => write!(f, "the script has no function `{name}`"),
             CallError::Arguments(message) => f.write_str(message),
             CallError::ForeignScript => f.write_str("the script was compiled by another runtime"),
+            CallError::MissingService { function, service } => {
+                write!(
+                    f,
+                    "`{function}` needs {service}, which the host doesn't offer"
+                )
+            }
             CallError::Panic {
                 message,
                 span,

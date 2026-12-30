@@ -364,6 +364,10 @@ impl Module {
                     value: Rvalue::Text(op, _),
                     ..
                 } => op.result() == Ty::String,
+                Stmt::Assign {
+                    value: Rvalue::ReadLine(_),
+                    ..
+                } => true,
                 Stmt::If {
                     then_body,
                     else_body,
@@ -405,6 +409,40 @@ pub struct HostSig {
     pub ret: Option<Ty>,
 }
 
+/// What a function uses outside the program, itself or through what it calls.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Services(u8);
+
+impl Services {
+    pub const INPUT: Self = Self(1);
+    const NAMES: [(&str, Self); 1] = [("Input", Self::INPUT)];
+
+    pub fn named(name: &str) -> Option<Self> {
+        let found = Self::NAMES.iter().find(|(known, _)| *known == name);
+        found.map(|(_, service)| *service)
+    }
+
+    pub fn is_empty(self) -> bool {
+        self == Self::default()
+    }
+
+    pub fn with(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    pub fn without(self, other: Self) -> Self {
+        Self(self.0 & !other.0)
+    }
+}
+
+/// As written in source: `Input`.
+impl std::fmt::Display for Services {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let names = Self::NAMES.iter().filter(|(_, s)| self.0 & s.0 != 0);
+        f.write_str(&names.map(|(name, _)| *name).collect::<Vec<_>>().join(", "))
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Function {
     /// Whether other modules may call it.
@@ -416,6 +454,7 @@ pub struct Function {
     pub locals: Vec<Local>,
     /// `None` for functions that return no value.
     pub ret: Option<Ty>,
+    pub needs: Services,
     /// One target per Sugu call site, in this function's own numbering.
     pub callees: Vec<Symbol>,
     pub body: Vec<Stmt>,
@@ -567,6 +606,8 @@ pub enum Rvalue {
         value: Option<Operand>,
     },
     Text(TextOp, Offset),
+    /// The next line of the input, as an option.
+    ReadLine(Offset),
     EmptyArray(Ty, Offset),
     EmptyMap(Rc<MapTypes>, Offset),
     Map {
@@ -676,7 +717,16 @@ pub enum Stmt {
         span: Offset,
     },
     /// All arguments have been evaluated before any bytes are written.
-    Print(Vec<Operand>),
+    Print {
+        values: Vec<Operand>,
+        /// Whether they go to standard error.
+        error: bool,
+    },
+    /// Everything in the body reads this text as its input. Only in tests.
+    Provide {
+        text: Operand,
+        body: Vec<Stmt>,
+    },
     If {
         cond: Operand,
         then_body: Vec<Stmt>,
@@ -722,6 +772,10 @@ impl Function {
                 value: Rvalue::Text(op, span),
                 ..
             } if op.result() == Ty::String => Some(span.at(self.origin)),
+            Stmt::Assign {
+                value: Rvalue::ReadLine(span),
+                ..
+            } => Some(span.at(self.origin)),
             // Storing through a borrow releases the caller's old value even
             // when the callee never owns a local collection.
             Stmt::Assign { dst, value } if self.locals[*dst].ty.owns_collection() => {
@@ -813,6 +867,10 @@ impl Function {
             }
             Stmt::Assign {
                 dst,
+                value: Rvalue::ReadLine(_),
+            } => result(*dst),
+            Stmt::Assign {
+                dst,
                 value: Rvalue::Struct { .. } | Rvalue::Variant { .. } | Rvalue::Remove { .. },
             } if self.param_modes.get(*dst) == Some(&Mode::Mut) => result(*dst),
             _ => 0,
@@ -846,6 +904,8 @@ pub const PANIC_CALL_DEPTH: &str = "call depth limit exceeded";
 pub const PANIC_STACK: &str = "out of stack space";
 pub const PANIC_INDEX: &str = "index out of range";
 pub const PANIC_KEY: &str = "key not found";
+pub const PANIC_INPUT: &str = "cannot read input";
+pub const PANIC_STATUS: &str = "exit status out of range";
 pub const PANIC_MEMORY: &str = "out of memory";
 pub const PANIC_SLICE: &str = "slice out of range";
 pub const PANIC_BOUNDARY: &str = "slice splits a character";

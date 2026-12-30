@@ -117,6 +117,7 @@ impl Transfers {
                         },
                         // Numbers, indices and array owners cannot be text copies.
                         Rvalue::Variant { value: None, .. }
+                        | Rvalue::ReadLine(_)
                         | Rvalue::EmptyArray(..)
                         | Rvalue::EmptyMap(..)
                         | Rvalue::Len(_)
@@ -144,7 +145,8 @@ impl Transfers {
                 }
                 Stmt::CheckBorrow(place) => state[place.root] = Use::Live,
                 Stmt::CompareOwned { .. } => unreachable!("tests are interpreted"),
-                Stmt::Print(values) => {
+                Stmt::Provide { .. } => unreachable!("tests are interpreted"),
+                Stmt::Print { values, .. } => {
                     for op in values {
                         read(state, op);
                     }
