@@ -403,9 +403,9 @@ package that is only tested needs no `main`.
   `expect(sum == total, true)`.
 - A test without an `expect` is an error. One that finishes without reaching an `expect`
   fails.
-- Each test runs alone in the interpreter, reaches nothing outside the program, and is
-  has 10,000,000 [units of fuel](embedding.md#execution-limits). A panic or a stop fails that test
-  only. What a test prints is shown when it fails, up to 16 KB.
+- Each test runs alone in the interpreter, reaches nothing outside the program, and
+  has 10,000,000 [units of fuel](embedding.md#execution-limits). A panic or a stop fails that
+  test only. What a test prints is shown when it fails, up to 16 KB.
 - `check` also checks tests. `run`, `build`, `emit c`, `interface` and embedded scripts
   leave them out.
 - `test` is special only at the top level, before a string. The names of the tests in a
