@@ -29,6 +29,10 @@ fn noDot(people: &mut Array<Person>) {
     Array#sortBy(&mut people, by: name)
 }
 
+fn withMode(people: &mut Array<Person>) {
+    Array#sortBy(&mut people, by: &.name)
+}
+
 fn elsewhere() {
     print(.name)
 }
