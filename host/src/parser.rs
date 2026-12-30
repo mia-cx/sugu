@@ -1,16 +1,12 @@
 //! Recursive-descent parser. Stops at the first syntax error.
 
 use crate::ast::{
-    Arg, Arm, BinOp, Callee, Expr, ExprKind, File, FnDecl, Import, Instead, Jump, Over, Param,
-    Stmt, TypeDecl, TypeName,
+    Arg, Arm, BinOp, Callee, Expr, ExprKind, File, FnDecl, Holes, Import, Instead, Jump, Over,
+    Param, Stmt, TypeDecl, TypeName,
 };
 use crate::diag::{Code, Diagnostic, Span};
 use crate::ir::Mode;
-use crate::lexer::{EXPORT, MAX_LITERAL_MAGNITUDE, Tok, Token};
-
-/// Deepest nesting of blocks and expressions; keeps the recursive passes off
-/// the end of the host stack.
-const MAX_NESTING: u32 = 200;
+use crate::lexer::{EXPORT, MAX_LITERAL_MAGNITUDE, MAX_NESTING, Tok, Token};
 
 /// Boxed, because every nested expression keeps room for one on the stack.
 type PResult<T> = Result<T, Box<Diagnostic>>;
@@ -123,6 +119,11 @@ impl Parser {
                 {
                     tests.push(self.test()?);
                     self.end_of("test")?;
+                }
+                Tok::Ident(word) if word == "test" && matches!(self.peek_at(1), Tok::Holes(..)) => {
+                    self.bump();
+                    let message = "the name of a test is fixed, so it can't hold a value";
+                    return Err(self.error(Code::UnexpectedToken, message));
                 }
                 _ if export.is_some() => {
                     return Err(
@@ -940,6 +941,32 @@ impl Parser {
         self.node(ExprKind::Neg(Box::new(operand)), span)
     }
 
+    /// A string with values in it. The tokens of each value stand apart, up to its `)`.
+    #[inline(never)]
+    fn holes(&mut self, holes: Holes<Vec<Token>>) -> PResult<Expr> {
+        let span = self.span();
+        self.bump();
+        self.enter()?;
+        let mut values = Vec::new();
+        for (before, tokens) in holes.values {
+            let outer = std::mem::replace(&mut self.tokens, tokens);
+            let pos = std::mem::take(&mut self.pos);
+            if *self.peek() == Tok::Eof {
+                let message = "put a value between `\\(` and `)`";
+                return Err(self.error(Code::UnexpectedToken, message));
+            }
+            values.push((before, self.expr()?));
+            if *self.peek() != Tok::Eof {
+                return Err(self.unexpected("`)` after the value in this string"));
+            }
+            self.tokens = outer;
+            self.pos = pos;
+        }
+        self.depth -= 1;
+        let last = holes.last;
+        self.node(ExprKind::Holes(Box::new(Holes { values, last })), span)
+    }
+
     fn primary(&mut self) -> PResult<Expr> {
         let span = self.span();
         let kind = match self.peek().clone() {
@@ -963,6 +990,7 @@ impl Parser {
             Tok::False => ExprKind::Bool(false),
             Tok::None => ExprKind::None,
             Tok::Str(text) => ExprKind::Str(text),
+            Tok::Holes(holes) => return self.holes(*holes),
             Tok::Ident(_)
                 if matches!(self.peek_at(1), Tok::LParen | Tok::Hash | Tok::ColonColon) =>
             {
@@ -1189,6 +1217,15 @@ impl Parser {
             ExprKind::Field(operand, _) | ExprKind::Neg(operand) | ExprKind::Not(operand) => {
                 (operand.height + 1, operand.may_write)
             }
+            ExprKind::Holes(holes) => (
+                holes
+                    .values
+                    .iter()
+                    .map(|(_, v)| v.height + 1)
+                    .max()
+                    .unwrap_or(0),
+                holes.values.iter().any(|(_, v)| v.may_write),
+            ),
             ExprKind::Array(values) => (
                 values.iter().map(|v| v.height + 1).max().unwrap_or(0),
                 values.iter().any(|v| v.may_write),
@@ -1264,6 +1301,7 @@ impl Parser {
             Tok::Int(n) => format!("`{n}`"),
             Tok::Float(bits) => format!("`{}`", crate::float::text(f64::from_bits(*bits))),
             Tok::Str(_) => "a string literal".into(),
+            Tok::Holes(..) => "a string with a value in it".into(),
             Tok::Doc(_) => "a `///` comment".into(),
             Tok::Newline => "the end of the line".into(),
             Tok::Eof => "the end of the file".into(),
@@ -1356,6 +1394,7 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         | Tok::Int(_)
         | Tok::Float(_)
         | Tok::Str(_)
+        | Tok::Holes(..)
         | Tok::Doc(_)
         | Tok::Newline
         | Tok::Eof

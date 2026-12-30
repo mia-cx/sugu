@@ -208,9 +208,37 @@ Consequences:
   alone, or after a binary `-` as in `1 - 2147483648`, is not.
 - **Booleans** are `true` and `false`.
 - **Strings** are written in double quotes and cannot span lines. Escapes:
-  `\n` newline, `\t` tab, `\r` carriage return, `\\` backslash, `\"` quote. Any
+  `\n` newline, `\t` tab, `\r` carriage return, `\\` backslash, `\"` quote. `\(` starts
+  a [value inside the string](#values-inside-a-string). Any
   other backslash sequence is an error. A raw NUL character is an error. Every
   other character, including tabs and non-ASCII UTF-8, stands for itself.
+
+### Values inside a string
+
+`\(` and the matching `)` in a string hold an expression. Its value stands there as text.
+
+```sugu
+fn change(path: String, old: Int, new: Int) -> String {
+    return "~ \(path): \(old) -> \(new), \(new - old) more"
+}
+
+test "says what changed" {
+    expect(change("a.txt", old: 2, new: 5), "~ a.txt: 2 -> 5, 3 more")
+}
+```
+
+- The value is a `String`, `Int`, `Float` or `Bool`, and looks as `print` shows it. Nothing is
+  added around it. For anything else, choose a field or write a function that gives a string.
+- Values are evaluated once, from left to right. Each becomes text before the next one is
+  evaluated, so a later one that changes a variable doesn't change what an earlier one shows.
+- A `try` in there works as in the argument of a call, also with `else`.
+- The expression follows the usual rules, but stays on the line of its string. It can hold calls,
+  parentheses and other strings, which can have values inside, too. It can't hold a comment, and
+  it can't be empty.
+- To write a backslash before a parenthesis, double it: `"\\("`. Braces and `$` mean nothing special.
+- Such a string is made while the program runs, like one that `String#join` gives. So it needs
+  memory, and can't be the name of a test.
+- `sugu fmt` leaves the string as it is written.
 
 ### Types
 
@@ -1095,7 +1123,8 @@ compare   = sum [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) sum ] ;
 sum       = product { ( "+" | "-" ) product } ;
 product   = unary { ( "*" | "/" | "%" ) unary } ;
 unary     = ( "-" | "try" ) unary | "move" IDENT | primary { selector } ;
-primary   = INT | FLOAT | STRING | "true" | "false" | "None" | IDENT | call | construct | array | "(" expr ")" ;
+primary   = INT | FLOAT | string | "true" | "false" | "None" | IDENT | call | construct | array | "(" expr ")" ;
+string    = STRING | '"' { CHARACTERS | "\(" expr ")" } '"' ;   (* on one line *)
 construct = [ IDENT "::" ] IDENT "#" IDENT [ "(" expr [ "," ] ")" ] ;
 array     = "[" [ expr { "," expr } [ "," ] ] "]" ;
 call      = [ IDENT ( "#" | "::" ) ] IDENT "(" [ args ] ")" ;

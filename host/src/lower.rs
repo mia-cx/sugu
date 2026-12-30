@@ -3014,6 +3014,76 @@ impl<'a> FnLower<'a> {
         Ok((Rvalue::Use(Operand::Take(root)), ty))
     }
 
+    /// A string with values in it. Each part goes into a list as text before the next value
+    /// is evaluated, and the parts are joined once.
+    #[inline(never)]
+    fn holes(
+        &mut self,
+        holes: &ast::Holes<Expr>,
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<(Rvalue, Ty)> {
+        let at = Offset::between(self.origin, span);
+        let parts = self.temp(Ty::Array(Ty::String.into()));
+        out.push(Stmt::Assign {
+            dst: parts,
+            value: Rvalue::EmptyArray(Ty::String, at),
+        });
+        let push = |value| Stmt::Push {
+            place: whole(parts),
+            value,
+            span: at,
+        };
+        for (before, expr) in &holes.values {
+            if !before.is_empty() {
+                out.push(push(self.fixed(before)));
+            }
+            let (value, ty) = self.operand(expr, out)?;
+            let at = Offset::between(self.origin, expr.span);
+            let op = match ty {
+                Ty::String => {
+                    out.push(push(value));
+                    continue;
+                }
+                Ty::Bool => {
+                    let [yes, no] = ["true", "false"].map(|text| vec![push(self.fixed(text))]);
+                    out.push(Stmt::If {
+                        cond: value,
+                        then_body: yes,
+                        else_body: no,
+                    });
+                    continue;
+                }
+                Ty::Int => TextOp::FromInt(value),
+                Ty::Float => TextOp::FromFloat(value),
+                _ => {
+                    let message = format!("a string shows String, Int, Float and Bool, found {ty}");
+                    return Err(error(Code::TypeMismatch, expr.span, message));
+                }
+            };
+            let text = self.temp(Ty::String);
+            out.push(Stmt::Assign {
+                dst: text,
+                value: Rvalue::Text(op, at),
+            });
+            out.push(push(Operand::Local(text)));
+        }
+        if !holes.last.is_empty() {
+            out.push(push(self.fixed(&holes.last)));
+        }
+        let nothing = self.fixed("");
+        Ok((
+            Rvalue::Text(TextOp::Join(whole(parts), nothing), at),
+            Ty::String,
+        ))
+    }
+
+    /// A text that the program contains.
+    fn fixed(&mut self, text: &str) -> Operand {
+        self.strings.push(text.into());
+        Operand::Str(self.strings.len() - 1)
+    }
+
     fn string_call(
         &mut self,
         callee: &ast::Callee,
@@ -3601,13 +3671,8 @@ impl<'a> FnLower<'a> {
                     Ty::Variant(types),
                 )
             }
-            ExprKind::Str(text) => {
-                self.strings.push(text.as_str().into());
-                (
-                    Rvalue::Use(Operand::Str(self.strings.len() - 1)),
-                    Ty::String,
-                )
-            }
+            ExprKind::Str(text) => (Rvalue::Use(self.fixed(text)), Ty::String),
+            ExprKind::Holes(holes) => return self.holes(holes, span, out),
             ExprKind::Move(_) | ExprKind::Var(..) | ExprKind::Field(..) | ExprKind::Index(..) => {
                 return self.read_place(expr, out);
             }

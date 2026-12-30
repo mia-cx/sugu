@@ -1,0 +1,12 @@
+status 0
+--- stdout
+日本 at -3, -5!
+1.5 1e21 true false
+nested [日本") 2] done
+0 1 1 2 2
+aab
+\(not a value) {n} $n %d \2	|
+0: half of 0 is 0
+2: half of 2 is 1
+2 words: x, y, y
+0-1-2-3-4-

@@ -679,6 +679,18 @@ fn excessive_compiler_nesting_returns_diagnostics_without_aborting_the_host() {
                 );
                 let script = runtime.compile(&source).unwrap();
                 assert_eq!(runtime.call(&script, "deep", &[]).unwrap(), int(7));
+                // So do values in strings, each of which takes two levels.
+                let deep = |n| {
+                    let text = format!("{}7{}", "\"\\(".repeat(n), ")\"".repeat(n));
+                    runtime.compile(&format!("fn text() -> String {{ return {text} }}"))
+                };
+                let Err(CompileError::Source(diagnostics)) = deep(100) else {
+                    panic!("100 strings must be too deep");
+                };
+                assert!(diagnostics[0].message.contains("nesting is too deep"));
+                let script = deep(98).unwrap();
+                let text = runtime.call(&script, "text", &[]).unwrap();
+                assert_eq!(text, Some(Value::String("7".into())));
                 // A single-statement arm may contain another match.
                 let arms = "match &flag { On => ".repeat(196);
                 let ends = " }".repeat(196);

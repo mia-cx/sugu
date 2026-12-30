@@ -7,7 +7,9 @@ share a mistake.
 An expression is a tuple that starts with its kind:
 
     ("int", n)                       a number
+    ("float", n)                     a decimal with a known short spelling
     ("text", characters)             a string literal
+    ("holes", parts)                 plain text mixed with expressions to show
     ("place", (name, *fields))       a variable or a field inside it
     ("field", expression, fields)    a field of a returned struct
     ("struct", type, [(field, expression)])
@@ -294,6 +296,21 @@ class Writer:
     def text(self, scope, depth):
         """An operation that makes a string."""
         random, chance = self.random, self.random.random()
+        if chance < 0.15:
+            parts = []
+            for _ in range(random.randint(1, 4)):
+                parts.append(random.choice(["", "é", " } ", "\\(", "#", "$"]))
+                choice = random.random()
+                if choice < 0.1:
+                    # These have the same shortest spelling in Python and Sugu.
+                    part = "float", random.choice([0.0, -0.5, 1.25, 1000.0])
+                elif choice < 0.3:
+                    part = "less", self.expression(scope, "Int", depth - 1), 5
+                else:
+                    ty = "Label" if choice > 0.98 else random.choice(["Int", "String"])
+                    part = self.expression(scope, ty, depth - 1)
+                parts.append(part)
+            return "holes", parts
         if chance < 0.35:
             right = "Int" if random.random() < 0.01 else "String"
             return "plus", self.expression(scope, "String", depth - 1), self.expression(scope, right, depth - 1)
@@ -876,10 +893,13 @@ def shown(name, ty, level=0):
 
 def written(e):
     match e:
-        case "int", n:
+        case ("int" | "float"), n:
             return str(n)
         case "text", characters:
             return f'"{characters}"'
+        case "holes", parts:
+            return '"' + "".join(part.replace("\\", "\\\\") if isinstance(part, str)
+                                 else f"\\({written(part)})" for part in parts) + '"'
         case "wrap", which, ty, value:
             which = f"{ty}#{which}" if ty in ENUMS else which
             return f"{which}({written(value)})" if value else which + "()" * (which == "Ok")
@@ -1067,7 +1087,14 @@ class Rules:
         match e:
             case "int", _:
                 return "Int"
+            case "float", _:
+                return "Float"
             case "text", _:
+                return "String"
+            case "holes", parts:
+                for part in parts:
+                    if not isinstance(part, str):
+                        self.need(self.value(part, reserved) in ("Int", "String", "Float", "Bool"))
                 return "String"
             case "wrap", _, ty, value:
                 if value:
@@ -1133,6 +1160,7 @@ class Rules:
                 return "Int"
             case "less", value, _:
                 self.value(value, reserved)
+                return "Bool"
             case ("and" | "or"), left, right:
                 # The right side may not run, and a move there counts all the same.
                 self.value(left, reserved)
@@ -1416,8 +1444,14 @@ class Machine:
 
     def value(self, e, scope):
         match e:
-            case ("int" | "text"), literal:
+            case ("int" | "float" | "text"), literal:
                 return literal
+            case "holes", parts:
+                text = []
+                for part in parts:
+                    value = part if isinstance(part, str) else self.value(part, scope)
+                    text.append(str(value).lower() if isinstance(value, bool) else str(value))
+                return self.short("".join(text))
             case "wrap", which, _, value:
                 return {which: value and self.value(value, scope)}
             case "try", value:

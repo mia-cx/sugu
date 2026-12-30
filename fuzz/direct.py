@@ -365,6 +365,12 @@ class Writer:
             # Mostly something short, so text in a loop grows without doubling each time.
             if random.random() < 0.06:
                 return f"String#fixed({inner('Float')}, digits: {random.choice([0, 1, 2, 5, 20])})"
+            if random.random() < 0.3:
+                # At most one text, for the same reason.
+                kinds = random.choices(["Int", "Int", "Bool", "Float"], k=random.randint(0, 2))
+                kinds.insert(random.randint(0, len(kinds)), random.choice(["String", "Int"]))
+                between = lambda: random.choice(["", "", ": ", "é", "\\\\", " (", ")", "\\\""])
+                return '"' + "".join(f"{between()}\\({inner(kind)})" for kind in kinds) + between() + '"'
             more = lambda: inner("String") if random.random() < 0.15 else self.constant("String")
             return f"({inner('String')} + {more()})" if chance < 0.8 else f"({more()} + {inner('String')})"
         if ty == "Float":

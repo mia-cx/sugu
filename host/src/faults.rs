@@ -346,6 +346,7 @@ fn instead(tok: &Tok, after_operand: bool) -> Option<String> {
         Tok::Break => "continue",
         Tok::Continue => "break",
         Tok::Str(text) if !text.is_empty() => "\"\"",
+        Tok::Holes(..) => "\"\"",
         Tok::Int(n) if *n >= i32::MAX as u32 => return Some((n - 1).to_string()),
         Tok::Int(n) => return Some((n + 1).to_string()),
         Tok::Float(bits) => {

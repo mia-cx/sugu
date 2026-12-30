@@ -1,0 +1,21 @@
+struct Point {
+    x: Int
+}
+
+fn kinds(p: Point, xs: Array<Int>, n: Option<Int>) {
+    print("\(p)")
+}
+
+fn lists(xs: Array<Int>) {
+    print("\(move xs)")
+}
+
+fn unknown() {
+    print("a \(b) c")
+}
+
+fn sums(n: Int) {
+    print("\(n + "1")")
+}
+
+fn main() {}
