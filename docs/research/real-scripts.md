@@ -51,6 +51,29 @@ and cuts long titles. The other six print the same as their Python versions.
 | Struct declarations | 2% |
 | Comments, imports, `Ok`, `Err` and `try` | 7% |
 
+By job, counted in both languages, the 2,613 extra tokens are these:
+
+| Job | Sugu | Python | Extra | Scripts with more than 10 extra |
+| --- | ---: | ---: | ---: | ---: |
+| Reading JSON and taking fields out | 927 | 303 | 624 | 5 |
+| Grouping, filtering, comparing and sorting | 952 | 399 | 553 | 5 |
+| Reading Markdown and resolving links | 751 | 246 | 505 | 1 |
+| Saying what went wrong | 348 | 57 | 291 | 7 |
+| Showing the result | 478 | 266 | 212 | 4 |
+| Starting up, imports and the arguments | 268 | 124 | 144 | 7 |
+| Adding a header to a text | 207 | 94 | 113 | 1 |
+| Finding, reading and writing files, starting programs | 528 | 416 | 112 | 2 |
+| The word `try` | 59 | 0 | 59 | 2 |
+
+The first two are 45% of the difference. A token counts once, for the job that has most of its
+bytes. Two other ways to draw the borders give 46%. `issues` and `prs` alone make up 753 of those
+1,177 tokens.
+
+How a script is written matters as much as a new form. One loop that counts, checks and keeps the
+open issues brings `issues` from 603 to 520 tokens. Two smaller functions bring `prs` from 930
+to 884. Both print the same for 9 and 11 inputs. The table at the top has the versions that we
+wrote first and only updated.
+
 ## Previewing a change to files
 
 `headers` lists the `.sg` files that need a comment. Give it the text after `// `.
