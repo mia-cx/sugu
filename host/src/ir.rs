@@ -67,9 +67,7 @@ impl Struct {
         for (field, ty) in &fields {
             key.extend_from_slice(format!(" {field}: {ty}").as_bytes());
             depth = depth.max(ty.depth() + 1);
-            if let Ty::Struct(child) = ty.base() {
-                key.extend_from_slice(&child.fingerprint);
-            }
+            ty.visit_structs(&mut |child| key.extend_from_slice(&child.fingerprint));
         }
         Struct {
             module,
@@ -95,13 +93,20 @@ pub enum Ty {
     Bool,
     String,
     Array(Rc<Ty>),
+    /// Success and error payloads, in that order.
+    Result(Rc<[Ty; 2]>),
     Struct(Rc<Struct>),
 }
 
 impl Ty {
     /// Only a whole owner can supply a value of this type.
     pub fn move_only(&self) -> bool {
-        matches!(self, Ty::Array(_)) || matches!(self, Ty::Struct(def) if def.move_only)
+        match self {
+            Ty::Array(_) => true,
+            Ty::Result(pair) => pair.iter().any(Ty::move_only),
+            Ty::Struct(def) => def.move_only,
+            _ => false,
+        }
     }
 
     pub fn needs_drop(&self) -> bool {
@@ -109,7 +114,12 @@ impl Ty {
     }
 
     pub fn owns_array(&self) -> bool {
-        matches!(self, Ty::Array(_)) || matches!(self, Ty::Struct(def) if def.owns_array)
+        match self {
+            Ty::Array(_) => true,
+            Ty::Result(pair) => pair.iter().any(Ty::owns_array),
+            Ty::Struct(def) => def.owns_array,
+            _ => false,
+        }
     }
 
     pub fn has_text(&self) -> bool {
@@ -117,6 +127,7 @@ impl Ty {
             Ty::String => true,
             Ty::Struct(def) => def.has_text,
             Ty::Array(item) => item.has_text(),
+            Ty::Result(pair) => pair.iter().any(Ty::has_text),
             _ => false,
         }
     }
@@ -124,16 +135,19 @@ impl Ty {
     pub fn depth(&self) -> usize {
         match self {
             Ty::Array(item) => item.depth() + 1,
+            Ty::Result(pair) => pair[0].depth().max(pair[1].depth()) + 1,
             Ty::Struct(def) => def.depth,
             _ => 0,
         }
     }
 
-    /// The named type whose definition this type depends on.
-    pub fn base(&self) -> &Ty {
+    /// Visit both alternatives before computing interface and cache dependencies.
+    pub fn visit_structs(&self, visit: &mut impl FnMut(&Struct)) {
         match self {
-            Ty::Array(item) => item.base(),
-            _ => self,
+            Ty::Array(item) => item.visit_structs(visit),
+            Ty::Result(pair) => pair.iter().for_each(|ty| ty.visit_structs(visit)),
+            Ty::Struct(def) => visit(def),
+            _ => {}
         }
     }
 
@@ -144,6 +158,17 @@ impl Ty {
             Ty::Int => Layout::new::<i32>(),
             Ty::Bool => Layout::new::<bool>(),
             Ty::String | Ty::Array(_) => Layout::new::<[u64; 2]>(),
+            Ty::Result(pair) => {
+                let (a, b) = (pair[0].layout(), pair[1].layout());
+                let payload =
+                    Layout::from_size_align(a.size().max(b.size()), a.align().max(b.align()))
+                        .unwrap();
+                Layout::new::<bool>()
+                    .extend(payload)
+                    .unwrap()
+                    .0
+                    .pad_to_align()
+            }
             Ty::Struct(def) => def.layout,
         }
     }
@@ -154,6 +179,7 @@ impl Ty {
             Ty::Bool => "Bool",
             Ty::String => "String",
             Ty::Array(_) => "Array",
+            Ty::Result(_) => "Result",
             Ty::Struct(def) => &def.name,
         }
     }
@@ -161,6 +187,9 @@ impl Ty {
 
 impl std::fmt::Display for Ty {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        if let Ty::Result(pair) = self {
+            return write!(f, "Result<{}, {}>", pair[0], pair[1]);
+        }
         if let Ty::Array(item) = self {
             return write!(f, "Array<{item}>");
         }
@@ -366,6 +395,11 @@ impl TextOp {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Rvalue {
     Use(Operand),
+    Result {
+        types: Rc<[Ty; 2]>,
+        ok: bool,
+        value: Operand,
+    },
     Text(TextOp, Offset),
     EmptyArray(Ty, Offset),
     Len(Place),
@@ -403,10 +437,16 @@ pub enum Rvalue {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stmt {
+    /// Evaluate the tag and bind only the active alternative to its fresh slot.
+    Unpack {
+        value: Operand,
+        tag: LocalId,
+        payloads: [LocalId; 2],
+    },
     /// Check the saved indices at the argument, before evaluating later ones.
     CheckBorrow(Place),
     /// Interpreter-only test assertion. Reads both owners in place.
-    CompareArray {
+    CompareOwned {
         values: [Place; 2],
         ty: Ty,
         field: String,
@@ -545,7 +585,7 @@ impl Function {
             Stmt::Push { value, .. } => aligned(self.operand_ty(*value).layout().size()),
             Stmt::Assign {
                 dst,
-                value: Rvalue::Struct { .. } | Rvalue::Remove { .. },
+                value: Rvalue::Struct { .. } | Rvalue::Result { .. } | Rvalue::Remove { .. },
             } if self.param_modes.get(*dst) == Some(&Mode::Mut) => result(*dst),
             _ => 0,
         };

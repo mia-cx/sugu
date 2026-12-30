@@ -43,6 +43,10 @@ pub enum Value {
     Bool(bool),
     Str(Text),
     Struct(Box<[Value]>),
+    Result {
+        ok: bool,
+        value: Box<Value>,
+    },
     Array(Box<Array>),
     /// Only in parameter slots. Points directly to the owning frame.
     Ref(Place),
@@ -173,6 +177,7 @@ fn memory(ty: &Ty) -> usize {
     let inside = match ty {
         Ty::Struct(def) => def.fields.iter().map(|(_, ty)| memory(ty)).sum(),
         Ty::Array(_) => size_of::<Array>(),
+        Ty::Result(types) => memory(&types[0]).max(memory(&types[1])),
         Ty::Int | Ty::Bool | Ty::String => 0,
     };
     size_of::<Value>() + inside
@@ -417,7 +422,7 @@ impl<'a> Interp<'a, '_> {
                 Ty::Bool => Value::Bool(false),
                 Ty::String => Value::Str(Text::Empty),
                 Ty::Struct(_) => Value::Struct(Box::default()),
-                Ty::Array(_) => Value::Moved,
+                Ty::Array(_) | Ty::Result(_) => Value::Moved,
             }));
         self.calls.push(Call {
             function,
@@ -485,8 +490,21 @@ impl<'a> Interp<'a, '_> {
                 Stmt::CheckBorrow(place) => {
                     locals.project(place, origin)?;
                 }
+                Stmt::Unpack {
+                    value,
+                    tag,
+                    payloads,
+                } => {
+                    let Value::Result { ok, value } =
+                        consume(&mut self.locals, base, &call.function.strings, *value)
+                    else {
+                        unreachable!("only a result can be unpacked")
+                    };
+                    self.locals[base + tag] = Value::Bool(ok);
+                    self.locals[base + payloads[usize::from(!ok)]] = *value;
+                }
                 Stmt::Drop(id) => self.locals[base + id] = Value::Moved,
-                Stmt::CompareArray {
+                Stmt::CompareOwned {
                     values: [a, b],
                     ty,
                     field,
@@ -551,6 +569,15 @@ impl<'a> Interp<'a, '_> {
                         Rvalue::Use(op) => {
                             consume(&mut self.locals, base, &call.function.strings, *op)
                         }
+                        Rvalue::Result { ok, value, .. } => Value::Result {
+                            ok: *ok,
+                            value: Box::new(consume(
+                                &mut self.locals,
+                                base,
+                                &call.function.strings,
+                                *value,
+                            )),
+                        },
                         Rvalue::Struct { fields, .. } => Value::Struct(
                             fields
                                 .iter()
@@ -590,7 +617,11 @@ impl<'a> Interp<'a, '_> {
                             self.env.out.write_all(b" ").map_err(Trap::Output)?;
                         }
                         match read(locals, *operand) {
-                            Value::Moved | Value::Array(_) | Value::Struct(_) | Value::Ref(_) => {
+                            Value::Moved
+                            | Value::Array(_)
+                            | Value::Struct(_)
+                            | Value::Result { .. }
+                            | Value::Ref(_) => {
                                 unreachable!("only scalars reach print")
                             }
                             Value::Int(n) => write!(self.env.out, "{n}"),
@@ -745,7 +776,9 @@ fn spend(fuel: &mut Option<u64>, cost: u64) -> Result<(), Trap> {
 
 fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
     Ok(match rvalue {
-        Rvalue::Use(_) | Rvalue::Struct { .. } => unreachable!("assignments consume their inputs"),
+        Rvalue::Use(_) | Rvalue::Struct { .. } | Rvalue::Result { .. } => {
+            unreachable!("assignments consume their inputs")
+        }
         Rvalue::Text(..)
         | Rvalue::EmptyArray(..)
         | Rvalue::CopyArray { .. }
@@ -918,6 +951,7 @@ fn int(value: &Value) -> i32 {
         Value::Bool(_)
         | Value::Str(_)
         | Value::Struct(_)
+        | Value::Result { .. }
         | Value::Array(_)
         | Value::Ref(_)
         | Value::Moved => {
@@ -953,6 +987,36 @@ fn compare(
             )?;
             for (i, (a, b)) in a.items.iter().zip(&b.items).enumerate() {
                 compare(a, b, item, &format!("{path}[{i}]"), env, span)?;
+            }
+        }
+        (
+            Value::Result { ok: left, value: a },
+            Value::Result {
+                ok: right,
+                value: b,
+            },
+            Ty::Result(types),
+        ) => {
+            let tag = |ok: bool| if ok { "Ok" } else { "Err" };
+            if left != right {
+                env.send(
+                    2,
+                    vec![
+                        Value::Str(tag(*left).into()),
+                        Value::Str(tag(*right).into()),
+                        Value::Str(path.into()),
+                    ],
+                    span,
+                )?;
+            } else {
+                compare(
+                    a,
+                    b,
+                    &types[usize::from(!left)],
+                    &field(tag(*left)),
+                    env,
+                    span,
+                )?;
             }
         }
         (Value::Struct(a), Value::Struct(b), Ty::Struct(def)) => {

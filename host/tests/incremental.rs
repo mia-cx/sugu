@@ -65,6 +65,28 @@ impl Drop for Project {
 }
 
 #[test]
+fn both_result_payloads_reach_callers_through_the_cached_interface() {
+    let project = Project::new("results");
+    project.write("main.sg", "import lib\nfn main() { match lib#read() { Ok(rows) => print(rows[0].x + 1)\nErr(e) => print(e.code + 1) } }");
+    project.write("point.sg", "export struct P { x: Int }");
+    project.write("failure.sg", "export struct E { code: Int }");
+    let library = "import point as p\nimport failure as f\nexport fn read() -> Result<Array<p::P>, f::E> { return Ok([]) }";
+    project.write("lib.sg", library);
+    project.compare("original");
+    assert!(project.check(COMPILER, true).status.success());
+    for (file, field) in [
+        ("point.sg", "export struct P { x: Bool }"),
+        ("failure.sg", "export struct E { code: Bool }"),
+    ] {
+        project.write(file, field);
+        project.compare("the exported payload changed");
+        assert_eq!(project.check(COMPILER, true).status.code(), Some(1));
+        project.write(file, &field.replace("Bool", "Int"));
+        project.compare("original again");
+    }
+}
+
+#[test]
 fn a_caller_rechecks_array_elements_from_an_imported_factory() {
     let project = Project::new("array-elements");
     project.write(
