@@ -579,6 +579,7 @@ line without keeping the rest of the line.
 `+` concatenates two strings. Each addition copies both sides. For many parts,
 use `String#join`, which allocates the result once. `==` and `!=` compare
 the exact bytes, without case folding or Unicode normalization.
+`<`, `<=`, `>` and `>=` go by the bytes as well, so `"Z" < "a"` and `"10" < "9"` are true.
 
 ### Structs
 
@@ -734,9 +735,7 @@ sugu build examples/undo.sg -o undo
 ./undo
 ```
 
-#### Sorting, adding up and searching (planned)
-
-The compiler doesn't know these functions or a `.field` as an argument yet.
+#### Sorting, adding up and searching
 
 ```sugu
 struct Person {
@@ -791,6 +790,9 @@ test "print the keys of a map in order" {
 - `sum` checks each step. It panics with `integer overflow` or `float overflow`, even if later elements would bring it back.
 - Sorting and reversing happen in place. They move elements and copy none, need no
   allocator and can't run out of memory. Only `Map#keys` makes storage.
+- These functions are written in Sugu, and a module gets its own copy for each type that it
+  uses them with. So a call counts as one level of the [call depth](#runtime-behavior), and
+  `sortBy` takes a few more for many rows.
 
 ### Maps
 
@@ -966,7 +968,7 @@ construct = [ IDENT "::" ] IDENT "#" IDENT [ "(" expr [ "," ] ")" ] ;
 array     = "[" [ expr { "," expr } [ "," ] ] "]" ;
 call      = [ IDENT ( "#" | "::" ) ] IDENT "(" [ args ] ")" ;
 args      = arg { "," arg } [ "," ] ;
-arg       = [ IDENT ":" ] [ mode ] expr ;
+arg       = [ IDENT ":" ] ( [ mode ] expr | "." IDENT { "." IDENT } ) ;
 ```
 
 Precedence runs from loosest to tightest: `or`, `and`, `not`, comparisons,

@@ -120,7 +120,9 @@ impl Transfers {
                             | TextOp::ByteAt(s, _)
                             | TextOp::Slice(s, ..)
                             | TextOp::Join(_, s) => read(state, s),
-                            TextOp::Concat(a, b) | TextOp::Equal(a, b, _) | TextOp::Less(a, b, _) => {
+                            TextOp::Concat(a, b)
+                            | TextOp::Equal(a, b, _)
+                            | TextOp::Less(a, b, _) => {
                                 read(state, a);
                                 read(state, b);
                             }

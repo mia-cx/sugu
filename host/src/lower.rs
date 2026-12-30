@@ -658,7 +658,10 @@ fn lower_built_in(
         types,
         hosts: Vec::new(),
     };
-    let decl = file.functions.iter().find(|decl| decl.name == function.name);
+    let decl = file
+        .functions
+        .iter()
+        .find(|decl| decl.name == function.name);
     let decl = decl.expect("a function of `lists.sg`");
     let sig = scope.functions[function.name.as_str()].as_ref();
     let sig = sig.expect("its types are given");
