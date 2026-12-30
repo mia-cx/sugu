@@ -346,6 +346,12 @@ fn load(root: &Path, all: bool, checks: Option<&Checks>) -> Result<Loaded, Error
             // A missing import is diagnosed at the import itself by the checker.
             let path = source_path(root, &name);
             if library::owns(&name) {
+                // `all` has found such files already.
+                if !all && has_module(root, &name, &mut directories)? {
+                    let mut file = root.join(name.replace("::", "/"));
+                    file.set_extension("sg");
+                    loaded.problems.push(reserved(&name, &file));
+                }
                 if let Some(source) = library::source(&name) {
                     inputs.push(Input {
                         name,
@@ -586,7 +592,7 @@ fn package(root: &Path, purpose: Purpose, checks: Option<&Checks>) -> Result<Com
     let mut modules = BTreeMap::new();
     let mut entries = Vec::new();
     for (name, file) in files {
-        let main = name.as_ref() == "main";
+        let main = purpose != Purpose::Test && name.as_ref() == "main";
         // The library is tested with the compiler.
         let tests = tests && !library::owns(&name);
         match lower::module(&name, &file, &interfaces, &hosts, main, tests) {
@@ -602,7 +608,7 @@ fn package(root: &Path, purpose: Purpose, checks: Option<&Checks>) -> Result<Com
         }
     }
     let program = Program {
-        main: modules.contains_key("main").then(|| Symbol {
+        main: (purpose != Purpose::Test && modules.contains_key("main")).then(|| Symbol {
             module: "main".into(),
             name: "main".into(),
         }),
@@ -719,6 +725,17 @@ fn sources(root: &Path, problems: &mut Vec<Problem>) -> Result<Vec<PathBuf>, Pro
 }
 
 /// Converts a source under `root` to its canonical, case-sensitive name.
+fn reserved(name: &str, path: &Path) -> Problem {
+    Problem::File {
+        code: Code::ReservedModule,
+        path: path.to_owned(),
+        message: format!(
+            "`{name}` belongs to the standard library, so `{}` can't be a module",
+            path.display()
+        ),
+    }
+}
+
 fn module_name(root: &Path, path: &Path) -> Result<String, Problem> {
     let invalid = || Problem::File {
         code: Code::InvalidModulePath,
@@ -742,14 +759,7 @@ fn module_name(root: &Path, path: &Path) -> Result<String, Problem> {
     }
     let name = parts.join("::");
     if library::owns(&name) {
-        return Err(Problem::File {
-            code: Code::ReservedModule,
-            path: path.to_owned(),
-            message: format!(
-                "`{name}` belongs to the standard library, so `{}` can't be a module",
-                path.display()
-            ),
-        });
+        return Err(reserved(&name, path));
     }
     Ok(name)
 }

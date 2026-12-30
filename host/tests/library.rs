@@ -117,12 +117,27 @@ fn a_program_contains_only_what_it_imports() {
 fn nobody_else_can_provide_a_library_module() {
     let main = "import std::own\nfn main() {}\n";
     let dir = Folder::new("taken", &[("main.sg", main), ("std/own.sg", "fn x() {}\n")]);
-    let (status, text) = dir.answer(&["run", "."]);
-    assert_eq!(status, Some(1));
-    assert!(text.contains("no module named `std::own`"), "{text}");
-    let (status, text) = dir.answer(&["check", "--json", "."]);
-    assert_eq!(status, Some(1));
-    assert!(text.contains(r#""code":"reserved-module""#), "{text}");
+    // Also with the name of a module that exists, where the other would run unnoticed.
+    fs::write(
+        dir.0.join("std/math.sg"),
+        "export fn abs(n: Int) -> Int { return n }\n",
+    )
+    .unwrap();
+    for main in [
+        main,
+        "import std::math\nfn main() { print(math#abs(-1)) }\n",
+    ] {
+        fs::write(dir.0.join("main.sg"), main).unwrap();
+        for command in [
+            &["run", "."][..],
+            &["check", "."],
+            &["build", ".", "-o", "program"],
+        ] {
+            let (status, text) = dir.answer(command);
+            assert_eq!(status, Some(1), "{command:?}");
+            assert!(text.contains("belongs to the standard library"), "{text}");
+        }
+    }
 }
 
 #[test]
@@ -145,4 +160,25 @@ fn an_embedded_script_uses_it_and_a_panic_names_its_module() {
             .starts_with("panic: integer overflow at std::math:"),
         "{error}"
     );
+}
+
+#[test]
+fn a_package_that_is_only_tested_needs_no_entry() {
+    let source = "import std::math\nfn size(n: Int) -> Int { return math#abs(n) * 3 }\ntest \"works\" { expect(size(-2), 6) }\n";
+    let dir = Folder::new(
+        "entry",
+        &[("pkg/main.sg", source), ("other/lib.sg", source)],
+    );
+    for path in ["pkg", "pkg/main.sg", "other"] {
+        let tested = dir.answer(&["test", path]);
+        assert_eq!(tested, (Some(0), "1 passed, 0 failed\n".into()), "{path}");
+        let (status, text) = dir.answer(&["test", "--faults", path]);
+        assert!(
+            status == Some(0) && text.ends_with(", 0 not noticed\n"),
+            "{path}: {text}"
+        );
+    }
+    let (status, text) = dir.answer(&["check", "pkg"]);
+    assert_eq!(status, Some(1));
+    assert!(text.contains("the program has no `fn main()`"), "{text}");
 }
