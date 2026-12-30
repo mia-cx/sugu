@@ -188,9 +188,10 @@ also reports at most one body error per function, in source order.
 - A first line that starts with `#!` is skipped, so an executable file with
   `#!/usr/bin/env sugu` on top runs by itself.
 - `//` starts a comment that runs to the end of the line. There are no block
-  comments. Lines starting with `///` document the struct, enum or function below
-  them. Inside braces they are ordinary comments, and
-  so is a line with four or more slashes anywhere.
+  comments. Lines starting with `///` document the struct, enum, function, field or
+  enum case below them. A `///` line just before the closing brace of a struct or
+  enum has nothing to document and is an error. Inside a function or beside a field
+  or case, `///` is an ordinary comment. So are four or more slashes anywhere.
 - Spaces, tabs, and carriage returns separate tokens. Newlines end statements
   (see [Statement ends](#statement-ends)).
 - Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. Identifiers are ASCII only;
