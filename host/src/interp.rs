@@ -216,7 +216,7 @@ fn memory(ty: &Ty) -> usize {
         }),
         Ty::Array(_) => size_of::<Array>(),
         Ty::Map(_) => size_of::<Map>(),
-        Ty::Variant(types) => memory(&types.value).max(types.error.as_ref().map_or(0, memory)),
+        Ty::Variant(types) => types.payloads().map(memory).max().unwrap_or(0),
         Ty::Int | Ty::Bool | Ty::String => 0,
     };
     size_of::<Value>() + inside

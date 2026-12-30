@@ -160,20 +160,40 @@ impl Members {
 /// Result has two payloads. Option's second alternative, None, has no payload.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Variants {
-    pub value: Ty,
+    /// `None` for `Nothing`, which only a result can have.
+    pub value: Option<Ty>,
     pub error: Option<Ty>,
 }
 
 impl Variants {
+    pub fn option(value: Ty) -> Self {
+        Self {
+            value: Some(value),
+            error: None,
+        }
+    }
+
+    pub fn result(value: Option<Ty>, error: Ty) -> Self {
+        Self {
+            value,
+            error: Some(error),
+        }
+    }
+
     pub fn payloads(&self) -> impl Iterator<Item = &Ty> {
-        std::iter::once(&self.value).chain(&self.error)
+        self.value.iter().chain(&self.error)
     }
 
     pub fn payload(&self, ok: bool) -> Option<&Ty> {
-        if ok {
-            Some(&self.value)
-        } else {
-            self.error.as_ref()
+        if ok { &self.value } else { &self.error }.as_ref()
+    }
+
+    /// How the type is written when `spell` writes the types in it.
+    pub fn spelled(&self, spell: impl Fn(&Ty) -> String) -> String {
+        let value = self.value.as_ref().map_or("Nothing".into(), &spell);
+        match &self.error {
+            Some(error) => format!("Result<{value}, {}>", spell(error)),
+            None => format!("Option<{value}>"),
         }
     }
 
@@ -318,8 +338,8 @@ impl Ty {
             // Entry buffer, length, capacity, root, oldest, newest and free list.
             Ty::Map(_) => Layout::new::<[u64; 4]>(),
             Ty::Variant(types) => {
-                let a = types.value.layout();
-                let b = types.error.as_ref().map_or(Layout::new::<()>(), Ty::layout);
+                let [a, b] = [true, false]
+                    .map(|ok| types.payload(ok).map_or(Layout::new::<()>(), Ty::layout));
                 let payload =
                     Layout::from_size_align(a.size().max(b.size()), a.align().max(b.align()))
                         .unwrap();
@@ -350,10 +370,7 @@ impl Ty {
 impl std::fmt::Display for Ty {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         if let Ty::Variant(types) = self {
-            return match &types.error {
-                Some(error) => write!(f, "Result<{}, {error}>", types.value),
-                None => write!(f, "Option<{}>", types.value),
-            };
+            return f.write_str(&types.spelled(Ty::to_string));
         }
         if let Ty::Array(item) = self {
             return write!(f, "Array<{item}>");

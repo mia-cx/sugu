@@ -286,13 +286,7 @@ impl fmt::Display for Interface {
             match ty {
                 Ty::Array(inner) => format!("Array<{}>", spell(inner, interface)),
                 Ty::Map(types) => format!("Map<{}, {}>", types.key, spell(&types.value, interface)),
-                Ty::Variant(types) => {
-                    let value = spell(&types.value, interface);
-                    match &types.error {
-                        Some(error) => format!("Result<{value}, {}>", spell(error, interface)),
-                        None => format!("Option<{value}>"),
-                    }
-                }
+                Ty::Variant(types) => types.spelled(|ty| spell(ty, interface)),
                 Ty::Named(def) if def.module.as_ref() != interface.path => {
                     format!("{}::{}", interface.imports[def.module.as_ref()], def.name)
                 }

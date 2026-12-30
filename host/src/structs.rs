@@ -30,6 +30,10 @@ pub fn container(ty: Ty, span: crate::Span) -> Result<Ty, Diagnostic> {
     Ok(ty)
 }
 
+fn is_nothing(name: &Callee) -> bool {
+    name.qualifier.is_none() && name.name == "Nothing"
+}
+
 /// Fields and signatures resolve names in different scopes but share container rules.
 pub fn resolve_type(
     ty: &TypeName,
@@ -41,6 +45,13 @@ pub fn resolve_type(
         return Err(Some(Box::new(too_deep(ty.span()))));
     }
     let resolved = match ty {
+        TypeName::Named(name) if is_nothing(name) => {
+            return Err(Some(Box::new(Diagnostic::new(
+                Code::UnknownType,
+                name.span,
+                "`Nothing` stands only for the success of a Result, as in `Result<Nothing, String>`",
+            ))));
+        }
         TypeName::Named(name) => return named(name, depth),
         TypeName::Array(item) => Ty::Array(Rc::new(resolve_type(item, depth + 1, named)?)),
         TypeName::Map(pair, _) => {
@@ -57,14 +68,18 @@ pub fn resolve_type(
                 value: resolve_type(&pair[1], depth + 1, named)?,
             }))
         }
-        TypeName::Result(pair, _) => Ty::Variant(Rc::new(Variants {
-            value: resolve_type(&pair[0], depth + 1, named)?,
-            error: Some(resolve_type(&pair[1], depth + 1, named)?),
-        })),
-        TypeName::Option(inner, _) => Ty::Variant(Rc::new(Variants {
-            value: resolve_type(inner, depth + 1, named)?,
-            error: None,
-        })),
+        TypeName::Result(pair, _) => {
+            let value = match &pair[0] {
+                TypeName::Named(name) if is_nothing(name) => None,
+                value => Some(resolve_type(value, depth + 1, named)?),
+            };
+            let error = resolve_type(&pair[1], depth + 1, named)?;
+            Ty::Variant(Rc::new(Variants::result(value, error)))
+        }
+        TypeName::Option(inner, _) => {
+            let value = resolve_type(inner, depth + 1, named)?;
+            Ty::Variant(Rc::new(Variants::option(value)))
+        }
     };
     container(resolved, ty.span()).map_err(|d| Some(Box::new(d)))
 }
@@ -96,8 +111,10 @@ pub fn resolve<'a>(
             }
             let name = &decl.name;
             let key = (path.clone(), name.clone());
-            if matches!(name.as_str(), "Array" | "Map" | "Result" | "Option")
-                || scalar(name).is_some()
+            if matches!(
+                name.as_str(),
+                "Array" | "Map" | "Result" | "Option" | "Nothing"
+            ) || scalar(name).is_some()
                 || PRELUDE.contains(&name.as_str())
                 || group.declarations.contains_key(&key)
                 || (public

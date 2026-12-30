@@ -43,7 +43,7 @@ STRUCTS = {
     "Label": [("text", "String"), ("n", "Int")],
     # Large enough that a copy too many shows on the stack.
     "Wide": [("one", "Label"), ("line", "Line"), ("two", "Label"), ("three", "Label")],
-    "Tried": [("n", "Int"), ("last", "Result<Int, String>"), ("maybe", "Option<Label>")],
+    "Tried": [("n", "Int"), ("last", "Result<Int, String>"), ("maybe", "Option<Label>"), ("done", "Result<Nothing, String>")],
     "Page": [("title", "String"), ("lines", "Array<String>"), ("label", "Label")],
     "Book": [("n", "Int"), ("counts", "Map<String, Int>")],
     "Step": [("token", "Token"), ("level", "Level"), ("n", "Int")],
@@ -60,15 +60,15 @@ ENUMS = {
     "Nest": [("Inner", "Batch"), ("Table", "Map<Int, String>"), ("Maybe", "Option<Token>"), ("End", None)],
 }
 RESULTS = ["Result<Token, String>", "Result<Int, String>", "Result<Label, String>", "Result<Tile, String>", "Result<Array<Int>, String>",
-           "Result<String, Label>", "Result<Int, Tile>"]
+           "Result<String, Label>", "Result<Int, Tile>", "Result<Nothing, String>", "Result<Nothing, Label>", "Result<Nothing, Tile>"]
 OPTIONS = ["Option<Token>", "Option<Int>", "Option<Label>", "Option<String>", "Option<Tile>", "Option<Array<Int>>",
            "Option<Map<Int, String>>"]
 SUMS = [*RESULTS, *OPTIONS, *ENUMS]
-ARRAYS = ["Array<Token>", "Array<Batch>", "Array<Option<Int>>", "Array<Result<Label, String>>", "Array<Wide>", "Array<String>", "Array<Label>", "Array<Page>", "Array<Int>", "Array<Point>", "Array<Tile>", "Array<Bag>", "Array<Array<Int>>"]
+ARRAYS = ["Array<Token>", "Array<Result<Nothing, String>>", "Array<Batch>", "Array<Option<Int>>", "Array<Result<Label, String>>", "Array<Wide>", "Array<String>", "Array<Label>", "Array<Page>", "Array<Int>", "Array<Point>", "Array<Tile>", "Array<Bag>", "Array<Array<Int>>"]
 MAPS = ["Map<Int, Token>", "Map<String, Batch>", "Map<String, Int>", "Map<Int, String>", "Map<String, Label>", "Map<Int, Tile>", "Map<String, Array<Int>>",
         "Map<String, Map<Int, String>>", "Map<Int, Wide>"]
 MOVE_ONLY = {"Tile", "Board", "Bag", "Page", "Book", "Crate", "Batch", "Nest", "Option<Map<Int, String>>", *MAPS, "Result<Tile, String>", "Result<Array<Int>, String>", "Result<Int, Tile>",
-             "Option<Tile>", "Option<Array<Int>>", *ARRAYS}
+             "Result<Nothing, Tile>", "Option<Tile>", "Option<Array<Int>>", *ARRAYS}
 TYPES = ["Int", "Int", "String", "String", "String", *STRUCTS, "Tile", *ARRAYS, *MAPS, *SUMS]
 # Characters of one to four bytes.
 CHARACTERS = ["a", "b", " ", "é", "€", "😀"]
@@ -93,7 +93,8 @@ def payloads(ty):
         return [payload for _, payload in ENUMS[ty]]
     if ty in OPTIONS:
         return ty.removeprefix("Option<").removesuffix(">"), None
-    return ty.removeprefix("Result<").removesuffix(">").split(", ")
+    value, error = ty.removeprefix("Result<").removesuffix(">").split(", ")
+    return None if value == "Nothing" else value, error
 
 
 def sides(ty):
@@ -611,6 +612,9 @@ class Writer:
                 ty = self.functions[name]["returns"]
                 if ty in SUMS and random.random() < (0.95 if ty in RESULTS else 0.5):
                     if failure(ty) == self.fails and (ty not in ENUMS or random.random() < 0.01):
+                        if payloads(ty)[0] is None and random.random() < 0.05:
+                            # There is nothing to keep.
+                            return "let", self.new_name(scope, "Int"), ("try", call), "Int"
                         return "call", ("try", call)
                     return "let", self.new_name(scope, ty), call, ty
                 return "call", call
@@ -683,7 +687,7 @@ class Writer:
                                   ("p2", "", tile)], False
             got = payloads(ty)[0]
             chance = random.random()
-            if chance < 0.15:
+            if chance < 0.15 or got is None:
                 body.append(("call", ("try", call)))
             elif chance < 0.35 and "p2" in scope and got == "Int":
                 # The tile was already handed over when `try` leaves the function.
@@ -695,7 +699,7 @@ class Writer:
             body.append(note(self.literal()))
         self.gone, self.fails = set(), "String"
         owner = next((name for name, (ty, _) in scope.items() if ty == success), None)
-        value = self.fresh(success) if not owner else ("move", owner) if success in MOVE_ONLY else ("place", (owner,))
+        value = None if success is None else self.fresh(success) if not owner else ("move", owner) if success in MOVE_ONLY else ("place", (owner,))
         self.functions[f"f{len(self.functions)}"] = {"parameters": parameters, "returns": returns, "body": body,
                                                      "result": ("wrap", "Ok", returns, value), "chain": True}
 
@@ -854,7 +858,7 @@ def written(e):
             return f'"{characters}"'
         case "wrap", which, ty, value:
             which = f"{ty}#{which}" if ty in ENUMS else which
-            return f"{which}({written(value)})" if value else which
+            return f"{which}({written(value)})" if value else which + "()" * (which == "Ok")
         case "try", value:
             return f"(try {written(value)})"
         case "plus", left, right:
@@ -1026,9 +1030,10 @@ class Rules:
                     self.value(value, reserved)
                 return ty
             case "try", value:
-                ty = self.value(value, reserved)
-                self.need(ty not in ENUMS and failure(ty) == self.fails)
-                return payloads(ty)[0]
+                got = self.attempt(value, reserved)
+                # `Nothing` can't be used, only a statement of its own can stand here.
+                self.need(got is not None)
+                return got
             case "plus", left, right:
                 self.need(self.value(left, reserved) == "String")
                 self.need(self.value(right, reserved) == "String")
@@ -1144,11 +1149,19 @@ class Rules:
             self.moved.pop(name, None)
         return ends
 
+    def attempt(self, value, reserved):
+        """What `try` gives, which is None for `Nothing`."""
+        ty = self.value(value, reserved)
+        self.need(ty not in ENUMS and failure(ty) == self.fails)
+        return payloads(ty)[0]
+
     def statement(self, statement):
         match statement:
             case "print", values:
                 for value in values:
                     self.value(value)
+            case "call", ("try", call):
+                self.need(self.attempt(call, ()) not in RESULTS)
             case "call", call:
                 self.need(self.value(call) not in RESULTS)
             case ("match" | "look") as kind, subject, ty, arms:
