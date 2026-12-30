@@ -31,6 +31,12 @@ fn g() { // beside
   p.r = 255-p.r
   return
 }
+fn payload() {
+    if let Some(availableAccountBalance)=&dailyAccountSummary.reconciledAvailableAccountBalanceInCentsAgain{ print(1) }
+    if let Some(availableAccountBalance) = accounts#balance(dailyAccountSummary, reconciledAvailableAccount) { print(1) }
+    if let Some( // why
+        x) = y { print(1) }
+}
 struct Pixel {
 r: Int // red
 g:Int }
