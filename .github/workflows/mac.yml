@@ -1,13 +1,12 @@
 name: Mac
 
-# GitHub often has no free Mac, so this uses one from Blacksmith, whose free minutes are limited.
-# So a pull request gets one once its final commit is approved. The label
-# `mac` starts it. After another commit, take the label off and put it on again. Work on
-# macOS or Apple silicon itself can ask for it early.
+# Macs are scarce and cost the most. A pull request gets one from Blacksmith once its final
+# commit is approved: the label `mac` starts it. After another commit, take the label off and
+# put it on again. Work on macOS or Apple silicon itself can ask for it early. The nightly run
+# on main can wait for one of GitHub's.
 on:
   pull_request:
     types: [labeled]
-  # Finds what only shows on main, where several changes come together.
   schedule:
     - cron: '17 4 * * *'
   workflow_dispatch:
@@ -17,7 +16,22 @@ permissions:
 
 jobs:
   mac:
+    name: Direct (macos)
     if: github.event_name != 'pull_request' || github.event.label.name == 'mac'
-    uses: ./.github/workflows/direct.yml
-    with:
-      os: blacksmith-6vcpu-macos-15
+    runs-on: ${{ github.event_name == 'pull_request' && 'blacksmith-6vcpu-macos-15' || 'macos-15' }}
+    timeout-minutes: 15
+    # Down here, because another label starts this workflow too, and then skips the job.
+    concurrency:
+      group: mac-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@807c3e19403fc1e274490ad35856ac39b69c19a1 # 1.97.0
+      # The machine code, and the system calls with their own numbers on each platform.
+      - run: cargo test --bin sugu --test direct --test files --test input --test programs
+      - run: cargo test --lib interp
+      - run: cargo test --test conformance direct_matches_every_run_and_panic
+      - run: python3 fuzz/direct.py --seconds 20
+      # The same results on both processors, and as in Python.
+      - if: github.event_name != 'pull_request'
+        run: python3 fuzz/float.py --seconds 30
