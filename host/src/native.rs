@@ -16,6 +16,9 @@ use crate::emit_c;
 /// Functions start on a cache line of their own. Elsewhere, the same code can be a
 /// tenth slower, depending on what stands before it.
 ///
+/// Nothing ever unwinds the stack of a Sugu program, so it gets no tables for that.
+/// They take time to generate and make programs larger.
+///
 /// On Linux, a large frame touches each page it takes, so it can't step over the
 /// guard below the stack, whatever else goes wrong.
 const FLAGS: &[&str] = if cfg!(target_os = "linux") {
@@ -23,10 +26,16 @@ const FLAGS: &[&str] = if cfg!(target_os = "linux") {
         "-std=c11",
         "-O2",
         "-falign-functions=64",
+        "-fno-asynchronous-unwind-tables",
         "-fstack-clash-protection",
     ]
 } else {
-    &["-std=c11", "-O2", "-falign-functions=64"]
+    &[
+        "-std=c11",
+        "-O2",
+        "-falign-functions=64",
+        "-fno-asynchronous-unwind-tables",
+    ]
 };
 
 /// Room for the objects of about six million lines.
