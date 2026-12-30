@@ -113,6 +113,36 @@ test "split" {
     expect(split("ab", separator: ""), ["ab"])
 }
 
+/// The text on either side of the first separator.
+export struct Parts {
+    before: String
+    after: String
+}
+
+/// Splits at the first separator. An empty or missing separator gives `None`.
+export fn splitOnce(text: String, separator: String) -> Option<Parts> {
+    if separator == "" {
+        return None
+    }
+    match find(text, separator) {
+        Some(at) => {
+            let before = String#slice(text, 0, at)
+            let after = String#slice(text, at + String#len(separator), String#len(text))
+            return Some(Parts(before: before, after: after))
+        }
+        None => return None
+    }
+}
+
+test "splitOnce keeps later separators and empty sides" {
+    expect(splitOnce("a=b=c", "="), Some(Parts(before: "a", after: "b=c")))
+    expect(splitOnce("é雪", "雪"), Some(Parts(before: "é", after: "")))
+    expect(splitOnce("::a", "::"), Some(Parts(before: "", after: "a")))
+    expect(splitOnce("abc", ","), None)
+    expect(splitOnce("abc", ""), None)
+    expect(splitOnce("", ","), None)
+}
+
 /// The lines of `text`, without their line ends. A line ends with `\n` or `\r\n`, and
 /// the last one may end with the text.
 export fn lines(text: String) -> Array<String> {

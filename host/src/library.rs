@@ -8,11 +8,12 @@ use crate::interface::Interface;
 use crate::lower::Interfaces;
 use crate::{ast, lexer, parser};
 
-const MODULES: [(&str, &str); 5] = [
+const MODULES: [(&str, &str); 6] = [
     ("std::files", include_str!("../std/files.sg")),
     ("std::process", include_str!("../std/process.sg")),
     ("std::input", include_str!("../std/input.sg")),
     ("std::math", include_str!("../std/math.sg")),
+    ("std::path", include_str!("../std/path.sg")),
     ("std::text", include_str!("../std/text.sg")),
 ];
 

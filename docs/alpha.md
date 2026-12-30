@@ -1120,10 +1120,47 @@ fn main() {
 - `std::input` has [`line`](#reading-lines), and `std::files` has [`read`](#reading-a-file), and
   [`create` and `overwrite`](#writing-a-file).
 - `std::process` has [`run`](#starting-programs).
+- `std::path` has [`join`, `name`, `parent` and `extension`](#working-with-paths).
 - `std::text` has `startsWith`, `endsWith`, `contains`, `find`, `findFrom`, `split`,
-  `lines`, `trim`, `replaceAll`, `parseInt` and `parseFloat`. They compare exact bytes, like `==`.
+  `splitOnce`, `lines`, `trim`, `replaceAll`, `parseInt` and `parseFloat`. They compare exact bytes, like `==`.
 - No package can have a module called `std`, or a folder of that name with `.sg` files.
 - A panic inside the library names its module as the place, as in `at std::math:45:16`.
+
+#### Working with paths
+
+To read a line like `file=photos/été.png`, split it at the first `=`. Any later
+`=` stays in the file name.
+
+```sugu
+import std::path
+import std::text
+
+fn main() {
+    match text#splitOnce("file=photos/été.png", separator: "=") {
+        Some(parts) => print(parts.before, path#name(parts.after))  // file été.png
+        None => print("missing separator")
+    }
+}
+```
+
+`text#splitOnce` gives `Some(Parts)` with the strings `before` and `after`. Either can be
+empty. An empty separator or one that doesn't occur gives `None`.
+
+| Call | Result |
+| --- | --- |
+| `path#join("photos", "été.png")` | `"photos/été.png"` |
+| `path#join("", "été.png")` | `"été.png"` |
+| `path#name("photos/été.png")` | `"été.png"` |
+| `path#parent("photos/été.png")` | `Some("photos")` |
+| `path#parent("été.png")` | `None` |
+| `path#extension("backup.tar.gz")` | `Some("gz")` |
+
+The last `/` separates the parent and name. The last dot in the name starts the
+extension. A name without a dot, or with its last dot at either end, has no extension.
+
+These functions work on text alone. `join` keeps both parts as written, so
+`path#join("photos", "/a")` gives `"photos//a"` and `path#join(".", "a")` gives
+`"./a"`. [File operations](#reading-a-file) refuse both.
 
 ### Arguments and input
 
