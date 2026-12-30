@@ -5,6 +5,10 @@ Each task runs with Sugu from before the change and with today's, with the same 
 hidden check, and with Rust and TypeScript for a second table. Everything the agent reads and
 writes counts, also the guide, compiler messages, repairs and runs that failed. Different
 tasks use different versions from before, so the results stay apart by task.
+
+Three of the tasks were chosen because they need what is new. So the first table shows what
+the change can save, not what it saves on average. `fix-undo` needs none of it and shows what
+the longer guide costs.
 """
 
 import argparse
@@ -161,6 +165,10 @@ def self_test(cases, jobs):
 def report(path, reference):
     """A row for each task and arm. `reference` has the tokens of each guide, if counted."""
     records = [json.loads(line) for line in open(path)]
+    stopped = [r for r in records if r["outcome"].startswith("stopped: ")]
+    if stopped:
+        print(f"**{len(stopped)} of {len(records)} runs were stopped from outside. Run them again before you compare.**\n")
+        records = [r for r in records if r not in stopped]
     price_in, price_read, price_out = common.PRICES[records[0]["model"]]
     price = {"input": price_in, "cache_write": 1.25 * price_in, "cache_read": price_read, "output": price_out}
     print("| Task | Arm | Correct | First try | Tokens per correct change | Without guide | Written | Cents per run |")
@@ -192,6 +200,7 @@ def main():
     parser.add_argument("--effort", default="medium")
     parser.add_argument("--trials", type=int, default=5)
     parser.add_argument("--max-attempts", type=int, default=4)
+    parser.add_argument("--max-requests", type=int, default=common.MAX_REQUESTS, help="for this model, with all earlier evals")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--self-test", action="store_true", help="check tasks and fixes; no API calls")
     parser.add_argument("--show", action="store_true", help="print the prompts; no API calls")
@@ -206,6 +215,12 @@ def main():
         return
     if args.report:
         return report(args.report, {f"{c.name} {c.arm}": common.count(args.model, c.reference()) for c in cases if c.lang == "sugu"})
+    ledger = RESULTS / "ledger.json"
+    used = json.loads(ledger.read_text()).get(args.model, 0) if ledger.exists() else 0
+    worst = len(cases) * args.trials * args.max_attempts
+    if used + worst > args.max_requests:
+        raise SystemExit(f"This can take {worst} requests, and {used} of {args.max_requests} are used. Nothing was sent.")
+    common.MAX_REQUESTS = args.max_requests
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
     RESULTS.mkdir(exist_ok=True)
     out = RESULTS / f"pilot-{stamp}-{args.model}.jsonl"
@@ -218,9 +233,10 @@ def main():
             case, trial = futures[future]
             try:
                 record = future.result()
-            except Exception as error:  # A run that the API stopped is not a result.
-                print(f"skipped {case.name} {case.arm} #{trial}: {error}", file=sys.stderr)
-                continue
+            except Exception as error:
+                # It stays in the file, so that nobody takes the others for all of them.
+                record = {"task": case.name, "arm": case.arm, "trial": trial, "model": args.model,
+                          "requests": [], "outcome": f"stopped: {error}"}
             file.write(json.dumps(record) + "\n")
             file.flush()
             print(f"{case.name} {case.arm} #{trial}: {len(record['requests'])} attempts, {record['outcome'][:120]!r}")
