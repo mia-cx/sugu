@@ -2204,13 +2204,13 @@ impl<'a> FnLower<'a> {
             return Err(error(Code::TypeMismatch, span, crate::diag::JSON_TARGET));
         }
         if is_string_call(callee) || is_map_call(callee) {
-            let result = if is_map_call(callee) {
+            if is_map_call(callee) && callee.name == "sortBy" {
+                return self.sort_map(callee, args, span, out);
+            }
+            let (value, ty) = if is_map_call(callee) {
                 self.map_call(callee, args, span, out)?
             } else {
-                Some(self.string_call(callee, args, span, out)?)
-            };
-            let Some((value, ty)) = result else {
-                return Ok(());
+                self.string_call(callee, args, span, out)?
             };
             Self::discardable(&ty, span)?;
             out.push(Stmt::Assign {
@@ -3256,23 +3256,28 @@ impl<'a> FnLower<'a> {
         Ok((Rvalue::Float(op, args[0].value(), span), gives))
     }
 
-    /// Apart from the function that lowers every expression, whose frames nest.
-    fn collection_value(
+    /// The types of the map that a function of `Map` gets.
+    fn map_argument(
         &mut self,
-        callee: &ast::Callee,
         args: &[Arg],
+        mode: Mode,
         span: Span,
         out: &mut Vec<Stmt>,
-    ) -> LResult<(Rvalue, Ty)> {
-        let (kind, value) = if is_map_call(callee) {
-            ("Map", self.map_call(callee, args, span, out)?)
-        } else {
-            ("Array", self.array_call(callee, args, span, out)?)
+    ) -> LResult<Rc<crate::ir::MapTypes>> {
+        let Some((_, arg)) = args.iter().enumerate().find(|(i, a)| match &a.name {
+            Some((name, _)) => name == "map",
+            None => *i == 0,
+        }) else {
+            return Err(error(Code::MissingArgument, span, "missing argument `map`"));
         };
-        value.ok_or_else(|| {
-            let message = format!("`{kind}#{}` returns no value", callee.name);
-            error(Code::NoValue, span, message)
-        })
+        Self::check_mode(arg, mode, "map")?;
+        match self.collection(args, arg, out)? {
+            Ty::Map(types) => Ok(types),
+            ty => {
+                let message = format!("expected a map, found {ty}");
+                Err(error(Code::TypeMismatch, arg.value.span, message))
+            }
+        }
     }
 
     fn map_call(
@@ -3281,11 +3286,15 @@ impl<'a> FnLower<'a> {
         args: &[Arg],
         span: Span,
         out: &mut Vec<Stmt>,
-    ) -> LResult<Option<(Rvalue, Ty)>> {
+    ) -> LResult<(Rvalue, Ty)> {
         let name = callee.name.as_str();
         let mode = match name {
             "len" | "has" | "get" | "getOr" | "keys" => Mode::Read,
-            "remove" | "sortBy" => Mode::Mut,
+            "remove" => Mode::Mut,
+            "sortBy" => {
+                let message = "`Map#sortBy` returns no value";
+                return Err(error(Code::NoValue, span, message));
+            }
             _ => {
                 return Err(error(
                     Code::UnknownFunction,
@@ -3294,21 +3303,8 @@ impl<'a> FnLower<'a> {
                 ));
             }
         };
-        let Some((_, arg)) = args.iter().enumerate().find(|(i, a)| match &a.name {
-            Some((name, _)) => name == "map",
-            None => *i == 0,
-        }) else {
-            return Err(error(Code::MissingArgument, span, "missing argument `map`"));
-        };
-        Self::check_mode(arg, mode, "map")?;
-        let ty = self.collection(args, arg, out)?;
-        let Ty::Map(types) = &ty else {
-            return Err(error(
-                Code::TypeMismatch,
-                arg.value.span,
-                format!("expected a map, found {ty}"),
-            ));
-        };
+        let types = self.map_argument(args, mode, span, out)?;
+        let ty = Ty::Map(types.clone());
         if matches!(name, "get" | "getOr") && types.value.move_only() {
             return Err(error(
                 Code::InvalidMove,
@@ -3331,11 +3327,7 @@ impl<'a> FnLower<'a> {
             let args: Vec<_> = args.iter().collect();
             let call = (&params[..], &[Mode::Read][..], Some(ret));
             let call = self.call_built_in(callee, function, call, &args, span, out)?;
-            return Ok(call);
-        }
-        if name == "sortBy" {
-            self.sort_map(callee, types, args, span, out)?;
-            return Ok(None);
+            return Ok(call.expect("it gives an array"));
         }
         let mut params = vec![("map".into(), ty.clone())];
         if name != "len" {
@@ -3358,7 +3350,7 @@ impl<'a> FnLower<'a> {
             unreachable!()
         };
         if name == "len" {
-            return Ok(Some((Rvalue::Len(place), Ty::Int)));
+            return Ok((Rvalue::Len(place), Ty::Int));
         }
         let key = args.next().unwrap().value();
         let (op, ty) = match name {
@@ -3380,14 +3372,14 @@ impl<'a> FnLower<'a> {
                 )
             }
         };
-        Ok(Some((
+        Ok((
             Rvalue::Map {
                 place,
                 op,
                 span: Offset::between(self.origin, span),
             },
             ty,
-        )))
+        ))
     }
 
     fn array_call(
@@ -3567,11 +3559,11 @@ impl<'a> FnLower<'a> {
     fn sort_map(
         &mut self,
         callee: &ast::Callee,
-        types: &Rc<crate::ir::MapTypes>,
         args: &[Arg],
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<()> {
+        let types = self.map_argument(args, Mode::Mut, span, out)?;
         let (key, value) = (types.key.clone(), types.value.clone());
         // An entry leaves the map for a moment, as with `Map#remove`.
         let option = Ty::Variant(Rc::new(Variants::option(value.clone())));
@@ -3640,7 +3632,7 @@ impl<'a> FnLower<'a> {
             at: span,
         };
         let params = [
-            ("map".to_string(), Ty::Map(types.clone())),
+            ("map".to_string(), Ty::Map(types)),
             ("descending".into(), Ty::Bool),
         ];
         let modes = &[Mode::Mut, Mode::Value];
@@ -3905,8 +3897,8 @@ impl<'a> FnLower<'a> {
                         ty.clone(),
                     ));
                 }
-                if is_map_call(callee) || is_array_call(callee) {
-                    return self.collection_value(callee, args, span, out);
+                if is_map_call(callee) {
+                    return self.map_call(callee, args, span, out);
                 }
                 if reads_float(callee, self.scope.path) {
                     let params = [("text".into(), Ty::String)];
@@ -3920,6 +3912,12 @@ impl<'a> FnLower<'a> {
                 }
                 if is_string_call(callee) {
                     return self.string_call(callee, args, span, out);
+                }
+                if is_array_call(callee) {
+                    return self.array_call(callee, args, span, out)?.ok_or_else(|| {
+                        let message = format!("`Array#{}` returns no value", callee.name);
+                        error(Code::NoValue, span, message)
+                    });
                 }
                 if is_print(callee) {
                     return Err(error(
