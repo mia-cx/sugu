@@ -1,5 +1,5 @@
 //! System V AMD64. RAX holds the current result, R10 the other operand.
-use super::{BinOp, Branch, Code, FRAME};
+use super::{BinOp, Branch, Code};
 
 pub(super) const A: u8 = 0;
 pub(super) const B: u8 = 10;
@@ -8,10 +8,10 @@ pub(super) const FP: u8 = 5;
 pub(super) const ARGS: &[u8] = &[7, 6, 2, 1, 8, 9];
 
 impl Code {
-    pub fn enter(&mut self) {
+    pub fn enter(&mut self, frame: u32) {
         self.0.extend([0x55, 0x48, 0x89, 0xe5]); // push rbp, mov rbp,rsp
         self.0.extend([0x48, 0x81, 0xec]);
-        self.0.extend(FRAME.to_le_bytes());
+        self.0.extend(frame.to_le_bytes());
     }
 
     pub fn leave(&mut self) {
