@@ -7,6 +7,8 @@ mod arch;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "arm64.rs"]
 mod arch;
+mod entry;
+pub(crate) use entry::Entry;
 mod float;
 mod helper;
 mod layout;
@@ -17,21 +19,21 @@ mod services;
 mod stack;
 mod variant;
 
-use crate::world::{Outcome, Refused, World};
+use crate::Span;
+use crate::interp::Trap;
+use crate::ir::{
+    Argument, BinOp, Callee, Function, MapOp, Mode, Offset, Operand, PANIC_CALL_DEPTH,
+    PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_KEY, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_STACK,
+    PANIC_STATUS, Place, Rvalue, Step, Stmt, TextOp, Ty,
+};
+use crate::package::Plan;
+pub use crate::world::{Outcome, Refused, World};
 use arch::{A, ARGS, B, FP, SP};
 use helper::Helper;
 use layout::{Kind, Layout, Layouts};
 use link::{Call, Object, Reference};
 use runtime::Runtime;
 use std::rc::Rc;
-use sugu::Span;
-use sugu::interp::Trap;
-use sugu::ir::{
-    Argument, BinOp, Callee, Function, MapOp, Mode, Offset, Operand, PANIC_CALL_DEPTH,
-    PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_KEY, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_STACK,
-    PANIC_STATUS, Place, Rvalue, Step, Stmt, TextOp, Ty,
-};
-use sugu::package::Plan;
 
 // Leave space for the saved frame pointer and return address in 4 KiB.
 // The frame size and every local address fit in ARM64's 12-bit immediate.
@@ -145,10 +147,12 @@ impl Code {
 /// Check every reachable function before mapping any executable memory. `world` has
 /// what `main` needs, and arguments only if it takes them. An error means that
 /// nothing of the program ran.
-pub(super) fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<Outcome, Refused> {
+pub fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<Outcome, Refused> {
     let entry = plan.main();
-    let mut runtime = Runtime::new(world);
+    let mut runtime = Runtime::new(Some(world), crate::interp::DEFAULT_HEAP_LIMIT);
     let image = link::build(plan, &mut runtime)?;
+    let mapping = memory::map(&image.bytes)
+        .map_err(|error| Refused(format!("cannot run generated code: {error}")))?;
     let argument = match plan.takes_arguments() {
         true => runtime.arguments(),
         false => 0,
@@ -166,17 +170,9 @@ pub(super) fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<O
     // SAFETY: all calls target complete procedures. Main takes the
     // three hidden arguments and at most one list, which it owns from then on. At MAX_CALL_DEPTH, 10,000 calls of at most
     // 4 KiB use less than 40 MiB of the CLI worker's 512 MiB stack.
-    let status = unsafe {
-        memory::execute(
-            &image.bytes,
-            image.start,
-            &mut runtime,
-            &mut result,
-            argument,
-        )
-    }
-    .map_err(|error| Refused(format!("cannot run generated code: {error}")))?;
-    let leaked = !runtime.all_released();
+    let status =
+        unsafe { mapping.call(image.start, &mut runtime, &mut result, [argument, 0, 0, 0]) };
+    let leaked = !runtime.all_released(crate::interp::DEFAULT_HEAP_LIMIT);
     let result = if let Some(error) = runtime.error {
         Err((entry.module.clone(), Trap::Output(error)))
     } else if let Some(id) = status.checked_sub(1) {
@@ -204,7 +200,7 @@ pub(super) fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<O
 }
 
 impl Object {
-    fn function(&mut self, f: &Function, layouts: &mut Layouts) -> Result<usize> {
+    fn function(&mut self, f: &Function, layouts: &mut Layouts, metered: bool) -> Result<usize> {
         if let Some(ty) = &f.ret {
             layouts.check(ty)?;
         }
@@ -305,6 +301,7 @@ impl Object {
             }
         }
         let mut body = Body {
+            metered,
             layouts,
             check_stack: self.check_stack,
             start,
@@ -341,6 +338,7 @@ struct Loop {
 }
 
 struct Body<'a, 'p> {
+    metered: bool,
     layouts: &'a Layouts,
     check_stack: bool,
     start: usize,
@@ -807,8 +805,28 @@ impl<'p> Body<'_, 'p> {
         }
     }
 
+    // Each debit precedes its operation, even if the operation itself would panic.
+    fn charge(&mut self) {
+        if !self.metered {
+            return;
+        }
+        const FUEL: usize = std::mem::offset_of!(Runtime<'static>, fuel) / WORD;
+        self.code.load(B, SP, CONTEXT);
+        self.code.load(A, B, FUEL);
+        let ready = self.code.branch(Branch::Nonzero64);
+        self.code.constant(entry::OUT_OF_FUEL);
+        self.exits.push(self.code.branch(Branch::Always));
+        self.code.patch(ready);
+        self.code.decrement_word();
+        self.code.store(A, B, FUEL);
+    }
+
     fn statements(&mut self, body: &[Stmt], mut enclosing: Option<&mut Loop>) -> Result<()> {
         for stmt in body {
+            if self.metered && !entry::supported(stmt) {
+                return Err(UNSUPPORTED);
+            }
+            self.charge();
             if self.code.bytes.len() - self.start > MAX_FUNCTION {
                 return Err("direct generator function limit exceeded");
             }
@@ -916,6 +934,8 @@ impl<'p> Body<'_, 'p> {
                         start: self.code.bytes.len(),
                         breaks: Vec::new(),
                     };
+                    // Both a fallthrough and a continue target this debit.
+                    self.charge();
                     self.statements(body, Some(&mut current))?;
                     let back = self.code.branch(Branch::Always);
                     self.code.patch_to(back, current.start);
@@ -980,10 +1000,10 @@ fn replacement_and_both_exits_release_each_buffer_at_its_last_owner() {
     let main = include_str!("../../tests/direct/main.sg");
     for (flag, printed) in [("false", 2), ("true", 1)] {
         fs::write(root.join("main.sg"), main.replace("false", flag)).unwrap();
-        let program = sugu::package::plan(&root, false).unwrap();
+        let program = crate::package::plan(&root, false).unwrap();
         let world = World {
             arguments: &[],
-            input: &mut sugu::interp::Input::new(std::io::empty()),
+            input: &mut crate::interp::Input::new(std::io::empty()),
             files: None,
             writer: None,
             programs: None,

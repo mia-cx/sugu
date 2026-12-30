@@ -140,6 +140,16 @@ struct Host {
 pub struct Script {
     runtime: u64,
     program: interp::Executable,
+    /// The function that has machine code, if any does.
+    generated: Option<crate::direct::Entry>,
+}
+
+impl Script {
+    /// Whether [`Runtime::compile_entry`] could make machine code for its function. Without
+    /// it, the script works the same and takes longer.
+    pub fn generated(&self) -> bool {
+        self.generated.is_some()
+    }
 }
 
 impl Default for Runtime {
@@ -312,12 +322,39 @@ impl Runtime {
     /// Checks `source` as a library: a list of functions, with no `main`
     /// required. It may call the host functions and import the modules registered so far.
     pub fn compile(&self, source: &str) -> Result<Script, CompileError> {
+        self.prepare(source, None)
+    }
+
+    fn prepare(&self, source: &str, entry: Option<&str>) -> Result<Script, CompileError> {
         let hosts: Vec<HostSig> = self.hosts.iter().map(|host| host.sig.clone()).collect();
         let program = crate::compile_embedded(source, &hosts, &self.modules)?;
         Ok(Script {
             runtime: self.id,
+            generated: entry.and_then(|name| crate::direct::Entry::prepare(&program, name)),
             program: interp::Executable::link(program),
         })
+    }
+
+    /// Like [`Runtime::compile`], and also prepares machine code for calls of the function
+    /// `entry`, where this build and system can. Results, limits and errors are the same
+    /// either way, and [`Script::generated`] says which way it is.
+    ///
+    /// Use it for scripts that you trust not to be hostile. A mistake in the interpreter is
+    /// a wrong result, and one in generated code can damage the memory of your app.
+    ///
+    /// ```
+    /// let mut runtime = sugu::Runtime::new();
+    /// let source = "fn half(row: Array<Int>) -> Array<Int> {
+    ///     for x in &mut row { x /= 2 }
+    ///     return move row
+    /// }";
+    /// let script = runtime.compile_entry(source, "half")?;
+    /// let row: Vec<i32> = runtime.call_as(&script, "half", (vec![8, 6],))?;
+    /// assert_eq!(row, [4, 3]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn compile_entry(&self, source: &str, entry: &str) -> Result<Script, CompileError> {
+        self.prepare(source, Some(entry))
     }
 
     /// Calls the script function `name` and returns its result, or `None`
@@ -379,7 +416,8 @@ impl Runtime {
             .cloned()
             .map(Value::into_interp)
             .map(interp::Incoming::Value)
-            .collect();
+            .collect::<Vec<_>>();
+        Self::validate(func, name, &args)?;
         let result = self.run(script, func, name, args)?;
         Ok(result.map(Value::from_interp))
     }
@@ -396,7 +434,17 @@ impl Runtime {
     ) -> Result<R, CallError> {
         let func = self.find(script, name)?;
         self.compare(func, name, args.shapes(), R::shape())?;
-        let result = self.run(script, func, name, args.into_values())?;
+        let args = args.into_values();
+        Self::validate(func, name, &args)?;
+        #[cfg(generator)]
+        if let Some(entry) = &script.generated
+            && entry.name.as_ref() == name
+        {
+            return entry
+                .call(&func.code, args, self.fuel, self.heap_limit)
+                .map(R::integers);
+        }
+        let result = self.run(script, func, name, args)?;
         Ok(R::receive(result))
     }
 
@@ -441,14 +489,11 @@ impl Runtime {
         )))
     }
 
-    /// Runs a function whose arguments and result were compared.
-    fn run(
-        &mut self,
-        script: &Script,
+    fn validate(
         func: &interp::LinkedFunction,
         name: &str,
-        args: Vec<interp::Incoming>,
-    ) -> Result<Option<interp::Value>, CallError> {
+        args: &[interp::Incoming],
+    ) -> Result<(), CallError> {
         for (arg, param) in args.iter().zip(&func.code.locals) {
             let arg = match arg {
                 interp::Incoming::Value(arg) => arg,
@@ -475,6 +520,17 @@ impl Runtime {
                 )));
             }
         }
+        Ok(())
+    }
+
+    /// Runs a function whose arguments and result were compared.
+    fn run(
+        &mut self,
+        script: &Script,
+        func: &interp::LinkedFunction,
+        name: &str,
+        args: Vec<interp::Incoming>,
+    ) -> Result<Option<interp::Value>, CallError> {
         let program = &script.program;
         let mut missing = func.code.needs;
         if self.input.is_some() {

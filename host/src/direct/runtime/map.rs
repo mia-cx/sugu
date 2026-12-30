@@ -2,10 +2,10 @@
 //! Only the tree decides when to reuse a slot and when to charge for growth.
 use super::super::layout::Kind;
 use super::{Pool, Runtime, array::Array, element, release, retain};
+use crate::interp::MapSlots;
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::ptr::null_mut;
-use sugu::interp::MapSlots;
 
 pub(super) struct Index {
     pub(super) slots: MapSlots,

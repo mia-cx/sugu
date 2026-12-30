@@ -1,7 +1,7 @@
 //! Float travels as a word. Each arithmetic instruction rounds once before
 //! another operation can use its result.
 use super::{A, ARGS, B, BinOp, Body, Branch, Helper, Offset, Operand, Result};
-use sugu::ir::{FloatOp, PANIC_DIVIDE_BY_ZERO, PANIC_FLOAT, PANIC_OVERFLOW, PANIC_ROOT};
+use crate::ir::{FloatOp, PANIC_DIVIDE_BY_ZERO, PANIC_FLOAT, PANIC_OVERFLOW, PANIC_ROOT};
 
 impl Body<'_, '_> {
     pub(super) fn float_binary(

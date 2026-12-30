@@ -28,6 +28,29 @@ impl Array {
 }
 
 impl Runtime<'_> {
+    /// Import a whole array with the same initial capacity charge as the interpreter.
+    pub(in crate::direct) fn import(&mut self, values: Vec<i32>) -> Option<usize> {
+        let mut array = Array {
+            layout: Kind::Word as usize,
+            ..Array::default()
+        };
+        if !array.grow(&self.layouts[array.layout], &self.remaining, values.len()) {
+            return None;
+        }
+        array
+            .items
+            .extend(values.into_iter().map(|n| Cell::new(n as u32 as usize)));
+        Some(self.buffer(array))
+    }
+
+    /// The caller has paid for every item and owns the returned handle.
+    pub(in crate::direct) fn export(&mut self, handle: usize) -> Vec<i32> {
+        let items = &self.arrays[handle - 1].items;
+        let values = items.iter().map(|x| x.get() as i32).collect();
+        drop_buffer(self, handle);
+        values
+    }
+
     pub(super) fn buffer(&mut self, array: Array) -> usize {
         if let Some(handle) = self.free_arrays.pop() {
             self.arrays[handle - 1] = array;
