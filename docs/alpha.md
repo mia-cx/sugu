@@ -51,6 +51,13 @@ Results live in `check-2` beside the object cache described below, up to 64 MiB.
 You can delete them at any time. `--no-cache` skips both reading and writing
 the cache and works with `--json`.
 
+On Linux amd64 and Apple silicon, `run` reuses machine code for unchanged
+modules of a package. It checks that the declarations they use still match
+and that the program needs the same functions and stack checks. The code
+and function summaries live in `code-1` beside `check-2`, up to 256 MiB.
+You can delete them at any time. Running a single file or passing
+`--interpret` skips this cache.
+
 `fmt` gives every program one layout, whatever its line breaks and spacing were. A
 statement or signature stays on one line if it fits in 100 columns. Otherwise it breaks
 after its loosest operators, or without any, inside its last brackets with one item per
