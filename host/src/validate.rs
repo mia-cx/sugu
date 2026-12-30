@@ -224,14 +224,22 @@ impl Checker<'_> {
                 )
             }
             Stmt::Call { callee, args, .. } => self.call(callee, args).map(|_| ()),
-            Stmt::Provide { text, files, body } => {
+            Stmt::Provide {
+                text,
+                files,
+                written,
+                body,
+            } => {
                 if let Some(text) = text {
                     expect(Ty::String, self.operand(*text)?, "provided input")?;
                 }
-                if let Some(files) = files
-                    && !self.place(files)?.maps_text()
-                {
-                    return Err("provided files must be a map of text".into());
+                for files in files.iter().chain(written) {
+                    if !self.place(files)?.maps_text() {
+                        return Err("provided files must be a map of text".into());
+                    }
+                }
+                if let Some(written) = written {
+                    self.writable(written.root)?;
                 }
                 self.block(body, loop_depth)
             }
@@ -332,6 +340,11 @@ impl Checker<'_> {
                     }
                 }
                 Ok(op.result())
+            }
+            Rvalue::WriteFile { name, text, .. } => {
+                expect(Ty::String, self.operand(*name)?, "file name")?;
+                expect(Ty::String, self.operand(*text)?, "file text")?;
+                Ok(Ty::Variant(Variants::result(None, Ty::Int).into()))
             }
             Rvalue::ReadFile(name, _) => {
                 expect(Ty::String, self.operand(*name)?, "file name")?;

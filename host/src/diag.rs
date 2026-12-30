@@ -209,7 +209,7 @@ codes! {
     ComputedExpectation "computed-expectation" "Write the expected value out, second. A value calculated by code can be wrong in the same way as the code it checks."
     MissingNeeds "missing-needs" "A function uses a service, such as `Input`, that it doesn't declare. Write `needs {Input}` after its result, or in a test, wrap the call in `provide {Input = \"text\"} { ... }`."
     UnusedNeeds "unused-needs" "The function declares a service that neither it nor anything it calls uses."
-    UnknownService "unknown-service" "No service has this name. There are `Input` and `FileRead`."
+    UnknownService "unknown-service" "No service has this name. There are `Input`, `FileRead` and `FileWrite`."
     ProvideOutsideTest "provide-outside-test" "Only tests can use `provide`."
     UselessTest "useless-test" "The test or check can't fail. Compare something the code produces with the value it should be."
 
