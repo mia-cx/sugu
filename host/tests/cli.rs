@@ -680,7 +680,7 @@ fn ends(dir: &Path, program: &str, args: &[&str]) -> (Option<i32>, String, Strin
 }
 
 #[test]
-fn an_error_from_main_is_printed_and_gives_status_1() {
+fn an_error_from_main_is_printed_and_gives_a_status() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("main-{}", std::process::id()));
     fs::create_dir_all(dir.join("p")).unwrap();
     let end = |status, out: &str, err: &str| (Some(status), out.to_string(), err.to_string());
@@ -730,6 +730,15 @@ fn an_error_from_main_is_printed_and_gives_status_1() {
         "import lib\nfn main(args: Array<String>) -> Result<Nothing, String> { return Err(lib#word() + args[0]) }",
     );
     assert_eq!(ends(&dir, "p", &["!"]), end(1, "", "two!\n"));
+    // With a status of its own, 1 is what the script found and 2 is an error.
+    write(
+        "main.sg",
+        "import lib\nfn main(args: Array<String>) -> Result<Int, String> {\n\
+         if args[0] == \"!\" {\nreturn Err(lib#word())\n}\nreturn Ok(String#len(args[0]))\n}",
+    );
+    assert_eq!(ends(&dir, "p", &["!"]), end(2, "", "two\n"));
+    assert_eq!(ends(&dir, "p", &[""]), end(0, "", ""));
+    assert_eq!(ends(&dir, "p", &["a"]), end(1, "", ""));
     write("main.sg", "import lib\nfn main() { print(lib#word()) }");
     assert_eq!(ends(&dir, "p", &[]), end(0, "two\n", ""));
     write("main.sg", fails);

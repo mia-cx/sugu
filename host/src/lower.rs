@@ -151,7 +151,7 @@ pub fn module(
                 if let Some(Some(sig)) = sigs.get("main")
                     && !starts_program(sig)
                 {
-                    let message = "`main` takes nothing or one `Array<String>`, and returns nothing, an Int or a `Result<Nothing, String>`";
+                    let message = "`main` takes nothing or one `Array<String>`, and returns nothing, an Int, or a `Result<Nothing, String>` or `Result<Int, String>`";
                     errors.push(Diagnostic::new(Code::InvalidMain, main.span, message));
                 }
             }
@@ -277,10 +277,10 @@ fn starts_program(main: &Signature) -> bool {
     (main.params.is_empty() || arguments) && returns
 }
 
-/// Whether `main` returns `Result<Nothing, String>`.
+/// Whether `main` returns `Result<Nothing, String>` or `Result<Int, String>`.
 fn may_fail(main: &Signature) -> bool {
     matches!(&main.ret, Some(Ty::Variant(types))
-        if types.value.is_none() && types.error == Some(Ty::String))
+        if matches!(types.value, None | Some(Ty::Int)) && types.error == Some(Ty::String))
 }
 
 /// No source can write this name. A program whose `main` may fail starts here.
@@ -306,13 +306,18 @@ fn lower_start(
         true => ("", ""),
         false => ("args: Array<String>", "move args"),
     };
+    // A `main` that chooses its status keeps 1 for what it found.
+    let (ok, failed) = match &main.ret {
+        Some(Ty::Variant(types)) if types.value.is_some() => ("Ok(status) => return status", 2),
+        _ => ("Ok => return 0", 1),
+    };
     let source = format!(
         "fn start({takes}) -> Int {{
             match main({gives}) {{
-                Ok => return 0
+                {ok}
                 Err(message) => {{
                     printError(message)
-                    return 1
+                    return {failed}
                 }}
             }}
         }}"
