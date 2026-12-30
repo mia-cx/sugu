@@ -931,6 +931,17 @@ impl Function {
         stmts.iter().find_map(|stmt| match stmt {
             Stmt::Push { span, .. } | Stmt::Insert { span, .. } => Some(span.at(self.origin)),
             Stmt::Drop(id) if self.locals[*id].ty.owns_collection() => Some(self.origin),
+            // Even a scalar decode can build text for an error. Point at the
+            // source call because the private reader is hidden from --no-alloc.
+            Stmt::Assign {
+                value:
+                    Rvalue::Call {
+                        callee: Callee::Fn(id),
+                        span,
+                        ..
+                    },
+                ..
+            } if self.callees[*id].name.starts_with("0decode") => Some(span.at(self.origin)),
             Stmt::Assign {
                 value: Rvalue::Text(op, span),
                 ..

@@ -100,6 +100,20 @@ fn main() -> Result<Nothing, String> {{
 }
 
 #[test]
+fn scalar_json_decoding_needs_an_allocator_at_the_call() {
+    let source = "import std::json\nfn read(s: String) -> Result<Int, json::Error> {\n    return json#decode(s)\n}\nfn main() {}\n";
+    let dir = Folder::new("decode-alloc", &[("a.sg", source)]);
+    let (status, message) = dir.answer(&["check", "--no-alloc", "a.sg"]);
+    assert_eq!(status, Some(1));
+    assert!(
+        message
+            .lines()
+            .any(|line| line.starts_with("a.sg:3:12:") && line.contains("requires an allocator")),
+        "{message}"
+    );
+}
+
+#[test]
 fn json_collections_hold_a_full_size_struct() {
     let fields: String = (0..512).map(|i| format!("f{i}: Float\n")).collect();
     let row = (0..512)
