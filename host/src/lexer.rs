@@ -17,6 +17,8 @@ pub enum Tok {
     If,
     Else,
     While,
+    For,
+    In,
     Return,
     True,
     False,
@@ -37,6 +39,7 @@ pub enum Tok {
     Colon,
     ColonColon,
     Dot,
+    DotDot,
     Hash,
     Arrow,
     Assign,
@@ -77,9 +80,8 @@ pub const MAX_LITERAL_MAGNITUDE: u32 = 1 << 31;
 /// tested with alternatives, so nothing else spells it out.
 pub const EXPORT: &str = "export";
 
-const RESERVED: [&str; 12] = [
-    "enum", "match", "for", "in", "break", "continue", "try", "async", "await", "region", "trait",
-    "mut",
+const RESERVED: [&str; 10] = [
+    "enum", "match", "break", "continue", "try", "async", "await", "region", "trait", "mut",
 ];
 
 /// A single identifier, including no whitespace, comments or reserved words.
@@ -255,6 +257,7 @@ impl Lexer {
             ('!', _) => return invalid(Code::WordOperator, span, "use `not` instead of `!`"),
             ('&', _) => (Tok::Amp, 1),
             ('#', _) => (Tok::Hash, 1),
+            ('.', Some('.')) => (Tok::DotDot, 2),
             ('.', _) => (Tok::Dot, 1),
             ('[', _) => (Tok::LBracket, 1),
             (']', _) => (Tok::RBracket, 1),
@@ -318,6 +321,8 @@ impl Lexer {
             "if" => Tok::If,
             "else" => Tok::Else,
             "while" => Tok::While,
+            "for" => Tok::For,
+            "in" => Tok::In,
             "return" => Tok::Return,
             "true" => Tok::True,
             "false" => Tok::False,

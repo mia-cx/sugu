@@ -384,6 +384,20 @@ impl Parser {
                 let body = self.block()?;
                 Ok(Stmt::While { cond, body })
             }
+            Tok::For => {
+                self.bump();
+                let (name, span) = self.new_name("a variable name")?;
+                self.expect(Tok::In, "`in`")?;
+                let from = self.expr()?;
+                self.expect(Tok::DotDot, "`..`, as in `for i in 0..10`")?;
+                Ok(Stmt::For {
+                    name,
+                    span,
+                    from,
+                    to: self.expr()?,
+                    body: self.block()?,
+                })
+            }
             Tok::Return => {
                 let span = self.span();
                 self.bump();
@@ -865,6 +879,9 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::Struct => "struct",
         Tok::Move => "move",
         Tok::Dot => ".",
+        Tok::DotDot => "..",
+        Tok::For => "for",
+        Tok::In => "in",
         Tok::Fn => "fn",
         Tok::Let => "let",
         Tok::If => "if",

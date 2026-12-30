@@ -140,9 +140,9 @@ also reports at most one body error per function, in source order.
   (see [Statement ends](#statement-ends)).
 - Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. Identifiers are ASCII only;
   non-ASCII text may appear only in strings and comments.
-- Keywords: `import export struct move fn let if else while return true false and or not`.
+- Keywords: `import export struct move fn let if else while for in return true false and or not`.
 - Reserved words, rejected wherever they appear with "this alpha does not
-  support": `enum match for in break continue try async await region
+  support": `enum match break continue try async await region
   trait`. The word `mut` is reserved for use after `&`.
 
 ### Statement ends
@@ -342,12 +342,13 @@ mode      = "&" [ "mut" ] ;
 type      = [ IDENT "::" ] IDENT | "Array" "<" type ">" ;
 
 block     = "{" { stmt END } "}" ;          (* END: a statement-ending newline, or before "}" *)
-stmt      = let | assign | if | while | return | expr ;
+stmt      = let | assign | if | while | for | return | expr ;
 let       = "let" IDENT [ ":" type ] "=" expr ;
 assign    = IDENT { selector } "=" expr ;
 selector  = "." IDENT | "[" expr "]" ;
 if        = "if" expr block [ "else" ( block | if ) ] ;
 while     = "while" expr block ;
+for       = "for" IDENT "in" expr ".." expr block ;
 return    = "return" [ expr ] ;
 
 expr      = or ;
@@ -505,10 +506,14 @@ fn main() {
 - An expression statement evaluates its expression and discards the value.
 - `if` and `while` conditions must be `Bool`. Each `if` and `while` body is its own
   block scope.
+- `for i in 0..n` runs its body with `i` as 0, 1 and so on, up to but not including `n`.
+  It evaluates both ends once, before the first round. If the first isn't smaller than
+  the second, the body never runs. `i` belongs to the body, which gets a fresh one each
+  round, so changing it changes nothing about the loop.
 - `return value` returns from a function with a return type; `return` alone
   returns from a function without one. A function with a return type must
   return on every path. The check is structural: a path returns when it ends
-  in `return`, or in an `if` whose branches all return. A `while` loop never
+  in `return`, or in an `if` whose branches all return. A loop never
   counts, so `while true { return 1 }` still needs a `return` after it.
 
 ### Expressions

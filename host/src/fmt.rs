@@ -509,10 +509,14 @@ fn space_before(nodes: &[Node], at: usize) -> bool {
         return false;
     };
     match (before, &nodes[at]) {
-        (_, Node::Tok(Tok::Comma | Tok::Colon | Tok::ColonColon | Tok::Hash | Tok::Dot, _)) => {
-            false
-        }
-        (Node::Tok(Tok::ColonColon | Tok::Hash | Tok::Dot | Tok::Amp, _), _) => false,
+        (
+            _,
+            Node::Tok(
+                Tok::Comma | Tok::Colon | Tok::ColonColon | Tok::Hash | Tok::Dot | Tok::DotDot,
+                _,
+            ),
+        ) => false,
+        (Node::Tok(Tok::ColonColon | Tok::Hash | Tok::Dot | Tok::DotDot | Tok::Amp, _), _) => false,
         (Node::Tok(Tok::Minus, _), _) => at >= 2 && ends_operand(&nodes[at - 2]),
         (_, Node::Tok(Tok::ArrayOpen | Tok::ArrayClose, _)) | (Node::Tok(Tok::ArrayOpen, _), _) => {
             false
