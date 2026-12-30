@@ -538,8 +538,10 @@ fn main() {
 
 - Imports precede all declarations. Here `net::http` means `net/http.sg` under
   the package root. Without `as client`, the call would be `http#listen(8080)`.
-- Each import binds one name in its file. No other import, struct, function, parameter
-  or local in that file may declare the same name.
+- Each import binds one name in its file. No other import, struct or function in that
+  file may have the same name. A parameter or variable may, as in
+  `fn clean(text: String) -> String { return text#trim(text) }`, because `text#` and
+  `text::` always mean the module.
 - Only `export fn` makes a function callable from another module. A call
   within the same file needs no qualifier. Modules may import each other.
 - `check` checks every source in the directory tree, including new modules
@@ -711,7 +713,7 @@ The call depth limit agrees unless the stack is smaller than usual.
 Memory limits depend on how each backend stores values.
 
 - A native program may use three quarters of the stack it starts with, usually 8 MB. Half
-  of that goes first to calls of small functions, whose variables take up to 128 bytes, and
+  of that goes first to calls of small functions, whose variables take up to 96 bytes, and
   2.5 MB is enough for 10,000 of those. With a smaller stack, fewer calls may be active.
   Functions with larger variables share the rest, and can call others only if the stack is
   at least 256 KB.

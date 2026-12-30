@@ -51,7 +51,9 @@ import vendor::net::http as http2
 Imports create immutable, file-local namespace bindings at compile time.
 They preserve the imported module's identity and introduce no runtime variable
 or initialization step. They do not re-export declarations; exports remain explicit.
-Duplicate imported names and declarations that shadow them are errors.
+Duplicate imported names are errors, and so are functions and types with the name of an
+import. Parameters and variables may share it, because `http#` and `http::` always mean
+the module.
 Resolve a naming conflict with `as`; the compiler never silently replaces a binding.
 
 The [alpha](alpha.md#packages) checks and runs packages with imports,
