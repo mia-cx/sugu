@@ -3,11 +3,11 @@
     python3 fuzz/direct.py --seconds 60
     python3 fuzz/direct.py --seed 1234      # a failure again
 
-Every program stays inside what the generator accepts today: structs, enums, options, results
-and lists in one another, with and without a single owner, `match` and `try`, functions that take, lend, change and give any of these,
-moves, `replace`, all operators, everything in `String` and `Array`, `if`, loops, `return` and
+Every program stays inside what the generator accepts today: structs, enums, options, results,
+lists and maps in one another, with and without a single owner, `match` and `try`, functions that take, lend, change and give any of these,
+moves, `replace`, all operators, everything in `String`, `Array` and `Map`, `if`, loops, `return` and
 `print`. Status, output and the place of a panic must be the same. The generator itself
-reports text and lists that are still alive at the end.
+reports text, lists and maps that are still alive at the end.
 
 Every program ends. Loops have few rounds, and a row counts the calls it went through.
 
@@ -36,6 +36,9 @@ TOO_LARGE = (1, b"", b"sugu: error: direct generator stack frame exceeds 4080 by
 KINDS = ["Int", "Bool", "String"]
 # Empty, short, longer than a word of memory, and with characters of several bytes.
 TEXTS = ["", "a", "b", "ab", "0", "seventeen letters", "é", "日本", "👍", 'say \\"hi\\"\\n']
+# So few keys that they often meet, written out or computed.
+KEYS = {"Int": ["0", "1", "2", "-7", "(3 - 2)", "(1 + 1)"],
+        "String": ['""', '"a"', '"ab"', '"日本"', '("a" + "b")', 'String#slice("xa", 1, 2)', '("日" + "本")', '"b"']}
 # A call beyond this many returns at once.
 CALLS = 200
 
@@ -58,6 +61,8 @@ class Writer:
         # The cases of each enum, option and result, with the type of what is in them, and the
         # enums that have one owner.
         self.cases, self.owners = {}, set()
+        # The key and value of each kind of map, and a key that is known to be in one now.
+        self.maps, self.known = {}, {}
         # Each struct holds only earlier ones. The fields, and whether it has one owner.
         self.structs, self.types = {}, [f"Array<{kind}>" for kind in KINDS]
         self.error = random.choice(["String", "Int"])
@@ -65,9 +70,13 @@ class Writer:
             if random.random() < 0.5:
                 self.declare_cases(n)
                 continue
+            if random.random() < 0.5:
+                self.declare_map(random.choice(KINDS + self.types))
+                continue
             kinds = random.choices(KINDS * 2 + self.types, k=random.randint(1, 5))
             while sum(map(self.words, kinds)) > 8:
                 kinds.pop()
+            kinds = kinds or ["Int"]
             fields = [(f"b{at}", kind) for at, kind in enumerate(kinds)]
             single = random.random() < 0.2 or any(map(self.single, kinds))
             self.structs[f"S{n}"] = fields, single
@@ -105,6 +114,20 @@ class Writer:
                 self.cases[ty] = [("Ok", kind), ("Err", self.error)]
             self.types.append(ty)
 
+    def declare_map(self, kind):
+        """A map to these values, and the option that taking one out gives."""
+        if self.words(kind) > 7:
+            return
+        ty = f"Map<{self.random.choice(['Int', 'String'])}, {kind}>"
+        self.maps[ty] = ty[4:-1].split(", ", 1)
+        self.cases[f"Option<{kind}>"] = [("Some", kind), ("None", None)]
+        self.types += [ty, ty, f"Option<{kind}>"]
+
+    def key(self, scope, ty):
+        """A key for this map."""
+        kind = self.maps[ty][0]
+        return self.random.choice(KEYS[kind]) if self.random.random() < 0.9 else self.value(scope, kind)
+
     def build(self, ty, case, value):
         """This case, with something in it or not."""
         name, kind = case
@@ -121,7 +144,7 @@ class Writer:
         """Whether it has one owner and moves."""
         if ty[0] != "E" and ty in self.cases:
             return any(kind and self.single(kind) for _, kind in self.cases[ty])
-        return ty.startswith("Array<") or ty in self.owners or ty in self.structs and self.structs[ty][1]
+        return ty.startswith(("Array<", "Map<")) or ty in self.owners or ty in self.structs and self.structs[ty][1]
 
     def constant(self, ty):
         if ty == "Int":
@@ -133,6 +156,8 @@ class Writer:
             return self.build(ty, self.random.choice(self.cases[ty]), self.constant)
         if ty in self.structs:
             return f"{ty}({', '.join(f'{field}: {self.constant(kind)}' for field, kind in self.structs[ty][0])})"
+        if ty in self.maps:
+            return "Map()" if self.random.random() < 0.2 else f"m{list(self.maps).index(ty)}()"
         if ty.startswith("Array<"):
             return f"[{', '.join(self.constant(ty[6:-1]) for _ in range(self.random.choice([0] + [1, 2, 3] * 7)))}]"
         if self.random.random() < 0.6:
@@ -153,6 +178,9 @@ class Writer:
                         walk(name, f"{text}.{field}", kind, writes)
             elif ty.startswith("Array<"):
                 walk(name, f"{text}[{self.element(text)}]", ty[6:-1], writes)
+            elif ty in self.maps and (text in self.known or self.random.random() < 0.03):
+                kind, value = self.maps[ty]
+                walk(name, f"{text}[{self.known.get(text) or self.random.choice(KEYS[kind])}]", value, writes)
 
         for name, has in scope.items():
             if has != "none" and self.root(name) not in self.moved:
@@ -197,6 +225,8 @@ class Writer:
             return taken
         if self.random.random() < 0.15 and (passed := self.passed(scope, ty)):
             return passed
+        if self.nested < 3 and self.random.random() < 0.15 and (found := self.found(scope, ty)):
+            return found
         if ty not in KINDS:
             return self.fresh(scope, ty)
         if ty == "String" and self.random.random() < 0.2:
@@ -204,11 +234,29 @@ class Writer:
         found = self.pick(scope, lambda has: has == ty) if self.random.random() < 0.85 else None
         return found[0] if found else self.constant(ty)
 
+    def found(self, scope, ty):
+        """A copy of what a map has under some key."""
+        if self.single(ty):
+            return None
+        if ty.startswith("Option<") and (some := self.pick(scope, lambda has: has in self.maps and self.maps[has][1] == ty[7:-1])):
+            return f"Map#get(&{some[0]}, {self.key(self.reading(scope, some[0]), some[1])})"
+        if some := self.pick(scope, lambda has: has in self.maps and self.maps[has][1] == ty):
+            seen = self.reading(scope, some[0])
+            self.nested += 1
+            key, other = self.key(seen, some[1]), self.expression(seen, ty, 1)
+            self.nested -= 1
+            return f"Map#getOr(&{some[0]}, {key}, {other})"
+        return None
+
     def passed(self, scope, ty):
         """`try` on a call or a variable, if this function can pass on what goes wrong."""
         if self.returns not in self.cases or self.returns[0] == "E" or self.nested > 2:
             return None
-        wanted = f"Option<{ty}>" if self.returns.startswith("Option<") else f"Result<{ty}, {self.cases[self.returns][1][1]}>"
+        optional = self.returns.startswith("Option<")
+        wanted = f"Option<{ty}>" if optional else f"Result<{ty}, {self.cases[self.returns][1][1]}>"
+        fits = lambda has: optional and has in self.maps and self.maps[has][1] == ty
+        if not self.single(ty) and (some := self.pick(scope, fits)):
+            return f"(try Map#get(&{some[0]}, {self.key(self.reading(scope, some[0]), some[1])}))"
         self.nested += 1
         call = self.result(scope, wanted)
         self.nested -= 1
@@ -233,8 +281,10 @@ class Writer:
         # Text that has a name, so its length can say where it ends.
         if ty != "Bool" and random.random() < 0.15 and (text := self.pick(scope, lambda has: has == "String")):
             return self.part(text[0], ty)
-        if ty == "Int" and random.random() < 0.15 and (some := self.pick(scope, lambda has: has.startswith("Array<"))):
-            return f"Array#len(&{some[0]})"
+        if ty == "Int" and random.random() < 0.15 and (some := self.pick(scope, lambda has: has.startswith(("Array<", "Map<")))):
+            return f"{some[1].split('<')[0]}#len(&{some[0]})"
+        if ty == "Bool" and random.random() < 0.15 and (some := self.pick(scope, lambda has: has in self.maps)):
+            return f"Map#has(&{some[0]}, {self.key(self.reading(scope, some[0]), some[1])})"
         if ty == "String" and random.random() < 0.15 and (words := self.pick(scope, lambda has: has == "Array<String>")):
             return f"String#join(&{words[0]}, {self.constant('String')})"
         if ty == "String":
@@ -304,6 +354,8 @@ class Writer:
         """What a place held, with something else left there, or an element that goes."""
         if self.random.random() < 0.4 and (some := self.pick(scope, lambda has: has == f"Array<{ty}>", writes=True)):
             return f"Array#remove(&mut {some[0]}, {self.element(some[0])})"
+        if ty.startswith("Option<") and (some := self.pick(scope, lambda has: has in self.maps and self.maps[has][1] == ty[7:-1], writes=True)):
+            return f"Map#remove(&mut {some[0]}, {self.key(self.reading(scope, some[0]), some[1])})"
         if place := self.pick(scope, lambda has: has == ty, writes=True):
             return f"replace(&mut {place[0]}, {self.fresh(self.reading(scope, place[0]), ty)})"
         return None
@@ -329,7 +381,7 @@ class Writer:
                 return known[0]
             if ty.startswith("Array<") and not self.single(ty[6:-1]):
                 return f"Array#copy(&{known[0]})"
-        if self.nested > 2:
+        if self.nested > 2 or ty in self.maps:
             return self.constant(ty)
         if ty in self.cases and random.random() < 0.8:
             return self.build(ty, random.choice(self.cases[ty]), lambda kind: self.expression(scope, kind, 1))
@@ -359,6 +411,12 @@ class Writer:
             made = self.fresh(scope, ty)
             return [f"let {self.new(scope, ty)}: {ty} = {made}"]
         text, ty = place
+        if chance < 0.5 and (some := self.pick(scope, lambda ty: ty in self.maps, writes=True)):
+            text, ty = some
+            key, value = self.key(self.reading(scope, text), ty), self.maps[ty][1]
+            if chance < 0.4:
+                return self.assign(scope, f"{text}[{key}]", value)
+            return [self.unused(scope, f"Map#remove(&mut {text}, {key})", f"Option<{value}>")]
         if chance < 0.6 and (many := self.pick(scope, lambda ty: ty.startswith("Array<"), writes=True)):
             text, item = many[0], many[1][6:-1]
             if chance < 0.45:
@@ -385,6 +443,15 @@ class Writer:
         chance = random.random()
         if chance < 0.2 and (call := self.result(scope, wanted)):
             ty, text = wanted, call
+        elif chance < 0.35 and (some := self.pick(scope, lambda ty: ty in self.maps)):
+            ty, seen = f"Option<{self.maps[some[1]][1]}>", self.reading(scope, some[0])
+            if not self.single(ty):
+                text = f"Map#get(&{some[0]}, {self.key(seen, some[1])})"
+            elif some := self.pick(scope, lambda ty: ty in self.maps, writes=True):
+                ty = f"Option<{self.maps[some[1]][1]}>"
+                text = f"Map#remove(&mut {some[0]}, {self.key(self.reading(scope, some[0]), some[1])})"
+            else:
+                return []
         elif chance < 0.5 and owned:
             name = random.choice(owned)
             ty, text = scope[name], f"move {name}"
@@ -465,6 +532,27 @@ class Writer:
         self.loops -= 1
         return [f"for {name} in &{'mut ' * writes}{text} {{", *body, "}"]
 
+    def lookup(self, scope, depth):
+        """A loop over the keys of a map, or a block for a key that is there."""
+        place = self.pick(scope, lambda ty: ty in self.maps)
+        if not place:
+            return []
+        text, ty = place
+        before, inner = dict(self.known), dict(scope)
+        if self.random.random() < 0.5:
+            key = self.known[text] = self.random.choice(KEYS[self.maps[ty][0]])
+            lines = [f"if Map#has(&{text}, {key}) {{", *self.block(inner, depth - 1), "}"]
+        else:
+            self.names += 1
+            name = f"k{self.names}"
+            inner = {**self.beside(scope, text), text: f"&{ty}", name: f"&{self.maps[ty][0]}"}
+            self.known[text] = name
+            self.loops += 1
+            lines = [f"for {name} in &{text} {{", *self.block(inner, depth - 1), "}"]
+            self.loops -= 1
+        self.known = before
+        return lines
+
     def loop(self, scope, depth):
         """A few rounds, now and then with an end that lies before the start."""
         self.names += 1
@@ -517,20 +605,22 @@ class Writer:
                 lines += self.simple(scope, declare)
             elif chance < 0.6:
                 lines += self.simple(scope, lambda: self.edit(scope))
-            elif chance < 0.67 and depth and self.cases:
+            elif chance < 0.68 and depth and self.cases:
                 lines += self.choose(scope, depth)
             elif chance < 0.7 and depth:
                 lines += [f"if {self.expression(scope, 'Bool')} {{", *self.block(scope, depth - 1), "}"]
                 if random.random() < 0.4:
                     lines[-1:] = ["} else {", *self.block(scope, depth - 1), "}"]
-            elif chance < 0.74 and depth:
+            elif chance < 0.73 and depth:
                 lines += self.loop(scope, depth)
+            elif chance < 0.77 and depth and self.maps:
+                lines += self.lookup(scope, depth)
             elif chance < 0.8 and depth:
                 lines += self.each(scope, depth)
             elif chance < 0.83:
                 gives = random.choice([gives for _, gives in self.results] or [None])
                 lines += self.simple(scope, lambda: [self.unused(scope, call, gives)] if (call := self.result(scope, gives)) else [])
-                if random.random() < 0.5 and (nothing := self.passed(scope, "Nothing")):
+                if (nothing := self.passed(scope, "Nothing")):
                     lines.append(nothing[1:-1])
             elif chance < 0.88 and self.functions and "calls" in scope:
                 lines += self.simple(scope, lambda: self.call(scope, random.randrange(len(self.functions))))
@@ -570,6 +660,8 @@ class Writer:
 
     def shorten(self, text, ty):
         """Text and lists that grow in every call would soon fill the output."""
+        if ty in self.maps:
+            return [f"if Map#len(&{text}) > {self.random.choice([0, 3])} {{", f"{text} = {self.constant(ty)}", "}"]
         if ty in self.cases and self.words(ty) > 1:
             return [f"{text} = {self.constant(ty)}"] if self.random.random() < 0.5 else []
         if ty == "String":
@@ -589,7 +681,10 @@ class Writer:
         kinds = self.kinds(random.randint(0, 7))
         if random.random() < 0.4:
             kinds.insert(random.randint(0, len(kinds)), "&mut Row")
-        parameters, gives = {f"q{n}": kind for n, kind in enumerate(kinds)}, random.choice(KINDS + self.types)
+        # Only a function that gives an option or a result can use `try`.
+        passing = [ty for ty in self.cases if ty[0] != "E"]
+        gives = random.choice(passing if passing and random.random() < 0.5 else KINDS + self.types)
+        parameters = {f"q{n}": kind for n, kind in enumerate(kinds)}
         self.returns = gives
         header = ", ".join(f"{name}: {ty}" for name, ty in parameters.items())
         written = [line for name, ty in parameters.items() if ty == "&mut Row" for line in self.shorten(name, "Row")]
@@ -619,6 +714,9 @@ class Writer:
             lines += [f"{'move ' * (name in self.owners)}enum {name} {{", *cases, "}"]
         for name, (fields, single) in random.sample(list(self.structs.items()), len(self.structs)):
             lines += [f"{'move ' * single}struct {name} {{", *(f"{field}: {ty}" for field, ty in fields), "}"]
+        for n, (ty, (kind, value)) in enumerate(self.maps.items()):
+            entries = [f"m[{key}] = {self.constant(value)}" for key in random.choices(KEYS[kind], k=random.randint(1, 5))]
+            lines += [f"fn m{n}() -> {ty} {{", f"let m: {ty} = Map()", *entries, "return move m", "}"]
         for _ in range(random.randint(0, 3)):
             lines += self.with_result()
         self.functions = [self.parameters() for _ in range(random.randint(1, 4))]
@@ -648,6 +746,13 @@ class Writer:
             some = self.constant(ty)
             lines += [f"let many: Array<{ty}> = []", f"for i in 0..{random.choice([10, 5000, 9000000])} {{",
                       f"Array#push(&mut many, {some})", "}", "print(Array#len(&many))"]
+        if random.random() < 0.04:
+            # Grows until the memory for maps is used up. A place that is free is used again.
+            ty = random.choice(KINDS + self.types)
+            some = self.constant(ty)
+            lines += [f"let large: Map<Int, {ty}> = Map()", f"for i in 0..{random.choice([10, 2000, 300_000])} {{",
+                      f"large[i * {random.choice([1, 7, -1])}] = {some}", f"if i % {random.choice([2, 3, 50])} == 0 {{",
+                      f"let old = Map#remove(&mut large, i - {random.randint(0, 3)})", "}", "}", "print(Map#len(&large))"]
         if random.random() < 0.03:
             # Doubles until the memory for text is used up, unless it stops before.
             rounds = random.choice([5, 12, 40])
