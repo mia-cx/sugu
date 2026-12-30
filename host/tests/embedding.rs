@@ -1100,3 +1100,53 @@ fn a_folder_on_disk_can_be_the_writer() {
     }
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+#[test]
+fn decimal_numbers_cross_and_stay_finite() {
+    let mut runtime = Runtime::new();
+    runtime
+        .register("odd", |n: i32| -> Result<f64, String> {
+            Ok([f64::INFINITY, f64::NAN, -0.0, 0.1][n as usize])
+        })
+        .unwrap();
+    let script = runtime
+        .compile(
+            "fn half(x: Float) -> Float { return x / 2.0 }\n\
+             fn shown(x: Float) -> String { return String#fromFloat(x) }\n\
+             fn inside(x: Option<Float>) -> Result<Float, Float> {\n\
+             match x {\nSome(n) => return Ok(n * -0.0)\nNone => return Err(1.5)\n}\n}\n\
+             fn from(n: Int) -> Float { return odd(n) }",
+        )
+        .unwrap();
+    assert_eq!(
+        runtime.call(&script, "half", &[3.0.into()]).unwrap(),
+        Some(Value::Float(1.5))
+    );
+    let half: f64 = runtime.call_as(&script, "half", (1e-3,)).unwrap();
+    assert_eq!(half, 0.0005);
+    for odd in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        let wanted = "argument `x` of `half` has a number that isn't finite";
+        let error = runtime.call(&script, "half", &[odd.into()]).unwrap_err();
+        assert!(matches!(error, CallError::Arguments(message) if message == wanted));
+        let error = runtime.call_as::<Result<f64, f64>>(&script, "inside", (Some(odd),));
+        assert!(matches!(error, Err(CallError::Arguments(_))));
+    }
+    // No side sees the sign of a zero.
+    let shown = runtime.call(&script, "shown", &[(-0.0).into()]).unwrap();
+    assert_eq!(shown, Some(Value::String("0.0".into())));
+    let zero = runtime.call_as::<Result<f64, f64>>(&script, "inside", (Some(2.0),));
+    assert!(zero.unwrap().unwrap().is_sign_positive());
+    assert_eq!(
+        runtime
+            .call_as::<Result<f64, f64>>(&script, "inside", (None::<f64>,))
+            .unwrap(),
+        Err(1.5)
+    );
+    for (n, wanted) in [(2, Ok(0.0)), (3, Ok(0.1)), (0, Err(())), (1, Err(()))] {
+        let result = runtime.call_as::<f64>(&script, "from", (n,));
+        if let Err(CallError::Host { message, .. }) = &result {
+            assert_eq!(message, "gave a number that isn't finite");
+        }
+        assert_eq!(result.map_err(|_| ()), wanted);
+    }
+}

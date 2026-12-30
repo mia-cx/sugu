@@ -19,6 +19,8 @@ use crate::emit_c;
 /// Nothing ever unwinds the stack of a Sugu program, so it gets no tables for that.
 /// They take time to generate and make programs larger.
 ///
+/// Two operations stay two, so that decimal numbers are rounded the same everywhere.
+///
 /// On Linux, a large frame touches each page it takes, so it can't step over the
 /// guard below the stack, whatever else goes wrong.
 ///
@@ -30,6 +32,7 @@ const FLAGS: &[&str] = if cfg!(target_os = "linux") {
         "-w",
         "-O2",
         "-falign-functions=64",
+        "-ffp-contract=off",
         "-fno-asynchronous-unwind-tables",
         "-fstack-clash-protection",
     ]
@@ -39,6 +42,7 @@ const FLAGS: &[&str] = if cfg!(target_os = "linux") {
         "-w",
         "-O2",
         "-falign-functions=64",
+        "-ffp-contract=off",
         "-fno-asynchronous-unwind-tables",
     ]
 };
@@ -341,6 +345,8 @@ impl Compiler {
         let command = || {
             let mut command = Command::new(&self.program);
             command.args(objects).arg("-o").arg(literal_path(output));
+            // For the remainder of decimal numbers.
+            command.arg("-lm");
             command
         };
         if cfg!(target_os = "linux") {

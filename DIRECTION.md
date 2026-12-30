@@ -115,7 +115,8 @@ owned data, is under way.
   structs, borrows for the length of a call, structs with a single owner, and lists that free
   their own memory, text that programs can build, loops with `break` and `continue`, failures
   with `Result` and `try`, values that may be missing with `Option`, a program's own enums, and
-  maps that look up values by key. Decimals don't exist yet. The
+  maps that look up values by key. Decimals are always finite and give the same digits on
+  every system. The
   [alpha contract](docs/alpha.md) says exactly what works.
 - **Library.** Modules under `std::` ship inside the compiler: `std::files`, `std::input`,
   `std::math` and `std::text`.

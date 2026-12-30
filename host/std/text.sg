@@ -220,6 +220,32 @@ test "parseInt" {
     expect(parseInt(" 1"), Err("\" 1\" is not a whole number"))
 }
 
+/// The number that `text` spells, such as `1.5`, `-3` or `2e10`, as JSON writes it. Fails
+/// with a message for anything else, also for spaces around it, and for a number that is
+/// too large for `Float`.
+export fn parseFloat(text: String) -> Result<Float, String> {
+    match Floats#read(text) {
+        Ok(number) => return Ok(number)
+        Err(reason) => {
+            if reason == 2 {
+                return Err(text + " does not fit in Float")
+            }
+            return Err("\"" + text + "\" is not a number")
+        }
+    }
+}
+
+test "parseFloat" {
+    expect(parseFloat("1.5"), Ok(1.5))
+    expect(parseFloat("-3"), Ok(-3.0))
+    expect(parseFloat("1E+5"), Ok(100000.0))
+    expect(parseFloat("1e-999"), Ok(0.0))
+    expect(parseFloat("1e999"), Err("1e999 does not fit in Float"))
+    expect(parseFloat("1,5"), Err("\"1,5\" is not a number"))
+    expect(parseFloat(" 1.5"), Err("\" 1.5\" is not a number"))
+    expect(parseFloat(""), Err("\"\" is not a number"))
+}
+
 /// Whether the bytes of `part` stand in `text` from the byte `at`. They must fit there.
 fn matches(text: String, part: String, at: Int) -> Bool {
     for i in 0..String#len(part) {

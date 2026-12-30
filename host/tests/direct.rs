@@ -161,7 +161,15 @@ fn a_full_frame_runs_and_one_more_word_refuses_the_whole_program() {
 fn an_unsupported_operation_refuses_the_program_before_any_output() {
     let path =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("skip-{}.sg", std::process::id()));
-    fs::write(&path, "fn main() { print(7)\nprintError(8) }").unwrap();
+    // The generator passes at most 16 parameters.
+    let many = |text: &str| vec![text; 17].join(", ");
+    let params: Vec<_> = (0..17).map(|n| format!("p{n}: Int")).collect();
+    let source = format!(
+        "fn main() {{ print(7)\nf({}) }}\nfn f({}) {{}}",
+        many("1"),
+        params.join(", ")
+    );
+    fs::write(&path, source).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
         .arg("direct")
         .arg(&path)
@@ -359,4 +367,60 @@ fn borrowed_row_survives_a_stack_argument_and_reports_overflow_in_the_callee() {
         check("direct");
     }
     fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(feature = "direct")]
+#[test]
+fn what_is_read_fits_up_to_the_same_byte() {
+    use std::io::Write;
+    use std::process::Stdio;
+    let folder =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("room-{}", std::process::id()));
+    fs::create_dir(&folder).unwrap();
+    // Two texts leave fewer than 100 bytes. The sizes below go past that, one by one.
+    let source = r#"import std::files
+import std::input
+fn main(args: Array<String>) {
+    let text = "a"
+    for i in 0..25 { text = text + text }
+    let held = [text, String#slice(text, 0, 33554432 - 400)]
+    print("ready", Array#len(&held))
+    if Array#len(&args) == 0 {
+        match input#line() {
+            Some(line) => print(String#len(line))
+            None => print("end")
+        }
+        return
+    }
+    match files#read(args[0]) {
+        Ok(found) => print(String#len(found))
+        Err(reason) => print("unread")
+    }
+}"#;
+    fs::write(folder.join("a.sg"), source).unwrap();
+    let mut outcomes = Vec::new();
+    for size in 1..=100 {
+        fs::write(folder.join("file"), "x".repeat(size)).unwrap();
+        for name in [&[][..], &["file"]] {
+            let [run, direct] = ["run", "direct"].map(|lane| {
+                let mut child = Command::new(env!("CARGO_BIN_EXE_sugu"))
+                    .current_dir(&folder)
+                    .args([lane, "--read", ".", "a.sg"])
+                    .args(name)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                let line = "x".repeat(size) + "\nmore\n";
+                let _ = child.stdin.take().unwrap().write_all(line.as_bytes());
+                child.wait_with_output().unwrap()
+            });
+            assert_eq!(run, direct, "{size} {name:?}");
+            outcomes.push(run.status.code());
+        }
+    }
+    fs::remove_dir_all(folder).unwrap();
+    // The sizes lie on both sides of the limit.
+    assert!(outcomes.contains(&Some(0)) && outcomes.contains(&Some(101)));
 }

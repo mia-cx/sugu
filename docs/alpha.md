@@ -38,8 +38,8 @@ modules. `check` includes unused modules and still type-checks tests, which
 may allocate even when the target has no allocator. `build` checks only
 the modules it compiles and leaves tests out. Creating or growing an array or
 map, or freeing its storage, requires an allocator. Borrowed reads work without
-one. For text, only `+`, `String#slice`, `String#join` and
-`String#fromInt` require an allocator, even when the result would be empty.
+one. For text, only `+`, `String#slice`, `String#join`,
+`String#fromInt`, `String#fromFloat` and `String#fixed` require an allocator, even when the result would be empty.
 This checks Sugu operations, not the C library or the OS.
 
 For a package, `check` reads each file and reuses a successful check when
@@ -159,7 +159,7 @@ also reports at most one body error per function, in source order.
 ### Statement ends
 
 A newline ends a statement when it follows a token that can end one: an
-identifier, an integer or string literal, `true`, `false`, `None`, `return`, `break`,
+identifier, a number or string literal, `true`, `false`, `None`, `return`, `break`,
 `continue`, `)`, `]` or `}`.
 Newlines inside parentheses or square brackets never end a statement, so argument and parameter
 lists may span lines. Other newlines are ignored, so a line ending in `+`, `,`,
@@ -189,6 +189,7 @@ Consequences:
 | Type | Values |
 | --- | --- |
 | `Int` | signed 32-bit integers, -2147483648 to 2147483647 |
+| [`Float`](#decimal-numbers) | finite 64-bit decimal numbers, such as `1.5` |
 | `Bool` | `true`, `false` |
 | [`String`](#strings) | immutable UTF-8 text |
 | [`Array<T>`](#arrays) | an ordered, growable list of values of one type |
@@ -458,9 +459,7 @@ fn main() {
   of the same struct are free. Elements of one array or map overlap even
   at different indices or keys. `match &mut` is reserved for later.
 
-### Decimal numbers (planned)
-
-The compiler doesn't know `Float`, its literals or its functions yet.
+### Decimal numbers
 
 ```sugu
 fn average(xs: &Array<Float>) -> Option<Float> {
@@ -521,9 +520,8 @@ money, count cents in an `Int`.
 
 `round`, `floor` and `ceil` panic with `integer overflow` if the result doesn't fit in an `Int`.
 
-**Text.** `print` and `String#fromFloat` give the shortest digits that read back as the same
-number. Of several, they take the closest to it, and the one with an even last digit if two are
-equally close.
+**Text.** `print` and `String#fromFloat` round the exact value of the number to as few digits
+as possible, so that they still read back as the same number. A half goes to the even digit.
 
 - From `0.0001` up to but not including `1e16`, without looking at the sign, they are written
   out, always with a point: `3.0`, `-2.0`, `1234567.25`. Zero is `0.0`.
@@ -533,13 +531,15 @@ equally close.
   `2.67`, because the closest `Float` lies a little below it. A result that rounds to zero has
   no minus sign.
 
-`text#parseFloat(text: String) -> Option<Float>` reads such a text, whole numbers such as `3`,
-and all that JSON allows, such as `1E+5`. It gives `None` for anything else, also with spaces
-around it, and for a number that is beyond the largest one after rounding. One too small gives `0.0`.
+`text#parseFloat(text: String) -> Result<Float, String>` reads such a text, whole numbers such
+as `3`, and all that JSON allows, such as `1E+5`. Like `parseInt`, it fails with a message for
+anything else, also for spaces around it, and for a number that is beyond the largest one
+after rounding. One too small gives `0.0`.
 
-In Rust a `Float` is an `f64`, and in C a `double`. A host that gives a script an infinity or
-"not a number" gets an error instead of a call. A host never gets a `-0.0` from a script, also not inside a
-struct or a list.
+A host in Rust uses `f64` and never gets a `-0.0` from a script. If it gives a script an infinity
+or "not a number", the call fails with an error. In generated C a `Float` is a `double`, where
+a zero can have a sign. Compile that C with `-ffp-contract=off` and link it with `-lm`, as
+`sugu build` does.
 
 ### Strings
 
@@ -901,7 +901,7 @@ compare   = sum [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) sum ] ;
 sum       = product { ( "+" | "-" ) product } ;
 product   = unary { ( "*" | "/" | "%" ) unary } ;
 unary     = ( "-" | "try" ) unary | "move" IDENT | primary { selector } ;
-primary   = INT | STRING | "true" | "false" | "None" | IDENT | call | construct | array | "(" expr ")" ;
+primary   = INT | FLOAT | STRING | "true" | "false" | "None" | IDENT | call | construct | array | "(" expr ")" ;
 construct = [ IDENT "::" ] IDENT "#" IDENT [ "(" expr [ "," ] ")" ] ;
 array     = "[" [ expr { "," expr } [ "," ] ] "]" ;
 call      = [ IDENT ( "#" | "::" ) ] IDENT "(" [ args ] ")" ;
@@ -1033,7 +1033,7 @@ fn main() {
 - `std::input` has [`line`](#reading-lines), and `std::files` has [`read`](#reading-a-file), and
   [`create` and `overwrite`](#writing-a-file).
 - `std::text` has `startsWith`, `endsWith`, `contains`, `find`, `findFrom`, `split`,
-  `lines`, `trim`, `replaceAll` and `parseInt`. They compare exact bytes, like `==`.
+  `lines`, `trim`, `replaceAll`, `parseInt` and `parseFloat`. They compare exact bytes, like `==`.
 - No package can have a module called `std`, or a folder of that name with `.sg` files.
 - A panic inside the library names its module as the place, as in `at std::math:45:16`.
 
@@ -1414,15 +1414,15 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
 
 | Operators | Operands | Result |
 | --- | --- | --- |
-| `+ - * / %` | `Int`, `Int` | `Int` |
+| `+ - * / %` | two `Int` or two `Float` | the same type |
 | `+` | `String`, `String` | `String` |
-| unary `-` | `Int` | `Int` |
-| `< <= > >=` | `Int`, `Int` | `Bool` |
-| `== !=` | two `Int`, two `Bool`, two `String` or two values of the same copyable [enum](#enums) without payloads | `Bool` |
+| unary `-` | `Int` or `Float` | the same type |
+| `< <= > >=` | two `Int` or two `Float` | `Bool` |
+| `== !=` | two `Int`, two `Float`, two `Bool`, two `String` or two values of the same copyable [enum](#enums) without payloads | `Bool` |
 | `and or` | `Bool`, `Bool` | `Bool` |
 | `not` | `Bool` | `Bool` |
 
-Arithmetic is checked. `+`, `-`, `*`, and unary `-` panic with `integer overflow`
+Arithmetic is checked. For `Float`, see [decimal numbers](#decimal-numbers). For `Int`, `+`, `-`, `*`, and unary `-` panic with `integer overflow`
 when the true result does not fit in `Int`. `/` and `%` truncate toward zero; a
 zero divisor panics with `division by zero`. `-2147483648 / -1` panics with
 `integer overflow`, and `-2147483648 % -1` is `0`. Arithmetic on literals is not
@@ -1504,7 +1504,10 @@ the panic is written to stdout first.
 
 | Panic message | Cause |
 | --- | --- |
-| `integer overflow` | `+ - *`, unary `-`, or `/` produced a result outside `Int` |
+| `integer overflow` | `+ - *`, unary `-`, `/` or rounding a `Float` produced a result outside `Int` |
+| `float overflow` | `+ - *` or `/` produced a result beyond the largest `Float` |
+| `square root of a negative number` | `Float#sqrt` of a number below zero |
+| `digits out of range` | `String#fixed` was asked for fewer than 0 or more than 100 digits |
 | `division by zero` | `/` or `%` with a zero divisor |
 | `index out of range` | an array index or byte index was negative or at least the length |
 | `key not found` | a read, borrow or update through a map entry required an existing key |
@@ -1530,7 +1533,7 @@ Memory limits depend on how each backend stores values.
   [`set_heap_limit`](embedding.md#execution-limits).
 
 A struct, enum, result or option takes at most 4,096 bytes, and the variables, intermediate values and passed
-arguments of one function at most 65,536. Tests have no such limit. On 64-bit targets, an `Int` takes 4 bytes, a `Bool` 1,
+arguments of one function at most 65,536. Tests have no such limit. On 64-bit targets, an `Int` takes 4 bytes, a `Float` 8, a `Bool` 1,
 a `String` or `Array<T>` 16 and a `Map<K, V>` 32, excluding their backing storage.
 Pass a large struct with `&` to avoid the copy.
 
@@ -1570,6 +1573,6 @@ API.
 ## Not in this alpha
 
 Explicit `panic`, default arguments, `I64`, `U8`,
-floats, barrel modules, inline paths such as `net::http#listen()`, regions, resources,
+barrel modules, inline paths such as `net::http#listen()`, regions, resources,
 closures, generics, async, the JavaScript backend, and token, AST, or IR dumps.
 Each is rejected with a diagnostic where the lexer or parser can recognize it.

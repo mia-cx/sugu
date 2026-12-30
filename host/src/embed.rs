@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::diag::{Diagnostic, Span};
-use crate::interp::{self, Env, FileError, Trap, WriteError, WriteMode};
+use crate::interp::{self, Env, FileError, Finite, Trap, WriteError, WriteMode};
 use crate::ir::{HostSig, Mode, Services, Ty};
 use crate::lexer::is_identifier;
 
@@ -20,10 +20,12 @@ const DEFAULT_FUEL: u64 = 1_000_000;
 
 static NEXT_RUNTIME: AtomicU64 = AtomicU64::new(0);
 
-/// A scalar crossing between Rust and Sugu: `Int`, `Bool`, or `String`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A scalar crossing between Rust and Sugu: `Int`, `Float`, `Bool`, or `String`.
+#[derive(Clone, Debug, PartialEq)]
 pub enum Value {
     Int(i32),
+    /// Always finite in a value from a script.
+    Float(f64),
     Bool(bool),
     String(String),
 }
@@ -32,6 +34,7 @@ impl Value {
     fn ty(&self) -> Ty {
         match self {
             Value::Int(_) => Ty::Int,
+            Value::Float(_) => Ty::Float,
             Value::Bool(_) => Ty::Bool,
             Value::String(_) => Ty::String,
         }
@@ -40,6 +43,7 @@ impl Value {
     fn into_interp(self) -> interp::Value {
         match self {
             Value::Int(n) => interp::Value::Int(n),
+            Value::Float(n) => interp::Value::Float(Finite::unchecked(n)),
             Value::Bool(b) => interp::Value::Bool(b),
             Value::String(text) => interp::Value::Str(text.into()),
         }
@@ -57,6 +61,7 @@ impl Value {
                 unreachable!("the embedding boundary accepts only scalars")
             }
             interp::Value::Int(n) => Value::Int(n),
+            interp::Value::Float(n) => Value::Float(n.get()),
             interp::Value::Bool(b) => Value::Bool(b),
             interp::Value::Str(text) => Value::String(text.to_string()),
         }
@@ -66,6 +71,12 @@ impl Value {
 impl From<i32> for Value {
     fn from(n: i32) -> Self {
         Value::Int(n)
+    }
+}
+
+impl From<f64> for Value {
+    fn from(n: f64) -> Self {
+        Value::Float(n)
     }
 }
 
@@ -390,6 +401,12 @@ impl Runtime {
                     param.name
                 )));
             }
+            if !arg.finite() {
+                return Err(CallError::Arguments(format!(
+                    "argument `{}` of `{name}` has a number that isn't finite",
+                    param.name
+                )));
+            }
         }
         let program = &script.program;
         let mut missing = func.code.needs;
@@ -461,13 +478,14 @@ mod sealed {
     pub trait Sealed {}
     pub trait Callable<Args> {}
     impl Sealed for i32 {}
+    impl Sealed for f64 {}
     impl Sealed for bool {}
     impl Sealed for String {}
     impl Sealed for () {}
 }
 
 /// A Rust type that stands for a Sugu type in a host function signature:
-/// `i32` is Int, `bool` is Bool, `String` is String.
+/// `i32` is Int, `f64` is Float, `bool` is Bool, `String` is String.
 pub trait ScriptType: sealed::Sealed + Sized {
     #[doc(hidden)]
     const TY: Ty;
@@ -487,6 +505,19 @@ impl ScriptType for i32 {
     }
     fn into_value(self) -> interp::Value {
         interp::Value::Int(self)
+    }
+}
+
+impl ScriptType for f64 {
+    const TY: Ty = Ty::Float;
+    fn from_value(value: interp::Value) -> Self {
+        match value {
+            interp::Value::Float(n) => n.get(),
+            _ => unreachable!("the checker matched the argument types"),
+        }
+    }
+    fn into_value(self) -> interp::Value {
+        interp::Value::Float(Finite::unchecked(self))
     }
 }
 

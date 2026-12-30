@@ -330,6 +330,11 @@ impl Checker<'_> {
                         int(b)?;
                     }
                     TextOp::FromInt(n) => int(n)?,
+                    TextOp::FromFloat(n) => expect(Ty::Float, self.operand(n)?, "number")?,
+                    TextOp::Fixed(n, digits) => {
+                        expect(Ty::Float, self.operand(n)?, "number")?;
+                        int(digits)?;
+                    }
                     TextOp::Join(ref place, sep) => {
                         expect(Ty::String, self.item(place)?, "joined element")?;
                         string(sep)?;
@@ -340,6 +345,17 @@ impl Checker<'_> {
                     }
                 }
                 Ok(op.result())
+            }
+            Rvalue::Float(op, value, _) => {
+                let (takes, gives) = op.types();
+                expect(takes, self.operand(*value)?, "number")?;
+                Ok(gives)
+            }
+            Rvalue::ReadFloat(text, _) => {
+                expect(Ty::String, self.operand(*text)?, "number")?;
+                Ok(Ty::Variant(
+                    Variants::result(Some(Ty::Float), Ty::Int).into(),
+                ))
             }
             Rvalue::WriteFile { name, text, .. } => {
                 expect(Ty::String, self.operand(*name)?, "file name")?;
@@ -446,28 +462,31 @@ impl Checker<'_> {
                 let lhs = self.operand(*lhs)?;
                 let rhs = self.operand(*rhs)?;
                 match op {
-                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
-                        expect(Ty::Int, lhs, "arithmetic operand")?;
-                        expect(Ty::Int, rhs, "arithmetic operand")?;
-                        Ok(Ty::Int)
-                    }
-                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                        expect(Ty::Int, lhs, "ordering operand")?;
-                        expect(Ty::Int, rhs, "ordering operand")?;
-                        Ok(Ty::Bool)
-                    }
                     BinOp::Eq | BinOp::Ne => {
-                        if !matches!(lhs, Ty::Int | Ty::Bool) && !lhs.plain_enum() {
+                        if !matches!(lhs, Ty::Int | Ty::Float | Ty::Bool) && !lhs.plain_enum() {
                             return Err(format!("equality on {lhs}"));
                         }
                         expect(lhs, rhs, "equality operand")?;
                         Ok(Ty::Bool)
                     }
+                    _ => {
+                        if !matches!(lhs, Ty::Int | Ty::Float) {
+                            return Err(format!("arithmetic on {lhs}"));
+                        }
+                        expect(lhs.clone(), rhs, "arithmetic operand")?;
+                        Ok(match op {
+                            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => Ty::Bool,
+                            _ => lhs,
+                        })
+                    }
                 }
             }
             Rvalue::Neg { operand, .. } => {
-                expect(Ty::Int, self.operand(*operand)?, "negation operand")?;
-                Ok(Ty::Int)
+                let ty = self.operand(*operand)?;
+                if !matches!(ty, Ty::Int | Ty::Float) {
+                    return Err(format!("negation of {ty}"));
+                }
+                Ok(ty)
             }
             Rvalue::Not(operand) => {
                 expect(Ty::Bool, self.operand(*operand)?, "`not` operand")?;
@@ -581,6 +600,8 @@ impl Checker<'_> {
                 Ok(ty)
             }
             Operand::Int(_) => Ok(Ty::Int),
+            Operand::Float(bits) if f64::from_bits(bits).is_finite() => Ok(Ty::Float),
+            Operand::Float(_) => Err("a number that isn't finite".into()),
             Operand::Bool(_) => Ok(Ty::Bool),
             Operand::Str(id) if id < self.module.strings.len() => Ok(Ty::String),
             Operand::Str(id) => Err(format!("string {id} is out of range")),
