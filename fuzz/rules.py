@@ -242,7 +242,9 @@ class Writer:
 
     def expression(self, scope, ty, depth):
         random, chance = self.random, self.random.random()
-        wanted = f"Option<{ty}>" if self.fails == "None" else f"Result<{ty}, {self.fails}>"
+        # Now and then what this function can't pass on, or `try` where nothing can be.
+        fails = self.fails if random.random() < 0.995 else random.choice(["None", "String", "Label"])
+        wanted = f"Option<{ty}>" if fails == "None" else f"Result<{ty}, {fails}>"
         if depth > 0 and wanted in SUMS and random.random() < 0.4:
             if attempted := self.attempted(scope, wanted, depth - 1):
                 return "try", attempted
