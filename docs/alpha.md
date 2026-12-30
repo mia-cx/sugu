@@ -12,8 +12,8 @@ Anything it does not list is rejected with a diagnostic.
 ```text
 sugu check [--json] PATH        check a program; print nothing on success
                                 (--no-cache checks every module again)
-sugu run PATH                   check, then interpret the program
-sugu PATH                       the same, when PATH ends in .sg or has a slash
+sugu run PATH [ARGUMENT]...     check, then interpret the program
+sugu PATH [ARGUMENT]...         the same, when PATH ends in .sg or has a slash
 sugu test [--json] PATH         run the tests in a file or package
 sugu test --faults [--json] PATH
                                 plant faults and list those that no test notices
@@ -95,6 +95,10 @@ is for reading and doesn't compile as one file.
 | 2 | invalid command line |
 | 70 | internal compiler error: the IR validator rejected the compiler's own output |
 | 101 | the program panicked (`run`, and native executables) |
+| 141 | nobody reads the output any more (`run`, and native executables) |
+
+A program that runs can choose any status from 0 to 255 for itself, as described under
+[arguments and input](#arguments-and-input).
 
 ### Diagnostics
 
@@ -741,7 +745,8 @@ field     = IDENT ":" type END ;
 enum_decl = [ "export" ] [ "move" ] "enum" IDENT "{" case { case } "}" ;
 case      = IDENT [ "(" type [ "," ] ")" ] END ;
 test      = "test" STRING block ;
-fn_decl   = [ "export" ] "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
+fn_decl   = [ "export" ] "fn" IDENT "(" [ params ] ")" [ "->" type ] [ needs ] block ;
+needs     = "needs" "{" IDENT { "," IDENT } [ "," ] "}" ;
 params    = param { "," param } [ "," ] ;
 param     = IDENT ":" [ mode ] type ;
 mode      = "&" [ "mut" ] ;
@@ -749,7 +754,8 @@ type      = [ IDENT "::" ] IDENT | "Array" "<" type ">" | "Result" "<" type "," 
           | "Option" "<" type ">" | "Map" "<" type "," type ">" ;
 
 block     = "{" { stmt END } "}" ;          (* END: a statement-ending newline, or before "}" *)
-stmt      = let | assign | if | while | for | match | return | "break" | "continue" | expr ;
+stmt      = let | assign | if | while | for | match | provide | return | "break" | "continue" | expr ;
+provide   = "provide" "{" IDENT "=" expr "}" block ;        (* only in tests *)
 match     = "match" [ "&" ] expr "{" arm END { arm END } "}" ;
 arm       = ( IDENT [ "(" IDENT ")" ] | "None" | "else" ) "=>" ( stmt | block ) ;
 let       = "let" IDENT [ ":" type ] "=" expr ;
@@ -897,15 +903,13 @@ fn main() {
 - `sugu interface std` prints everything the library offers, and `sugu interface std::math`
   one module of it.
 - `std::math` has `min`, `max`, `clamp` and `abs`.
+- `std::input` has [`line`](#reading-lines).
 - `std::text` has `startsWith`, `endsWith`, `contains`, `find`, `findFrom`, `split`,
   `lines`, `trim`, `replaceAll` and `parseInt`. They compare exact bytes, like `==`.
 - No package can have a module called `std`, or a folder of that name with `.sg` files.
 - A panic inside the library names its module as the place, as in `at std::math:45:16`.
 
-### Arguments and input (planned)
-
-The compiler still rejects `needs`, `provide`, `printError` and a `main` with a parameter or
-a result. These rules describe the addition that follows enums.
+### Arguments and input
 
 This script counts what stands before the first space of each input line. Blank and
 indented lines count under `""`. It fails when a line starts with the word `error`.
@@ -1012,9 +1016,10 @@ far.
 
 ### Declarations and names
 
-- The entry file needs `fn main()` with no parameters and no return type.
+- The entry file needs `fn main()`. It can take the arguments and return the
+  [exit status](#starting-and-ending).
 - Function names are unique within each module. Functions, structs and enums cannot
-  redefine `print`, `replace`, `expect`, `Ok`, `Err`, `Some` or `Map`.
+  redefine `print`, `printError`, `replace`, `expect`, `Ok`, `Err`, `Some` or `Map`.
 - Functions may call each other in any order, including recursively.
 - A call names a function, a struct or an enum case with a payload. Variables have a separate namespace.
 - Parameters and `let` bindings are mutable except for read-only parameters (`&T`).
@@ -1155,6 +1160,8 @@ the panic is written to stdout first.
 | `call depth limit exceeded` | a call would make more than 10000 calls active at once, counting `main` |
 | `out of stack space` | active calls with large variables would use more memory than there is for calls |
 | `out of memory` | an array, map or string exceeded its length or storage limit |
+| `cannot read input` | reading the standard input failed |
+| `exit status out of range` | `main` returned a number below 0 or above 255 |
 
 Arithmetic and index errors happen at the same point in both backends.
 The call depth limit agrees unless the stack is smaller than usual.
@@ -1174,9 +1181,8 @@ arguments of one function at most 65,536. Tests have no such limit. On 64-bit ta
 a `String` or `Array<T>` 16 and a `Map<K, V>` 32, excluding their backing storage.
 Pass a large struct with `&` to avoid the copy.
 
-A program that returns from `main` exits with status 0. Write errors on stdout
-are not part of the portable contract: the interpreter reports one as an error
-with status 1, while native executables ignore them.
+A program ends with the status that `main` returns, or 0. See
+[starting and ending](#starting-and-ending) for output that cannot be written.
 
 ## Implementation
 

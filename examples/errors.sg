@@ -1,0 +1,60 @@
+#!/usr/bin/env sugu
+// Counts the errors and warnings in a build log:
+//   make 2>&1 | sugu examples/errors.sg
+// Fails when there is an error, so a shell can go on or stop.
+import std::input
+import std::text
+
+struct Totals {
+    errors: Int
+    warnings: Int
+}
+
+fn main() -> Int {
+    let totals = Totals(errors: 0, warnings: 0)
+    let messages: Map<String, Int> = Map()
+    while true {
+        match input#line() {
+            Some(line) => count(&mut totals, &mut messages, line)
+            None => break
+        }
+    }
+    for message in &messages {
+        print(messages[message], message)
+    }
+    print(totals.errors, "errors,", totals.warnings, "warnings")
+    if totals.errors > 0 {
+        return 1
+    }
+    return 0
+}
+
+/// Counts a line that has `error: ` or `warning: ` in it, by what stands after that.
+fn count(totals: &mut Totals, messages: &mut Map<String, Int>, line: String) {
+    match text#find(line, part: "error: ") {
+        Some(at) => {
+            totals.errors = totals.errors + 1
+            add(&mut messages, String#slice(line, at, String#len(line)))
+        }
+        None => match text#find(line, part: "warning: ") {
+            Some(at) => {
+                totals.warnings = totals.warnings + 1
+                add(&mut messages, String#slice(line, at, String#len(line)))
+            }
+            None => {}
+        }
+    }
+}
+
+fn add(messages: &mut Map<String, Int>, message: String) {
+    messages[message] = Map#getOr(&messages, message, 0) + 1
+}
+
+test "counts errors by message" {
+    provide {Input = "a.c:1: error: no ;\nok\nb.c:2: error: no ;\nc.c:9: warning: odd\n"} {
+        expect(main(), 1)
+    }
+    provide {Input = "all fine\n"} {
+        expect(main(), 0)
+    }
+}

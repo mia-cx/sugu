@@ -85,6 +85,7 @@ pub unsafe extern "C" fn call(
             let result = state.runtime.call(script, &name, args);
             // The page has nowhere to show what a script prints.
             state.runtime.take_output();
+            state.runtime.take_errors();
             match result {
                 Ok(Some(Value::Int(n))) => state.results.push(n),
                 Ok(_) => {

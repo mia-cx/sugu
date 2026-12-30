@@ -36,13 +36,15 @@ successful call afterwards. Run it from `host/` with
 
 | Item | Purpose |
 | --- | --- |
-| `Runtime::new()` | A runtime with no host functions and the default fuel. |
+| `Runtime::new()` | A runtime with no host functions, no input and the default fuel. |
+| `runtime.set_input(reader)` | Offers input to later calls, which go on where the last one stopped reading. |
 | `runtime.register(name, f)` | Lets scripts compiled afterwards call `f` as `name`. |
 | `runtime.compile(source)` | Checks source into a `Script`, or returns `CompileError`. |
 | `runtime.call(&script, name, &args)` | Calls a script function; returns `Option<Value>` or `CallError`. |
 | `runtime.set_fuel(n)` | Sets the fuel each later call starts with. |
 | `runtime.set_heap_limit(bytes)` | Sets the shared budget for arrays, maps and computed text for each later call. |
 | `runtime.take_output()` | Returns and clears the text `print` has written. |
+| `runtime.take_errors()` | The same for `printError`. |
 
 `Value` is `Int(i32)`, `Bool(bool)`, or `String(String)`, with `From`
 conversions from `i32`, `bool`, `String`, and `&str`. A function without a
@@ -93,6 +95,7 @@ when there is one certain edit. `CompileError::Internal` reports a compiler bug.
 | `UnknownFunction` | The script has no function by that name. | No |
 | `Arguments` | Wrong argument count or types, a string over 2,147,483,647 bytes, or a non-scalar result. | No |
 | `ForeignScript` | Another runtime compiled the script. | No |
+| `MissingService` | The function [needs input](alpha.md#what-a-function-needs), itself or through what it calls, and the host set none. | No |
 | `Panic { message, span, module }` | `integer overflow`, `division by zero`, `index out of range`, `slice out of range`, `slice splits a character`, `call depth limit exceeded`, `out of memory` or `out of stack space`. | Yes |
 | `OutOfFuel` | The call used up its fuel. | Yes |
 | `Host { function, message, span }` | A host function returned `Err`. | Yes |
@@ -106,7 +109,8 @@ stack. A rejected source leaves the runtime unchanged.
 ### Output
 
 `print` appends to a buffer the runtime owns, never to the process's stdout
-or stderr. `take_output` returns and clears it. The buffer grows until taken;
+or stderr. `printError` has a buffer of its own. `take_output` and `take_errors`
+return and clear them. The buffers grow until taken;
 fuel bounds how many lines one call can print.
 
 ## Execution limits
