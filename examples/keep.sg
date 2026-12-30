@@ -1,0 +1,42 @@
+import std::files
+import std::input
+import std::text
+
+fn main(args: Array<String>) -> Int {
+    if Array#len(&args) != 1 {
+        printError("give the name of the report")
+        return 2
+    }
+    match save(args[0]) {
+        Ok => return 0
+        Err(reason) => match reason {
+            AlreadyExists => printError("there is a report with this name already")
+            else => printError("cannot write it")
+        }
+    }
+    return 1
+}
+
+fn save(name: String) -> Result<Nothing, files::WriteError> {
+    let errors: Array<String> = []
+    while true {
+        match input#line() {
+            Some(line) => {
+                if text#contains(line, part: "error") {
+                    Array#push(&mut errors, line + "\n")
+                }
+            }
+            None => break
+        }
+    }
+    return files#create(name, String#join(&errors, ""))
+}
+
+test "keeps errors and never replaces a report" {
+    let files: Map<String, String> = Map()
+    provide {Input = "ok\nerror a\n", FileWrite = &mut files} {
+        expect(save("today"), Ok())
+        expect(save("today"), Err(files::WriteError#AlreadyExists))
+    }
+    expect(files["today"], "error a\n")
+}

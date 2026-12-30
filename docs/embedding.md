@@ -46,6 +46,7 @@ successful call afterwards. Run it from `host/` with
 | `runtime.set_fuel(n)` | Sets the fuel each later call starts with. |
 | `runtime.set_heap_limit(bytes)` | Sets the shared budget for arrays, maps and computed text for each later call. |
 | `runtime.set_files(read)` | Offers files to later calls. `read` gets a name that follows the [rules](alpha.md#reading-a-file) and gives the text or a `FileError`. `sugu::Folder` reads in one folder on disk. |
+| `runtime.set_writer(write)` | Lets later calls write files. `write` gets a name that follows the same rules, the text and a `WriteMode`, and gives `Ok(())` or a `WriteError`. `Folder::write` is one for a folder on disk. |
 | `runtime.take_output()` | Returns and clears the text `print` has written. |
 | `runtime.take_errors()` | The same for `printError`. |
 
@@ -302,7 +303,7 @@ a host that catches the panic can keep using it. Callbacks cannot call back
 into the runtime, since `call` holds it mutably.
 
 Scripts can affect the world only through registered host functions, the output
-buffers, the reader given to `set_input` and the function given to `set_files`. Both are
+buffers, the reader given to `set_input` and the functions given to `set_files` and `set_writer`. All are
 trusted like a callback: they run on the calling thread and may block, and fuel doesn't count the wait. A read that fails
 costs hardly any fuel either, even if the reader went through a large file first. A failure to
 read is a `Panic` with `cannot read input`. The runtime does not limit total process memory or wall-clock time and gives no

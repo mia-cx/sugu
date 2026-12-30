@@ -3,6 +3,7 @@ ordinary error."""
 
 import json
 import re
+import shutil
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -78,10 +79,11 @@ def attack(random, sugu, failure):
             data = data[:at] + bytes([random.randrange(128, 256)]) + data[at:]
         file.write_bytes(data)
 
-        def run(*args, seconds=20):
-            done = sugu(*args, "a.sg", seconds=seconds)
-            # 101 is a panic of the program, not of the compiler, whose own is caught here.
-            ordinary = (0, 1, 101) if args[0] in ("run", "test") else (0, 1)
+        def run(*args, given=(), seconds=20):
+            done = sugu(*args, "a.sg", *given, seconds=seconds)
+            # A program can end with any status, and 101 is a panic of a test. A panic of the
+            # compiler says so.
+            ordinary = {"run": range(256), "test": (0, 1, 101)}.get(args[0], (0, 1))
             if done and (done.returncode not in ordinary or b"internal compiler error" in done.stderr):
                 problem = f"status {done.returncode}\n{done.stderr[:500].decode(errors='replace')}"
                 raise failure(f"`{' '.join(args)}`: {problem}\n{data[:1500]!r}")
@@ -116,7 +118,12 @@ def attack(random, sugu, failure):
             counts["correct"] = 1
             if run("interface") is None:
                 raise failure(f"`interface` never ends\n{data[:1500]!r}")
-            for command in (["run"], ["test"], ["test", "--faults"]):
-                # A program may run forever. That says nothing about the compiler.
+            # A program may run forever. That says nothing about the compiler.
+            for command in (["test"], ["test", "--faults"]):
                 run(*command, seconds=2)
+            files = sugu.folder / "files"
+            shutil.rmtree(files, ignore_errors=True)
+            files.mkdir()
+            given = ["one"] if b"fn main(args" in data else []
+            run("run", "--read", "files", "--write", "files", given=given, seconds=2)
         yield counts

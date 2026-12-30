@@ -91,6 +91,10 @@ impl Transfers {
                         Rvalue::Call { args, .. } => self.call(f, stmt, state, args),
                         Rvalue::Field(place) => state[place.root] = Use::Live,
                         Rvalue::ReadFile(name, _) => read(state, name),
+                        Rvalue::WriteFile { name, text, .. } => {
+                            read(state, name);
+                            read(state, text);
+                        }
                         Rvalue::Map { place, op, .. } => {
                             state[place.root] = Use::Live;
                             match op {

@@ -122,7 +122,8 @@ owned data, is under way.
 - **Scripts.** A program takes arguments, reads its input line by line and chooses its exit
   status, so [one](examples/errors.sg) can count the errors of a build in a pipe. Functions
   say that they read with `needs {Input}`. A script reads files only in one folder that
-  it was allowed to use, with `sugu --read FOLDER`. These are the first
+  it was allowed to use, with `sugu --read FOLDER`, and writes them with
+  `--write FOLDER`. [This one](examples/keep.sg) keeps a report. These are the first
   [permissions](docs/research/permissions.md).
 - **Tools.** One program checks, runs, builds, formats and tests, and gives agents errors
   and interfaces as data. `sugu test --faults` shows what tests miss.
@@ -134,9 +135,9 @@ owned data, is under way.
   the Ditherette engine dithers a photo. It
   is a [prototype](docs/embedding.md) and not a sandbox.
 - **Sugu's own code generator** is an [experiment](bench/README.md#direct-development-builds)
-  that has to be switched on. It runs functions with numbers, booleans, text and simple
+  that has to be switched on. It runs functions with numbers, booleans, text, lists of these and simple
   structs on amd64 and Apple silicon, without a C compiler.
-- **Not started:** JIT, writing files, starting programs, plugins, web, Windows, and Sugu
+- **Not started:** JIT, starting programs, plugins, web, Windows, and Sugu
   written in Sugu.
 
 ## Immediate priority
