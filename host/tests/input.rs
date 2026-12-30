@@ -358,6 +358,40 @@ fn a_block_that_writes_files_has_the_map_for_itself() {
             "{services} {body}"
         );
     }
+    // Each loan holds, in every order and beside every other service.
+    let three = ["Programs = &c", "FileRead = &m", "FileWrite = &mut m"];
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let services = order.map(|n| three[n]).join(", ");
+        let ask = |body: &str| {
+            let list = "let c: Array<process::Call> = []\nprovide";
+            let source = source(&services, body).replace("provide", list);
+            let source = format!("import std::process\n{source}");
+            fs::write(program.0.join("a.sg"), source).unwrap();
+            let output = program.sugu().args(["test", "a.sg"]).output().unwrap();
+            text(&output.stdout) + &text(&output.stderr)
+        };
+        let fine = format!("{write}\n{read}\nexpect(Array#len(&c), 0)");
+        assert_eq!(ask(&fine), "1 passed, 0 failed\n", "{services}");
+        for (body, wanted) in [
+            ("m[\"b\"] = \"\"", "`provide` writes to `m`"),
+            ("expect(Map#len(&m), 0)", "`provide` writes to `m`"),
+            ("c = []", "`c` can't change while `provide` lends it"),
+            (
+                "Array#remove(&mut c, 0)",
+                "`c` can't change while `provide` lends it",
+            ),
+        ] {
+            let shown = ask(&format!("{write}\n{body}"));
+            assert!(shown.contains(wanted), "{services} {body}\n{shown}");
+        }
+    }
     // Two maps in one value are two folders, in either order.
     let parts = |services: &str, body: &str| {
         let pair = "move struct Pair {\na: Map<String, String>\nb: Map<String, String>\n}\n";

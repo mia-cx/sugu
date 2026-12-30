@@ -31,6 +31,7 @@ Usage:
   sugu PATH [ARGUMENT]...     the same, when PATH ends in .sg or has a slash
   sugu --read FOLDER PATH ... the same, and let it read the files in FOLDER
   sugu --write FOLDER PATH ... the same, and let it write files there
+  sugu --run NAME PATH ...    the same, and let it start this program, once for each
   sugu --interpret PATH ...   the same, without generating machine code
   sugu test [--json] PATH     run the tests in a file or package
   sugu test --faults PATH     plant faults and list those that no test notices
@@ -72,11 +73,12 @@ enum Lane {
     Interpreter,
 }
 
-/// The folders that a script may use.
+/// The folders and programs that a script may use.
 #[derive(Default)]
 struct Grants {
     read: Option<PathBuf>,
     write: Option<PathBuf>,
+    run: interp::Programs,
 }
 
 enum Cli {
@@ -232,7 +234,7 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
             })
         }
         Some("run") => parse_run(&rest, Lane::Fastest),
-        Some("--read" | "--write" | "--interpret") => {
+        Some("--read" | "--write" | "--run" | "--interpret") => {
             parse_run(&args.iter().collect::<Vec<_>>(), Lane::Fastest)
         }
         Some("test") => {
@@ -282,14 +284,22 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
     }
 }
 
-/// Accepts `[--read FOLDER] [--write FOLDER] [--interpret] PATH [ARGUMENT]...`, with the
-/// options in any order.
+/// Accepts `[--read FOLDER] [--write FOLDER] [--run NAME]... [--interpret] PATH
+/// [ARGUMENT]...`, with the options in any order.
 fn parse_run(mut rest: &[&OsString], mut lane: Lane) -> Result<Cli, String> {
     let mut grants = Grants::default();
     while let [option, after @ ..] = rest {
         let (name, folder) = match option.to_str() {
             Some("--read") => ("--read", &mut grants.read),
             Some("--write") => ("--write", &mut grants.write),
+            Some("--run") => {
+                let [given, after @ ..] = after else {
+                    return Err("`--run` needs the NAME of a program".into());
+                };
+                allow(&mut grants.run, given)?;
+                rest = after;
+                continue;
+            }
             Some("--interpret") if lane == Lane::Direct => {
                 return Err("`--interpret` doesn't go with `direct`".into());
             }
@@ -315,6 +325,47 @@ fn parse_run(mut rest: &[&OsString], mut lane: Lane) -> Result<Cli, String> {
         lane,
         arguments: arguments.iter().copied().cloned().collect(),
     })
+}
+
+/// Finds the program for `--run NAME` or `--run NAME=/PATH`, before the script can do
+/// anything.
+fn allow(programs: &mut interp::Programs, given: &OsString) -> Result<(), String> {
+    let Some(text) = given.to_str() else {
+        return Err("the NAME after `--run` must be UTF-8".into());
+    };
+    let (name, path) = match text.split_once('=') {
+        None => (text, None),
+        Some((name, path)) => (name, Some(Path::new(path))),
+    };
+    if name.is_empty() || name.contains('/') {
+        return Err(format!(
+            "`--run {text}` needs a name, as in `--run git` or `--run tool=/full/path/to/tool`"
+        ));
+    }
+    if programs.has(name) {
+        return Err(format!("`--run` names `{name}` more than once"));
+    }
+    let found = match path {
+        None => {
+            let folders = std::env::var_os("PATH").unwrap_or_default();
+            interp::find_program(name, &folders)
+                .ok_or_else(|| format!("no folder in your PATH has a program `{name}`"))?
+        }
+        Some(path) if !path.is_absolute() => {
+            return Err(format!(
+                "`--run {text}` needs a full path, one that begins with `/`"
+            ));
+        }
+        Some(path) if !interp::is_program(path) => {
+            return Err(format!(
+                "`{}` is not a program that you can run",
+                path.display()
+            ));
+        }
+        Some(path) => path.into(),
+    };
+    programs.allow(name, found);
+    Ok(())
 }
 
 fn single_path(command: &str, rest: &[&OsString]) -> Result<PathBuf, String> {
@@ -659,6 +710,25 @@ fn run(
             return ExitCode::from(USAGE_ERROR);
         }
     }
+    interp::remember_endings();
+    let programs = &grants.run;
+    if main.needs.has(ir::Services::PROGRAMS) && programs.iter().next().is_none() {
+        complain(&format!(
+            "{path_text} starts other programs. To allow one, put `--run NAME` before its path"
+        ));
+        return ExitCode::from(USAGE_ERROR);
+    }
+    // The script could replace such a program with another one.
+    let inside = grants.write.as_ref().and_then(|folder| {
+        let mut programs = programs.iter();
+        programs.find(|(_, program)| interp::lies_in(program, folder))
+    });
+    if let Some((name, _)) = inside {
+        complain(&format!(
+            "`--write` would let {path_text} replace the program `{name}`. Allow another folder"
+        ));
+        return ExitCode::from(USAGE_ERROR);
+    }
     if main.param_modes.is_empty() && !arguments.is_empty() {
         complain("this program takes no arguments");
         return ExitCode::from(USAGE_ERROR);
@@ -672,16 +742,23 @@ fn run(
     let mut files = read.map(|folder| move |name: &str| folder.read(name));
     let mut writer =
         write.map(|folder| move |name: &str, text: &str, mode| folder.write(name, text, mode));
-    if lane != Lane::Interpreter {
-        let world = World {
-            arguments: &arguments,
-            input: &mut input,
-            files: files.as_mut().map(|files| files as _),
-            writer: writer.as_mut().map(|writer| writer as _),
-            out: &mut out,
-            err: &mut err,
+    let mut run = |name: &str, args: &[&str]| programs.run(name, args);
+    // Each way of running borrows all of it, one after the other.
+    macro_rules! world {
+        () => {
+            World {
+                arguments: &arguments,
+                input: &mut input,
+                files: files.as_mut().map(|files| files as _),
+                writer: writer.as_mut().map(|writer| writer as _),
+                programs: Some(&mut run),
+                out: &mut out,
+                err: &mut err,
+            }
         };
-        match direct::run(&program, world) {
+    }
+    if lane != Lane::Interpreter {
+        match direct::run(&program, world!()) {
             Ok(outcome) if outcome.leaked && lane == Lane::Direct => {
                 return fail("the direct generator left owned storage alive");
             }
@@ -691,15 +768,7 @@ fn run(
             Err(Refused(_)) => {}
         }
     }
-    let result = interp::run(
-        program,
-        arguments.iter().map(|text| text.to_string()).collect(),
-        &mut input,
-        files.as_mut().map(|files| files as _),
-        writer.as_mut().map(|writer| writer as _),
-        &mut out,
-        &mut err,
-    );
+    let result = interp::run(program, world!());
     drop(err);
     finish_run(path, result, &mut out)
 }

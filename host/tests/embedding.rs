@@ -1150,3 +1150,44 @@ fn decimal_numbers_cross_and_stay_finite() {
         assert_eq!(result.map_err(|_| ()), wanted);
     }
 }
+
+#[test]
+fn a_host_decides_what_a_program_is() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            "import std::process\nfn go(name: String, arg: String) -> Result<String, Int> {\n\
+             match process#run(name, [arg, \"\"]) {\nOk(ran) => return Ok(ran.stdout + ran.stderr + String#fromInt(ran.status))\n\
+             Err(reason) => match reason {\nNotAllowed => return Err(1)\nBadArgument => return Err(2)\nelse => return Err(3)\n}\n}\n}",
+        )
+        .unwrap();
+    let go =
+        |runtime: &mut Runtime, name: &str, arg: &str| -> Result<Result<String, i32>, CallError> {
+            runtime.call_as(&script, "go", (name.to_string(), arg.to_string()))
+        };
+    let refused = go(&mut runtime, "a", "").unwrap_err();
+    assert!(matches!(&refused, CallError::MissingService { service, .. } if service == "Programs"));
+    runtime.set_programs(|name, args| match name {
+        name if name.starts_with("echo") => Ok(sugu::Ran {
+            status: -9,
+            stdout: args.join("|"),
+            stderr: "!".into(),
+        }),
+        "broken" => Err(sugu::RunError::Failed),
+        _ => Err(sugu::RunError::NotAllowed),
+    });
+    for (name, arg, wanted) in [
+        ("echo", "a b", Ok("a b|!-9".to_string())),
+        ("broken", "", Err(3)),
+        ("sh", "", Err(1)),
+        // The host never sees a NUL.
+        ("echo", "a\0b", Err(2)),
+        ("echo\0", "", Err(1)),
+    ] {
+        assert_eq!(
+            go(&mut runtime, name, arg).unwrap(),
+            wanted,
+            "{name} {arg:?}"
+        );
+    }
+}

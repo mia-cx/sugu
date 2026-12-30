@@ -17,6 +17,8 @@ use sugu::ir::{PANIC_BOUNDARY, PANIC_SLICE};
 
 pub(super) struct Runtime<'a> {
     world: World<'a>,
+    /// What the last program wrote to both its outputs, until the library takes it.
+    wrote: [String; 2],
     pub error: Option<io::Error>,
     pub message: Option<&'static str>,
     pool: Pool<'a>,
@@ -60,6 +62,7 @@ impl<'a> Runtime<'a> {
     pub fn new(world: World<'a>) -> Self {
         Self {
             world,
+            wrote: Default::default(),
             error: None,
             message: None,
             pool: Pool::default(),

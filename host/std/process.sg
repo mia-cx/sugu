@@ -1,0 +1,78 @@
+// Starting other programs. A script reaches those that whoever starts it allows, with
+// `sugu --run NAME`. Such a program can do everything that its user can.
+
+/// What a program did.
+export struct Output {
+    /// 0 to 255 as the program chose it, mostly 0 for success. If a signal ended it, its
+    /// number with a minus, such as -9.
+    status: Int
+    /// Everything it wrote. Bytes that aren't UTF-8 become `�`.
+    stdout: String
+    stderr: String
+}
+
+/// Why a program didn't run to its end.
+export enum RunError {
+    /// The script wasn't started with this name.
+    NotAllowed
+    /// An argument contains a NUL character.
+    BadArgument
+    /// Both outputs together went past 16,777,216 bytes. The program was killed.
+    TooLarge
+    /// The system couldn't start it.
+    Failed
+}
+
+/// One call that a test expects, and what it gives. See `run`.
+export move struct Call {
+    name: String
+    args: Array<String>
+    result: Result<Output, RunError>
+}
+
+/// Starts a program and waits until it has ended. There is no shell, so each text in `args`
+/// arrives as one argument, exactly as it is. A status other than 0 is no `RunError`.
+///
+/// In a test, `provide {Programs = &calls} { ... }` with an `Array<Call>` gives the result
+/// of each call in order, and no program starts.
+export fn run(name: String, args: Array<String>) -> Result<Output, RunError> needs {Programs} {
+    match Programs#run(name, &args) {
+        Ok(status) => {
+            let stdout = Programs#output()
+            return Ok(Output(status: status, stdout: stdout, stderr: Programs#errors()))
+        }
+        Err(code) => return Err(reason(code))
+    }
+}
+
+/// The numbers that whoever starts the program gives.
+fn reason(code: Int) -> RunError {
+    if code == 1 {
+        return RunError#NotAllowed
+    }
+    if code == 2 {
+        return RunError#BadArgument
+    }
+    if code == 3 {
+        return RunError#TooLarge
+    }
+    return RunError#Failed
+}
+
+test "each call gets its result in order" {
+    let fine = Output(status: 0, stdout: "one\n", stderr: "")
+    let calls = [
+        Call(name: "a", args: ["x", ""], result: Ok(fine)),
+        Call(name: "b", args: [], result: Ok(Output(status: -9, stdout: "", stderr: "no"))),
+        Call(name: "b", args: [], result: Err(RunError#Failed)),
+        Call(name: "b", args: [], result: Err(RunError#NotAllowed)),
+        Call(name: "b", args: [], result: Err(RunError#TooLarge)),
+    ]
+    provide {Programs = &calls} {
+        expect(run("a", ["x", ""]), Ok(Output(status: 0, stdout: "one\n", stderr: "")))
+        expect(run("b", []), Ok(Output(status: -9, stdout: "", stderr: "no")))
+        expect(run("b", []), Err(RunError#Failed))
+        expect(run("b", []), Err(RunError#NotAllowed))
+        expect(run("b", []), Err(RunError#TooLarge))
+    }
+}

@@ -3,7 +3,7 @@ use super::{Runtime, array, assign};
 use crate::direct::layout::Kind;
 use crate::world::World;
 use std::mem::MaybeUninit;
-use sugu::interp::{FileError, LARGEST_FILE, ReadError, WriteError, WriteMode};
+use sugu::interp::{FileError, LARGEST_FILE, ReadError, RunError, WriteError, WriteMode};
 use sugu::ir::{PANIC_INPUT, PANIC_MEMORY};
 
 /// Where the text and the number of `Result<String, Int>` stand.
@@ -30,6 +30,14 @@ pub struct FileText {
 pub struct Written {
     tag: MaybeUninit<usize>,
     reason: MaybeUninit<usize>,
+}
+
+/// The destination of a program's status, or of a number that says why it has none. Both
+/// share a word.
+#[repr(C)]
+pub struct Status {
+    tag: MaybeUninit<usize>,
+    number: MaybeUninit<usize>,
 }
 
 impl Runtime<'_> {
@@ -103,6 +111,49 @@ pub extern "C" fn read_file(rt: &mut Runtime, to: &mut FileText, name: usize) ->
             1
         }
     }
+}
+
+/// Gives a status for the way out if what was printed before couldn't be written.
+pub extern "C" fn run_program(
+    rt: &mut Runtime,
+    list: usize,
+    name: usize,
+    to: &mut Status,
+) -> usize {
+    let World { out, err, .. } = &mut rt.world;
+    if let Err(error) = out.flush().and_then(|()| err.flush()) {
+        rt.error = Some(error);
+        return 1;
+    }
+    let args = rt.arrays[list - 1].items.iter();
+    let args: Vec<&str> = args.map(|arg| rt.pool.get(arg.get())).collect();
+    let name = rt.pool.get(name);
+    let done = if args.iter().any(|arg| arg.contains('\0')) {
+        Err(RunError::BadArgument)
+    } else if name.contains('\0') {
+        Err(RunError::NotAllowed)
+    } else {
+        let programs = rt.world.programs.as_mut();
+        let programs = programs.expect("the caller checked what the program needs");
+        programs(name, &args)
+    };
+    to.tag.write(done.is_err().into());
+    match done {
+        Ok(ran) => {
+            to.number.write(ran.status as u32 as usize);
+            rt.wrote = [ran.stdout, ran.stderr];
+        }
+        Err(error) => {
+            to.number.write(error as usize);
+        }
+    }
+    0
+}
+
+/// Takes what the last program wrote. Gives zero if there is no room.
+pub extern "C" fn program_text(rt: &mut Runtime, errors: usize, slot: &mut usize) -> usize {
+    let text = std::mem::take(&mut rt.wrote[errors]);
+    rt.receive(slot, text).into()
 }
 
 pub extern "C" fn create_file(rt: &mut Runtime, to: &mut Written, name: usize, text: usize) {

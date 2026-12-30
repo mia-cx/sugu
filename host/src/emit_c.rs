@@ -83,7 +83,8 @@ pub(crate) fn unit(
     let reads = used.has(Services::INPUT);
     // Only `std::files` reaches a file itself, and it always does both.
     let files = used.has(Services::FILE_READ.with(Services::FILE_WRITE));
-    if files || main.is_some_and(|main| opens_folder(&module.functions[&main.name])) {
+    let programs = used.has(Services::PROGRAMS);
+    if files || programs || main.is_some_and(|main| opens_folder(&module.functions[&main.name])) {
         // C11 alone hides what opens a file below a folder.
         c.push_str("#define _GNU_SOURCE\n#define _DARWIN_C_SOURCE\n");
     }
@@ -118,13 +119,13 @@ pub(crate) fn unit(
         );
         c.push_str(include_str!("text.c"));
     }
-    if prints || reads || main.is_some() {
+    if prints || reads || programs || main.is_some() {
         c.push_str(OUTPUT);
     }
     if prints {
         c.push_str(PRINT);
     }
-    if reads || files || takes_arguments {
+    if reads || files || programs || takes_arguments {
         c.push_str(include_str!("input.c"));
     }
     if files {
@@ -134,6 +135,12 @@ pub(crate) fn unit(
             crate::interp::LARGEST_FILE
         );
         c.push_str(include_str!("folder.c"));
+    }
+    if programs {
+        c.push_str(PROCESS_HEADERS);
+        let most = crate::interp::LARGEST_OUTPUT;
+        let _ = writeln!(c, "#define SUGU_LARGEST_OUTPUT {most}");
+        c.push_str(include_str!("process.c"));
     }
     if reads {
         let _ = writeln!(
@@ -180,6 +187,23 @@ pub(crate) fn unit(
     let mut declared = BTreeSet::new();
     for ty in locals.chain(returns) {
         declare(&mut c, ty, &mut declared, heap, counted);
+    }
+    if programs {
+        let result = Ty::Variant(crate::ir::Variants::result(Some(Ty::Int), Ty::Int).into());
+        let result = c_type(&result);
+        let _ = write!(
+            c,
+            "static inline {result} sugu_start_program(sugu_str name, const sugu_str *args, int32_t count, int line, int col) {{
+    {result} ran = {{0}};
+    int failed = sugu_run_program(name, args, count, &ran.f0, line, col);
+    if (failed) {{
+        ran.tag = 1;
+        ran.f1 = failed;
+    }}
+    return ran;
+}}
+"
+        );
     }
     if files {
         let result = |value| {
@@ -252,6 +276,17 @@ static inline {written} sugu_write_file(sugu_str name, sugu_str text, bool overw
     }
     c
 }
+
+const PROCESS_HEADERS: &str = "\
+#include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+";
 
 /// For units that print or read, and the main one.
 const OUTPUT: &str = r#"
@@ -449,6 +484,10 @@ fn reads(stmts: &[Stmt]) -> Services {
             value: Rvalue::WriteFile { .. },
             ..
         } => Services::FILE_WRITE,
+        Stmt::Assign {
+            value: Rvalue::RunProgram { .. } | Rvalue::ProgramText { .. },
+            ..
+        } => Services::PROGRAMS,
         Stmt::If {
             then_body,
             else_body,
@@ -1316,6 +1355,16 @@ impl Emitter<'_> {
                     at.line,
                     at.col
                 )
+            }
+            Rvalue::RunProgram { name, args, span } => {
+                let at = span.at(self.function.origin);
+                let (name, args) = (self.operand(*name), self.place(args));
+                let (line, col) = (at.line, at.col);
+                format!("sugu_start_program({name}, {args}.data, {args}.len, {line}, {col})")
+            }
+            Rvalue::ProgramText { errors, span } => {
+                let at = span.at(self.function.origin);
+                format!("sugu_program_text({errors}, {}, {})", at.line, at.col)
             }
             Rvalue::WriteFile {
                 name,

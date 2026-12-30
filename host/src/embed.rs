@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::diag::{Diagnostic, Span};
-use crate::interp::{self, Env, FileError, Finite, Trap, WriteError, WriteMode};
+use crate::interp::{self, Env, FileError, Finite, Ran, RunError, Trap, WriteError, WriteMode};
 use crate::ir::{HostSig, Mode, Services, Ty};
 use crate::lexer::is_identifier;
 
@@ -118,6 +118,7 @@ pub struct Runtime {
     input: Option<interp::Input>,
     files: Option<Box<interp::ReadFile<'static>>>,
     writer: Option<Box<interp::WriteFile<'static>>>,
+    programs: Option<Box<interp::RunProgram<'static>>>,
     fuel: u64,
     heap_limit: usize,
 }
@@ -148,6 +149,7 @@ impl Default for Runtime {
             input: None,
             files: None,
             writer: None,
+            programs: None,
             fuel: DEFAULT_FUEL,
             heap_limit: interp::DEFAULT_HEAP_LIMIT,
         }
@@ -210,6 +212,27 @@ impl Runtime {
         write: impl FnMut(&str, &str, WriteMode) -> Result<(), WriteError> + 'static,
     ) {
         self.writer = Some(Box::new(write));
+    }
+
+    /// Lets later calls start programs with `process#run`. `run` gets a name and the
+    /// arguments, and decides itself what they mean. None of them contains a NUL character.
+    /// **A real program can do everything that your app can**, so offer one only to scripts
+    /// that you trust as much as the app itself.
+    ///
+    /// `Programs` waits for each program. If your app ignores the signal `SIGCHLD`, the
+    /// system forgets how a program ended, and one that ran gives `RunError::Failed`.
+    ///
+    /// ```no_run
+    /// let mut runtime = sugu::Runtime::new();
+    /// let mut programs = sugu::Programs::default();
+    /// programs.allow("git", "/usr/bin/git".into());
+    /// runtime.set_programs(move |name, args| programs.run(name, args));
+    /// ```
+    pub fn set_programs(
+        &mut self,
+        run: impl FnMut(&str, &[&str]) -> Result<Ran, RunError> + 'static,
+    ) {
+        self.programs = Some(Box::new(run));
     }
 
     /// Bounds live arrays, maps and computed text in each subsequent call.
@@ -419,6 +442,9 @@ impl Runtime {
         if self.writer.is_some() {
             missing = missing.without(Services::FILE_WRITE);
         }
+        if self.programs.is_some() {
+            missing = missing.without(Services::PROGRAMS);
+        }
         if !missing.is_empty() {
             return Err(CallError::MissingService {
                 function: name.into(),
@@ -434,6 +460,7 @@ impl Runtime {
             input: self.input.as_mut(),
             files: self.files.as_deref_mut().map(|files| files as _),
             writer: self.writer.as_deref_mut().map(|writer| writer as _),
+            programs: self.programs.as_deref_mut().map(|programs| programs as _),
             host: &mut host,
             fuel: Some(self.fuel),
             heap_limit: self.heap_limit,
@@ -639,7 +666,7 @@ pub enum CallError {
     /// The script was compiled by a different runtime. Nothing ran.
     ForeignScript,
     /// The function needs a service that the host doesn't offer, such as
-    /// [`Runtime::set_input`], [`Runtime::set_files`] or [`Runtime::set_writer`]. Nothing ran.
+    /// [`Runtime::set_input`], [`Runtime::set_files`], [`Runtime::set_writer`] or [`Runtime::set_programs`]. Nothing ran.
     MissingService { function: String, service: String },
     /// A Sugu panic at the operation or call that caused it, including
     /// an index out of range or a request beyond the heap limit.

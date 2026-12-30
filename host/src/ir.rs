@@ -263,6 +263,12 @@ impl Ty {
         matches!(self, Ty::Map(types) if types.key == Ty::String && types.value == Ty::String)
     }
 
+    /// Whether it is an `Array<process::Call>`, which stands for programs in a test.
+    pub fn lists_calls(&self) -> bool {
+        matches!(self, Ty::Array(item) if matches!(&**item, Ty::Named(def)
+            if &*def.module == "std::process" && def.name == "Call"))
+    }
+
     pub fn plain_enum(&self) -> bool {
         matches!(self, Ty::Named(def) if !def.move_only && !def.members.cases().is_empty()
             && def.members.cases().iter().all(|(_, payload)| payload.is_none()))
@@ -411,7 +417,7 @@ impl Module {
                     ..
                 } => op.result() == Ty::String,
                 Stmt::Assign {
-                    value: Rvalue::ReadLine(_) | Rvalue::ReadFile(..),
+                    value: Rvalue::ReadLine(_) | Rvalue::ReadFile(..) | Rvalue::ProgramText { .. },
                     ..
                 } => true,
                 Stmt::If {
@@ -466,10 +472,12 @@ impl Services {
     pub const INPUT: Self = Self(1);
     pub const FILE_READ: Self = Self(2);
     pub const FILE_WRITE: Self = Self(4);
-    const NAMES: [(&str, Self); 3] = [
+    pub const PROGRAMS: Self = Self(8);
+    const NAMES: [(&str, Self); 4] = [
         ("Input", Self::INPUT),
         ("FileRead", Self::FILE_READ),
         ("FileWrite", Self::FILE_WRITE),
+        ("Programs", Self::PROGRAMS),
     ];
 
     pub fn named(name: &str) -> Option<Self> {
@@ -714,6 +722,18 @@ pub enum Rvalue {
         overwrite: bool,
         span: Offset,
     },
+    /// Runs a program to its end. Gives its status or a number that says why not. What
+    /// it wrote waits for two `ProgramText`.
+    RunProgram {
+        name: Operand,
+        args: Place,
+        span: Offset,
+    },
+    /// Takes what the last program wrote to its output, or to its error output.
+    ProgramText {
+        errors: bool,
+        span: Offset,
+    },
     EmptyArray(Ty, Offset),
     EmptyMap(Rc<MapTypes>, Offset),
     Map {
@@ -840,12 +860,15 @@ pub enum Stmt {
         error: bool,
     },
     /// Everything in the body reads this text as its input, its files from one map and
-    /// writes them to another or the same. Only in tests.
+    /// writes them to another or the same. Programs give what stands in a list of calls,
+    /// which must all happen. Only in tests.
     Provide {
         text: Option<Operand>,
         files: Option<Place>,
         written: Option<Place>,
+        calls: Option<Place>,
         body: Vec<Stmt>,
+        span: Offset,
     },
     If {
         cond: Operand,
@@ -893,7 +916,10 @@ impl Function {
                 ..
             } if op.result() == Ty::String => Some(span.at(self.origin)),
             Stmt::Assign {
-                value: Rvalue::ReadLine(span) | Rvalue::ReadFile(_, span),
+                value:
+                    Rvalue::ReadLine(span)
+                    | Rvalue::ReadFile(_, span)
+                    | Rvalue::ProgramText { span, .. },
                 ..
             } => Some(span.at(self.origin)),
             // Storing through a borrow releases the caller's old value even
@@ -991,6 +1017,8 @@ impl Function {
                     Rvalue::ReadLine(_)
                     | Rvalue::ReadFile(..)
                     | Rvalue::WriteFile { .. }
+                    | Rvalue::RunProgram { .. }
+                    | Rvalue::ProgramText { .. }
                     | Rvalue::ReadFloat(..),
             } => result(*dst),
             Stmt::Assign {

@@ -342,6 +342,7 @@ fn settle_needs(
                 (Services::INPUT, "Input = \"a line\\n\""),
                 (Services::FILE_READ, "FileRead = &files"),
                 (Services::FILE_WRITE, "FileWrite = &mut files"),
+                (Services::PROGRAMS, "Programs = &calls"),
             ];
             let examples = examples.iter().filter(|(service, _)| needed.has(*service));
             let example = examples
@@ -413,7 +414,7 @@ pub(crate) fn signature(
 fn service_named((name, span): &(String, Span)) -> LResult<Services> {
     Services::named(name).ok_or_else(|| {
         let message =
-            format!("no service is called `{name}`. There are `Input`, `FileRead` and `FileWrite`");
+            format!("no service is called `{name}`. There are `Input`, `FileRead`, `FileWrite` and `Programs`");
         error(Code::UnknownService, *span, message)
     })
 }
@@ -697,6 +698,7 @@ fn reaches(callee: &ast::Callee, module: &str) -> Option<Services> {
         ("std::input", "Input", "readLine") => Some(Services::INPUT),
         ("std::files", "Files", "read") => Some(Services::FILE_READ),
         ("std::files", "Files", "create" | "overwrite") => Some(Services::FILE_WRITE),
+        ("std::process", "Programs", "run" | "output" | "errors") => Some(Services::PROGRAMS),
         _ => None,
     }
 }
@@ -1145,7 +1147,8 @@ impl<'a> FnLower<'a> {
         out: &mut Vec<Stmt>,
     ) -> LResult<()> {
         let mut given = Services::default();
-        let (mut text, mut files, mut written) = (None, None, None);
+        let at = Offset::between(self.origin, services[0].0.1);
+        let (mut text, mut files, mut written, mut calls) = (None, None, None, None);
         // One variable can stand for a folder that is read and written.
         let named = |service: &str| {
             let (_, arg) = services.iter().find(|((name, _), _)| name == service)?;
@@ -1156,6 +1159,8 @@ impl<'a> FnLower<'a> {
         };
         let shared = named("FileRead").is_some() && named("FileRead") == named("FileWrite");
         let lent = self.reservations.len();
+        // Where the loan of the first of both stands.
+        let mut first = None;
         for (at, (service, arg)) in services.iter().enumerate() {
             let found = service_named(service)?;
             if !self.test {
@@ -1183,15 +1188,30 @@ impl<'a> FnLower<'a> {
             let writes = found == Services::FILE_WRITE;
             let mode = if writes { Mode::Mut } else { Mode::Read };
             Self::check_mode(arg, mode, &service.0)?;
-            if shared {
+            let file = found != Services::PROGRAMS;
+            if let Some(at) = first.take_if(|_| shared && file) {
                 // Both are one loan, so the first doesn't stand in the way of the second.
-                self.reservations.truncate(lent);
+                self.reservations.remove(at);
             }
             let (place, ty, _) = self.borrow_place(arg, lent, out)?;
+            if found == Services::PROGRAMS {
+                if !ty.lists_calls() {
+                    let message = format!("programs are an Array<process::Call>, found {ty}");
+                    return Err(error(Code::TypeMismatch, arg.value.span, message));
+                }
+                self.reservations.push(Reservation {
+                    place: place.clone(),
+                    writes: false,
+                    kind: Loan::Provide,
+                });
+                calls = Some(place);
+                continue;
+            }
             if !ty.maps_text() {
                 let message = format!("files are a Map<String, String>, found {ty}");
                 return Err(error(Code::TypeMismatch, arg.value.span, message));
             }
+            first = Some(self.reservations.len());
             self.reservations.push(Reservation {
                 place: place.clone(),
                 writes: writes || shared,
@@ -1212,7 +1232,9 @@ impl<'a> FnLower<'a> {
             text,
             files,
             written,
+            calls,
             body,
+            span: at,
         });
         Ok(())
     }
@@ -1240,6 +1262,27 @@ impl<'a> FnLower<'a> {
         };
         if services == Services::INPUT {
             return Ok((Rvalue::ReadLine(at), result(None)));
+        }
+        if services == Services::PROGRAMS {
+            if callee.name != "run" {
+                self.arguments(callee, &[], &[], args, span, out)?;
+                let errors = callee.name == "errors";
+                return Ok((Rvalue::ProgramText { errors, span: at }, Ty::String));
+            }
+            let list = Ty::Array(Ty::String.into());
+            let params = [("name".into(), Ty::String), ("args".into(), list)];
+            let args =
+                self.arguments(callee, &params, &[Mode::Value, Mode::Read], args, span, out)?;
+            let [Argument::Value(name), Argument::Borrow { place, .. }] = &args[..] else {
+                unreachable!("checked arguments")
+            };
+            let run = Rvalue::RunProgram {
+                name: *name,
+                args: place.clone(),
+                span: at,
+            };
+            let status = Variants::result(Some(Ty::Int), Ty::Int);
+            return Ok((run, Ty::Variant(status.into())));
         }
         let params = ["name", "text"].map(|name| (name.to_string(), Ty::String));
         let count = if services == Services::FILE_READ {
