@@ -836,11 +836,16 @@ fn sources(root: &Path, problems: &mut Vec<Problem>) -> Result<Vec<PathBuf>, Pro
 
 /// Converts a source under `root` to its canonical, case-sensitive name.
 fn reserved(name: &str, path: &Path) -> Problem {
+    let owner = if name.starts_with(library::HOST) {
+        "an app that runs scripts"
+    } else {
+        "the standard library"
+    };
     Problem::File {
         code: Code::ReservedModule,
         path: path.to_owned(),
         message: format!(
-            "`{name}` belongs to the standard library, so `{}` can't be a module",
+            "`{name}` belongs to {owner}, so `{}` can't be a module",
             path.display()
         ),
     }

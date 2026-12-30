@@ -122,6 +122,11 @@ impl Definition {
     pub fn layout(&self) -> Layout {
         self.layout
     }
+
+    /// Whether only the host can look into it. Every other type has members.
+    pub fn is_foreign(&self) -> bool {
+        self.members.fields().is_empty() && self.members.cases().is_empty()
+    }
 }
 
 impl Members {
@@ -412,7 +417,7 @@ pub struct Symbol {
 #[derive(Clone)]
 pub struct HostSig {
     pub name: String,
-    pub params: Vec<Ty>,
+    pub params: Vec<(Ty, Mode)>,
     /// `None` for functions that return no value.
     pub ret: Option<Ty>,
 }

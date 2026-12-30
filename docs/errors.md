@@ -9,7 +9,7 @@ meaning between versions; messages can change.
 | --- | --- |
 | `unreadable-file` | The file or folder doesn't exist or can't be opened. |
 | `missing-main-file` | A package needs a `main.sg` in its top folder. |
-| `reserved-module` | Names that start with `std` belong to the standard library. Move the file to another folder. |
+| `reserved-module` | Names that start with `std` belong to the standard library, and names below `host` to an app that runs scripts. Move the file to another folder. |
 | `invalid-module-path` | Folder and file names become module names, so each must be a Sugu name such as `color_mix`. |
 | `invalid-utf8` | Source files are UTF-8 text. Save the file in that encoding. |
 | `unexpected-character` | This character means nothing in Sugu outside strings and comments. Names use ASCII letters, digits and `_`. |

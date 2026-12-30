@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use crate::ast::{Callee, File, TypeDecl, TypeName};
 use crate::ir::{Definition, HostSig, MapTypes, Members, Ty, Variants};
+use crate::library;
 use crate::lower::{Interfaces, PRELUDE, scalar};
 use crate::{Code, Diagnostic};
 
@@ -179,7 +180,14 @@ impl Group<'_> {
         } else {
             ("struct", "field")
         };
-        if decl.members.is_empty() {
+        if !decl.has_body && !path.starts_with(library::HOST) {
+            return Err(Some(Diagnostic::new(
+                Code::EmptyStruct,
+                decl.span,
+                "only the interface of a host module can leave out the fields",
+            )));
+        }
+        if decl.members.is_empty() && decl.has_body {
             return Err(Some(Diagnostic::new(
                 if decl.is_enum {
                     Code::UnexpectedToken

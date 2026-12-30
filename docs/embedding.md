@@ -41,6 +41,8 @@ successful call afterwards. Run it from `host/` with
 | `runtime.register(name, f)` | Lets scripts compiled afterwards call `f` as `name`. |
 | `runtime.compile(source)` | Checks source into a `Script`, or returns `CompileError`. |
 | `runtime.call(&script, name, &args)` | Calls a script function; returns `Option<Value>` or `CallError`. |
+| `runtime.call_as::<R>(&script, name, args)` | The same with Rust types: a tuple of arguments, and `R` for the result. They can be a host's own types, an `Option` or a `Result`. `()` stands for no result. |
+| `runtime.module(path, interface)` | Starts a [module of the host](#host-modules). `bind` adds a function, and `register` checks everything and adds the module. |
 | `runtime.set_fuel(n)` | Sets the fuel each later call starts with. |
 | `runtime.set_heap_limit(bytes)` | Sets the shared budget for arrays, maps and computed text for each later call. |
 | `runtime.set_files(read)` | Offers files to later calls. `read` gets a name that follows the [rules](alpha.md#reading-a-file) and gives the text or a `FileError`. `sugu::Folder` reads in one folder on disk. |
@@ -54,9 +56,9 @@ return type returns `None`. Returned strings are owned by the caller.
 ### Libraries
 
 `compile` accepts a library of structs and functions with no required `main`.
-Scripts can use structs, arrays, maps and borrows internally. The host can only pass and
-receive scalar values. A direct call taking a borrow or returning a non-scalar value
-fails with `CallError::Arguments` before the body runs.
+Scripts can use structs, arrays, maps and borrows internally. `call` passes and
+receives scalar values, and `call_as` also [types of the host](#host-modules). A call
+taking a borrow, or with a type that the host can't pass or receive, fails with `CallError::Arguments` before the body runs.
 `main` is an ordinary function name there. The CLI still requires
 `fn main()`.
 
@@ -158,10 +160,7 @@ fuel bounds how many lines one call can print.
   Outside that limit are nesting inside a call, string sizes and the output
   buffer. Allocation failure behaves as it does elsewhere in Rust.
 
-## Host modules (planned)
-
-`Runtime::module` doesn't exist yet, and the compiler still rejects a `struct` without a
-body.
+## Host modules
 
 A host can give scripts a module of its own, with types that only the host can look into.
 A script gets a picture from the app, decides what happens to it and gives it back. The
@@ -201,20 +200,29 @@ fn width(image: &Image) -> Int
 fn dither(image: &mut Image, strength: Int)
 ```
 
-Then it binds its own types and functions to those names.
+Then it says which of its Rust types have those names, and binds its functions.
 
 ```rust
+impl HostType for Photo {
+    const KIND: HostKind<Self> = HostKind::owned("Image", |photo| photo.pixels.capacity());
+}
+impl HostType for OpenError {
+    const KIND: HostKind<Self> = HostKind::cases(
+        "OpenError",
+        &[("Missing", Self::Missing), ("NotAnImage", Self::NotAnImage)],
+    );
+}
+
 runtime
     .module("host::image", include_str!("image.sg"))
-    .owns("Image", |photo: &Photo| photo.pixels.capacity())
-    .cases("OpenError", [("Missing", OpenError::Missing), ("NotAnImage", OpenError::NotAnImage)])
     .bind("open", |name: String| Photo::open(&name))
     .bind("width", |photo: &Photo| photo.width)
     .bind("dither", |photo: &mut Photo, strength: i32| photo.dither(strength))
     .register()?;
 
 let script = runtime.compile(source)?;
-let photo: Result<Photo, OpenError> = runtime.call_as(&script, "poster", ("cat.png",))?;
+let name = "cat.png".to_string();
+let photo: Result<Photo, OpenError> = runtime.call_as(&script, "poster", (name,))?;
 ```
 
 ### The interface
@@ -233,6 +241,8 @@ let photo: Result<Photo, OpenError> = runtime.call_as(&script, "poster", ("cat.p
   an `Option` or a `Result` of what they can give. They have at most four parameters.
 - Names, order and documentation of the parameters come from the interface. Calls may name
   them, as in `image#dither(&mut photo, strength: 4)`.
+- A Rust type has one name in one module. A type from another crate needs a small struct
+  around it. The cases of an enum stand in the order of the interface.
 - `register` compares every name and type with what was bound. It fails with a message that
   names the function if something is missing, unknown or different. So a mistake shows when
   the app starts, not when a script runs.
@@ -249,7 +259,7 @@ let photo: Result<Photo, OpenError> = runtime.call_as(&script, "poster", ("cat.p
 
 ### What it costs
 
-- The function given to `owns` says how many bytes a value stands for. They count toward the
+- The function given to `HostKind::owned` says how many bytes a value stands for. They count toward the
   [memory limit](#execution-limits) while the script has it. When a value
   moves back to the host or is dropped, its bytes no longer count.
 - After a call with `&mut` parameters, the runtime asks for their new sizes, also when the
@@ -263,7 +273,7 @@ let photo: Result<Photo, OpenError> = runtime.call_as(&script, "poster", ("cat.p
 
 ### Failures
 
-- `Err` with an enum that the host named in `cases` is an ordinary result. The script can
+- `Err` with an enum from `HostKind::cases` is an ordinary result. The script can
   handle it with `match` or pass it on with `try`.
 - `Err(sugu::Stop(message))` ends the script with `CallError::Host`, as `Err(String)` does
   for `Runtime::register`. It is for what a script can't do anything about.
@@ -296,7 +306,7 @@ thread.
 
 ## Not included
 
-Imports outside the standard library, resources, typed call entry points (`call`
-takes `&[Value]`), host functions with more than four parameters,
+Imports from other files, structs and arrays as arguments or results, host functions with
+more than four parameters,
 reentrant callbacks, async or suspended execution, hot reloading, a JIT, and
 total process memory or wall-clock time budgets.

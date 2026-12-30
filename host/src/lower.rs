@@ -52,7 +52,9 @@ pub const EXPECT_LENGTH: usize = 3;
 pub fn expectations() -> Vec<HostSig> {
     let compare = |ty: Ty| HostSig {
         name: format!("expect {ty}"),
-        params: vec![ty.clone(), ty, Ty::String],
+        params: [ty.clone(), ty, Ty::String]
+            .map(|ty| (ty, Mode::Value))
+            .into(),
         ret: None,
     };
     let mut length = compare(Ty::Int);
@@ -63,6 +65,12 @@ pub fn expectations() -> Vec<HostSig> {
         compare(Ty::String),
         length,
     ]
+}
+
+/// The name of a function in a host module among all host functions. A script can't write
+/// it, so it never hides a function of the script.
+pub fn host_function(module: &str, name: &str) -> String {
+    format!("{module}#{name}")
 }
 
 /// The name a test has among the functions of its module. No source can call it.
@@ -168,10 +176,10 @@ pub fn module(
             (
                 host.name.as_str(),
                 Signature {
-                    modes: vec![Mode::Value; host.params.len()],
+                    modes: host.params.iter().map(|(_, mode)| *mode).collect(),
                     params: (1..)
                         .zip(&host.params)
-                        .map(|(position, ty)| (format!("#{position}"), ty.clone()))
+                        .map(|(position, (ty, _))| (format!("#{position}"), ty.clone()))
                         .collect(),
                     ret: host.ret.clone(),
                     needs: Services::default(),
@@ -1955,6 +1963,8 @@ impl<'a> FnLower<'a> {
                         format!(
                             "`{name}` is an enum. Choose a case, such as `{alias}::{name}#{case}{arg}`"
                         )
+                    } else if export.def.is_foreign() {
+                        format!("`{name}` is a type that only the app can make")
                     } else {
                         format!("`{name}` is a struct. Construct it as `{alias}::{name}(...)`")
                     };
@@ -1971,6 +1981,13 @@ impl<'a> FnLower<'a> {
                     provided: self.provided,
                     span: callee.span,
                 });
+            }
+            if path.starts_with(crate::library::HOST) {
+                let name = host_function(path, name);
+                let known = |(host, _): &(&str, _)| *host == name;
+                let id = self.scope.hosts.iter().position(known);
+                let id = id.expect("a host registers every function of its module");
+                return Ok((Callee::Host(id), &export.signature));
             }
             (path, Rc::from(name), &export.signature)
         } else if let Some((name, sig)) = self.scope.functions.get_key_value(name) {
@@ -2835,6 +2852,10 @@ impl<'a> FnLower<'a> {
                             span,
                             format!("choose a case of `{ty}` with `#`"),
                         ));
+                    }
+                    if def.is_foreign() {
+                        let message = format!("only the app that runs the script can make `{ty}`");
+                        return Err(error(Code::WrongExportKind, span, message));
                     }
                     let fields = self
                         .arguments(callee, def.members.fields(), &[], args, span, out)?
