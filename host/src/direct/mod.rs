@@ -254,12 +254,26 @@ impl<'p> Generator<'p> {
         }
         let mut locals = Vec::new();
         let mut owned = Vec::new();
+        let mut temporaries = Vec::<usize>::new();
         let mut next = FIRST_LOCAL;
         for (id, local) in f.locals.iter().enumerate() {
-            locals.push(next);
             let mode = f.param_modes.get(id);
             layouts.check(&local.ty)?;
             let layout = layouts.get(&local.ty);
+            if local.reusable_from != usize::MAX {
+                // Cleanup visits each physical word once, whatever path
+                // through the function reached it. Its kind must never change.
+                if let Some(previous) = temporaries.iter_mut().find(|prev| {
+                    let old = &f.locals[**prev];
+                    old.reusable_from <= id && layouts.get(&old.ty).words == layout.words
+                }) {
+                    locals.push(locals[*previous]);
+                    *previous = id;
+                    continue;
+                }
+                temporaries.push(id);
+            }
+            locals.push(next);
             if matches!(mode, Some(Mode::Read | Mode::Mut)) {
                 next += 1;
             } else {
@@ -812,10 +826,39 @@ impl<'p> Body<'_, 'p> {
         }
     }
 
+    // At the start of a temporary's lifetime, its previous occupant
+    // must already have released or transferred every owned word.
+    #[cfg(debug_assertions)]
+    fn check_empty(&mut self, id: usize) {
+        extern "C" fn empty(handle: usize) {
+            assert_eq!(handle, 0, "temporary still owns a value");
+        }
+        let local = &self.f.locals[id];
+        if local.reusable_from == usize::MAX {
+            return;
+        }
+        for (i, &kind) in self.layouts.get(&local.ty).words.iter().enumerate() {
+            if kind != Kind::Word {
+                self.code.load(ARGS[0], SP, self.locals[id] + i);
+                self.code.host(empty as *const () as usize);
+            }
+        }
+    }
+
     fn statements(&mut self, body: &'p [Stmt], mut enclosing: Option<&mut Loop>) -> Result<()> {
         for stmt in body {
             if self.code.0.len() - self.start > MAX_FUNCTION {
                 return Err("direct generator function limit exceeded");
+            }
+            #[cfg(debug_assertions)]
+            match stmt {
+                Stmt::Assign { dst, .. } | Stmt::Replace { dst, .. } => self.check_empty(*dst),
+                Stmt::Unpack { payloads, .. } => {
+                    for &dst in payloads.iter().flatten() {
+                        self.check_empty(dst);
+                    }
+                }
+                _ => {}
             }
             match stmt {
                 Stmt::Assign { dst, value } => self.assign(*dst, value)?,
