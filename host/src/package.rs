@@ -174,33 +174,33 @@ pub struct Plan {
 }
 
 /// Checks a single file or the modules reachable from a package's main.sg. With `reuse`,
-/// what passed before isn't parsed again, and each module gets an identity.
+/// what passed before isn't parsed again, and each module of a package gets an identity.
+/// A file on its own is compiled faster than its results are found.
 pub fn plan(path: &Path, reuse: bool) -> Result<Plan, Error> {
+    let reuse = reuse && path.is_dir();
     plan_with(path, reuse.then(Checks::open).flatten().as_ref(), reuse)
 }
 
 fn plan_with(path: &Path, checks: Option<&Checks>, reuse: bool) -> Result<Plan, Error> {
-    let (program, interfaces, sources, unchanged) = if path.is_dir() {
-        let compiled = package(path, Purpose::Run, checks)?;
-        let Compiled {
+    if !path.is_dir() {
+        let program = compile_file(path)?;
+        let main = program.main.clone().expect("a program has `main`");
+        return Ok(Plan {
+            entry: Entry::new(&program.modules[&main.module].functions[&main.name]),
+            main,
             program,
-            interfaces,
-            sources,
-            unchanged,
-            ..
-        } = compiled;
-        (program, interfaces, sources, unchanged)
-    } else {
-        let source = read(path)?;
-        let (program, interfaces) = crate::lowered(&source, &[], &Default::default(), true, false)
-            .map_err(|error| in_file(path, error))?;
-        let sources = program.modules.keys().map(|name| {
-            let source = library::source(name).unwrap_or(&source);
-            (name.clone(), sha256(&[source.as_bytes()]))
+            unchanged: BTreeMap::new(),
+            interfaces: lower::Interfaces::new(),
+            identities: BTreeMap::new(),
         });
-        let sources = sources.collect();
-        (program, interfaces, sources, Vec::new())
-    };
+    }
+    let Compiled {
+        program,
+        interfaces,
+        sources,
+        unchanged,
+        ..
+    } = package(path, Purpose::Run, checks)?;
     let mut identities = BTreeMap::new();
     if let Some(compiler) = reuse.then(|| incremental::compiler("run-v1")).flatten() {
         let mut identify = |name: &Rc<str>, used: &[Digest]| {
@@ -217,12 +217,10 @@ fn plan_with(path: &Path, checks: Option<&Checks>, reuse: bool) -> Result<Plan, 
             identify(&hit.name, &hit.record.used);
         }
     }
-    // A file on its own has the empty name.
-    let name = if path.is_dir() { "main" } else { "" };
-    let entry = match program.modules.get(name) {
+    let entry = match program.modules.get("main") {
         Some(module) => Entry::new(&module.functions["main"]),
         None => {
-            let main = unchanged.iter().find(|hit| hit.name.as_ref() == name);
+            let main = unchanged.iter().find(|hit| hit.name.as_ref() == "main");
             main.and_then(|hit| hit.record.entry)
                 .expect("a program has `main`")
         }
@@ -232,7 +230,7 @@ fn plan_with(path: &Path, checks: Option<&Checks>, reuse: bool) -> Result<Plan, 
         .map(|hit| (hit.name.clone(), (hit, OnceCell::new())));
     Ok(Plan {
         main: Symbol {
-            module: name.into(),
+            module: "main".into(),
             name: "main".into(),
         },
         entry,
@@ -1310,12 +1308,13 @@ mod tests {
                 .identity("main")
                 .is_none()
         );
-        // A file on its own has the empty name.
+        // Nothing of a file on its own is kept.
         let file = root.join("one.sg");
         fs::write(&file, "import std::math\nfn main() { print(math#abs(-1)) }").unwrap();
         let one = plan(&file, true).unwrap();
-        assert!(one.identity("").is_some() && !one.takes_arguments());
-        assert_eq!(one.identity("std::math"), Some(&before[2]));
+        assert!(one.identity("").is_none() && one.identity("std::math").is_none());
+        assert!(!one.takes_arguments());
+        assert_eq!(one.origin().line, 2);
         fs::remove_dir_all(root).unwrap();
     }
 
