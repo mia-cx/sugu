@@ -364,6 +364,8 @@ fn brighten(tiles: &mut Array<Tile>) -> Int {
   assign, replace or move it, or lend it with `&mut`, and the same goes for whatever
   contains it. Other fields beside it are free. With `&mut xs`, changes to elements go
   through `x`.
+- Separate fields of `x` are disjoint, like those of a variable. While an inner loop runs
+  over `&tile.dots`, the body may still change `tile.shade`, but not `tile`.
 - The body can read the array in both kinds, as in `set(&mut x, xs[0])`. One call can't
   borrow `&mut x` and the array or one of its elements together.
 - A loop over `x` itself reserves `x` in the same way.
