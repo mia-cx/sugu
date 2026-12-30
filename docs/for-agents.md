@@ -24,7 +24,7 @@ prints `red: 2` then `blue: 1`.
 import std::input
 import std::text
 
-fn counts() -> Map<String, Int> needs {Input} {
+fn counts() -> Map<String, Int> {
     let seen: Map<String, Int> = Map()
     while true {
         let line = try input#line() else break
