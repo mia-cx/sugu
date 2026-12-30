@@ -1,0 +1,10 @@
+FILE src/report.rs
+<<<<<<< SEARCH
+    let source = reader::read(name)?;
+    let doc = reader::parse(&source)?;
+    Ok(doc.passed.unwrap_or(0))
+=======
+    let source = reader::read(name).map_err(|_| format!("cannot read {name}"))?;
+    let doc = reader::parse(&source).map_err(|_| format!("invalid JSON in {name}"))?;
+    doc.passed.ok_or_else(|| format!("missing passed in {name}"))
+>>>>>>> REPLACE

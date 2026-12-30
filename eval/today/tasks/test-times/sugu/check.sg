@@ -1,0 +1,13 @@
+import durations
+
+fn show(times: Array<Int>) {
+    print(durations#summary(&times))
+}
+
+fn main() {
+    show([])
+    show([17])
+    show([12, 3, 21, 6])
+    show([4, 6, 0])
+    show([1000000000, 1000000000])
+}

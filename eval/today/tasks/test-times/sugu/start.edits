@@ -1,0 +1,12 @@
+FILE durations.sg
+<<<<<<< SEARCH
+=======
+/// One line for the test runner.
+export fn summary(times: &Array<Int>) -> String {
+    let count = Array#len(&times)
+    if count == 1 {
+        return "1 test"
+    }
+    return String#fromInt(count) + " tests"
+}
+>>>>>>> REPLACE
