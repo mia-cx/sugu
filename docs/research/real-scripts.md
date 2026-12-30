@@ -14,9 +14,9 @@ Tokens are counted with OpenAI's `o200k_base`. Other models split text in other 
 | [headers](real-scripts/headers.sg) adds a missing comment to each `.sg` file in a tree | 514 | 447 | [273](real-scripts/headers.py) | 1.6 | 49, 32 |
 | [compare](real-scripts/compare.sg) lists which named tests changed between two logs of `go test -json` | 681 | 577 | [283](real-scripts/compare.py) | 2.0 | 71, 32 |
 | [links](real-scripts/links.sg) lists broken relative links in Markdown files: plain inline links, and headings in ASCII | 1,079 | 949 | [382](real-scripts/links.py) | 2.5 | 126, 53 |
-| [prs](real-scripts/prs.sg) shows each open pull request with its pending and failed checks | 937 | 709 | [385](real-scripts/prs.py) | 1.8 | 89, 31 |
+| [prs](real-scripts/prs.sg) shows each open pull request with its pending and failed checks | 937 | 710 | [385](real-scripts/prs.py) | 1.8 | 90, 31 |
 | [lock](real-scripts/lock.sg) lists which installed versions changed between two npm lockfiles | 441 | 372 | [207](real-scripts/lock.py) | 1.8 | 52, 21 |
-| **All** | **5,109** | **3,949** | **1,911** | **2.1** | 514, 209 |
+| **All** | **5,109** | **3,950** | **1,911** | **2.1** | 515, 209 |
 
 Claude Opus 5.6 wrote `issues`, `compare` and `prs`, and GPT-6.3 Astra wrote `summary`, `headers`,
 `links` and `lock`. Except for `headers`, each of us noted what got in the way before seeing the
@@ -191,13 +191,13 @@ output easier to read in the code.
 
 ## Reading JSON into types
 
-Five of the seven scripts read JSON. With [`json#decode`](json-decode.md) they took 2,553 tokens
+Five of the seven scripts read JSON. With [`json#decode`](json-decode.md) they took 2,554 tokens
 instead of 3,128:
 
 | Script | Fields one by one | Into declared types |
 | --- | ---: | ---: |
 | `issues` | 603 | 389 |
-| `prs` | 936 | 709 |
+| `prs` | 936 | 710 |
 | `summary` | 561 | 506 |
 | `lock` | 426 | 372 |
 | `compare` | 602 | 577 |

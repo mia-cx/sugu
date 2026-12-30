@@ -3,8 +3,8 @@
 //! Prints from tokens and comments, never from the author's line breaks, except
 //! that a blank line between statements stays. A line that fits in `WIDTH` columns
 //! stays whole. Otherwise it breaks after its loosest operators, or without any,
-//! inside its last brackets with one item per line. Then the same goes for each
-//! part.
+//! inside the last brackets that open within `WIDTH`, with one item per line. Then
+//! the same goes for each part and for what follows the brackets.
 
 use crate::lexer::{self, Piece, Tok};
 use crate::parser;
@@ -250,7 +250,10 @@ impl Reader {
         loop {
             if let Some(Node::Comment { text, alone }) = self.comment() {
                 let ends_item = type_depth == 0
-                    && matches!(self.peek(), Some(Tok::Comma | Tok::RParen | Tok::RBracket));
+                    && matches!(
+                        self.peek(),
+                        Some(Tok::Comma | Tok::RParen | Tok::RBracket | Tok::RBrace)
+                    );
                 let before = items.last_mut().filter(|last| last.beside.is_none());
                 if !item.nodes.is_empty() {
                     if !alone && ends_item && item.beside.is_none() {
@@ -447,20 +450,45 @@ fn lay_out(nodes: &[Node], place: Place) -> String {
         return out;
     }
     // A line isn't broken inside `Some(x)` where that names a payload.
-    let last = (0..nodes.len()).rfind(|&at| match &nodes[at] {
+    let breakable = |at: usize| match &nodes[at] {
         Node::Brackets(b) if !b.items.is_empty() => {
             let named = at > 0 && matches!(nodes[at - 1], Node::Tok(Tok::Ident(_), _));
             b.open != '(' || b.list || !named
         }
         _ => false,
-    });
+    };
+    let mut broken = Vec::new();
+    let (mut from, mut column) = (0, place.column);
+    while from < nodes.len() {
+        let mut last = None;
+        let mut by_comment = None;
+        for at in from..nodes.len() {
+            column += usize::from(space_before(nodes, at));
+            if breakable(at) && (column < WIDTH || last.is_none()) {
+                last = Some(at);
+            }
+            let Some(text) = one_line(&nodes[at..=at]) else {
+                by_comment = Some(at);
+                break;
+            };
+            column += text.chars().count();
+        }
+        // The line ends with an opening bracket, or with what comes after the nodes.
+        column += by_comment.map_or(place.after, |_| 1);
+        let end = if column > WIDTH { last } else { None };
+        let Some(at) = end.or(by_comment) else {
+            break;
+        };
+        broken.push(at);
+        (from, column) = (at + 1, place.indent + 1);
+    }
     let mut out = String::new();
     for (at, node) in nodes.iter().enumerate() {
         if space_before(nodes, at) {
             out.push(' ');
         }
         match node {
-            Node::Brackets(brackets) if Some(at) == last || flat(brackets).is_none() => {
+            Node::Brackets(brackets) if broken.contains(&at) => {
                 break_open(brackets, place.indent, &mut out);
             }
             node => out
@@ -474,7 +502,9 @@ fn lay_out(nodes: &[Node], place: Place) -> String {
 fn break_open(brackets: &Brackets, indent: usize, out: &mut String) {
     let inner = indent + INDENT;
     out.push(brackets.open);
-    for item in &brackets.items {
+    for (at, item) in brackets.items.iter().enumerate() {
+        // Services and a value in parentheses have no comma after the last one.
+        let comma = brackets.list || at + 1 < brackets.items.len();
         for comment in &item.above {
             new_line(inner, out);
             out.push_str(comment);
@@ -484,10 +514,10 @@ fn break_open(brackets: &Brackets, indent: usize, out: &mut String) {
             column: inner,
             indent: inner,
             hanging: inner + INDENT,
-            after: usize::from(brackets.list),
+            after: usize::from(comma),
         };
         out.push_str(&lay_out(&item.nodes, place));
-        if brackets.list {
+        if comma {
             out.push(',');
         }
         if let Some(comment) = &item.beside {
@@ -725,6 +755,59 @@ mod tests {
         let widest = formatted.lines().map(|line| line.chars().count()).max();
         assert!(widest <= Some(WIDTH), "{formatted}");
         assert_eq!(format(&formatted).unwrap(), formatted);
+    }
+
+    #[test]
+    fn the_brackets_that_break_open_within_the_width() {
+        let long = "\"a text of thirty characters or so\"";
+        let source = format!(
+            "fn f() {{ let x = try g({long}, [{long}, {long}]) else Err(\"cannot g\")\n\
+             let y = try g({long}, [{long}, {long}]) else Err({long} + {long} + {long}) }}"
+        );
+        let expected = format!(
+            "fn f() {{\n    let x = try g(\n        {long},\n        [{long}, {long}],\n    ) else Err(\"cannot g\")\n    \
+             let y = try g(\n        {long},\n        [{long}, {long}],\n    ) else Err(\n        {long} +\n            {long} +\n            {long},\n    )\n}}\n"
+        );
+        assert_eq!(format(&source).as_deref(), Some(expected.as_str()));
+        assert_eq!(format(&expected).as_deref(), Some(expected.as_str()));
+        // What follows a call that a comment breaks has to fit as well.
+        let source =
+            format!("fn f() {{ let x = try g(1, // why\n2) else Err({long} + {long} + {long}) }}");
+        let expected = format!(
+            "fn f() {{\n    let x = try g(\n        1, // why\n        2,\n    ) else Err(\n        \
+             {long} +\n            {long} +\n            {long},\n    )\n}}\n"
+        );
+        assert_eq!(format(&source).as_deref(), Some(expected.as_str()));
+    }
+
+    #[test]
+    fn a_long_list_of_services_keeps_its_commas() {
+        let result = "Result<Array<LoadedDocumentCollection>, LoadDocumentError>";
+        let source = format!(
+            "fn f(path: String, // source\n) -> {result} needs {{FileRead, FileWrite, Programs, Log}} {{ return g() }}"
+        );
+        let expected = format!(
+            "fn f(\n    path: String, // source\n) -> {result} needs {{\n    \
+             FileRead,\n    FileWrite,\n    Programs,\n    Log\n}} {{\n    return g()\n}}\n"
+        );
+        assert_eq!(format(&source).as_deref(), Some(expected.as_str()));
+        assert_eq!(format(&expected).as_deref(), Some(expected.as_str()));
+        let long: Vec<_> = (0..5).map(|i| format!("aLongParameter{i}: Int")).collect();
+        let source = format!(
+            "fn f({}) needs {{FileRead, FileWrite}} {{ return }}",
+            long.join(", ")
+        );
+        let expected = format!(
+            "fn f(\n    {},\n) needs {{FileRead, FileWrite}} {{\n    return\n}}\n",
+            long.join(",\n    ")
+        );
+        assert_eq!(format(&source).as_deref(), Some(expected.as_str()));
+        // A comment stays beside the last service, which has no comma after it.
+        let source = "fn f() needs {FileRead, FileWrite, // writes\n} { return }";
+        let expected =
+            "fn f() needs {\n    FileRead,\n    FileWrite // writes\n} {\n    return\n}\n";
+        assert_eq!(format(source).as_deref(), Some(expected));
+        assert_eq!(format(expected).as_deref(), Some(expected));
     }
 
     #[test]

@@ -62,8 +62,8 @@ You can delete them at any time. Running a single file or passing
 
 `fmt` gives every program one layout, whatever its line breaks and spacing were. A
 statement or signature stays on one line if it fits in 100 columns. Otherwise it breaks
-after its loosest operators, or without any, inside its last brackets with one item per
-line. Blocks always break, and `{}` is an empty one. Comments stay with the code they
+after its loosest operators, or without any, inside the last brackets that open within the
+100 columns, with one item per line. Blocks always break, and `{}` is an empty one. Comments stay with the code they
 stand beside or above, and at most one blank line is kept between statements. A file with
 a syntax error is reported and left as it is. `fmt --check` changes nothing, prints the
 files that would change and exits with 1 if there are any.
