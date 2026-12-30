@@ -50,3 +50,5 @@ jobs:
           CC: clang
       - run: python3 fuzz/direct.py --seconds 20
       - run: sh bench/direct-size.sh
+      # The C backend against the interpreter, with the release build of the step above.
+      - run: python3 fuzz/fuzz.py --sugu target/release/sugu --seconds 15

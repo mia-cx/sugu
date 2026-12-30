@@ -6,9 +6,11 @@ on:
     paths:
       - .github/workflows/photo.yml
       - examples/photo/**
-      - host/src/embed.rs
-      - host/src/embed/**
-      - host/src/lib.rs
+      # Its plugins and posters are Sugu, so any change to the language can break them.
+      - host/build.rs
+      - host/Cargo.toml
+      - host/src/**
+      - host/std/**
 
 permissions:
   contents: read
