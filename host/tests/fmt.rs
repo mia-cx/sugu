@@ -105,6 +105,28 @@ fn arrays_distinguish_literals_indices_and_comparisons() {
 }
 
 #[test]
+fn results_keep_nested_type_arguments_together_and_patterns_parseable() {
+    let dir = Folder::new("results");
+    dir.write(
+        "main.sg",
+        "fn read(input:Result < Int,Result<Array<String>,String>>,fallback:Result<Array<Int>,String>)->Result<Int,String>{\nmatch input {\nOk( // the byte\nvalue)=>return Ok(value)\nErr(reason)=>return Ok(try next())\n}}",
+    );
+    let path = dir.0.join("main.sg");
+    let result = fmt(&[], &path);
+    assert!(result.status.success(), "{result:?}");
+    let out = dir.read("main.sg");
+    assert!(
+        out.contains("    input: Result<Int, Result<Array<String>, String>>,\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("Err(reason) => return Ok(try next())"),
+        "{out}"
+    );
+    assert!(fmt(&["--check"], &path).status.success());
+}
+
+#[test]
 fn the_examples_are_formatted() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
     let check = fmt(&["--check"], &examples);

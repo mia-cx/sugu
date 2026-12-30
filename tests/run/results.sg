@@ -1,0 +1,45 @@
+// Parse a pair of bytes. The first failure stops the caller before its next read.
+fn read(text: String, at: &mut Int) -> Result<Int, String> {
+    if at == String#len(text) {
+        return Err("end at " + String#fromInt(at))
+    }
+    let byte = String#byteAt(text, at)
+    at = at + 1
+    return Ok(byte)
+}
+
+fn pair(text: String, at: &mut Int) -> Result<Array<Int>, String> {
+    return Ok([try read(text, &mut at), try read(text, &mut at)])
+}
+
+fn skip(text: String, at: &mut Int) -> Result<Bool, String> {
+    try read(text, &mut at)
+    return Ok(at > 0 or try read(text, &mut at) == 0)
+}
+
+fn explain(r: &Result<Bool, String>) -> String {
+    match r {
+        Err(why) => return why
+        Ok(found) => {
+            if found {
+                return "yes"
+            }
+            return "no"
+        }
+    }
+}
+
+fn main() {
+    for size in 0..3 {
+        let text = String#slice("xy", 0, size)
+        let at = 0
+        let r = pair(text, &mut at)
+        match move r {
+            Ok(bytes) => print(at, bytes[0], bytes[1])
+            Err(reason) => print(at, reason)
+        }
+        at = 0
+        let answer = skip(text, &mut at)
+        print(explain(&answer), explain(&answer), at)
+    }
+}

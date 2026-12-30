@@ -137,7 +137,7 @@ Measure again whether Sugu saves tokens, with changes to existing code.
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.
 
 Stage zero uses Rust. A first parser and checking pass
-[written in Sugu](https://github.com/mia-cx/sugu/pull/120) agrees with it on every input
+[written in Sugu](docs/research/interface-parser.md) agrees with it on every input
 tried, with 19% more tokens and about half the speed of the same subset in Rust. So a port
 looks feasible, and the Rust version stays the main one until the language can report
 failures. Stable F# is the fallback if Rust needs too much scaffolding. Repeat the

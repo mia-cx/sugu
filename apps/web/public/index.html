@@ -41,6 +41,7 @@ svg{display:block;flex-shrink:0}
 /* Two wings that meet at the body, each skewed up and down from there. */
 .bird i{position:absolute;inset:0 48% 0 0;background:url(birds.webp) 0 calc(var(--n)/6*100%)/192.307692% 700%;transform-origin:96% 50%}
 .bird i+i{inset:0 0 0 48%;background-position-x:100%;transform-origin:4% 50%}
+.print .tree{will-change:transform}
 .print #boat{left:63.020833%;top:68.666667%;width:8.506944%;height:13.555556%;transform-origin:51% 87%;will-change:transform}
 header,.brand,nav,a,button,.actions,.tools{display:flex;align-items:center}
 header{height:clamp(84px,7.6vw,128px);justify-content:space-between}
@@ -168,7 +169,7 @@ footer a{gap:.4em;min-height:44px;font-weight:650;flex-shrink:0}
   <b class="bird" style="--n:5;--x:799;--y:357.5;--tilt:-4deg"><i></i><i></i></b>
   <b class="bird" style="--n:6;--x:837.5;--y:374.5;--tilt:8deg"><i></i><i></i></b>
   <canvas id="water" width="1440" height="250" aria-hidden="true"></canvas>
-  <img src="shore-1440.webp" srcset="shore-1440.webp 1440w, shore-2160.webp 2160w, shore-2880.webp 2880w" sizes="(max-width: 850px) 200vw, 100vw" alt="">
+  <img id="shore" src="shore-1440.webp" srcset="shore-1440.webp 1440w, shore-2160.webp 2160w, shore-2880.webp 2880w" sizes="(max-width: 850px) 200vw, 100vw" alt="">
   <img id="boat" src="boat.webp" alt="">
  </figure>
  <header class="wrap">
@@ -196,7 +197,9 @@ footer a{gap:.4em;min-height:44px;font-weight:650;flex-shrink:0}
    <div class="tools"><label for="source">lake.sg</label><button class="text" id="reset">Reset</button><button class="close" aria-label="Close editor"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="m3 3 14 14m0-14L3 17" stroke="currentColor" stroke-width="2"/></svg></button></div>
    <div class="code">
     <pre aria-hidden="true"></pre>
-    <textarea id="source" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-describedby="result" aria-label="Edit lake.sg">// Sugu moves everything in this picture.
+    <textarea id="source" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-describedby="result" aria-label="Edit lake.sg">import std::math
+
+// Sugu moves everything in this picture.
 // Distances are in tenths of a pixel.
 
 fn water(row: Int, t: Int) -> Int {
@@ -206,8 +209,8 @@ fn water(row: Int, t: Int) -> Int {
 
 // Hot air bends the sun, most near the horizon.
 fn sun(row: Int, t: Int) -> Int {
-  let bend = wave(row * 3 + t * 2, every: 210, by: row / 7)
-  return bend + wave(row * 11 + t * 5, every: 170, by: row / 18)
+  let bend = wave(row * 6 + t, every: 420, by: row / 7)
+  return bend + wave(row * 11 + t, every: 170, by: row / 18)
 }
 
 fn cloud(band: Int, t: Int) -> Int {
@@ -222,16 +225,37 @@ fn boatRise(t: Int) -> Int {
   return wave(t + 70, every: 260, by: 12)
 }
 
-fn birdX(bird: Int, t: Int) -> Int {
-  return wave(t + bird * 90, every: 1500, by: 500)
+// How far the wind moves a treetop. A gust travels from right to left.
+fn lean(tree: Int, t: Int) -> Int {
+  let gust = wave(t + tree * 40, every: 700, by: 22)
+  return gust + wave(t * 2 + tree * 37, every: 190, by: 6) - 28
 }
 
-fn birdY(bird: Int, t: Int) -> Int {
-  return wave(t + 375 + bird * 90, every: 1500, by: 130)
+// Where a bird at x flies next: back to its path, or away from the cursor.
+fn birdX(bird: Int, t: Int, x: Int, awayX: Int, awayY: Int) -> Int {
+  let path = wave(t + bird * 90, every: 1500, by: 500)
+  let next = x + (path - x) / 30 + flee(awayX, awayY)
+  return math#max(next, -500)
 }
 
-// Eight beats, then a glide.
-fn wings(bird: Int, t: Int) -> Int {
+fn birdY(bird: Int, t: Int, y: Int, awayX: Int, awayY: Int) -> Int {
+  let path = wave(t + 375 + bird * 90, every: 1500, by: 130)
+  return y + (path - y) / 30 + flee(awayY, awayX)
+}
+
+fn flee(away: Int, across: Int) -> Int {
+  let far = math#abs(away) + math#abs(across)
+  if far > 2000 {
+    return 0
+  }
+  return away * (2000 - far) / (far + 1) / 40
+}
+
+// Eight beats, then a glide. Near the cursor, no glide.
+fn wings(bird: Int, t: Int, awayX: Int, awayY: Int) -> Int {
+  if math#abs(awayX) + math#abs(awayY) < 2000 {
+    return wave(t + bird * 5, every: 16, by: 28)
+  }
   let beat = (t + bird * 85) % 400
   if beat > 240 {
     return 0
@@ -260,7 +284,7 @@ fn wave(t: Int, every: Int, by: Int) -> Int {
  <div class="wrap split">
   <div>
    <h2>Sugu today</h2>
-   <p>The picture runs on Sugu. For every frame, the interpreter calls <code>water</code> once per row of the lake, and the result moves that row sideways. Other functions bend the sun, drift the clouds, rock the boat and fly the birds.</p>
+   <p>The picture runs on Sugu. For every frame, the interpreter calls <code>water</code> once per row of the lake, and the result moves that row sideways. Other functions bend the sun, drift the clouds, rock the boat, bend the trees and fly the birds away from your cursor.</p>
    <p>The compiler checks files and packages, emits C and builds native programs. You can also embed the interpreter in a Rust app, give scripts access to your functions and limit how many steps they take.</p>
    <a href="https://github.com/mia-cx/sugu#try-the-alpha">Run Sugu locally <svg class="out" aria-hidden="true"><use href="#out"/></svg></a>
   </div>
@@ -313,10 +337,68 @@ const reduced=matchMedia('(prefers-reduced-motion: reduce)')
 const source=$('#source'), demo=$('.editor'), edit=$('#edit'), result=$('#result'), instr=result.textContent
 const lake=$('#lake'),motion=$('.pause'),boat=$('#boat')
 const clouds=document.querySelectorAll('.cloud'),birds=document.querySelectorAll('.bird')
+// Where each tree on the shore meets the ground, and an outline around it.
+const outlines=[[[15,659],[40,671,0,658,0,494,2,491,10,495,34,481,54,483,68,491,99,528,84,549,78,545,55,568,71,584,64,591,42,569,34,571,15,590,31,612,27,650,41,664]],
+ [[90,682],[102,689,36,671,15,650,19,612,52,579,72,579,78,573,100,569,120,573,133,588,119,606,125,614,123,622,111,636,131,660]],
+ [[145,701],[176,715,95,686,91,670,105,656,97,648,111,634,111,616,120,605,140,609,154,597,172,603,181,612,173,622,213,662,215,670,185,696]],
+ [[204,726],[242,761,224,741,167,712,183,682,196,671,208,673,220,665,243,686,245,692,239,702,255,718,247,728,253,734,253,748]],
+ [[272,785],[300,799,260,783,235,756,237,752,248,741,252,745,282,735,301,756,297,760,301,764]],
+ [[1186,845],[1146,875,1145,864,1161,842,1145,826,1145,820,1161,802,1159,798,1170,787,1182,793,1190,791,1202,803,1216,795,1227,814]],
+ [[1237,801],[1222,817,1194,789,1178,781,1171,774,1171,766,1189,748,1185,738,1202,719,1220,715,1230,721,1236,715,1248,719,1291,758,1289,766,1295,776,1282,789,1242,801]],
+ [[1300,770],[1290,781,1281,770,1285,764,1266,745,1252,753,1228,723,1210,717,1191,696,1202,683,1216,681,1235,662,1229,652,1241,638,1235,620,1256,605,1280,607,1290,617,1306,611,1316,615,1347,638,1359,658,1353,670,1359,680,1355,698,1343,704,1315,742,1311,762]],
+ [[1361,692],[1350,701,1343,696,1347,686,1341,670,1347,658,1345,644,1312,611,1286,607,1216,563,1200,567,1185,552,1181,540,1218,521,1222,525,1240,525,1248,533,1268,529,1282,539,1288,539,1312,519,1342,521,1356,531,1364,525,1372,529,1385,542,1385,556,1373,578,1373,608,1379,630,1375,656,1385,666,1389,684]],
+ [[1402,676],[1382,687,1375,682,1375,660,1365,648,1367,630,1361,608,1361,578,1373,556,1373,546,1340,513,1320,509,1286,481,1264,481,1253,470,1245,450,1260,429,1276,429,1299,400,1320,383,1336,383,1344,389,1356,387,1376,405,1404,401,1410,407,1422,407,1450,432,1450,458,1417,480,1450,500,1450,626,1433,632,1450,640,1450,654,1410,675]]]
+const ground='polygon(0% 100%,0% 72.44%,3.47% 74.28%,6.25% 75.39%,10.07% 77.44%,11.46% 78.33%,13.89% 79.67%,15.62% 81.33%,17.01% 84.11%,18.06% 85.78%,20.83% 87.56%,20.83% 77.78%,78.47% 77.78%,79.51% 96.22%,79.51% 96.5%,82.29% 93.44%,84.03% 91.22%,86.11% 88.44%,88.89% 87.06%,90.97% 84%,91.67% 81.22%,93.4% 77.33%,95.83% 75.67%,97.57% 74.56%,100% 71.78%,100% 100%)'
+let trees=[]
+// Cuts the trees out of the shore, so that each can lean on its own.
+function plant(shore){
+ const unit=shore.naturalWidth/1440
+ trees=outlines.map(([[x,y],points])=>{
+   const xs=points.filter((_,i)=>i%2===0),ys=points.filter((_,i)=>i%2),left=Math.min(...xs),top=Math.min(...ys),width=Math.max(...xs)-left,height=Math.max(...ys)-top
+   const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d')
+   canvas.className='tree';canvas.width=width*unit;canvas.height=height*unit
+   canvas.style.cssText=`left:${left/14.4}%;top:${top/9}%;width:${width/14.4}%;height:${height/9}%;transform-origin:${(x-left)/width*100}% ${(y-top)/height*100}%`
+   ctx.scale(unit,unit);ctx.translate(-left,-top)
+   ctx.beginPath();xs.forEach((x,i)=>ctx.lineTo(x,ys[i]));ctx.clip()
+   ctx.drawImage(shore,0,0,1440,900)
+   // Past the edge of the print, a mirror image hides the cut when the tree leans in.
+   ctx.translate(2880,0);ctx.scale(-1,1);ctx.drawImage(shore,0,0,1440,900)
+   return {canvas,height:y-top}
+ })
+ $('#shore').before(...trees.map(tree=>tree.canvas))
+ $('#shore').style.clipPath=ground
+}
 // How often each function is called per frame, with 0, 1, 2 and so on. 0 means once, with the time alone.
-const calls={water:250,sun:203,cloud:clouds.length,birdX:birds.length,birdY:birds.length,wings:birds.length,boatTilt:0,boatRise:0}
+const calls={water:250,sun:203,cloud:clouds.length,lean:outlines.length,birdX:birds.length,birdY:birds.length,wings:birds.length,boatTilt:0,boatRise:0}
 const water={canvas:$('#water'),source:document.createElement('canvas')}
 const sun={canvas:$('#sun')}
+// Where the birds and the cursor are, in tenths of a unit.
+const flock={x:[...birds].map(()=>0),y:[...birds].map(()=>0),homes:null}
+let pointer,cursor,calm
+// Once per frame, before anything moves, so that the browser measures only once.
+function look(){
+ if(!pointer){cursor=null;return}
+ const print=$('.print').getBoundingClientRect(),across=14400/print.width,down=9000/print.height
+ cursor=[(pointer.clientX-print.left)*across,(pointer.clientY-print.top)*down]
+ flock.homes??=[...birds].map(bird=>[(bird.offsetLeft+bird.offsetWidth/2)*across,(bird.offsetTop+bird.offsetHeight/2)*down])
+}
+function away(n){
+ if(!cursor)return [99999,99999]
+ return [flock.homes[n][0]+flock.x[n]-cursor[0],flock.homes[n][1]+flock.y[n]-cursor[1]].map(Math.round)
+}
+// What the birds' functions get after the number and the time.
+function more(){
+ look()
+ const apart=flock.x.map((_,n)=>away(n))
+ return {birdX:apart.map((to,n)=>[flock.x[n],...to]),birdY:apart.map((to,n)=>[flock.y[n],...to]),wings:apart}
+}
+function point(event){clearTimeout(calm);pointer=event}
+addEventListener('resize',()=>{flock.homes=null})
+addEventListener('pointermove',point)
+addEventListener('pointerdown',point)
+document.documentElement.addEventListener('mouseleave',()=>{pointer=null})
+// A tap startles the birds for a moment.
+for(const end of ['pointerup','pointercancel'])addEventListener(end,e=>{if(e.pointerType!=='mouse')calm=setTimeout(()=>{pointer=null},900)})
 let engine
 const offline="The picture didn't load. Reload the page to try again."
 let worker,active=false,playing=!reduced.matches,frame=0,last=0,raf,timeout,pending=false,ready=false,revision=0,queued
@@ -328,8 +410,9 @@ function draw(moves){
    if(shift)ctx.drawImage(source,w-shift,y,shift,1,0,y,shift,1)
  })
  // Each row of the sun is two units high. Its picture is ten wider on both sides.
+ // Every second frame is enough for something this slow.
  const air=sun.canvas.getContext('2d'),unit=sun.unit,high=2*unit
- moves.sun.forEach((move,row)=>{
+ if(frame%2===0||!playing)moves.sun.forEach((move,row)=>{
    const x=Math.max(-10,Math.min(10,move/10))*unit
    air.drawImage(sun.source,0,row*high,sun.source.naturalWidth,high,x-10*unit,row*high,sun.source.naturalWidth,high)
  })
@@ -341,6 +424,9 @@ function draw(moves){
    left.style.transform=`skewY(${angle}deg)`
    right.style.transform=`skewY(${-angle}deg)`
  })
+ // A limit, so that an edit can't send a bird too far for the next call to count.
+ for(const [axis,to] of [['x',moves.birdX],['y',moves.birdY]])flock[axis]=[...to].map(at=>Math.max(-99999,Math.min(99999,at)))
+ trees.forEach(({canvas,height},n)=>{canvas.style.transform=`matrix(1,0,${-moves.lean[n]/10/height},1,0,0)`})
  boat.style.transform=`translateY(${-moves.boatRise[0]/12.2}%) rotate(${moves.boatTilt[0]/10}deg)`
 }
 function message(error){
@@ -356,7 +442,7 @@ function tick(time){
  if(time-last<15){raf=requestAnimationFrame(tick);return}
  last=time
  pending=true
- worker.postMessage({calls,t:++frame})
+ worker.postMessage({calls,more:more(),t:++frame})
 }
 function schedule(){
  cancelAnimationFrame(raf)
@@ -386,7 +472,7 @@ function compile(){
    schedule()
  }
  worker.onerror=e=>{message(e.message||offline);clearTimeout(timeout);worker.terminate();worker=null}
- worker.postMessage({module:engine,source:source.value,calls,t:frame})
+ worker.postMessage({module:engine,source:source.value,calls,more:more(),t:frame})
 }
 function setPlaying(value){
  playing=value
@@ -414,15 +500,16 @@ async function pictures(){
  await lake.decode()
  // An image with a srcset reports its size on the page. A plain copy of the
  // same file reports its pixels, which drawImage needs.
- return Promise.all([load(lake.currentSrc),load(lake.currentSrc.replace('lake-','sun-'))])
+ return Promise.all(['lake-','sun-','shore-'].map(name=>load(lake.currentSrc.replace('lake-',name))))
 }
-Promise.all([WebAssembly.compileStreaming(fetch('sugu.wasm')),pictures()]).then(([module,[print,disc]])=>{
+Promise.all([WebAssembly.compileStreaming(fetch('sugu.wasm')),pictures()]).then(([module,[print,disc,shore]])=>{
  // The water is the strip of the print below y = 650 of 900.
  const {naturalWidth:w,naturalHeight:h}=print,{canvas,source}=water
  source.width=canvas.width;source.height=canvas.height
  source.getContext('2d').drawImage(print,0,h*13/18,w,h*5/18,0,0,source.width,source.height)
  sun.source=disc;sun.unit=w/1440
  sun.canvas.width=412*sun.unit;sun.canvas.height=406*sun.unit
+ plant(shore)
  engine=module
  ready=true
  visible()
@@ -467,7 +554,7 @@ function showEditor(open){
 edit.onclick=()=>showEditor(true)
 $('.jump').onclick=()=>{$('.hero').scrollIntoView();showEditor(true)}
 $('.close').onclick=()=>showEditor(false)
-$('#reset').onclick=()=>{source.value=source.defaultValue;source.oninput();focusHeight()}
+$('#reset').onclick=()=>{flock.x.fill(0);flock.y.fill(0);source.value=source.defaultValue;source.oninput();focusHeight()}
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!demo.hidden)showEditor(false)})
 </script>
 </body>

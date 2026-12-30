@@ -53,15 +53,27 @@ pub unsafe extern "C" fn compile(source: *mut u8, len: usize) -> bool {
     })
 }
 
-/// Calls `name(number, t)` for each number from 0 to `count`, or `name(t)` once
-/// when `count` is 0. False when a call fails, with the reason in the error text.
+/// Calls the function `name` once for each list of `width` numbers in `args`,
+/// which holds `len` bytes. False when a call fails, with the reason in the
+/// error text.
 ///
 /// # Safety
-/// `name` comes from [`alloc`] with the same `len` and isn't used again.
+/// `name` and `args` come from [`alloc`] with the same lengths and aren't used again.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn call(name: *mut u8, len: usize, count: i32, t: i32) -> bool {
-    let name = unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(name, len)) };
+pub unsafe extern "C" fn call(
+    name: *mut u8,
+    name_len: usize,
+    args: *mut u8,
+    len: usize,
+    width: usize,
+) -> bool {
+    let take = |at, len| unsafe { Box::from_raw(std::ptr::slice_from_raw_parts_mut(at, len)) };
+    let (name, args) = (take(name, name_len), take(args, len));
     let name = String::from_utf8_lossy(&name);
+    let numbers: Vec<Value> = args
+        .chunks_exact(4)
+        .map(|n| i32::from_le_bytes([n[0], n[1], n[2], n[3]]).into())
+        .collect();
     STATE.with_borrow_mut(|state| {
         let Some(script) = &state.script else {
             state.error = "nothing has compiled yet".into();
@@ -69,9 +81,7 @@ pub unsafe extern "C" fn call(name: *mut u8, len: usize, count: i32, t: i32) -> 
         };
         state.runtime.set_fuel(FUEL_PER_CALL);
         state.results.clear();
-        for number in 0..count.max(1) {
-            let args = [number.into(), t.into()];
-            let args = if count == 0 { &args[1..] } else { &args };
+        for args in numbers.chunks_exact(width) {
             let result = state.runtime.call(script, &name, args);
             // The page has nowhere to show what a script prints.
             state.runtime.take_output();
