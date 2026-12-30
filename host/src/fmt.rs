@@ -3,8 +3,8 @@
 //! Prints from tokens and comments, never from the author's line breaks, except
 //! that a blank line between statements stays. A line that fits in `WIDTH` columns
 //! stays whole. Otherwise it breaks after its loosest operators, or without any,
-//! inside its last brackets with one item per line. Then the same goes for each
-//! part.
+//! inside the last brackets that open within `WIDTH`, with one item per line. Then
+//! the same goes for each part and for what follows the brackets.
 
 use crate::lexer::{self, Piece, Tok};
 use crate::parser;
@@ -447,20 +447,45 @@ fn lay_out(nodes: &[Node], place: Place) -> String {
         return out;
     }
     // A line isn't broken inside `Some(x)` where that names a payload.
-    let last = (0..nodes.len()).rfind(|&at| match &nodes[at] {
+    let breakable = |at: &usize| match &nodes[*at] {
         Node::Brackets(b) if !b.items.is_empty() => {
-            let named = at > 0 && matches!(nodes[at - 1], Node::Tok(Tok::Ident(_), _));
+            let named = *at > 0 && matches!(nodes[*at - 1], Node::Tok(Tok::Ident(_), _));
             b.open != '(' || b.list || !named
         }
         _ => false,
-    });
+    };
+    // The columns that nodes take on one line, if no comment forces a break.
+    let width = |from: usize, to: usize| {
+        let line = one_line(&nodes[..to])?.chars().count();
+        Some(line - one_line(&nodes[..from])?.chars().count())
+    };
+    let mut broken = Vec::new();
+    let (mut from, mut column) = (0, place.column);
+    loop {
+        let rest = width(from, nodes.len());
+        if from > 0 && rest.is_none_or(|rest| column + rest + place.after <= WIDTH) {
+            break;
+        }
+        let opens_within = |at: &usize| {
+            width(from, *at).is_some_and(|before| {
+                column + before + usize::from(space_before(nodes, *at)) < WIDTH
+            })
+        };
+        let mut brackets = (from..nodes.len()).filter(breakable).rev();
+        let last = brackets.clone().next();
+        let Some(at) = brackets.find(opens_within).or(last) else {
+            break;
+        };
+        broken.push(at);
+        (from, column) = (at + 1, place.indent + 1);
+    }
     let mut out = String::new();
     for (at, node) in nodes.iter().enumerate() {
         if space_before(nodes, at) {
             out.push(' ');
         }
         match node {
-            Node::Brackets(brackets) if Some(at) == last || flat(brackets).is_none() => {
+            Node::Brackets(brackets) if broken.contains(&at) || flat(brackets).is_none() => {
                 break_open(brackets, place.indent, &mut out);
             }
             node => out
@@ -725,6 +750,21 @@ mod tests {
         let widest = formatted.lines().map(|line| line.chars().count()).max();
         assert!(widest <= Some(WIDTH), "{formatted}");
         assert_eq!(format(&formatted).unwrap(), formatted);
+    }
+
+    #[test]
+    fn the_brackets_that_break_open_within_the_width() {
+        let long = "\"a text of thirty characters or so\"";
+        let source = format!(
+            "fn f() {{ let x = try g({long}, [{long}, {long}]) else Err(\"cannot g\")\n\
+             let y = try g({long}, [{long}, {long}]) else Err({long} + {long} + {long}) }}"
+        );
+        let expected = format!(
+            "fn f() {{\n    let x = try g(\n        {long},\n        [{long}, {long}],\n    ) else Err(\"cannot g\")\n    \
+             let y = try g(\n        {long},\n        [{long}, {long}],\n    ) else Err(\n        {long} +\n            {long} +\n            {long},\n    )\n}}\n"
+        );
+        assert_eq!(format(&source).as_deref(), Some(expected.as_str()));
+        assert_eq!(format(&expected).as_deref(), Some(expected.as_str()));
     }
 
     #[test]
