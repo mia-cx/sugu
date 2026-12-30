@@ -246,7 +246,7 @@ pub fn module(
     let mut done = 0;
     while done < built_ins.len() {
         let function = lower_built_in(&scope, done, &mut strings, &mut built_ins);
-        functions.insert(built_in_name(&built_ins[done], done), function);
+        functions.insert(built_in_name(&built_ins[done]), function);
         done += 1;
     }
     Ok(Module {
@@ -427,7 +427,6 @@ fn service_named((name, span): &(String, Span)) -> LResult<Services> {
     })
 }
 
-#[derive(Clone)]
 pub(crate) struct Types<'a> {
     pub local: BTreeMap<String, Rc<Definition>>,
     /// While publishing, distinguish a private type from a misspelling.
@@ -604,22 +603,23 @@ struct BuiltIn {
 const LISTS: &str = include_str!("lists.sg");
 
 /// No source can write a name that begins with a digit, and C only sees it after others.
-fn built_in_name(function: &BuiltIn, index: usize) -> Rc<str> {
-    format!("0{}{index}", function.name).into()
+/// The place of the call makes it unique, so another call that comes or goes, as for
+/// `sugu test --faults`, changes nothing about it.
+fn built_in_name(BuiltIn { name, at, .. }: &BuiltIn) -> Rc<str> {
+    format!("0{name}{}x{}", at.line, at.col).into()
 }
 
 pub(crate) fn built_in(name: &str) -> bool {
     name.starts_with('0')
 }
 
-/// Which one of them this is, a new one if there is none like it yet.
+/// The name to call it by. It is made once, however often it calls itself.
 fn request(built_ins: &mut Vec<BuiltIn>, function: BuiltIn) -> Rc<str> {
-    let index = built_ins.iter().position(|known| *known == function);
-    let index = index.unwrap_or_else(|| {
+    let name = built_in_name(&function);
+    if !built_ins.contains(&function) {
         built_ins.push(function);
-        built_ins.len() - 1
-    });
-    built_in_name(&built_ins[index], index)
+    }
+    name
 }
 
 /// Lowers a function of `lists.sg` as if this module had written it for its own types.
@@ -644,8 +644,13 @@ fn lower_built_in(
         token.span = function.at;
     }
     let file = crate::parser::parse(tokens).expect("`lists.sg` parses");
-    let mut types = scope.types.clone();
-    types.given.clone_from(&function.types);
+    // Nothing that the module declares or imports may get in the way of the names in here.
+    let types = Types {
+        local: BTreeMap::new(),
+        private: None,
+        imports: BTreeMap::new(),
+        given: function.types.clone(),
+    };
     let sigs = file.functions.iter().map(|decl| {
         // The types of one function mean nothing to another.
         let sig = signature(decl, &[], &[], &types).ok();
