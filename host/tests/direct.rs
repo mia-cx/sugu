@@ -50,6 +50,41 @@ export fn second() -> String { return "two" }
 }
 
 #[test]
+fn interpreter_fallback_still_limits_the_machine_code_cache() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("trim-{}", std::process::id()));
+    let package = root.join("package");
+    fs::create_dir_all(&package).unwrap();
+    let run = |source: &str| {
+        fs::write(package.join("main.sg"), source).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .env("XDG_CACHE_HOME", &root)
+            .arg("run")
+            .arg(&package)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, b"7\n");
+    };
+    run("fn main() { print(7) }");
+    // A sparse file puts the cache over its limit without writing 256 MiB.
+    let old = root.join("sugu/code-1/old");
+    fs::File::create(&old)
+        .unwrap()
+        .set_len((256 << 20) + 1)
+        .unwrap();
+    // The generator saves a summary before refusing a call with 17 arguments.
+    let params: Vec<_> = (0..17).map(|n| format!("p{n}: Int")).collect();
+    run(&format!(
+        "fn main() {{ print(7)\nf({}) }}\nfn f({}) {{}}",
+        ["1"; 17].join(", "),
+        params.join(", ")
+    ));
+    let trimmed = !old.exists();
+    fs::remove_dir_all(root).unwrap();
+    assert!(trimmed);
+}
+
+#[test]
 fn direct_exits_quietly_when_the_reader_has_closed_the_pipe() {
     let path =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("pipe-{}.sg", std::process::id()));

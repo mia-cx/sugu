@@ -93,10 +93,19 @@ pub(super) struct Image {
 }
 
 pub(super) fn build<'p>(plan: &'p Plan, runtime: &mut Runtime<'p>) -> Result<Image> {
-    let entry = plan.main();
     let cache = plan
-        .identity(&entry.module)
+        .identity(&plan.main().module)
         .and_then(|_| Cache::open("code-1", CACHE_LIMIT));
+    let result = link(plan, runtime, cache.as_ref());
+    // Even a refused program can have added summaries and whole modules.
+    if let Some(cache) = cache {
+        cache.trim();
+    }
+    result
+}
+
+fn link<'p>(plan: &'p Plan, runtime: &mut Runtime<'p>, cache: Option<&Cache>) -> Result<Image> {
+    let entry = plan.main();
     let mut code = Code::default();
     let mut patch = Code::default();
     let mut targets = BTreeMap::new();
@@ -105,9 +114,9 @@ pub(super) fn build<'p>(plan: &'p Plan, runtime: &mut Runtime<'p>) -> Result<Ima
     runtime.layouts = Layouts::new().entries;
     // The runtime uses the same fixed indices for primitive kinds everywhere.
     let fixed = runtime.layouts.len();
-    let sizes = store::reachable(plan, cache.as_ref(), &mut runtime.stack)?;
+    let sizes = store::reachable(plan, cache, &mut runtime.stack)?;
     let check = runtime.stack.needs_check();
-    let lookups = store::lookup(plan, cache.as_ref(), &sizes, check);
+    let lookups = store::lookup(plan, cache, &sizes, check);
     for ((module, names), lookup) in sizes.iter().zip(lookups) {
         let base = code.bytes.len();
         let object = lookup.object(plan, module, names, check, MAX_CODE - base)?;
@@ -144,9 +153,6 @@ pub(super) fn build<'p>(plan: &'p Plan, runtime: &mut Runtime<'p>) -> Result<Ima
             }
             calls.push((base + call.at, call.target));
         }
-    }
-    if let Some(cache) = &cache {
-        cache.trim();
     }
     for (at, symbol) in calls {
         code.patch_to(at, targets[&(symbol.module, symbol.name)]);
