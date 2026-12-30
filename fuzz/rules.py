@@ -1,4 +1,4 @@
-"""Random programs with structs, borrows and moves, against a model of docs/alpha.md.
+"""Random programs with structs, arrays, borrows and moves, against a model of docs/alpha.md.
 
 The model was written from that document alone. It decides which programs break a rule
 and what the others print. Nothing here may be copied from the compiler, or both could
@@ -13,8 +13,11 @@ An expression is a tuple that starts with its kind:
     ("math", left, right, operator)
     ("call", function, [(parameter, mode, expression or place)], named)
     ("move", name)
+    ("list", type, [expression])
+    ("index", array, index, fields)  an element of the array in a place, or a field of it
+    ("last", array)                  the index of the last element
 
-A mode is "", "&" or "&mut ". `replace` is a call like any other.
+A mode is "", "&" or "&mut ". `replace` and the `Array#` functions are calls like others.
 """
 
 STRUCTS = {
@@ -22,9 +25,15 @@ STRUCTS = {
     "Line": [("a", "Point"), ("n", "Int"), ("b", "Point")],
     "Tile": [("n", "Int"), ("spot", "Point")],
     "Board": [("tile", "Tile"), ("n", "Int"), ("line", "Line"), ("spare", "Tile")],
+    "Bag": [("numbers", "Array<Int>"), ("n", "Int")],
 }
-MOVE_ONLY = {"Tile", "Board"}
-TYPES = ["Int", "Int", *STRUCTS, "Tile"]
+ARRAYS = ["Array<Int>", "Array<Point>", "Array<Tile>", "Array<Array<Int>>"]
+MOVE_ONLY = {"Tile", "Board", "Bag", *ARRAYS}
+TYPES = ["Int", "Int", *STRUCTS, "Tile", *ARRAYS]
+
+
+def element(array):
+    return array.removeprefix("Array<").removesuffix(">")
 
 
 def inside(ty):
@@ -63,6 +72,36 @@ class Writer:
         self.gone.add(name)
         return "move", name
 
+    def index(self, scope, array):
+        """Mostly one that exists. Whether it does shows only when the program runs."""
+        chance = self.random.random()
+        if chance < 0.55:
+            return "last", array
+        return ("int", 0) if chance < 0.97 else self.expression(scope, "Int", 0)
+
+    def from_array(self, scope, ty, depth):
+        """Reads or takes something of this type from an array. None if there is none."""
+        random = self.random
+        takes = ty in MOVE_ONLY
+        found = []
+        for array in ARRAYS:
+            paths = [path for path, inner in inside(element(array)) if inner == ty and (not takes or not path)]
+            allowed = (lambda mode: mode != "&") if takes else (lambda mode: True)
+            place = self.place(scope, array, allowed, self.held if takes else frozenset())
+            if place and paths:
+                found.append((place, random.choice(paths)))
+        if not found:
+            return None
+        place, path = random.choice(found)
+        if not takes and (path or random.random() < 0.7):
+            return "index", place, self.index(scope, place), path
+        if not takes and (place[0] in self.held or scope[place[0]][1] == "&"):
+            return "index", place, self.index(scope, place), path
+        outside, self.held = self.held, self.held | {place[0]}
+        call = "call", "Array#remove", [("array", "&mut ", place), ("index", "", self.index(scope, place))], False
+        self.held = outside
+        return call
+
     def replaced(self, scope, ty, depth):
         if not (place := self.place(scope, ty, lambda mode: mode != "&", self.held)):
             return None
@@ -80,7 +119,7 @@ class Writer:
         if depth > 0 and fitting and chance < 0.38:
             if call := self.call(scope, random.choice(fitting), depth):
                 return call
-        others = [name for name, function in self.functions.items() if function["returns"] != "Int"]
+        others = [name for name, function in self.functions.items() if function["returns"] in STRUCTS]
         if depth > 0 and ty == "Int" and others and chance < 0.45:
             name = random.choice(others)
             if call := self.call(scope, name, depth):
@@ -89,6 +128,10 @@ class Writer:
         if depth > 0 and chance < 0.52:
             if call := self.replaced(scope, ty, depth):
                 return call
+        if ty == "Int" and chance > 0.93 and (array := self.place(scope, random.choice(ARRAYS))):
+            return "call", "Array#len", [("array", "&", array)], False
+        if random.random() < 0.2 and (found := self.from_array(scope, ty, depth)):
+            return found
         place = self.place(scope, ty)
         if ty in MOVE_ONLY:
             if place and random.random() < 0.005:
@@ -96,6 +139,9 @@ class Writer:
             place = None
             if chance < 0.85 and (owner := self.owner(scope, ty)):
                 return owner
+        if ty in ARRAYS:
+            count = random.choice([0, 1, 2, 3, 4]) if depth > -2 else 1
+            return "list", ty, [self.expression(scope, element(ty), depth - 1) for _ in range(count)]
         if ty != "Int":
             if place and random.random() < 0.004 and len(place) == 1:
                 return "move", place[0]
@@ -186,7 +232,17 @@ class Writer:
         if 0.3 <= chance < 0.45:
             ty = random.choice(TYPES)
             value = self.expression(scope, ty, 2)
-            return "let", self.new_name(scope, ty), value
+            return "let", self.new_name(scope, ty), value, ty
+        if chance >= 0.86:
+            array = random.choice(ARRAYS)
+            if place := self.place(scope, array, lambda mode: mode != "&" or random.random() < 0.02):
+                if random.random() < 0.6:
+                    self.held = frozenset({place[0]})
+                    value = self.expression(scope, element(array), 1)
+                    self.held = frozenset()
+                    return "call", ("call", "Array#push", [("array", "&mut ", place), ("value", "", value)], False)
+                path, ty = random.choice(list(inside(element(array))))
+                return "store", place, self.index(scope, place), path, self.expression(scope, ty, 1)
         if 0.45 <= chance < 0.8:
             ty = random.choice(TYPES)
             # Now and then, one that can only be read.
@@ -214,17 +270,24 @@ class Writer:
     def fresh(self, ty):
         if ty == "Int":
             return "int", self.random.randrange(50)
+        if ty in ARRAYS:
+            return "list", ty, [self.fresh(element(ty)) for _ in range(self.random.randint(2, 4))]
         return "struct", ty, [(field, self.fresh(inner)) for field, inner in STRUCTS[ty]]
 
     def main(self):
         self.gone = set()
-        scope = {f"m{n}": (ty, "") for n, ty in enumerate(["Int", *STRUCTS])}
-        body = [("let", name, self.fresh(ty)) for name, (ty, _) in scope.items()]
+        scope = {f"m{n}": (ty, "") for n, ty in enumerate(["Int", *STRUCTS, *ARRAYS])}
+        body = [("let", name, self.fresh(ty), ty) for name, (ty, _) in scope.items()]
         start = list(scope.items())
         body += [self.statement(scope) for _ in range(self.random.randint(2, 7))]
         ends = [("place", (name, *path)) for name, (ty, _) in start if name not in self.gone
                 for path, found in inside(ty) if found == "Int"]
-        return [*body, ("print", ends)] if ends else body
+        if ends:
+            body.append(("print", ends))
+        # Everything that is left in the arrays.
+        body += [("show", (name, *path), found) for name, (ty, _) in start if name not in self.gone
+                 for path, found in inside(ty) if found in ARRAYS]
+        return body
 
 
 def written(e):
@@ -241,6 +304,12 @@ def written(e):
             return f"(({written(left)} {operator} {written(right)}) % 97)"
         case "move", name:
             return f"move {name}"
+        case "list", _, values:
+            return f"[{', '.join(map(written, values))}]"
+        case "index", array, index, path:
+            return ".".join([f"{'.'.join(array)}[{written(index)}]", *path])
+        case "last", array:
+            return f"Array#len(&{'.'.join(array)}) - 1"
         case "less", value, limit:
             return f"{written(value)} < {limit}"
         case ("and" | "or") as word, left, right:
@@ -255,8 +324,19 @@ def line(statement):
     match statement:
         case "print", values:
             return f"print({', '.join(map(written, values))})"
-        case "let", name, value:
-            return f"let {name} = {written(value)}"
+        case "let", name, value, ty:
+            # An empty array has no type of its own.
+            named = f": {ty}" if "[]" in written(value) else ""
+            return f"let {name}{named} = {written(value)}"
+        case "store", array, index, path, value:
+            return f"{written(('index', array, index, path))} = {written(value)}"
+        case "show", array, ty:
+            array = ".".join(array)
+            lists = element(ty) in ARRAYS
+            values = [f"Array#len(&{array})"] if lists else [
+                ".".join([f"{array}[at]", *path]) for path, found in inside(element(ty)) if found == "Int"]
+            return "\n".join(["if true {", "let at = 0", f"while at < Array#len(&{array}) {{",
+                              f"print({', '.join(values)})", "at = at + 1", "}", "}"])
         case "assign", place, value:
             return f"{'.'.join(place)} = {written(value)}"
         case "call", call:
@@ -329,6 +409,20 @@ class Rules:
                 self.need(not self.modes.get(name) and all(place[0] != name for place in reserved))
                 self.moved[name] = object()
                 return self.types[name]
+            case "list", ty, values:
+                for value in values:
+                    self.value(value, reserved)
+                return ty
+            case "last", array:
+                self.need(array[0] not in self.moved)
+                return "Int"
+            case "index", array, index, path:
+                self.need(array[0] not in self.moved)
+                self.value(index, reserved)
+                self.need(array[0] not in self.moved)
+                ty = dict(inside(element(self.type_of(array))))[tuple(path)]
+                self.need(ty not in MOVE_ONLY)
+                return ty
             case "field", value, path:
                 ty = dict(inside(self.value(value, reserved)))[tuple(path)]
                 self.need(ty not in MOVE_ONLY)
@@ -360,7 +454,16 @@ class Rules:
                     self.need(not any((writes or also) and overlap(place, value) for place, also in mine))
                     mine.append((value, writes))
                     ty = self.type_of(value)
-                return ty if name == "replace" else self.functions[name]["returns"]
+                match name:
+                    case "replace":
+                        return ty
+                    case "Array#len":
+                        return "Int"
+                    case "Array#push":
+                        return None
+                    case "Array#remove":
+                        return element(ty)
+                return self.functions[name]["returns"]
 
     def block(self, statements):
         """Whether every path through it returns."""
@@ -380,8 +483,15 @@ class Rules:
                     self.value(value)
             case "call", call:
                 self.value(call)
-            case "let", name, value:
+            case "let", name, value, _:
                 self.types[name] = self.value(value)
+            case "store", array, index, _, value:
+                self.need(self.modes.get(array[0]) != "&" and array[0] not in self.moved)
+                self.value(index)
+                self.value(value)
+                self.need(array[0] not in self.moved)
+            case "show", array, _:
+                self.need(array[0] not in self.moved)
             case "assign", place, value:
                 self.need(self.modes.get(place[0]) != "&")
                 self.need(len(place) == 1 or place[0] not in self.moved)
@@ -426,6 +536,10 @@ def breaks_a_rule(functions, main):
     return False
 
 
+class Panic(Exception):
+    """The program stops with this message."""
+
+
 class Machine:
     """Runs a program. A variable is a container and a key, so a borrow is the same pair
     in another scope. A struct is a dictionary that is copied when read as a value, and
@@ -440,6 +554,11 @@ class Machine:
         for field in path:
             container, key = container[key], field
         return container, key
+
+    def at(self, array, index):
+        if not 0 <= index < len(array):
+            raise Panic("index out of range")
+        return index
 
     def copy(self, value):
         return {field: self.copy(inner) for field, inner in value.items()} if isinstance(value, dict) else value
@@ -465,6 +584,18 @@ class Machine:
                 container, key = scope[name]
                 value, container[key] = container[key], None
                 return value
+            case "list", _, values:
+                return [self.value(value, scope) for value in values]
+            case "last", place:
+                container, key = self.find(scope, place)
+                return len(container[key]) - 1
+            case "index", place, index, path:
+                index = self.value(index, scope)
+                container, key = self.find(scope, place)
+                found = container[key][self.at(container[key], index)]
+                for field in path:
+                    found = found[field]
+                return self.copy(found)
             case "less", value, limit:
                 return self.value(value, scope) < limit
             case "and", left, right:
@@ -474,6 +605,16 @@ class Machine:
             case "call", name, arguments, _:
                 inner = {parameter: self.find(scope, value) if mode else ([self.value(value, scope)], 0)
                          for parameter, mode, value in arguments}
+                if name.startswith("Array#"):
+                    container, key = inner["array"]
+                    array = container[key]
+                    match name:
+                        case "Array#len":
+                            return len(array)
+                        case "Array#push":
+                            return array.append(inner["value"][0][0])
+                        case "Array#remove":
+                            return array.pop(self.at(array, inner["index"][0][0]))
                 if name == "replace":
                     container, key = inner["slot"]
                     old, container[key] = container[key], inner["next"][0][0]
@@ -488,8 +629,30 @@ class Machine:
             match statement:
                 case "print", values:
                     self.printed.append(" ".join(str(self.value(value, scope)) for value in values))
-                case "let", name, value:
+                case "let", name, value, _:
                     scope[name] = [self.value(value, scope)], 0
+                case "store", place, index, path, value:
+                    index = self.value(index, scope)
+                    new = self.value(value, scope)
+                    container, key = self.find(scope, place)
+                    container, key = container[key], self.at(container[key], index)
+                    for field in path:
+                        container, key = container[key], field
+                    container[key] = new
+                case "show", place, ty:
+                    container, key = self.find(scope, place)
+                    for value in container[key]:
+                        if isinstance(value, list):
+                            self.printed.append(str(len(value)))
+                            continue
+                        numbers = []
+                        for path, found in inside(element(ty)):
+                            if found == "Int":
+                                inner = value
+                                for field in path:
+                                    inner = inner[field]
+                                numbers.append(str(inner))
+                        self.printed.append(" ".join(numbers))
                 case "assign", place, value:
                     new = self.value(value, scope)
                     container, key = self.find(scope, place)
@@ -522,20 +685,29 @@ def attack(random, sugu, failure):
 
         refuse = breaks_a_rule(writer.functions, main)
         ran = sugu("run", "a.sg")
-        if ran is None or ran.returncode != refuse:
-            raise failure(f"the model says {'refuse' if refuse else 'accept'}: {ran}\n{text}")
         if refuse:
+            if ran is None or ran.returncode != 1:
+                raise failure(f"the model says refuse: {ran}\n{text}")
             yield {"refused": 1}
             continue
-        machine = Machine(writer.functions)
-        machine.run(main, {})
+        machine, end = Machine(writer.functions), b""
+        try:
+            machine.run(main, {})
+        except Panic as panic:
+            end = f"panic: {panic}\n".encode()
         expected = "".join(f"{printed}\n" for printed in machine.printed).encode()
-        if ran.stdout != expected:
-            raise failure(f"the model prints:\n{expected.decode()}\nSugu prints:\n{ran.stdout.decode()}\n{text}")
-        counts = {"accepted": 1}
+
+        def differs(status, output, errors):
+            """Where a panic happened isn't part of the model."""
+            return status != (101 if end else 0) or output != expected or not errors.startswith(end)
+
+        if ran is None or differs(ran.returncode, ran.stdout, ran.stderr):
+            raise failure(f"the model prints:\n{(expected + end).decode()}\nSugu: {ran}\n{text}")
+        counts = {"accepted": 1, "panicked": int(bool(end))}
         if random.random() < 0.15:
             counts["built"] = 1
-            native = sugu.native("a.sg", "--no-cache")
-            if native != expected:
-                raise failure(f"the model prints:\n{expected.decode()}\nnative:\n{native!r}\n{text}")
+            built = sugu("build", "--no-cache", "a.sg", "-o", "program", seconds=60)
+            native = built and built.returncode == 0 and sugu.start(["./program"])
+            if not native or differs(native.returncode, native.stdout, native.stderr):
+                raise failure(f"the model prints:\n{(expected + end).decode()}\nbuilt: {built}\nnative: {native}\n{text}")
         yield counts
