@@ -202,6 +202,11 @@ class Writer:
             kinds[self.random.randrange(len(kinds))] = "&mut Row"
         return {f"p{n}": kind for n, kind in enumerate(kinds)}
 
+    def shorten(self, row):
+        """Text that grows in every call would soon fill the output."""
+        return [line for field, ty in self.fields if ty == "String"
+                for line in (f"if String#len({row}.{field}) > 500 {{", f'{row}.{field} = ""', "}")]
+
     def with_result(self):
         random = self.random
         kinds = random.choices(["Int", "Int", "Bool", "String", "String"], k=random.randint(0, 9))
@@ -210,7 +215,8 @@ class Writer:
         parameters, gives = {f"q{n}": kind for n, kind in enumerate(kinds)}, random.choice(["Int", "Bool", "String", "String"])
         self.returns = gives
         header = ", ".join(f"{name}: {ty}" for name, ty in parameters.items())
-        body = [*self.block(parameters, 2), self.leave(parameters)]
+        written = [line for name, ty in parameters.items() if ty == "&mut Row" for line in self.shorten(name)]
+        body = [*written, *self.block(parameters, 2), self.leave(parameters)]
         self.returns = None
         self.results.append((parameters, gives))
         return [f"fn g{len(self.results) - 1}({header}) -> {gives} {{", *body, "}"]
@@ -222,10 +228,7 @@ class Writer:
         count, scope = [], dict(parameters)
         if written:
             count = [f"{written}.calls = {written}.calls + 1", f"if {written}.calls > {CALLS} {{", "return", "}"]
-            # Text that grows in every call would soon fill the output.
-            for field, ty in self.fields:
-                if ty == "String":
-                    count += [f"if String#len({written}.{field}) > 500 {{", f'{written}.{field} = ""', "}"]
+            count += self.shorten(written)
             # Only a function that counts may call others.
             scope["calls"] = "none"
         return [f"fn f{n}({header}) {{", *count, *self.block(scope, 2), "}"]
