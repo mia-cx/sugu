@@ -63,11 +63,11 @@ impl Checks {
     pub fn new(cache: Cache) -> Option<Self> {
         Some(Self {
             cache,
-            compiler: compiler("check-v6")?,
+            compiler: compiler("check-v7")?,
         })
     }
 
-    pub fn key(&self, path: &Path, name: &str, source: &str, kind: Kind) -> Digest {
+    pub fn key(&self, path: &Path, name: &str, source: &Digest, kind: Kind) -> Digest {
         // The spelling of the source path appears in native panic messages.
         sha256(&[
             &self.compiler,
@@ -76,7 +76,7 @@ impl Checks {
             b"\0",
             name.as_bytes(),
             b"\0",
-            source.as_bytes(),
+            source,
         ])
     }
 

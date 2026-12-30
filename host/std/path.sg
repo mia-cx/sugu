@@ -1,0 +1,81 @@
+/// Puts one `/` between the two parts, keeping any slashes already there.
+/// An empty folder gives just the name. Only `std::files` checks whether a path is allowed.
+export fn join(folder: String, name: String) -> String {
+    if folder == "" {
+        return name
+    }
+    return folder + "/" + name
+}
+
+test "join leaves the parts as written" {
+    expect(join("a", "b"), "a/b")
+    expect(join("", "b"), "b")
+    expect(join("a", ""), "a/")
+    expect(join("a", "/b"), "a//b")
+    expect(join(".", "../b"), "./../b")
+}
+
+fn nameStart(path: String) -> Int {
+    let slash = 47
+    let i = String#len(path)
+    while i > 0 and String#byteAt(path, i - 1) != slash {
+        i -= 1
+    }
+    return i
+}
+
+/// Everything after the last `/`, or the whole path if there is none.
+export fn name(path: String) -> String {
+    let start = nameStart(path)
+    if start == 0 {
+        return path
+    }
+    return String#slice(path, start, String#len(path))
+}
+
+/// Everything before the last `/`, or `None` if there is none.
+export fn parent(path: String) -> Option<String> {
+    let start = nameStart(path)
+    if start == 0 {
+        return None
+    }
+    return Some(String#slice(path, 0, start - 1))
+}
+
+test "name and parent meet at the last slash" {
+    expect(name("a/été/雪"), "雪")
+    expect(parent("a/été/雪"), Some("a/été"))
+    expect(name("one"), "one")
+    expect(parent("one"), None)
+    expect(name("a/"), "")
+    expect(parent("/b"), Some(""))
+    expect(name(""), "")
+    expect(parent(""), None)
+}
+
+/// The part after the last dot in the name, or `None` if that dot is absent, first or last.
+export fn extension(path: String) -> Option<String> {
+    let dot = 46
+    let start = nameStart(path)
+    let end = String#len(path)
+    let i = end
+    while i > start {
+        i -= 1
+        if String#byteAt(path, i) == dot {
+            if i == start or i == end - 1 {
+                return None
+            }
+            return Some(String#slice(path, i + 1, end))
+        }
+    }
+    return None
+}
+
+test "only the last dot of the name gives an extension" {
+    expect(extension("a.tar.gz"), Some("gz"))
+    expect(extension("a.b/photo"), None)
+    expect(extension("a/.bashrc"), None)
+    expect(extension(".config.雪"), Some("雪"))
+    expect(extension("a.tar."), None)
+    expect(extension("a.b/"), None)
+}

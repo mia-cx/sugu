@@ -1,0 +1,21 @@
+import std::path
+import std::text
+
+fn main() {
+    let line = "photos/été.tar.gz=tag=green"
+    match text#splitOnce(line, separator: "=") {
+        Some(parts) => {
+            let file = parts.before
+            print(path#name(file), parts.after)
+            match path#parent(file) {
+                Some(folder) => print(path#join(folder, "preview.png"))
+                None => print("no folder")
+            }
+            match path#extension(file) {
+                Some(ext) => print(ext)
+                None => print("no extension")
+            }
+        }
+        None => print("no separator")
+    }
+}
