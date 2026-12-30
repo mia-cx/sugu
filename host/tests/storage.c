@@ -6,6 +6,7 @@
 
 typedef union { max_align_t align; size_t bytes; } Header;
 static size_t buffers, peak_buffers, live, peak, checkpoints[2], lines;
+static size_t allocations_between_lines;
 
 static void *grow(void *old, size_t bytes) {
     if (getenv("FAIL_GROW")) return NULL;
@@ -13,6 +14,7 @@ static void *grow(void *old, size_t bytes) {
     size_t previous = old ? header->bytes : 0;
     Header *next = realloc(header, sizeof *next + bytes);
     if (!next) return NULL;
+    if (lines == 1) allocations_between_lines++;
     if (!previous && ++buffers > peak_buffers) peak_buffers = buffers;
     next->bytes = bytes;
     live = live - previous + bytes;
@@ -42,8 +44,11 @@ static int record(int ch, FILE *file) {
 #include "program.c"
 #undef main
 
+_Static_assert(sizeof(void *) != 8 || sizeof(sugu_str) == 16, "String layout");
+
 int main(void) {
     int status = run_sugu();
-    fprintf(stderr, "%zu %zu %zu %zu\n", peak_buffers, checkpoints[0], checkpoints[1], peak);
+    fprintf(stderr, "%zu %zu %zu %zu %zu\n", peak_buffers, checkpoints[0], checkpoints[1], peak,
+            allocations_between_lines);
     return status || buffers || live;
 }

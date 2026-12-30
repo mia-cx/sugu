@@ -13,7 +13,7 @@ use crate::emit_c;
 use crate::incremental::{self, Checks};
 use crate::interface::{Interface, public_imports};
 use crate::ir::{Program, Symbol};
-use crate::native::Unit;
+use crate::native::{Inputs, Unit};
 use crate::{
     Code, CompileError, Diagnostic, Span, ast, fmt, lexer, library, lower, parser, validate,
 };
@@ -78,7 +78,7 @@ fn require_no_alloc(root: &Path, program: &Program) -> Result<(), Error> {
                 Some(Diagnostic::new(
                     Code::NeedsAllocator,
                     span,
-                    "owning, growing or freeing an array requires an allocator",
+                    "creating text or owning, growing or freeing an array requires an allocator",
                 ))
             })
             .collect();
@@ -162,23 +162,33 @@ pub fn compile(path: &Path) -> Result<Program, Error> {
 
 /// Prepares all reachable modules in link order. A checked module still
 /// needs lowering if its object is missing for this C compiler.
-pub fn build_inputs(
-    path: &Path,
-    reuse: bool,
-    no_alloc: bool,
-) -> Result<Vec<(PathBuf, Unit)>, Error> {
+pub fn build_inputs(path: &Path, reuse: bool, no_alloc: bool) -> Result<Inputs, Error> {
     if no_alloc || !path.is_dir() {
         let program = compile(path)?;
         if no_alloc {
             require_no_alloc(path, &program)?;
         }
+        let counted = program
+            .modules
+            .values()
+            .any(crate::ir::Module::computes_text);
         let units = program.modules.iter().map(|(name, module)| {
             let path = source_path(path, name);
             let interfaces = Default::default();
-            let c = emit_c::unit(&program, &interfaces, name, module, &path.to_string_lossy());
+            let c = emit_c::unit(
+                &program,
+                &interfaces,
+                name,
+                module,
+                &path.to_string_lossy(),
+                counted,
+            );
             (path, Unit::Source(c))
         });
-        return Ok(units.collect());
+        return Ok(Inputs {
+            units: units.collect(),
+            counted,
+        });
     }
     let checks = reuse.then(Checks::open).flatten();
     let compiled = package(path, Purpose::Build, checks.as_ref())?;
@@ -315,6 +325,7 @@ fn in_file(path: &Path, error: CompileError) -> Error {
 /// exports prevents publication.
 #[derive(Default)]
 struct Loaded {
+    cached_text: bool,
     files: BTreeMap<Rc<str>, ast::File>,
     interfaces: lower::Interfaces,
     keys: BTreeMap<Rc<str>, Digest>,
@@ -566,6 +577,7 @@ fn reuse(loaded: &mut Loaded, cached: Vec<Hit>, build: bool) -> Option<()> {
     for hit in cached {
         let stale = loaded.files.contains_key(&hit.name);
         if build && !stale {
+            loaded.cached_text |= hit.record.computes_text;
             loaded
                 .units
                 .insert(hit.name.clone(), Unit::Cached(hit.record.c_digest?));
@@ -579,17 +591,23 @@ fn reuse(loaded: &mut Loaded, cached: Vec<Hit>, build: bool) -> Option<()> {
 }
 
 struct Compiled {
+    counted: bool,
     program: Program,
     interfaces: lower::Interfaces,
     units: BTreeMap<Rc<str>, Unit>,
 }
 
 impl Compiled {
-    fn into_inputs(self, root: &Path) -> Vec<(PathBuf, Unit)> {
-        self.units
+    fn into_inputs(self, root: &Path) -> Inputs {
+        let units = self
+            .units
             .into_iter()
             .map(|(name, unit)| (source_path(root, &name), unit))
-            .collect()
+            .collect();
+        Inputs {
+            units,
+            counted: self.counted,
+        }
     }
 }
 
@@ -609,6 +627,7 @@ fn package(root: &Path, purpose: Purpose, checks: Option<&Checks>) -> Result<Com
     // Tests are checked with everything else, and left out of what runs.
     let tests = matches!(purpose, Purpose::Check | Purpose::Test);
     let Loaded {
+        cached_text,
         files,
         interfaces,
         keys,
@@ -656,10 +675,21 @@ fn package(root: &Path, purpose: Purpose, checks: Option<&Checks>) -> Result<Com
     };
     validate::partial(&program, &interfaces)
         .map_err(|error| Error::Internal(format!("invalid IR {error}")))?;
+    let mut counted = cached_text;
     if purpose == Purpose::Build && problems.is_empty() {
         for (name, module) in &program.modules {
+            counted |= module.computes_text();
             let path = source_path(root, name);
-            let c = emit_c::unit(&program, &interfaces, name, module, &path.to_string_lossy());
+            // A cached neighbour can start returning computed text without
+            // changing its public signature. Keep the same ownership rules.
+            let c = emit_c::unit(
+                &program,
+                &interfaces,
+                name,
+                module,
+                &path.to_string_lossy(),
+                true,
+            );
             units.insert(name.clone(), Unit::Source(c));
         }
     }
@@ -686,6 +716,7 @@ fn package(root: &Path, purpose: Purpose, checks: Option<&Checks>) -> Result<Com
         return Err(Error::Program(problems));
     }
     Ok(Compiled {
+        counted,
         program,
         interfaces,
         units,

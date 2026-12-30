@@ -4,10 +4,12 @@
 //! call and block nesting never consumes the host thread's stack. Each call
 //! into the interpreter starts with fresh stacks, fuel, and call depth.
 
+mod text;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::rc::Rc;
+use text::Text;
 
 use crate::diag::Span;
 use crate::ir::{
@@ -39,7 +41,7 @@ pub enum Trap {
 pub enum Value {
     Int(i32),
     Bool(bool),
-    Str(Rc<str>),
+    Str(Text),
     Struct(Box<[Value]>),
     Array(Box<Array>),
     /// Only in parameter slots. Points directly to the owning frame.
@@ -48,7 +50,7 @@ pub enum Value {
     Moved,
 }
 
-/// Default array backing budget per call, independent of the call stack.
+/// Default budget for arrays and computed text per call, separate from the stack.
 pub const DEFAULT_HEAP_LIMIT: usize = 64 << 20;
 
 #[derive(PartialEq, Eq)]
@@ -123,10 +125,26 @@ pub struct Env<'e> {
     /// Receives `print` output.
     pub out: &'e mut dyn Write,
     pub host: &'e mut HostCall<'e>,
-    /// Work budget for statements, loops, array copies and shifts during
-    /// removal. `None` is unlimited.
+    /// Work budget for statements, loops, text, array copies and shifts
+    /// during removal. `None` is unlimited.
     pub fuel: Option<u64>,
     pub heap_limit: usize,
+}
+
+impl Env<'_> {
+    /// Test assertions and embedded calls both send scalars to the host.
+    fn send(&mut self, host: HostId, args: Vec<Value>, span: Span) -> Result<Option<Value>, Trap> {
+        for arg in &args {
+            if let Value::Str(s) = arg {
+                text::charge(&mut self.fuel, s.len())?;
+            }
+        }
+        (self.host)(host, args).map_err(|message| Trap::Host {
+            host,
+            message,
+            span,
+        })
+    }
 }
 
 /// Resolves symbolic calls once, including cycles. Only the interpreter
@@ -339,7 +357,15 @@ pub(crate) fn trace(
         (active.function.path.clone(), error)
     });
     interp.locals.clear();
-    debug_assert_eq!(interp.remaining.get(), interp.env.heap_limit);
+    // A computed string can outlive the stack when returned to the host.
+    let returned_bytes = match &returned {
+        Ok(Some(Value::Str(s @ Text::Computed(_)))) => s.len() + text::BUFFER_OVERHEAD,
+        _ => 0,
+    };
+    debug_assert_eq!(
+        interp.remaining.get() + returned_bytes,
+        interp.env.heap_limit
+    );
     Traced {
         returned,
         fuel: interp.env.fuel,
@@ -389,7 +415,7 @@ impl<'a> Interp<'a, '_> {
             .extend(function.code.locals.iter().map(|local| match local.ty {
                 Ty::Int => Value::Int(0),
                 Ty::Bool => Value::Bool(false),
-                Ty::String => Value::Str(Rc::from("")),
+                Ty::String => Value::Str(Text::Empty),
                 Ty::Struct(_) => Value::Struct(Box::default()),
                 Ty::Array(_) => Value::Moved,
             }));
@@ -468,11 +494,7 @@ impl<'a> Interp<'a, '_> {
                 } => {
                     let a = locals.project(a, origin)?;
                     let b = locals.project(b, origin)?;
-                    compare(a, b, ty, field, self.env.host).map_err(|message| Trap::Host {
-                        host: 0,
-                        message,
-                        span: span.at(origin),
-                    })?;
+                    compare(a, b, ty, field, &mut self.env, span.at(origin))?;
                 }
                 Stmt::Push { place, value, span } => {
                     let path = locals.indices(place, origin)?;
@@ -489,6 +511,14 @@ impl<'a> Interp<'a, '_> {
                 } => self.invoke(callee, args, span.at(origin), Some(*dst))?,
                 Stmt::Assign { dst, value } => {
                     let result = match value {
+                        Rvalue::Text(op, span) => text::evaluate(
+                            op,
+                            locals,
+                            origin,
+                            span.at(origin),
+                            &mut self.env.fuel,
+                            &self.remaining,
+                        )?,
                         Rvalue::EmptyArray(item, _) => Value::Array(Box::new(Array {
                             items: Vec::new(),
                             remaining: self.remaining.clone(),
@@ -550,6 +580,11 @@ impl<'a> Interp<'a, '_> {
                     self.invoke(callee, args, span.at(origin), None)?
                 }
                 Stmt::Print(values) => {
+                    for op in values {
+                        if let Value::Str(s) = read(locals, *op) {
+                            text::charge(&mut self.env.fuel, s.len())?;
+                        }
+                    }
                     for (i, operand) in values.iter().enumerate() {
                         if i > 0 {
                             self.env.out.write_all(b" ").map_err(Trap::Output)?;
@@ -602,6 +637,11 @@ impl<'a> Interp<'a, '_> {
                     let value = value.map(|operand| {
                         consume(&mut self.locals, base, &call.function.strings, operand)
                     });
+                    if self.calls.len() == 1
+                        && let Some(Value::Str(s)) = &value
+                    {
+                        text::charge(&mut self.env.fuel, s.len())?;
+                    }
                     let value = self.leave(value);
                     if self.calls.is_empty() {
                         return Ok(value);
@@ -684,11 +724,7 @@ impl<'a> Interp<'a, '_> {
                     strings,
                 };
                 let args = args.iter().map(|arg| read(caller, arg.value())).collect();
-                let result = (self.env.host)(*host, args).map_err(|message| Trap::Host {
-                    host: *host,
-                    message,
-                    span,
-                })?;
+                let result = self.env.send(*host, args, span)?;
                 if let Some(dst) = dst {
                     *slot_mut(&mut self.locals, dst) =
                         result.expect("the host returns its declared type");
@@ -710,7 +746,10 @@ fn spend(fuel: &mut Option<u64>, cost: u64) -> Result<(), Trap> {
 fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
     Ok(match rvalue {
         Rvalue::Use(_) | Rvalue::Struct { .. } => unreachable!("assignments consume their inputs"),
-        Rvalue::EmptyArray(..) | Rvalue::CopyArray { .. } | Rvalue::Remove { .. } => {
+        Rvalue::Text(..)
+        | Rvalue::EmptyArray(..)
+        | Rvalue::CopyArray { .. }
+        | Rvalue::Remove { .. } => {
             unreachable!("handled during assignment")
         }
         Rvalue::Len(place) => {
@@ -869,7 +908,7 @@ fn read(slots: Slots, operand: Operand) -> Value {
         Operand::Local(id) => slots.get(id).clone(),
         Operand::Int(n) => Value::Int(n),
         Operand::Bool(b) => Value::Bool(b),
-        Operand::Str(id) => Value::Str(Rc::clone(&slots.strings[id])),
+        Operand::Str(id) => Value::Str(Text::Shared(Rc::clone(&slots.strings[id]))),
     }
 }
 
@@ -887,9 +926,16 @@ fn int(value: &Value) -> i32 {
     }
 }
 
-/// Tests compare lengths before looking at elements. Only a scalar difference
+/// Tests compare lengths before looking at elements. Only scalar data
 /// crosses the host boundary, so neither array is cloned.
-fn compare(a: &Value, b: &Value, ty: &Ty, path: &str, host: &mut HostCall) -> Result<(), String> {
+fn compare(
+    a: &Value,
+    b: &Value,
+    ty: &Ty,
+    path: &str,
+    env: &mut Env<'_>,
+    span: Span,
+) -> Result<(), Trap> {
     let field = |name: &str| {
         if path.is_empty() {
             name.to_owned()
@@ -900,17 +946,18 @@ fn compare(a: &Value, b: &Value, ty: &Ty, path: &str, host: &mut HostCall) -> Re
     match (a, b, ty) {
         (Value::Array(a), Value::Array(b), Ty::Array(item)) => {
             let len = |array: &Array| Value::Int(array.items.len() as i32);
-            host(
+            env.send(
                 crate::lower::EXPECT_LENGTH,
                 vec![len(a), len(b), Value::Str(path.into())],
+                span,
             )?;
             for (i, (a, b)) in a.items.iter().zip(&b.items).enumerate() {
-                compare(a, b, item, &format!("{path}[{i}]"), host)?;
+                compare(a, b, item, &format!("{path}[{i}]"), env, span)?;
             }
         }
         (Value::Struct(a), Value::Struct(b), Ty::Struct(def)) => {
             for ((a, b), (name, ty)) in a.iter().zip(b).zip(&def.fields) {
-                compare(a, b, ty, &field(name), host)?;
+                compare(a, b, ty, &field(name), env, span)?;
             }
         }
         _ => {
@@ -920,7 +967,11 @@ fn compare(a: &Value, b: &Value, ty: &Ty, path: &str, host: &mut HostCall) -> Re
                 Ty::String => 2,
                 _ => unreachable!(),
             };
-            host(id, vec![a.clone(), b.clone(), Value::Str(path.into())])?;
+            env.send(
+                id,
+                vec![a.clone(), b.clone(), Value::Str(path.into())],
+                span,
+            )?;
         }
     }
     Ok(())

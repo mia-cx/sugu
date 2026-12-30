@@ -1,0 +1,4 @@
+status 101
+--- stderr
+panic: slice out of range
+  at {program}:2:11

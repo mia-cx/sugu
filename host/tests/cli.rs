@@ -183,7 +183,7 @@ fn native_arrays_free_every_buffer_and_report_growth_failure_at_the_literal() {
 }
 
 #[cfg(target_os = "linux")]
-fn storage(result: &Output) -> [usize; 4] {
+fn storage(result: &Output) -> [usize; 5] {
     String::from_utf8_lossy(&result.stderr)
         .split_whitespace()
         .map(|s| s.parse().unwrap())
@@ -234,6 +234,45 @@ Undo tile 11 pixel 0 red 11 -> 244
 
 #[test]
 #[cfg(target_os = "linux")]
+fn joining_many_parts_allocates_just_the_result() {
+    let fixture = Fixture::new(
+        r#"fn main() {
+    let parts = ["a", "", "é", "b", "c"]
+    print(Array#len(&parts))
+    print(String#join(&parts, " / "))
+}"#,
+    );
+    let program = track_storage(&fixture, &["-O2"]);
+    let result = Command::new(program).output().unwrap();
+    success(&result);
+    assert_eq!(result.stdout, "5\na /  / é / b / c\n".as_bytes());
+    let [.., allocations] = storage(&result);
+    assert_eq!(allocations, 1);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn shared_text_survives_its_first_owner_and_frees_its_last_buffer() {
+    let fixture = Fixture::new(include_str!("../../tests/run/text-owners.sg"));
+    let program = track_storage(
+        &fixture,
+        &["-O1", "-fsanitize=address,undefined", "-no-pie"],
+    );
+    let result = Command::new(program)
+        .env("ASAN_OPTIONS", "detect_leaks=1")
+        .output()
+        .unwrap();
+    success(&result);
+    assert_eq!(
+        result.stdout,
+        b"label 2 label 2 label 2 label 2! row 1\nlabel 2. / label 2!.\n"
+    );
+    let [buffers, ..] = storage(&result);
+    assert!(buffers > 0);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn undo_storage_stays_bounded_before_teardown() {
     let fixture = Fixture::new(UNDO);
     let program = track_storage(&fixture, &["-O2"]);
@@ -244,7 +283,7 @@ fn undo_storage_stays_bounded_before_teardown() {
             .stdout
             .starts_with(b"10000 edits, 8 undo slots\n20000 edits, 8 undo slots\n")
     );
-    let [buffers, halfway, end, peak] = storage(&result);
+    let [buffers, halfway, end, peak, _] = storage(&result);
     eprintln!("undo bytes at 10k {halfway}, at 20k {end}, peak {peak} in {buffers} buffers");
     let tile = 256 * 256 * 4;
     let pixels = (16 + 8) * tile;
