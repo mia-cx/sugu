@@ -10,8 +10,8 @@ static inline uint64_t *sugu_count(sugu_str s) {
     return (uint64_t *)(void *)s.ptr - 1;
 }
 
-static inline sugu_str retain_sugu_str(sugu_str s) {
-    if (s.owned) ++*sugu_count(s);
+static inline const sugu_str *retain_sugu_str(const sugu_str *s) {
+    if (s->owned) ++*sugu_count(*s);
     return s;
 }
 

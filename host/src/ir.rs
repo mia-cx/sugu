@@ -528,14 +528,26 @@ impl Function {
                 Some(Mode::Read | Mode::Mut) => POINTER,
                 _ => aligned(local.ty.layout().size()),
             });
-        let passed = |args: &[Argument], dst: Option<LocalId>| -> usize {
-            let size = |arg: &Argument| match *arg {
-                Argument::Value(value) => aligned(self.operand_ty(value).layout().size()),
-                Argument::Borrow { .. } => POINTER,
-            };
+        let size = |arg: &Argument| match *arg {
+            Argument::Value(value) => aligned(self.operand_ty(value).layout().size()),
+            Argument::Borrow { .. } => POINTER,
+        };
+        let result = |dst: LocalId| aligned(self.locals[dst].ty.layout().size());
+        let passed = |stmt: &Stmt| match stmt {
+            Stmt::Call { args, .. } => args.iter().map(size).sum(),
             // The result may need a place of its own before it is copied to `dst`.
-            let result = dst.map_or(0, |dst| aligned(self.locals[dst].ty.layout().size()));
-            args.iter().map(size).sum::<usize>() + result
+            Stmt::Assign {
+                dst,
+                value: Rvalue::Call { args, .. },
+            } => args.iter().map(size).sum::<usize>() + result(*dst),
+            // The native array helper takes the element by value. A constructor
+            // or removal into a borrow also has no local to hold that value.
+            Stmt::Push { value, .. } => aligned(self.operand_ty(*value).layout().size()),
+            Stmt::Assign {
+                dst,
+                value: Rvalue::Struct { .. } | Rvalue::Remove { .. },
+            } if self.param_modes.get(*dst) == Some(&Mode::Mut) => result(*dst),
+            _ => 0,
         };
         locals.sum::<usize>() + most_passed(&self.body, &passed)
     }
@@ -577,20 +589,15 @@ pub const SMALL_FRAME: usize = 128;
 pub const SMALL_CALL: usize = 256;
 
 /// The largest size among the calls in these statements.
-fn most_passed(stmts: &[Stmt], size: &impl Fn(&[Argument], Option<LocalId>) -> usize) -> usize {
+fn most_passed(stmts: &[Stmt], size: &impl Fn(&Stmt) -> usize) -> usize {
     let most = stmts.iter().map(|stmt| match stmt {
-        Stmt::Call { args, .. } => size(args, None),
-        Stmt::Assign {
-            dst,
-            value: Rvalue::Call { args, .. },
-        } => size(args, Some(*dst)),
         Stmt::If {
             then_body,
             else_body,
             ..
         } => most_passed(then_body, size).max(most_passed(else_body, size)),
         Stmt::Loop(body) => most_passed(body, size),
-        _ => 0,
+        _ => size(stmt),
     });
     most.max().unwrap_or(0)
 }

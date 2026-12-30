@@ -984,11 +984,11 @@ impl<'a> FnLower<'a> {
 
     /// Nothing reads these, so calls with the same type of result share one.
     fn discard(&mut self, ty: Ty) -> LocalId {
-        if ty.needs_drop() {
-            return self.temp(ty);
-        }
         let known = self.discards.iter().find(|id| self.locals[**id].ty == ty);
         if let Some(id) = known {
+            if ty.needs_drop() {
+                self.temps.push(*id);
+            }
             return *id;
         }
         let id = self.temp(ty);

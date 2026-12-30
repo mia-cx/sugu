@@ -33,6 +33,7 @@ fn main() {
     let row = Row(title: "row" + " 1", labels: [Label(name: "label " + String#fromInt(2))])
     let copy = Array#copy(&row.labels)
     let changed = renamed(copy[0])
+    changed = changed
     let saved = edit(&mut row)
     let old = read(&saved)
     saved = ""

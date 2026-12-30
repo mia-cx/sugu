@@ -12,15 +12,19 @@ impl Program {
     /// A function that calls itself `depth` times. Each call keeps a copy of a
     /// struct with this many numbers, and needs it after the inner call.
     fn new(name: &str, numbers: usize, depth: usize) -> Self {
-        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-            .join(format!("stack-{name}-{}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
         let fields: String = (0..numbers).map(|n| format!("f{n}: Int\n")).collect();
         let values: Vec<_> = (0..numbers).map(|n| format!("f{n}: 1")).collect();
         let source = format!(
             "struct Big {{\n{fields}}}\nfn down(b: &Big, n: Int) -> Int {{\nif n == 0 {{ return 0 }}\nlet own = b\nown.f0 = n\nreturn down(&own, n - 1) + own.f0 - n + 1\n}}\nfn main() {{\nlet b = Big({})\nprint(down(&b, {depth}))\n}}\n",
             values.join(", ")
         );
+        Self::from_source(name, &source)
+    }
+
+    fn from_source(name: &str, source: &str) -> Self {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("stack-{name}-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
         fs::write(dir.join("a.sg"), source).unwrap();
         Program(dir)
     }
@@ -128,6 +132,66 @@ fn a_borrowed_struct_costs_no_more_than_a_reference() {
 }
 
 #[test]
+fn borrowed_text_copies_do_not_put_a_whole_struct_on_the_stack() {
+    let fields: String = (0..128).map(|n| format!("f{n}: String\n")).collect();
+    let values: Vec<_> = (0..128).map(|n| format!("f{n}: \"x\"")).collect();
+    let source = format!(
+        r#"
+struct Big {{
+{fields}}}
+fn down(to: &mut Big, from: &Big, n: Int) -> Int {{
+    if n == 0 {{ return 0 }}
+    to = from
+    let left = down(&mut to, &from, n - 1)
+    to = from
+    return left + 1
+}}
+fn main() {{
+    let a = Big({})
+    let b = a
+    b.f0 = String#fromInt(7)
+    print(down(&mut a, &b, 9000), a.f0)
+}}
+"#,
+        values.join(", ")
+    );
+    let program = Program::from_source("borrowed-text", &source);
+    prints(&program.native("8192"), "9000 7\n");
+}
+
+#[test]
+fn pushing_a_borrowed_value_checks_the_stack_for_the_copy() {
+    let fields: String = (0..1000).map(|n| format!("f{n}: Int\n")).collect();
+    let values: Vec<_> = (0..1000).map(|n| format!("f{n}: 1")).collect();
+    let source = format!(
+        r#"
+struct Big {{
+{fields}}}
+fn down(to: &mut Array<Big>, from: &Big, n: Int) -> Int {{
+    if n == 0 {{ return 0 }}
+    let left = down(&mut to, &from, n - 1)
+    if n > 8998 {{ Array#push(&mut to, from) }}
+    return left + 1
+}}
+fn main() {{
+    let b = Big({})
+    let xs: Array<Big> = []
+    print(down(&mut xs, &b, 9000), Array#len(&xs))
+}}
+"#,
+        values.join(", ")
+    );
+    let program = Program::from_source("push-borrow", &source);
+    // A compiler may also elide the whole temporary.
+    let result = program.native("8192");
+    if result.status.success() {
+        prints(&result, "9000 2\n");
+    } else {
+        panics(&result, "out of stack space");
+    }
+}
+
+#[test]
 fn ignored_results_share_their_space() {
     let program = Program::new("ignored", 1_000, 1);
     let source = fs::read_to_string(program.0.join("a.sg")).unwrap();
@@ -136,6 +200,22 @@ fn ignored_results_share_their_space() {
     let source = source.replace("print(down(&b, 1))", &format!("{calls}print(b.f0)"));
     let same = "fn same(b: &Big) -> Big { return b }\n";
     let source = format!("{}{same}{}", &source[..main], &source[main..]);
-    fs::write(program.0.join("a.sg"), source).unwrap();
+    fs::write(program.0.join("a.sg"), &source).unwrap();
     prints(&program.native("8192"), "1\n");
+
+    let source = source
+        .replace("struct Big {", "struct Big {\ntext: String")
+        .replace("Big(f0: 1", "Big(text: \"\", f0: 1")
+        .replace(
+            "return b }",
+            "let copy = b\ncopy.text = String#fromInt(1)\nreturn copy }",
+        );
+    let program = Program::from_source("ignored-text", &source);
+    prints(&program.native("8192"), "1\n");
+    // Only one computed digit fits. Drop it before the next call begins.
+    let mut runtime = sugu::Runtime::new();
+    runtime.set_heap_limit(97);
+    let script = runtime.compile(&source).unwrap();
+    runtime.call(&script, "main", &[]).unwrap();
+    assert_eq!(runtime.take_output(), "1\n");
 }

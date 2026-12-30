@@ -229,6 +229,7 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
                 c,
                 r#"#if defined(SUGU_COUNTED) && !SUGU_COUNTED
 #define retain_{name}(value) (value)
+#define copy_{name}(p, src) (*(p) = *(src))
 #define drop_{name}(p) ((void)(p))
 #define store_{name}(p, ...) (*(p) = (__VA_ARGS__))
 #define take_{name}(p) (*(p))
@@ -236,10 +237,13 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
             );
         }
         if counted && ty.has_text() && !ty.move_only() {
-            let _ = writeln!(c, "static inline {name} retain_{name}({name} value) {{");
+            let _ = writeln!(
+                c,
+                "static inline const {name} *retain_{name}(const {name} *value) {{"
+            );
             for (i, (_, field)) in def.fields.iter().enumerate() {
                 if field.has_text() {
-                    let _ = writeln!(c, "    retain_{}(value.f{i});", c_type(field));
+                    let _ = writeln!(c, "    retain_{}(&value->f{i});", c_type(field));
                 }
             }
             c.push_str("    return value;\n}\n");
@@ -253,6 +257,19 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
             }
             c.push_str("}\n");
         }
+        // A recursive call with two borrows has room for two pointers.
+        // Passing either aggregate by value here could exhaust the stack.
+        if counted && ty.has_text() && !ty.move_only() {
+            let _ = writeln!(
+                c,
+                r#"static inline void copy_{name}({name} *p, const {name} *src) {{
+    if (p == src) return;
+    retain_{name}(src);
+    drop_{name}(p);
+    *p = *src;
+}}"#
+            );
+        }
     }
     if heap && managed(ty, counted) {
         let _ = writeln!(
@@ -263,9 +280,8 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
     return old;
 }}
 static inline void store_{name}({name} *p, {name} next) {{
-    {name} old = *p;
+    drop_{name}(p);
     *p = next;
-    drop_{name}(&old);
 }}"#
         );
         if !ty.owns_array() {
@@ -302,7 +318,7 @@ static inline {item} remove_{name}({name} *a, int32_t i, int line, int col) {{
     }
     if !ty.move_only() {
         let retain = if counted && ty.has_text() {
-            format!("\n    for (int32_t i = 0; i < a.len; ++i) retain_{item}(data[i]);")
+            format!("\n    for (int32_t i = 0; i < a.len; ++i) (void)retain_{item}(&data[i]);")
         } else {
             String::new()
         };
@@ -575,7 +591,19 @@ impl Emitter<'_> {
         self.c.push('\n');
     }
 
-    fn store(&mut self, depth: usize, slot: &str, ty: &Ty, value: &str) {
+    fn store(&mut self, depth: usize, slot: &str, ty: &Ty, value: &Rvalue) {
+        if self.counted && matches!(ty, Ty::Struct(_)) && ty.has_text() && !ty.move_only() {
+            let source = match value {
+                Rvalue::Use(Operand::Local(id)) => Some(self.local(*id)),
+                Rvalue::Field(place) => Some(self.place(place)),
+                _ => None,
+            };
+            if let Some(source) = source {
+                self.line(depth, &format!("copy_{}(&{slot}, &{source});", c_type(ty)));
+                return;
+            }
+        }
+        let value = self.rvalue(value);
         if managed(ty, self.counted) {
             self.line(depth, &format!("store_{}(&{slot}, {value});", c_type(ty)));
         } else {
@@ -609,12 +637,11 @@ impl Emitter<'_> {
                 );
             }
             Stmt::Assign { dst, value } => {
-                let value = self.rvalue(value);
                 self.store(
                     depth,
                     &self.local(*dst),
                     &self.function.locals[*dst].ty,
-                    &value,
+                    value,
                 );
             }
             Stmt::Replace { dst, place, next } => {
@@ -624,7 +651,7 @@ impl Emitter<'_> {
             }
             Stmt::SetField { place, value } => {
                 let (slot, ty) = self.project(place);
-                self.store(depth, &slot, &ty, &self.owned(*value));
+                self.store(depth, &slot, &ty, &Rvalue::Use(*value));
             }
             Stmt::Call { callee, args, span } => {
                 let call = self.call(callee, args, *span);
@@ -858,7 +885,7 @@ impl Emitter<'_> {
 
     fn retain(&self, s: String, ty: &Ty) -> String {
         if self.counted && ty.has_text() {
-            format!("retain_{}({s})", c_type(ty))
+            format!("(*retain_{}(&{s}))", c_type(ty))
         } else {
             s
         }
