@@ -1460,12 +1460,12 @@ lies directly in a folder. An `Entry` has a `name: String`, which is only the la
   move it out of the folder.
 - Something that comes, goes or changes while the folder is read may be in the list or not.
   Each kind is what it was at that moment, and `read` checks again.
-- `list` looks at one folder. Going deeper is up to the script, as above. It can't go in
-  circles, because links aren't followed.
+- `list` looks at one folder and follows no links. Going deeper is up to the script, as above.
 - `--read FOLDER` allows it. Whoever may read every file by its name may know the names, too.
 - A list that is too large for the memory of the script panics with `out of memory`.
 - In a test, the names in the map make the folders: `notes/old/c.txt` gives a folder `notes`
-  with a folder `old` in it. A name that is in the map itself is a file. There are no empty
+  with a folder `old` in it. A name that is in the map itself is a file. An empty map still
+  has the allowed folder, so `list(".")` gives `Ok([])`. There are no other empty
   folders, no links and no other kinds, and names that `read` would refuse don't show up.
 - An app offers it with a function of its own beside the one for [reading](embedding.md).
   Without one, `list` gives `Failed`.
