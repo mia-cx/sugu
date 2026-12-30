@@ -248,7 +248,7 @@ No change may break these limits. They are for a 50,000-line project on heph
 
 Compiled programs and the test runner must be at least as fast as Blood's.
 ([baselines](docs/research/codegen.md#baselines),
-[results after stage 1](docs/research/stage-1.md), [how to measure](bench/README.md))
+[latest results](docs/research/stage-2.md), [how to measure](bench/README.md))
 
 ## Design constraints
 
