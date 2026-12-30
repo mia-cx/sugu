@@ -13,7 +13,7 @@ fn main() -> Int {
 }
 
 fn changed() -> Result<Int, String> {
-    match process#run("git", ["status", "--short"]) {
+    match process#run("git", ["status", "--short", "--untracked-files=all"]) {
         Ok(result) => {
             if result.status != 0 {
                 return Err(result.stderr)
@@ -29,8 +29,16 @@ test "counts the lines that git prints" {
     let clean = process::Output(status: 0, stdout: "", stderr: "")
     let two = process::Output(status: 0, stdout: " M a.sg\n?? b.sg\n", stderr: "")
     let calls = [
-        process::Call(name: "git", args: ["status", "--short"], result: Ok(clean)),
-        process::Call(name: "git", args: ["status", "--short"], result: Ok(two)),
+        process::Call(
+            name: "git",
+            args: ["status", "--short", "--untracked-files=all"],
+            result: Ok(clean),
+        ),
+        process::Call(
+            name: "git",
+            args: ["status", "--short", "--untracked-files=all"],
+            result: Ok(two),
+        ),
     ]
     provide {Programs = &calls} {
         expect(changed(), Ok(0))

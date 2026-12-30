@@ -1391,7 +1391,7 @@ fn main() -> Int {
 }
 
 fn changed() -> Result<Int, String> {
-    match process#run("git", ["status", "--short"]) {
+    match process#run("git", ["status", "--short", "--untracked-files=all"]) {
         Ok(result) => {
             if result.status != 0 {
                 return Err(result.stderr)
@@ -1407,8 +1407,16 @@ test "counts the lines that git prints" {
     let clean = process::Output(status: 0, stdout: "", stderr: "")
     let two = process::Output(status: 0, stdout: " M a.sg\n?? b.sg\n", stderr: "")
     let calls = [
-        process::Call(name: "git", args: ["status", "--short"], result: Ok(clean)),
-        process::Call(name: "git", args: ["status", "--short"], result: Ok(two)),
+        process::Call(
+            name: "git",
+            args: ["status", "--short", "--untracked-files=all"],
+            result: Ok(clean),
+        ),
+        process::Call(
+            name: "git",
+            args: ["status", "--short", "--untracked-files=all"],
+            result: Ok(two),
+        ),
     ]
     provide {Programs = &calls} {
         expect(changed(), Ok(0))
@@ -1471,7 +1479,8 @@ use it at your keyboard.
 - The option stands once for each program, before the path of the script. A program that isn't
   there or that you can't run is a mistake in the command, with status 2.
 - If the program lies in the folder of `--write`, by whatever way, the script doesn't start.
-  It could replace the program with another one.
+  It could replace the program with another one. This is about the program itself and not
+  about what it loads or reads, such as the interpreter behind its `#!` or a `Makefile`.
 - A script whose `main` needs `Programs` doesn't start without the option, and says so.
 - A native program has no such options. It looks a name without `/` up in the `PATH` of its own
   environment, at each call, and anything else is `NotAllowed`. It can do everything that its user can anyway.
