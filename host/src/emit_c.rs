@@ -5,6 +5,7 @@
 //! overflow builtins. Program text only ever appears inside escaped string
 //! literals and is never used as a format string.
 
+use crate::gather::Gather;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -156,7 +157,7 @@ pub(crate) fn unit(
         .flat_map(|function| &function.callees)
         .filter(|callee| *callee.module != *path)
         .map(|callee| (&callee.module, &callee.name))
-        .collect();
+        .gather();
     // Every argument of struct type is in a local. A discarded return
     // value still needs its definition for the imported prototype.
     let locals = module

@@ -5,6 +5,7 @@ use crate::ast::{
     Param, Stmt, TypeDecl, TypeName,
 };
 use crate::diag::{Code, Diagnostic, Span};
+use crate::gather::Gather;
 use crate::ir::Mode;
 use crate::lexer::{EXPORT, MAX_LITERAL_MAGNITUDE, MAX_NESTING, Tok, Token};
 
@@ -47,7 +48,7 @@ impl Parser {
                 (Tok::Enum, Tok::Ident(name)) => Some(name.clone()),
                 _ => None,
             })
-            .collect();
+            .gather();
         Parser {
             enums,
             tokens,

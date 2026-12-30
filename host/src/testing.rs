@@ -79,7 +79,9 @@ pub(crate) fn passes(program: &Executable, watch: bool) -> (Vec<Passed>, Vec<Fai
             tests.push((path.clone(), name.clone(), test.to_string(), origin));
         }
     }
-    tests.sort_by(|(a, .., x), (b, .., y)| (a, x.line, x.col).cmp(&(b, y.line, y.col)));
+    crate::gather::sort_by(&mut tests, &|(a, .., x), (b, .., y)| {
+        (a, x.line, x.col).cmp(&(b, y.line, y.col))
+    });
     let mut failures = Vec::new();
     let mut passed = Vec::new();
     for (module, function, test, span) in tests {
