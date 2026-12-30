@@ -161,11 +161,7 @@ fn a_full_frame_runs_and_one_more_word_refuses_the_whole_program() {
 fn an_unsupported_operation_refuses_the_program_before_any_output() {
     let path =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("skip-{}.sg", std::process::id()));
-    fs::write(
-        &path,
-        "fn main() { print(7)\nlet xs: Map<Int, Int> = Map()\nprint(Map#len(&xs)) }",
-    )
-    .unwrap();
+    fs::write(&path, "fn main() { print(7)\nprintError(8) }").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
         .arg("direct")
         .arg(&path)
@@ -239,6 +235,46 @@ fn main() {
                 format!("panic: out of memory\n  at {}:8:5\n", path.display())
             );
         }
+    }
+    fs::remove_file(path).unwrap();
+}
+
+#[cfg(feature = "direct")]
+#[test]
+fn a_full_map_reuses_a_removed_slot_before_charging_for_growth() {
+    let path =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("map-{}.sg", std::process::id()));
+    // Two strings leave just under 56 KiB. With both fields charged,
+    // 256 entries fit, but the next capacity of 512 does not.
+    let source = r#"struct Label {
+    name: String
+    note: String
+}
+fn main() {
+    let text = "a"
+    for i in 0..25 { text = text + text }
+    let label = Label(name: text, note: String#slice(text, 0, 33554432 - 57344))
+    let labels: Map<Int, Label> = Map()
+    for i in 0..256 { labels[i] = label }
+    Map#remove(&mut labels, 127)
+    labels[-1] = label
+    labels[0] = label
+    print(Map#len(&labels), Map#has(&labels, 127), Map#has(&labels, -1))
+    labels[256] = label
+}"#;
+    fs::write(&path, source).unwrap();
+    for command in ["run", "direct"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .arg(command)
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(101), "{command}: {output:?}");
+        assert_eq!(output.stdout, b"256 false true\n");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            format!("panic: out of memory\n  at {}:15:11\n", path.display())
+        );
     }
     fs::remove_file(path).unwrap();
 }

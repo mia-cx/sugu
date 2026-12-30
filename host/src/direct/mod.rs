@@ -22,9 +22,9 @@ use std::rc::Rc;
 use sugu::Span;
 use sugu::interp::Trap;
 use sugu::ir::{
-    Argument, BinOp, Callee, Function, Mode, Offset, Operand, PANIC_CALL_DEPTH,
-    PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_STACK, PANIC_STATUS,
-    Place, Program, Rvalue, Step, Stmt, Symbol, TextOp, Ty,
+    Argument, BinOp, Callee, Function, MapOp, Mode, Offset, Operand, PANIC_CALL_DEPTH,
+    PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_KEY, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_STACK,
+    PANIC_STATUS, Place, Program, Rvalue, Step, Stmt, Symbol, TextOp, Ty,
 };
 
 // Leave space for the saved frame pointer and return address in 4 KiB.
@@ -103,8 +103,8 @@ impl Code {
         }
         self.argument(2);
         self.address(ARGS[1], base, slot);
-        self.helper(if kind == Kind::List {
-            runtime::move_list as *const () as usize
+        self.helper(if matches!(kind, Kind::List | Kind::Map) {
+            runtime::move_buffer as *const () as usize
         } else if take {
             runtime::move_text as *const () as usize
         } else {
@@ -399,7 +399,7 @@ impl<'p> Body<'_, 'p> {
                     self.code.load(A, A, 0);
                 }
             }
-            Operand::Take(id) if matches!(self.f.locals[id].ty, Ty::Array(_)) => {
+            Operand::Take(id) if matches!(self.f.locals[id].ty, Ty::Array(_) | Ty::Map(_)) => {
                 self.code.load(B, SP, self.locals[id]);
                 self.code.constant(0);
                 self.code.store(A, SP, self.locals[id]);
@@ -410,10 +410,10 @@ impl<'p> Body<'_, 'p> {
         Ok(())
     }
 
-    fn list(&mut self, place: &Place) -> Result<()> {
-        self.address(place)?;
+    fn buffer(&mut self, place: &Place) -> Result<&'p Ty> {
+        let ty = self.address(place)?;
         self.code.load(ARGS[1], ARGS[1], 0);
-        Ok(())
+        Ok(ty)
     }
 
     // Leave the selected address in ARGS[1]. Resolve it only when used,
@@ -433,12 +433,20 @@ impl<'p> Body<'_, 'p> {
                     self.code.address(ARGS[1], ARGS[1], offset);
                     ty.case(i).1.expect("validated payload")
                 }
-                (Ty::Array(item), Step::Index(index, span)) => {
+                (_, Step::Index(index, span)) => {
                     self.code.load(ARGS[1], ARGS[1], 0);
                     self.operand(index)?;
                     self.code.argument(2);
                     self.code.helper(runtime::element as *const () as usize);
-                    self.require(Branch::Address, span, PANIC_INDEX);
+                    // A map subscript has already checked the key and saved its slot.
+                    let item = match ty {
+                        Ty::Array(item) => {
+                            self.require(Branch::Address, span, PANIC_INDEX);
+                            item.as_ref()
+                        }
+                        Ty::Map(types) => &types.value,
+                        _ => unreachable!(),
+                    };
                     self.code.argument(1);
                     item
                 }
@@ -497,17 +505,25 @@ impl<'p> Body<'_, 'p> {
                 self.code.argument(1);
                 self.code.helper(runtime::empty as *const () as usize);
             }
+            Rvalue::EmptyMap(types, _) => {
+                self.code.constant(self.layouts.id(&types.key) as u32);
+                self.code.argument(1);
+                self.code.constant(self.layouts.id(&types.value) as u32);
+                self.code.argument(2);
+                self.code.helper(runtime::empty_map as *const () as usize);
+            }
+            Rvalue::Map { place, op, span } => return self.map(dst, place, *op, *span),
             Rvalue::Len(place) => {
-                self.list(place)?;
+                self.buffer(place)?;
                 self.code.helper(runtime::length as *const () as usize);
             }
             Rvalue::CopyArray { place, span } => {
-                self.list(place)?;
+                self.buffer(place)?;
                 self.code.helper(runtime::copy_list as *const () as usize);
                 self.require(Branch::Nonzero, *span, PANIC_MEMORY);
             }
             Rvalue::Remove { place, index, span } => {
-                self.list(place)?;
+                self.buffer(place)?;
                 self.operand(*index)?;
                 self.code.argument(2);
                 self.code.store(ARGS[1], SP, REMOVE_LIST);
@@ -585,6 +601,56 @@ impl<'p> Body<'_, 'p> {
         Ok(())
     }
 
+    fn map(&mut self, dst: usize, place: &Place, op: MapOp, span: Offset) -> Result<()> {
+        let Ty::Map(types) = self.buffer(place)? else {
+            unreachable!("validated map")
+        };
+        let (helper, arg): (*const (), _) = match op {
+            MapOp::Has(key) => (runtime::has as _, key),
+            MapOp::Index(key) => {
+                self.pointer(ARGS[3], dst);
+                (runtime::index as _, key)
+            }
+            MapOp::Get(key) | MapOp::GetOr(key, _) => (runtime::get as _, key),
+            MapOp::Remove(key) => (runtime::remove as _, key),
+            MapOp::First => (runtime::next as _, Operand::Int(-1)),
+            MapOp::Next(slot) => (runtime::next as _, slot),
+            MapOp::Key(slot) => (runtime::key as _, slot),
+        };
+        self.operand(arg)?;
+        self.code.argument(2);
+        self.code.helper(helper as usize);
+        match op {
+            MapOp::Index(_) => self.require(Branch::Nonzero, span, PANIC_KEY),
+            MapOp::Get(_) | MapOp::Remove(_) | MapOp::GetOr(..) => {
+                let found = self.code.branch(Branch::Address);
+                if let MapOp::GetOr(_, fallback) = op {
+                    self.pointer(ARGS[1], dst);
+                    self.write(fallback)?;
+                } else {
+                    self.variant(dst, 1, None)?;
+                }
+                let end = self.code.branch(Branch::Always);
+                self.code.patch(found);
+                self.code.argument(2);
+                self.pointer(ARGS[1], dst);
+                if !matches!(op, MapOp::GetOr(..)) {
+                    // Some has tag zero and its payload immediately follows.
+                    self.code.constant(0);
+                    self.code.store(A, ARGS[1], 0);
+                    self.code.address(ARGS[1], ARGS[1], 1);
+                }
+                self.code.transfer(
+                    self.layouts.get(&types.value),
+                    matches!(op, MapOp::Remove(_)),
+                );
+                self.code.patch(end);
+            }
+            _ => self.store(dst),
+        }
+        Ok(())
+    }
+
     fn text(&mut self, dst: usize, op: &TextOp, span: Offset) -> Result<()> {
         let (helper, args): (*const (), &[_]) = match *op {
             TextOp::FromInt(n) => (runtime::from_int as _, &[n]),
@@ -597,7 +663,7 @@ impl<'p> Body<'_, 'p> {
                 (runtime::byte_at as _, &[s, index])
             }
             TextOp::Join(ref place, sep) => {
-                self.list(place)?;
+                self.buffer(place)?;
                 self.operand(sep)?;
                 self.code.argument(2);
                 (runtime::join as _, &[])
@@ -713,9 +779,18 @@ impl<'p> Body<'_, 'p> {
                 Stmt::CheckBorrow(place) => {
                     self.address(place)?;
                 }
-                Stmt::Push { place, value, span } => {
-                    self.list(place)?;
-                    self.code.helper(runtime::push as *const () as usize);
+                Stmt::Push { place, value, span }
+                | Stmt::Insert {
+                    place, value, span, ..
+                } => {
+                    self.buffer(place)?;
+                    if let Stmt::Insert { key, .. } = stmt {
+                        self.operand(*key)?;
+                        self.code.argument(2);
+                        self.code.helper(runtime::insert as *const () as usize);
+                    } else {
+                        self.code.helper(runtime::push as *const () as usize);
+                    }
                     self.require(Branch::Address, *span, PANIC_MEMORY);
                     self.code.argument(1);
                     self.write(*value)?;
