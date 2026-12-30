@@ -302,7 +302,7 @@ impl Lexer {
     // Inside a function call, `x: Array < y` compares a variable named Array.
     fn opens_type(&self) -> bool {
         matches!(&self.tokens[..], [.., before, name]
-            if matches!(&name.tok, Tok::Ident(s) if matches!(s.as_str(), "Array" | "Result" | "Option"))
+            if matches!(&name.tok, Tok::Ident(s) if matches!(s.as_str(), "Array" | "Map" | "Result" | "Option"))
                 && (self.brace_depth == 0 || self.paren_depth == 0)
                 && (matches!(before.tok, Tok::Colon | Tok::Arrow | Tok::Amp | Tok::Mut | Tok::TypeOpen)
                     || self.type_depth > 0 && before.tok == Tok::Comma))
