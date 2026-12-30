@@ -31,7 +31,7 @@ A small, statically typed language. It looks like Rust without lifetimes, method
 ## Ownership
 
 - A parameter `x: T` gets its own copy, or the value itself if it has one owner. `x: &T` only reads the caller's value and `x: &mut T` can change it. The caller writes the same mark: `f(x)`, `f(&x)`, `f(&mut x)`. Write it again when passing a borrowed parameter on: `g(&x)`.
-- `&` and `&mut` lend a variable, field or element, never the result of a call. They appear only on parameters, arguments and after `in`.
+- `&` and `&mut` lend a variable, field or element. Put a literal or the result of a call in a variable first. They appear only on parameters, arguments and after `in`.
 - An array has one owner, and so does a struct that holds one, which must be declared `move struct`. Hand over a whole variable with `move x`, also in `return move x`; it is gone until assigned again. A new value needs no `move`.
 - A field or element cannot move out. `replace(&mut slot, next)` puts `next` there and gives back the old value.
 - One call cannot take `&mut x` and also lend or move `x`. While a loop runs over a list, nothing else can change that list.
