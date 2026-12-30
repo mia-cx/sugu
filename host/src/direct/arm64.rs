@@ -5,6 +5,7 @@ const BL: u32 = 0x94000000;
 
 pub(super) const A: u8 = 0;
 pub(super) const B: u8 = 9;
+pub(super) const FUEL: u8 = 19;
 pub(super) const SP: u8 = 31;
 pub(super) const FP: u8 = 29;
 pub(super) const ARGS: &[u8] = &[0, 1, 2, 3, 4, 5, 6, 7];
@@ -96,8 +97,9 @@ impl Code {
         self.emit(0x2b090000); // adds w0,w0,w9
     }
 
-    pub fn decrement_word(&mut self) {
-        self.emit(0xd1000400); // sub x0,x0,#1
+    pub fn charge(&mut self) -> usize {
+        self.emit(0xf1000673); // subs x19,x19,#1
+        self.branch(Branch::Borrow)
     }
 
     pub fn subtract(&mut self) {
@@ -153,6 +155,7 @@ impl Code {
         self.emit(match when {
             Branch::Call => BL,
             Branch::Always => 0x5400000e,     // b.al
+            Branch::Borrow => 0x54000003,     // b.lo
             Branch::NoOverflow => 0x54000007, // b.vc
             Branch::Equal => 0x54000000,      // b.eq
             Branch::NotEqual => 0x54000001,   // b.ne

@@ -2,7 +2,7 @@
 //! between Sugu functions need to wait for the last module.
 mod store;
 use super::stack::{Loan, Sizes, Summary};
-use super::{Code, Helper, Layout, Layouts, MAX_CODE, Result, Runtime, Site, UNSUPPORTED};
+use super::{Code, Fuel, Helper, Layout, Layouts, MAX_CODE, Result, Runtime, Site, UNSUPPORTED};
 use crate::Span;
 use crate::cache::Cache;
 use crate::ir::{Module, Symbol};
@@ -67,7 +67,7 @@ impl Object {
         names: &BTreeMap<Rc<str>, usize>,
         check_stack: bool,
         remaining: usize,
-        metered: bool,
+        entry: Option<&str>,
     ) -> Result<Self> {
         let mut object = Self {
             check_stack,
@@ -76,7 +76,12 @@ impl Object {
         };
         let mut layouts = Layouts::new();
         for name in names.keys() {
-            let start = object.function(&file.functions[name], &mut layouts, metered)?;
+            let fuel = match entry {
+                None => Fuel::Unmetered,
+                Some(root) if root == name.as_ref() => Fuel::Entry,
+                Some(_) => Fuel::Shared,
+            };
+            let start = object.function(&file.functions[name], &mut layouts, fuel)?;
             if object.code.bytes.len() > remaining {
                 return Err("direct generator code limit exceeded");
             }
@@ -129,7 +134,7 @@ pub(super) fn embedded(
         entry,
         &mut Runtime::new(None, 0),
         &functions,
-        |_, names, remaining| Object::generate(file, names, false, remaining, true),
+        |_, names, remaining| Object::generate(file, names, false, remaining, Some(&entry.name)),
     )
 }
 

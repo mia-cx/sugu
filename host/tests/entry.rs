@@ -105,7 +105,8 @@ fn run(xs: Array<Int>, n: Int) -> Array<Int> {
             Err(CallError::OutOfFuel)
         ));
     }
-    rt.set_fuel(1 << 32);
+    // Import costs one. The first statement must see 2^32, not a truncated zero.
+    rt.set_fuel((1 << 32) + 1);
     assert_eq!(
         rt.call_as::<Vec<i32>>(&script, "run", (vec![5], 0))
             .unwrap(),
