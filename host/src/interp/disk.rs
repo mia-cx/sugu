@@ -25,6 +25,7 @@ unsafe extern "C" {
 }
 
 // A wrong number here would follow links without a word, so only checked ones count.
+// `processes.rs` has a few numbers of its own.
 #[cfg(not(any(
     target_os = "macos",
     all(

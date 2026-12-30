@@ -345,8 +345,11 @@ impl Compiler {
         let command = || {
             let mut command = Command::new(&self.program);
             command.args(objects).arg("-o").arg(literal_path(output));
-            // For the remainder of decimal numbers.
-            command.arg("-lm");
+            // For the remainder of decimal numbers. Other programs don't load it, which
+            // costs memory and time at the start. Apple's C library has it inside.
+            if cfg!(target_os = "linux") {
+                command.args(["-Wl,--as-needed", "-lm"]);
+            }
             command
         };
         if cfg!(target_os = "linux") {
