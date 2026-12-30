@@ -68,6 +68,7 @@ class Writer:
             kinds = random.choices(KINDS * 2 + self.types, k=random.randint(1, 5))
             while sum(map(self.words, kinds)) > 8:
                 kinds.pop()
+            kinds = kinds or ["Int"]
             fields = [(f"b{at}", kind) for at, kind in enumerate(kinds)]
             single = random.random() < 0.2 or any(map(self.single, kinds))
             self.structs[f"S{n}"] = fields, single
