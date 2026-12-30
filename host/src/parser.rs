@@ -654,25 +654,32 @@ impl Parser {
     fn expr(&mut self) -> PResult<Expr> {
         self.enter()?;
         let tries = *self.peek() == Tok::Try;
-        let mut expr = self.or()?;
-        if *self.peek() == Tok::Else {
-            let ExprKind::Try(_, instead) = &mut expr.kind else {
-                return Err(self.error(
-                    Code::MisplacedElse,
-                    "`else` belongs to a `try`. Inside a larger expression, put both in parentheses, as in `1 + (try f() else None)`",
-                ));
-            };
-            if !tries || instead.is_some() {
-                return Err(self.error(
-                    Code::MisplacedElse,
-                    "put `else` right after what the `try` stands for, inside the same parentheses",
-                ));
-            }
-            *instead = Some(Box::new(self.instead()?));
-            expr = self.node(expr.kind, expr.span)?;
+        let mut expr = self.or();
+        if *self.peek() == Tok::Else && expr.is_ok() {
+            expr = self.or_else(expr, tries);
         }
         self.depth -= 1;
-        Ok(expr)
+        expr
+    }
+
+    /// Apart from `expr`, so that deep nesting pays no stack for it.
+    #[inline(never)]
+    fn or_else(&mut self, expr: PResult<Expr>, tries: bool) -> PResult<Expr> {
+        let mut expr = expr?;
+        let ExprKind::Try(_, instead) = &mut expr.kind else {
+            return Err(self.error(
+                Code::MisplacedElse,
+                "`else` belongs to a `try`. Inside a larger expression, put both in parentheses, as in `1 + (try f() else None)`",
+            ));
+        };
+        if !tries || instead.is_some() {
+            return Err(self.error(
+                Code::MisplacedElse,
+                "put `else` right after what the `try` stands for, inside the same parentheses",
+            ));
+        }
+        *instead = Some(Box::new(self.instead()?));
+        self.node(expr.kind, expr.span)
     }
 
     /// What a function returns if its `try` fails.

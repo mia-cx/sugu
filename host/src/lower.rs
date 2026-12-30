@@ -1744,6 +1744,7 @@ impl<'a> FnLower<'a> {
 
     /// Everything that runs only if a `try … else` fails. It ends with a `return`, so nothing
     /// that it moves is missing afterwards.
+    #[inline(never)]
     fn give_instead(
         &mut self,
         instead: &ast::Instead,
