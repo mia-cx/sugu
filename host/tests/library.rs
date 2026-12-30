@@ -104,6 +104,26 @@ fn files_and_packages_import_it_in_every_way_of_running() {
 }
 
 #[test]
+fn a_search_never_starts_before_the_text() {
+    // No comparison takes place in these, so nothing else would notice.
+    for call in [
+        r#""ab", part: "", start: -1"#,
+        r#""", part: "long", start: -1"#,
+    ] {
+        let source =
+            format!("import std::text\nfn main() {{\ntext#findFrom({call})\nprint(1)\n}}\n");
+        let dir = Folder::new("find-start", &[("a.sg", &source)]);
+        let ran = dir.sugu(&["run", "a.sg"]);
+        assert_eq!((ran.status.code(), ran.stdout), (Some(101), vec![]));
+        let stderr = String::from_utf8_lossy(&ran.stderr);
+        assert!(
+            stderr.starts_with("panic: index out of range\n  at std::text:"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
 fn a_program_contains_only_what_it_imports() {
     let dir = Folder::new(
         "size",

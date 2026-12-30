@@ -668,8 +668,8 @@ fn main() {
 - `sugu interface std` prints everything the library offers, and `sugu interface std::math`
   one module of it.
 - `std::math` has `min`, `max`, `clamp` and `abs`.
-- `std::text` has `startsWith`, `endsWith`, `contains`, `split`, `lines`, `trim`,
-  `replaceAll` and `parseInt`. They compare exact bytes, like `==`.
+- `std::text` has `startsWith`, `endsWith`, `contains`, `find`, `findFrom`, `split`,
+  `lines`, `trim`, `replaceAll` and `parseInt`. They compare exact bytes, like `==`.
 - No package can have a module called `std`, or a folder of that name with `.sg` files.
 - A panic inside the library names its module as the place, as in `at std::math:45:16`.
 
