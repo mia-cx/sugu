@@ -644,7 +644,7 @@ impl<'a> Interp<'a, '_> {
                     spend(&mut self.env.fuel, 1)?;
                     block.next = 0;
                 } else {
-                    all_started(&self.provided, &self.locals, self.control.len() - 1)?;
+                    all_started(&self.provided, self.control.len() - 1)?;
                     self.control.pop();
                     self.end_provided();
                     if self.control.len() == control_base {
@@ -744,11 +744,17 @@ impl<'a> Interp<'a, '_> {
                             .transpose()
                     };
                     let (files, written) = (owner(files)?, owner(written)?);
-                    let calls = owner(calls)?.map(|list| Expected {
-                        list,
-                        started: 0,
-                        span: span.at(origin),
+                    let calls = calls.as_ref().map(|list| {
+                        let Value::Array(list) = locals.project(list, origin)? else {
+                            unreachable!("validated list")
+                        };
+                        Ok(Expected {
+                            calls: list.items.iter().map(call_parts).collect(),
+                            started: 0,
+                            span: span.at(origin),
+                        })
                     });
+                    let calls = calls.transpose()?;
                     self.control.push(Block {
                         stmts: body,
                         next: 0,
@@ -1072,7 +1078,7 @@ impl<'a> Interp<'a, '_> {
                         .rposition(|block| block.repeat)
                         .expect("the validator rejects both outside a loop");
                     let left = control_base + innermost + 1;
-                    all_started(&self.provided, &self.locals, left)?;
+                    all_started(&self.provided, left)?;
                     self.control.truncate(left);
                     self.end_provided();
                     if matches!(stmt, Stmt::Break) {
@@ -1085,7 +1091,7 @@ impl<'a> Interp<'a, '_> {
                     }
                 }
                 Stmt::Return(value) => {
-                    all_started(&self.provided, &self.locals, control_base)?;
+                    all_started(&self.provided, control_base)?;
                     copying(locals, value, &mut self.env.fuel)?;
                     let value = value.map(|operand| {
                         consume(&mut self.locals, base, &call.function.strings, operand)
@@ -1176,22 +1182,20 @@ impl<'a> Interp<'a, '_> {
         }
         let mut provided = self.provided.iter_mut().rev();
         if let Some(expected) = provided.find_map(|p| p.calls.as_mut()) {
-            let list = calls(&self.locals, &expected.list);
             let given = shown(
                 &Value::Str(name.clone()),
                 args.iter().cloned().map(Value::Str),
             );
-            let Some(call) = list.get(expected.started) else {
+            let Some((wanted, result)) = expected.calls.get(expected.started) else {
                 let message = format!("no more programs were expected, got {given}");
                 return Err(unexpected(message, span));
             };
-            let (wanted, result) = call_parts(call);
-            if wanted != given {
+            if *wanted != given {
                 let message = format!("expected the program {wanted}, got {given}");
                 return Err(unexpected(message, span));
             }
             expected.started += 1;
-            return Ok(result);
+            return Ok(result.clone());
         }
         // Whoever watches sees what was printed before the program does anything.
         self.env.out.flush().map_err(Trap::Output)?;
@@ -1343,14 +1347,6 @@ fn spend(fuel: &mut Option<u64>, cost: u64) -> Result<(), Trap> {
     Ok(())
 }
 
-/// The list that a test expects its programs from.
-fn calls<'l>(locals: &'l [Value], list: &Place) -> &'l [Value] {
-    let Value::Array(list) = locals[list.root].project(&list.path) else {
-        unreachable!("validated list")
-    };
-    &list.items
-}
-
 /// A call as a test would write it.
 fn shown(name: &Value, args: impl Iterator<Item = Value>) -> String {
     let args: Vec<String> = args.map(|arg| crate::testing::written(&arg)).collect();
@@ -1404,11 +1400,11 @@ fn unexpected(message: String, span: Span) -> Trap {
 /// Fails if a `provide` block that ends expected programs which never started. `left` is
 /// how many blocks stay open.
 #[inline]
-fn all_started(provided: &[Provided], locals: &[Value], left: usize) -> Result<(), Trap> {
+fn all_started(provided: &[Provided], left: usize) -> Result<(), Trap> {
     let ending = provided.iter().rev().take_while(|p| p.blocks > left);
     for expected in ending.filter_map(|p| p.calls.as_ref()) {
-        if let Some(call) = calls(locals, &expected.list).get(expected.started) {
-            let message = format!("the program {} never started", call_parts(call).0);
+        if let Some((wanted, _)) = expected.calls.get(expected.started) {
+            let message = format!("the program {wanted} never started");
             return Err(unexpected(message, expected.span));
         }
     }

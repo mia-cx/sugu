@@ -1,5 +1,5 @@
-/// Starting other programs. A script reaches those that whoever starts it allows, with
-/// `sugu --run NAME`. Such a program can do everything that its user can.
+// Starting other programs. A script reaches those that whoever starts it allows, with
+// `sugu --run NAME`. Such a program can do everything that its user can.
 
 /// What a program did.
 export struct Output {

@@ -119,12 +119,13 @@ owned data, is under way.
   every system. The
   [alpha contract](docs/alpha.md) says exactly what works.
 - **Library.** Modules under `std::` ship inside the compiler: `std::files`, `std::input`,
-  `std::math` and `std::text`.
+  `std::math`, `std::process` and `std::text`.
 - **Scripts.** A program takes arguments, reads its input line by line and chooses its exit
   status, so [one](examples/errors.sg) can count the errors of a build in a pipe. Functions
   say that they read with `needs {Input}`. A script reads files only in one folder that
   it was allowed to use, with `sugu --read FOLDER`, and writes them with
-  `--write FOLDER`. [This one](examples/keep.sg) keeps a report. These are the first
+  `--write FOLDER`. [This one](examples/keep.sg) keeps a report. It starts the programs
+  that it was allowed to use, with `--run NAME`. These are the first
   [permissions](docs/research/permissions.md).
 - **Tools.** One program checks, runs, builds, formats and tests, and gives agents errors
   and interfaces as data. `sugu test --faults` shows what tests miss.
@@ -137,15 +138,15 @@ owned data, is under way.
   give them modules with types of their own. [One](examples/photo) lets a script decide how
   the Ditherette engine dithers a photo. It
   is a [prototype](docs/embedding.md) and not a sandbox.
-- **Not started:** JIT, starting programs, plugins, web, Windows, and Sugu
+- **Not started:** JIT, plugins, web, Windows, and Sugu
   written in Sugu.
 
 ## Immediate priority
 
 Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29.
 The language has what it needs for that. Two pieces come next, at the same time: running an
-edited program within 25 ms, and what scripts still need after files and decimals, first
-starting other programs. The standard library grows alongside.
+edited program within 25 ms, and what scripts still need after files, decimals and starting
+programs. The standard library grows alongside.
 Measure again whether Sugu saves tokens, with changes to existing code.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.

@@ -48,9 +48,11 @@ pub enum WriteMode {
     Overwrite,
 }
 
-/// The programs that a test expects to start, in a list of `process::Call`.
+/// The programs that a test expects to start, from its list of `process::Call`.
 pub(super) struct Expected {
-    pub list: super::Place,
+    /// Each as a test would write it, and what it gives. An own copy, because an early way
+    /// out of the block releases the list first.
+    pub calls: Vec<(String, Result<super::Ran, super::RunError>)>,
     /// How many of them have started.
     pub started: usize,
     /// Where the block stands, for those that never did.
