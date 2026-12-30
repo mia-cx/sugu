@@ -32,6 +32,13 @@ fn wide(n: Int) -> Result<Nothing, Report> {
     return Ok()
 }
 
+// Hands on a stored result, which has nothing to copy when it succeeded.
+fn later(n: Int) -> Result<Nothing, Report> {
+    let kept = wide(n)
+    print("kept")
+    return kept
+}
+
 fn owned(n: Int) -> Result<Nothing, Pile> {
     let parts = ["a" + String#fromInt(n), "b"]
     if n == 0 {
@@ -84,7 +91,7 @@ fn main() {
     say(low(-1))
     say(low(10))
     for n in 0..2 {
-        match wide(n) {
+        match later(n) {
             Err(report) => print(report.where, report.line, report.column, report.tries)
             Ok => {}
         }

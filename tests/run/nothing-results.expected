@@ -3,8 +3,10 @@ status 0
 ok
 low
 over 10
+kept
 at 0 1 2 3
 a0 2
+kept
 nothing owned
 counted 2
 over 12

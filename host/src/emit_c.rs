@@ -1146,9 +1146,11 @@ impl Emitter<'_> {
             if borrowed && self.counted && ty.has_text() {
                 self.line(depth, &format!("(void)retain_{}(&{slot});", c_type(ty)));
             }
-            self.line(depth, &format!("if (!{slot}.tag) out->f0 = {slot}.f0;"));
-            if types.error.is_some() {
-                self.line(depth, &format!("else out->f1 = {slot}.f1;"));
+            for (field, payload, when) in [(0, &types.value, "!"), (1, &types.error, "")] {
+                if payload.is_some() {
+                    let copy = format!("if ({when}{slot}.tag) out->f{field} = {slot}.f{field};");
+                    self.line(depth, &copy);
+                }
             }
             self.line(depth, &format!("return {slot}.tag;"));
             return;
