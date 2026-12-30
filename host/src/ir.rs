@@ -157,7 +157,7 @@ impl Members {
     }
 }
 
-/// Result has two payloads. Option's second alternative, None, has no payload.
+/// Result has a payload for the error and mostly one for the success. Option's second alternative, None, has no payload.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Variants {
     /// `None` for `Nothing`, which only a result can have.
@@ -461,7 +461,12 @@ pub struct Services(u8);
 impl Services {
     pub const INPUT: Self = Self(1);
     pub const FILE_READ: Self = Self(2);
-    const NAMES: [(&str, Self); 2] = [("Input", Self::INPUT), ("FileRead", Self::FILE_READ)];
+    pub const FILE_WRITE: Self = Self(4);
+    const NAMES: [(&str, Self); 3] = [
+        ("Input", Self::INPUT),
+        ("FileRead", Self::FILE_READ),
+        ("FileWrite", Self::FILE_WRITE),
+    ];
 
     pub fn named(name: &str) -> Option<Self> {
         let found = Self::NAMES.iter().find(|(known, _)| *known == name);
@@ -660,6 +665,13 @@ pub enum Rvalue {
     ReadLine(Offset),
     /// The text of the file with this name, or a number that says why not.
     ReadFile(Operand, Offset),
+    /// Gives a file a text. The error is a number that says why not.
+    WriteFile {
+        name: Operand,
+        text: Operand,
+        overwrite: bool,
+        span: Offset,
+    },
     EmptyArray(Ty, Offset),
     EmptyMap(Rc<MapTypes>, Offset),
     Map {
@@ -785,11 +797,12 @@ pub enum Stmt {
         /// Whether they go to standard error.
         error: bool,
     },
-    /// Everything in the body reads this text as its input, and its files from this map.
-    /// Only in tests.
+    /// Everything in the body reads this text as its input, its files from one map and
+    /// writes them to another or the same. Only in tests.
     Provide {
         text: Option<Operand>,
         files: Option<Place>,
+        written: Option<Place>,
         body: Vec<Stmt>,
     },
     If {
@@ -932,7 +945,7 @@ impl Function {
             }
             Stmt::Assign {
                 dst,
-                value: Rvalue::ReadLine(_) | Rvalue::ReadFile(..),
+                value: Rvalue::ReadLine(_) | Rvalue::ReadFile(..) | Rvalue::WriteFile { .. },
             } => result(*dst),
             Stmt::Assign {
                 dst,

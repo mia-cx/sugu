@@ -156,6 +156,7 @@ fn run_one(
         err: None,
         input: None,
         files: None,
+        writer: None,
         host: &mut expect,
         fuel: Some(limit),
         heap_limit: interp::DEFAULT_HEAP_LIMIT,

@@ -5,7 +5,7 @@ use std::fs::{self, File};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Prints the text of each named file, or why there is none.
@@ -31,17 +31,56 @@ fn why(reason: files::ReadError) -> String {
 }
 "#;
 
-/// A program beside the folder `in`, which it may read.
-struct Program(PathBuf);
+/// Writes each named file with the text after it. `+` in front of a name overwrites.
+const WRITE: &str = r#"
+import std::files
+fn main(args: Array<String>) {
+    let at = 1
+    while at < Array#len(&args) {
+        let name = args[at - 1]
+        let done: Result<Nothing, files::WriteError> = Ok()
+        if String#len(name) > 0 and String#slice(name, 0, 1) == "+" {
+            done = files#overwrite(String#slice(name, 1, String#len(name)), args[at])
+        } else {
+            done = files#create(name, args[at])
+        }
+        match done {
+            Ok => print("Ok")
+            Err(reason) => print(why(reason))
+        }
+        at = at + 2
+    }
+}
+fn why(reason: files::WriteError) -> String {
+    match reason {
+        Disallowed => return "Disallowed"
+        Missing => return "Missing"
+        AlreadyExists => return "AlreadyExists"
+        NotAFile => return "NotAFile"
+        TooLarge => return "TooLarge"
+        Failed => return "Failed"
+    }
+}
+"#;
+
+/// A program beside the folder `in`, which it may use.
+struct Program {
+    dir: PathBuf,
+    option: &'static str,
+}
 
 impl Program {
     fn new(name: &str) -> Self {
+        Self::with(name, SHOW, "--read")
+    }
+
+    fn with(name: &str, source: &str, option: &'static str) -> Self {
         let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("files-{name}-{}", std::process::id()));
         fs::create_dir_all(dir.join("in/sub")).unwrap();
-        fs::write(dir.join("a.sg"), SHOW).unwrap();
+        fs::write(dir.join("a.sg"), source).unwrap();
         fs::write(dir.join("secret"), "secret").unwrap();
-        let program = Program(dir);
+        let program = Program { dir, option };
         let built = program.sugu(&["build", "a.sg", "-o", "a"]);
         assert!(built.status.success(), "{}", text(&built.stderr));
         program
@@ -49,8 +88,8 @@ impl Program {
 
     fn sugu(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_sugu"))
-            .current_dir(&self.0)
-            .env("XDG_CACHE_HOME", self.0.join(".caches"))
+            .current_dir(&self.dir)
+            .env("XDG_CACHE_HOME", self.dir.join(".caches"))
             .args(args)
             .output()
             .unwrap()
@@ -58,13 +97,15 @@ impl Program {
 
     fn script(&self) -> Command {
         let mut script = Command::new(env!("CARGO_BIN_EXE_sugu"));
-        script.current_dir(&self.0).args(["--read", "in", "./a.sg"]);
+        script
+            .current_dir(&self.dir)
+            .args([self.option, "in", "./a.sg"]);
         script
     }
 
     fn native(&self) -> Command {
-        let mut native = Command::new(self.0.join("a"));
-        native.current_dir(self.0.join("in"));
+        let mut native = Command::new(self.dir.join("a"));
+        native.current_dir(self.dir.join("in"));
         native
     }
 
@@ -80,14 +121,41 @@ impl Program {
         script
     }
 
+    /// What each version prints for these names and texts. `reset` puts the folder back
+    /// between the two.
+    fn write(&self, pairs: &[(&str, &str)], reset: impl Fn()) -> Vec<String> {
+        let args: Vec<&str> = pairs
+            .iter()
+            .flat_map(|(name, text)| [*name, *text])
+            .collect();
+        let [script, native] = [self.script(), self.native()].map(|mut command| {
+            reset();
+            let output = command.args(&args).output().unwrap();
+            assert_eq!(text(&output.stderr), "");
+            text(&output.stdout)
+        });
+        assert!(script == native, "script: {script}native: {native}");
+        script.lines().map(String::from).collect()
+    }
+
+    /// Everything in the folder, also what is hidden.
+    fn listed(&self) -> Vec<String> {
+        let names = fs::read_dir(self.inside("")).unwrap();
+        let mut names: Vec<String> = names
+            .map(|n| n.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
     fn inside(&self, name: &str) -> PathBuf {
-        self.0.join("in").join(name)
+        self.dir.join("in").join(name)
     }
 }
 
 impl Drop for Program {
     fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
+        fs::remove_dir_all(&self.dir).unwrap();
     }
 }
 
@@ -113,7 +181,7 @@ fn a_file_gives_exactly_its_text() {
 #[test]
 fn a_name_never_leads_out_of_the_folder() {
     let program = Program::new("names");
-    let secret = program.0.join("secret");
+    let secret = program.dir.join("secret");
     fs::write(program.inside("file"), "file").unwrap();
     symlink(&secret, program.inside("out")).unwrap();
     symlink("file", program.inside("within")).unwrap();
@@ -181,7 +249,7 @@ fn only_regular_files_of_a_limited_size_are_read() {
 #[test]
 fn swapping_a_folder_for_a_link_never_shows_what_is_outside() {
     let program = Program::new("swap");
-    let outside = program.0.join("outside");
+    let outside = program.dir.join("outside");
     fs::create_dir(&outside).unwrap();
     fs::write(outside.join("file"), "secret").unwrap();
     fs::write(program.inside("sub/file"), "public").unwrap();
@@ -243,7 +311,7 @@ fn a_script_needs_permission_and_a_native_program_its_own_folder() {
         assert_eq!(found, (Some(status), stdout.into()), "{args:?}");
     }
     // A pipe that nobody writes to is no folder, and nothing waits for it.
-    let pipe = program.0.join("pipe");
+    let pipe = program.dir.join("pipe");
     assert!(
         Command::new("mkfifo")
             .arg(&pipe)
@@ -254,7 +322,270 @@ fn a_script_needs_permission_and_a_native_program_its_own_folder() {
     let output = program.sugu(&["--read", "pipe", "a.sg", "file"]);
     assert_eq!(output.status.code(), Some(2));
     // The way to the folder may lead through a link, because the caller chose it.
-    symlink("in", program.0.join("chosen")).unwrap();
+    symlink("in", program.dir.join("chosen")).unwrap();
     let output = program.sugu(&["--read", "chosen", "a.sg", "file"]);
     assert_eq!(text(&output.stdout), "4 file\n");
+}
+
+#[test]
+fn create_never_changes_a_file_and_overwrite_replaces_it() {
+    let program = Program::with("write", WRITE, "--write");
+    let reset = || {
+        for name in ["new", "fresh", "sub/deep"] {
+            let _ = fs::remove_file(program.inside(name));
+        }
+        fs::write(program.inside("old"), "old").unwrap();
+        fs::set_permissions(program.inside("old"), fs::Permissions::from_mode(0o640)).unwrap();
+    };
+    let long = "é\r\n".repeat(20_000);
+    let done = program.write(
+        &[
+            ("new", &long),
+            ("new", "again"),
+            ("old", "again"),
+            ("+old", "changed"),
+            ("+fresh", ""),
+            ("sub/deep", "deep"),
+            ("none/deep", "deep"),
+            ("+none/deep", "deep"),
+            ("old/deep", "deep"),
+            ("sub", ""),
+            ("+sub", ""),
+        ],
+        reset,
+    );
+    let wanted = [
+        "Ok",
+        "AlreadyExists",
+        "AlreadyExists",
+        "Ok",
+        "Ok",
+        "Ok",
+        "Missing",
+        "Missing",
+        "Missing",
+        "AlreadyExists",
+        "NotAFile",
+    ];
+    assert_eq!(done, wanted);
+    let read = |name: &str| fs::read_to_string(program.inside(name)).unwrap();
+    assert_eq!(read("new"), long);
+    assert_eq!(
+        [read("old"), read("fresh"), read("sub/deep")],
+        ["changed", "", "deep"]
+    );
+    let mode = |name: &str| {
+        fs::metadata(program.inside(name))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777
+    };
+    assert_eq!(mode("old"), 0o640);
+    assert_eq!(mode("new") & 0o600, 0o600);
+    assert_eq!(program.listed(), ["fresh", "new", "old", "sub"]);
+}
+
+#[test]
+fn a_write_never_leaves_the_folder_or_follows_a_link() {
+    let program = Program::with("write-names", WRITE, "--write");
+    let secret = program.dir.join("secret");
+    symlink(&secret, program.inside("out")).unwrap();
+    symlink("..", program.inside("up")).unwrap();
+    symlink("nowhere", program.inside("broken")).unwrap();
+    let before = program.listed();
+    let absolute = secret.to_str().unwrap();
+    let names = [
+        "../secret",
+        absolute,
+        "sub/../file",
+        "./file",
+        "file/",
+        "",
+        "up/secret",
+        "up/new",
+    ];
+    for name in names {
+        let changed = format!("+{name}");
+        let done = program.write(&[(name, "x"), (&changed, "x")], || ());
+        assert_eq!(done, ["Disallowed", "Disallowed"], "{name}");
+    }
+    for name in ["out", "broken"] {
+        let changed = format!("+{name}");
+        let done = program.write(&[(name, "x"), (&changed, "x")], || ());
+        assert_eq!(done, ["AlreadyExists", "Disallowed"], "{name}");
+    }
+    assert_eq!(fs::read_to_string(&secret).unwrap(), "secret");
+    assert_eq!(program.listed(), before);
+    assert!(!program.dir.join("new").exists() && !program.inside("nowhere").exists());
+}
+
+#[test]
+fn swapping_a_folder_for_a_link_never_writes_outside() {
+    let program = Program::with("write-swap", WRITE, "--write");
+    let outside = program.dir.join("outside");
+    fs::create_dir(&outside).unwrap();
+    let (real, link) = (program.inside("real"), program.inside("link"));
+    let place = program.inside("sub");
+    symlink(&outside, &link).unwrap();
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                fs::rename(&place, &real).unwrap();
+                fs::rename(&link, &place).unwrap();
+                fs::rename(&place, &link).unwrap();
+                fs::rename(&real, &place).unwrap();
+            }
+        });
+        let args = ["+sub/file", "text"].repeat(4_000);
+        let outputs = [program.script(), program.native()]
+            .map(|mut command| command.args(&args).output().unwrap());
+        done.store(true, Ordering::Relaxed);
+        for output in outputs {
+            let printed = text(&output.stdout);
+            for wanted in ["Ok", "Disallowed"] {
+                assert!(printed.lines().any(|line| line == wanted), "no {wanted}");
+            }
+        }
+    });
+    assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
+}
+
+#[test]
+fn a_reader_sees_whole_texts_also_when_the_writer_is_killed() {
+    let source = r#"
+import std::files
+fn main() {
+    let texts = ["a", "b"]
+    for i in 0..18 {
+        texts[0] = texts[0] + texts[0]
+        texts[1] = texts[1] + texts[1]
+    }
+    let at = 0
+    while true {
+        match files#overwrite("file", texts[at]) {
+            Ok => at = 1 - at
+            Err(reason) => return
+        }
+    }
+}
+"#;
+    let program = Program::with("whole", source, "--write");
+    let file = program.inside("file");
+    for mut command in [program.script(), program.native()] {
+        fs::write(&file, "a".repeat(1 << 18)).unwrap();
+        let mut writer = command.stdout(Stdio::null()).spawn().unwrap();
+        let mut seen = [0; 2];
+        while seen.iter().min() < Some(&300) {
+            let found = fs::read(&file).unwrap();
+            assert_eq!(found.len(), 1 << 18);
+            assert!(found.iter().all(|byte| *byte == found[0]));
+            seen[usize::from(found[0] == b'b')] += 1;
+        }
+        // Stopped by force, somewhere in between.
+        writer.kill().unwrap();
+        writer.wait().unwrap();
+        let found = fs::read(&file).unwrap();
+        assert!(found.len() == 1 << 18 && found.iter().all(|byte| *byte == found[0]));
+        for name in program.listed() {
+            let hidden = name.starts_with(".sugu-");
+            assert!(hidden || ["file", "sub"].contains(&name.as_str()), "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_write_that_fails_changes_nothing_and_leaves_nothing() {
+    let program = Program::with("fails", WRITE, "--write");
+    let old = program.inside("old");
+    fs::write(&old, "old").unwrap();
+    // Nobody reads from the pipe, and nobody listens on the socket's name.
+    let made = Command::new("mkfifo").arg(program.inside("pipe")).status();
+    assert!(made.unwrap().success());
+    let _socket = UnixListener::bind(program.inside("s")).unwrap();
+    let done = program.write(&[("+pipe", "x"), ("+s", "x"), ("pipe", "x")], || ());
+    assert_eq!(done, ["NotAFile", "NotAFile", "AlreadyExists"]);
+
+    // A limit for files acts like a full disk once its signal is ignored.
+    let long = "x".repeat(100_000);
+    for command in [program.script(), program.native()] {
+        let mut limited = Command::new("sh");
+        limited
+            .args(["-c", "trap '' XFSZ; ulimit -f 8; exec \"$@\"", "sh"])
+            .arg(command.get_program())
+            .args(command.get_args())
+            .current_dir(command.get_current_dir().unwrap())
+            .args(["+old", &long, "new", &long, "+old", "short"]);
+        let output = limited.output().unwrap();
+        assert_eq!(text(&output.stdout), "Failed\nFailed\nOk\n");
+        assert_eq!(fs::read_to_string(&old).unwrap(), "short");
+    }
+    let names = ["old", "pipe", "s", "sub"];
+    assert_eq!(program.listed(), names);
+
+    // The administrator may write everywhere.
+    fs::set_permissions(&old, fs::Permissions::from_mode(0o444)).unwrap();
+    if File::options().write(true).open(&old).is_err() {
+        assert_eq!(program.write(&[("+old", "x")], || ()), ["Failed"]);
+        assert_eq!(fs::read_to_string(&old).unwrap(), "short");
+        let folder = program.inside("sub");
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
+        assert_eq!(
+            program.write(&[("sub/a", "x"), ("+sub/a", "x")], || ()),
+            ["Failed", "Failed"]
+        );
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    assert_eq!(program.listed(), names);
+}
+
+#[test]
+fn reading_and_writing_are_allowed_apart() {
+    let source = r#"
+import std::files
+fn main(args: Array<String>) {
+    match files#read("from") {
+        Ok(text) => match files#overwrite("to", text + "!") {
+            Ok => print("copied")
+            Err(reason) => print("not written")
+        }
+        Err(reason) => print("not read")
+    }
+}
+"#;
+    let program = Program::with("apart", source, "--write");
+    fs::write(program.inside("from"), "text").unwrap();
+    for (options, status, wanted) in [
+        (&["--write", "in"][..], 2, "`--read FOLDER`"),
+        (&["--read", "in"], 2, "`--write FOLDER`"),
+        (&["--read", "in", "--write", "in/sub"], 0, "copied"),
+        (&["run", "--write", "in/sub", "--read", "in"], 0, "copied"),
+        (&["--read", "in", "--write", "in"], 0, "copied"),
+        (
+            &["--write", "in", "--write", "in"],
+            2,
+            "`--write` is given more than once",
+        ),
+        (
+            &["--read", "in", "--write", "none"],
+            2,
+            "cannot write in `none`",
+        ),
+        (&["--read", "in", "--write"], 2, "`--write` needs a FOLDER"),
+    ] {
+        let mut args = options.to_vec();
+        if options.last() != Some(&"--write") {
+            args.push("a.sg");
+        }
+        let output = program.sugu(&args);
+        let shown = text(&output.stdout) + &text(&output.stderr);
+        assert_eq!(output.status.code(), Some(status), "{args:?}: {shown}");
+        assert!(shown.contains(wanted), "{args:?}: {shown}");
+    }
+    assert_eq!(
+        fs::read_to_string(program.inside("sub/to")).unwrap(),
+        "text!"
+    );
+    assert_eq!(fs::read_to_string(program.inside("to")).unwrap(), "text!");
 }
