@@ -8,8 +8,8 @@ use std::path::Path;
 use crate::cache::{Cache, Digest, sha256};
 use crate::diag::Span;
 use crate::interface::Interface;
-use crate::ir::{Function, Module, Services};
-use crate::lower::Interfaces;
+use crate::ir::{Module, Services};
+use crate::lower::{self, Interfaces};
 use crate::{ast, native};
 
 pub struct Checks {
@@ -29,14 +29,22 @@ pub enum Kind {
 /// What starting a program needs to know about `main`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry {
+    /// What the program starts with, which calls `main` if that may fail.
+    pub function: &'static str,
     pub origin: Span,
     pub takes_arguments: bool,
     pub needs: Services,
 }
 
+/// What a program can start with, as the cache numbers them.
+const ENTRIES: [&str; 2] = ["main", lower::START];
+
 impl Entry {
-    pub fn new(main: &Function) -> Self {
+    pub fn new(module: &Module) -> Self {
+        let function = lower::entry(&module.functions);
+        let main = &module.functions[function];
         Self {
+            function,
             origin: main.origin,
             takes_arguments: !main.param_modes.is_empty(),
             needs: main.needs,
@@ -63,7 +71,7 @@ impl Checks {
     pub fn new(cache: Cache) -> Option<Self> {
         Some(Self {
             cache,
-            compiler: compiler("check-v7")?,
+            compiler: compiler("check-v8")?,
         })
     }
 
@@ -102,12 +110,13 @@ impl Checks {
             [1, data @ ..] => {
                 let (line, data) = data.split_first_chunk()?;
                 let (col, data) = data.split_first_chunk()?;
-                let ([arguments, needs], data) = data.split_first_chunk()?;
+                let ([function, arguments, needs], data) = data.split_first_chunk()?;
                 let origin = Span {
                     line: u32::from_le_bytes(*line),
                     col: u32::from_le_bytes(*col),
                 };
                 let entry = Entry {
+                    function: ENTRIES.get(usize::from(*function))?,
                     origin,
                     takes_arguments: *arguments == 1,
                     needs: Services::from_bits(*needs),
@@ -154,15 +163,18 @@ impl Checks {
         } else {
             bytes.push(0);
         }
-        match module.functions.get("main").filter(|_| name == "main") {
-            Some(main) => {
-                let entry = Entry::new(main);
+        match name == "main" && module.functions.contains_key("main") {
+            true => {
+                let entry = Entry::new(module);
                 bytes.push(1);
                 bytes.extend_from_slice(&entry.origin.line.to_le_bytes());
                 bytes.extend_from_slice(&entry.origin.col.to_le_bytes());
-                bytes.extend([u8::from(entry.takes_arguments), entry.needs.bits()]);
+                let function = ENTRIES.iter().position(|name| *name == entry.function);
+                let function = function.expect("one of the two") as u8;
+                let arguments = u8::from(entry.takes_arguments);
+                bytes.extend([function, arguments, entry.needs.bits()]);
             }
-            None => bytes.push(0),
+            false => bytes.push(0),
         }
         // Check for changed declarations without parsing every interface.
         let count = interface.exports.len() + interface.types.len();

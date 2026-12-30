@@ -151,7 +151,7 @@ pub fn module(
                 if let Some(Some(sig)) = sigs.get("main")
                     && !starts_program(sig)
                 {
-                    let message = "`main` takes nothing or one `Array<String>`, and returns nothing or an Int";
+                    let message = "`main` takes nothing or one `Array<String>`, and returns nothing, an Int or a `Result<Nothing, String>`";
                     errors.push(Diagnostic::new(Code::InvalidMain, main.span, message));
                 }
             }
@@ -235,6 +235,17 @@ pub fn module(
             }
         }
     }
+    let main = scope.functions.get("main").and_then(Option::as_ref);
+    if let Some(main) = main.filter(|main| require_main && complete && may_fail(main)) {
+        let span = decls
+            .iter()
+            .find(|f| f.name == "main")
+            .expect("it has a signature")
+            .span;
+        let (function, used) = lower_start(&scope, main, span, &mut strings, &mut built_ins);
+        functions.insert(START.into(), function);
+        uses.insert(START.into(), used);
+    }
     if complete {
         // A broken body hides what it uses, so the others would get false errors.
         errors.extend(settle_needs(file, tests, &uses, &mut functions));
@@ -260,7 +271,62 @@ pub fn module(
 fn starts_program(main: &Signature) -> bool {
     let arguments = matches!((main.params.as_slice(), main.modes.as_slice()),
         ([(_, Ty::Array(item))], [Mode::Value]) if **item == Ty::String);
-    (main.params.is_empty() || arguments) && matches!(main.ret, None | Some(Ty::Int))
+    let returns = matches!(main.ret, None | Some(Ty::Int)) || may_fail(main);
+    (main.params.is_empty() || arguments) && returns
+}
+
+/// Whether `main` returns `Result<Nothing, String>`.
+fn may_fail(main: &Signature) -> bool {
+    matches!(&main.ret, Some(Ty::Variant(types))
+        if types.value.is_none() && types.error == Some(Ty::String))
+}
+
+/// No source can write this name. A program whose `main` may fail starts here.
+pub(crate) const START: &str = "0main";
+
+/// The function that a program starts with, in its main module.
+pub(crate) fn entry(functions: &BTreeMap<Rc<str>, Function>) -> &'static str {
+    match functions.contains_key(START) {
+        true => START,
+        false => "main",
+    }
+}
+
+/// Calls `main`, says what went wrong and turns it into the exit status.
+fn lower_start(
+    scope: &Scope,
+    main: &Signature,
+    span: Span,
+    strings: &mut Vec<Rc<str>>,
+    built_ins: &mut Vec<BuiltIn>,
+) -> (Function, Vec<Use>) {
+    let (takes, gives) = match main.params.is_empty() {
+        true => ("", ""),
+        false => ("args: Array<String>", "move args"),
+    };
+    let source = format!(
+        "fn start({takes}) -> Int {{
+            match main({gives}) {{
+                Ok => return 0
+                Err(message) => {{
+                    printError(message)
+                    return 1
+                }}
+            }}
+        }}"
+    );
+    let mut tokens = crate::lexer::lex(&source);
+    for token in &mut tokens {
+        token.span = span;
+    }
+    let file = crate::parser::parse(tokens).expect("it parses");
+    let decl = &file.functions[0];
+    let sig = signature(decl, &[], &[], &scope.types);
+    let sig = sig.unwrap_or_else(|_| unreachable!("it has plain types"));
+    match lower_function(scope, decl, &sig, strings, built_ins, false) {
+        Ok(lowered) => lowered,
+        Err(error) => unreachable!("it fits every such `main`: {error:?}"),
+    }
 }
 
 /// One place in a function that may use a service.

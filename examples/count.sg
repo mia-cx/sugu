@@ -1,15 +1,10 @@
 import std::files
 import std::path
 
-fn main() -> Int {
-    match count(".") {
-        Ok(files) => print(files, "files")
-        Err(reason) => {
-            printError("cannot look into every folder")
-            return 1
-        }
-    }
-    return 0
+fn main() -> Result<Nothing, String> {
+    let files = try count(".") else Err("cannot look into every folder")
+    print(files, "files")
+    return Ok()
 }
 
 fn count(folder: String) -> Result<Int, files::ListError> {

@@ -109,10 +109,11 @@ fn lowered(
         let module = module.unwrap_or_else(|_| panic!("`{name}` is tested"));
         modules.insert(name, module);
     }
+    let entry = lower::entry(&modules[&path].functions);
     let program = ir::Program {
         main: require_main.then(|| ir::Symbol {
             module: path,
-            name: "main".into(),
+            name: entry.into(),
         }),
         modules,
         hosts: hosts.to_vec(),

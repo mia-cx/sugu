@@ -1315,6 +1315,10 @@ make 2>&1 | sugu errors.sg
   on stderr and status 2.
 - `main` returns nothing, which exits with 0, or an `Int` from 0 to 255 as the exit status.
   Any other number panics with `exit status out of range`.
+- `main` can also return `Result<Nothing, String>`. `Ok()` exits with 0. `Err(message)` writes
+  the message and a line end to stderr, like `printError`, and exits with 1. With
+  [`else`](#another-error-for-try), a script needs just one line for each step that can fail.
+  Only the start of the program does this. A call to `main` gives the result.
 - A test can call `main` like any other function. Its result is then an ordinary number,
   which may be out of that range.
 - `printError(…)` takes the same values as `print` and writes them to stderr. Everything
@@ -1560,15 +1564,10 @@ This script counts the files in the allowed folder and everything below it.
 import std::files
 import std::path
 
-fn main() -> Int {
-    match count(".") {
-        Ok(files) => print(files, "files")
-        Err(reason) => {
-            printError("cannot look into every folder")
-            return 1
-        }
-    }
-    return 0
+fn main() -> Result<Nothing, String> {
+    let files = try count(".") else Err("cannot look into every folder")
+    print(files, "files")
+    return Ok()
 }
 
 fn count(folder: String) -> Result<Int, files::ListError> {
@@ -1694,28 +1693,19 @@ This script says how many files changed since the last commit.
 import std::process
 import std::text
 
-fn main() -> Int {
-    match changed() {
-        Ok(count) => print(count, "changed")
-        Err(reason) => {
-            printError(reason)
-            return 1
-        }
-    }
-    return 0
+fn main() -> Result<Nothing, String> {
+    print(try changed(), "changed")
+    return Ok()
 }
 
 fn changed() -> Result<Int, String> {
-    match process#run("git", ["status", "--short", "--untracked-files=all"]) {
-        Ok(result) => {
-            if result.status != 0 {
-                return Err(result.stderr)
-            }
-            let lines = text#lines(result.stdout)
-            return Ok(Array#len(&lines))
-        }
-        Err(reason) => return Err("cannot start git")
+    let args = ["status", "--short", "--untracked-files=all"]
+    let result = try process#run("git", move args) else Err("cannot start git")
+    if result.status != 0 {
+        return Err(result.stderr)
     }
+    let lines = text#lines(result.stdout)
+    return Ok(Array#len(&lines))
 }
 
 test "counts the lines that git prints" {

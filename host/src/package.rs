@@ -187,7 +187,7 @@ fn plan_with(path: &Path, checks: Option<&Checks>, reuse: bool) -> Result<Plan, 
         let program = compile_file(path)?;
         let main = program.main.clone().expect("a program has `main`");
         return Ok(Plan {
-            entry: Entry::new(&program.modules[&main.module].functions[&main.name]),
+            entry: Entry::new(&program.modules[&main.module]),
             main,
             program,
             unchanged: BTreeMap::new(),
@@ -219,7 +219,7 @@ fn plan_with(path: &Path, checks: Option<&Checks>, reuse: bool) -> Result<Plan, 
         }
     }
     let entry = match program.modules.get("main") {
-        Some(module) => Entry::new(&module.functions["main"]),
+        Some(module) => Entry::new(module),
         None => {
             let main = unchanged.iter().find(|hit| hit.name.as_ref() == "main");
             main.and_then(|hit| hit.record.entry)
@@ -232,7 +232,7 @@ fn plan_with(path: &Path, checks: Option<&Checks>, reuse: bool) -> Result<Plan, 
     Ok(Plan {
         main: Symbol {
             module: "main".into(),
-            name: "main".into(),
+            name: entry.function.into(),
         },
         entry,
         program,
@@ -913,10 +913,13 @@ fn package(root: &Path, purpose: Purpose, checks: Option<&Checks>) -> Result<Com
         }
     }
     let program = Program {
-        main: (purpose != Purpose::Test && modules.contains_key("main")).then(|| Symbol {
-            module: "main".into(),
-            name: "main".into(),
-        }),
+        main: match modules.get("main") {
+            Some(main) if purpose != Purpose::Test => Some(Symbol {
+                module: "main".into(),
+                name: lower::entry(&main.functions).into(),
+            }),
+            _ => None,
+        },
         modules,
         hosts,
     };
