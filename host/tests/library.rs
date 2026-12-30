@@ -201,3 +201,50 @@ fn a_package_that_is_only_tested_needs_no_entry() {
     assert_eq!(status, Some(1));
     assert!(text.contains("the program has no `fn main()`"), "{text}");
 }
+
+#[test]
+fn a_map_of_files_has_the_folders_that_its_names_say() {
+    let source = r#"import std::files
+
+fn main() {}
+
+// The names, with a `/` after each folder.
+fn shown(folder: String) -> Result<String, files::ListError> {
+    let all = ""
+    let found = try files#list(folder)
+    for entry in &found {
+        all += entry.name
+        if entry.kind == files::Kind#Folder {
+            all += "/"
+        }
+        all += " "
+    }
+    return Ok(all)
+}
+
+test "a folder in a map is what its names say" {
+    let given: Map<String, String> = Map()
+    provide {FileRead = &given} {
+        expect(shown("."), Ok(""))
+        expect(shown("a"), Err(files::ListError#Missing))
+    }
+    let names = ["b/deep/c", "b/a.txt", "b.txt", "é", "Z", "both", "both/x", "not//shown"]
+    for name in &names {
+        given[name] = ""
+    }
+    provide {FileRead = &given} {
+        expect(shown("."), Ok("Z b/ b.txt both é "))
+        expect(shown("b"), Ok("a.txt deep/ "))
+        expect(shown("both"), Err(files::ListError#NotAFolder))
+        expect(shown("b/none"), Err(files::ListError#Missing))
+        let wrong = ["", "/", "./b", "b/", "..", "b/.."]
+        for name in &wrong {
+            expect(shown(name), Err(files::ListError#Disallowed))
+        }
+    }
+}
+"#;
+    let dir = Folder::new("folders", &[("a.sg", source)]);
+    let (status, text) = dir.answer(&["test", "a.sg"]);
+    assert_eq!((status, text.as_str()), (Some(0), "1 passed, 0 failed\n"));
+}

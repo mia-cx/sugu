@@ -742,7 +742,12 @@ fn run(
     let mut out = BufWriter::new(io::stdout().lock());
     let mut err = io::LineWriter::new(io::stderr().lock());
     let mut input = interp::Input::new(io::stdin());
-    let mut files = read.map(|folder| move |name: &str| folder.read(name));
+    let mut files = read.map(|folder| {
+        move |name: &str| match name.strip_suffix('/') {
+            Some(name) => interp::listing(folder.list(name)),
+            None => folder.read(name),
+        }
+    });
     let mut writer =
         write.map(|folder| move |name: &str, text: &str, mode| folder.write(name, text, mode));
     let mut run = |name: &str, args: &[&str]| programs.run(name, args);

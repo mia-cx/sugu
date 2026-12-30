@@ -858,3 +858,153 @@ fn reading_works_below_a_folder_that_is_closed() {
         .unwrap();
     assert_eq!(text(&output.stdout), "text\n", "{output:?}");
 }
+
+/// Lists each folder it is given, with one line for each.
+const FOLDERS: &str = r#"
+import std::files
+fn main(args: Array<String>) {
+    for name in &args {
+        match files#list(name) {
+            Ok(entries) => {
+                let line = String#fromInt(Array#len(&entries))
+                for entry in &entries {
+                    line += " " + show(entry.kind) + entry.name
+                }
+                print(line)
+            }
+            Err(reason) => match reason {
+                Disallowed => print("Disallowed")
+                Missing => print("Missing")
+                NotAFolder => print("NotAFolder")
+                BadName => print("BadName")
+                Failed => print("Failed")
+            }
+        }
+    }
+}
+fn show(kind: files::Kind) -> String {
+    match kind {
+        File => return "file:"
+        Folder => return "folder:"
+        Link => return "link:"
+        Other => return "other:"
+    }
+}
+"#;
+
+#[test]
+fn a_folder_shows_everything_in_it_and_nothing_below_a_link() {
+    let program = Program::with("list", FOLDERS, "--read");
+    for name in ["Z", "a.txt", ".hidden", "é", "a b", "new\nline"] {
+        fs::write(program.inside(name), "").unwrap();
+    }
+    fs::create_dir(program.inside("sub/deep")).unwrap();
+    fs::create_dir(program.inside("empty")).unwrap();
+    symlink("sub", program.inside("inner")).unwrap();
+    symlink("..", program.inside("out")).unwrap();
+    symlink("nowhere", program.inside("broken")).unwrap();
+    symlink("/etc", program.inside("sub/etc")).unwrap();
+    let _socket = UnixListener::bind(program.inside("s")).unwrap();
+    let names = [
+        ".",
+        "sub",
+        "sub/deep",
+        "empty", // folders
+        "a.txt",
+        "s",
+        "nothing",
+        "a.txt/x",
+        "sub/none/x", // no folders
+        "inner",
+        "out",
+        "broken",
+        "inner/deep",
+        "sub/etc", // links
+        "",
+        "/",
+        "./sub",
+        "sub/",
+        "sub/.",
+        "..",
+        "sub/..",
+        "sub//deep",
+        "/etc",
+        "./",
+        "a\0b",
+    ];
+    let names: Vec<_> = names
+        .into_iter()
+        .filter(|name| !name.contains('\0'))
+        .collect();
+    assert_eq!(
+        program.read(&names),
+        "12 file:.hidden file:Z file:a b file:a.txt link:broken folder:empty link:inner \
+         file:new\nline link:out other:s folder:sub file:é\n"
+            .to_string()
+            + "2 folder:deep link:etc\n0\n0\nNotAFolder\nNotAFolder\nMissing\nMissing\nMissing\n"
+            + &"Disallowed\n".repeat(5 + 10)
+    );
+}
+
+#[test]
+fn a_folder_with_a_name_that_sugu_cannot_say_is_an_error() {
+    use std::os::unix::ffi::OsStrExt;
+    let program = Program::with("badname", FOLDERS, "--read");
+    let bad = std::ffi::OsStr::from_bytes(b"sub/caf\xe9");
+    // Apple's file system refuses such a name itself.
+    if fs::write(program.dir.join("in").join(bad), "").is_ok() {
+        assert_eq!(program.read(&["sub", "."]), "BadName\n1 folder:sub\n");
+    }
+}
+
+#[test]
+fn a_folder_that_this_user_cannot_look_into_fails() {
+    let program = Program::with("closed", FOLDERS, "--read");
+    let sub = program.inside("sub");
+    fs::set_permissions(&sub, fs::Permissions::from_mode(0o000)).unwrap();
+    // The administrator can look into everything.
+    let allowed = fs::read_dir(&sub).is_ok();
+    let printed = program.read(&["sub"]);
+    fs::set_permissions(&sub, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(printed, if allowed { "0\n" } else { "Failed\n" });
+}
+
+#[test]
+fn large_folders_keep_their_order_and_no_descriptor_stays_open() {
+    let source = r#"
+import std::files
+fn main() {
+    let total = 0
+    for i in 0..60 {
+        match files#list("sub") {
+            Ok(entries) => {
+                total += Array#len(&entries)
+                for at in 1..Array#len(&entries) {
+                    if entries[at].name <= entries[at - 1].name { print("wrong", at) }
+                }
+            }
+            Err(reason) => print("failed", i)
+        }
+        match files#list("nothing") {
+            Ok(entries) => print("there")
+            Err(reason) => {}
+        }
+    }
+    print(total)
+}
+"#;
+    let program = Program::with("many", source, "--read");
+    for i in 0..1500 {
+        fs::write(program.inside(&format!("sub/{}", i * 7919 % 1500)), "").unwrap();
+    }
+    for command in program.lanes() {
+        let mut limited = Command::new("sh");
+        limited
+            .args(["-c", "ulimit -n 20; exec \"$@\"", "sh"])
+            .arg(command.get_program())
+            .args(command.get_args())
+            .current_dir(command.get_current_dir().unwrap());
+        let output = limited.output().unwrap();
+        assert_eq!(text(&output.stdout), "90000\n", "{command:?} {output:?}");
+    }
+}

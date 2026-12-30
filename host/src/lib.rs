@@ -45,7 +45,7 @@ pub use embed::{
     Arguments, Binds, CallError, CompileError, Crosses, HostFn, HostKind, HostReturn, HostType,
     Module, Receives, RegisterError, Returns, Runtime, Script, ScriptType, Stop, Value,
 };
-pub use interp::{FileError, Ran, RunError, WriteError, WriteMode};
+pub use interp::{Entry, EntryKind, FileError, ListError, Ran, RunError, WriteError, WriteMode};
 #[cfg(unix)]
 pub use interp::{Folder, Programs};
 

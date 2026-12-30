@@ -1191,3 +1191,41 @@ fn a_host_decides_what_a_program_is() {
         );
     }
 }
+
+#[test]
+fn a_host_lists_folders_with_a_function_of_its_own() {
+    use sugu::{Entry, EntryKind, ListError};
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            "import std::files\nfn go(folder: String) -> Result<String, String> {\n\
+             match files#list(folder) {\nOk(entries) => {\nlet all = \"\"\n\
+             for entry in &entries { all += entry.name + \";\" }\nreturn Ok(all)\n}\n\
+             Err(reason) => match reason {\nNotAFolder => return Err(\"no folder\")\n\
+             BadName => return Err(\"bad name\")\nFailed => return Err(\"failed\")\n\
+             else => return Err(\"other\")\n}\n}\n}",
+        )
+        .unwrap();
+    let go = |runtime: &mut Runtime, folder: &str| -> Result<String, String> {
+        runtime
+            .call_as(&script, "go", (folder.to_string(),))
+            .unwrap()
+    };
+    runtime.set_files(|name| Ok(name.into()));
+    assert_eq!(go(&mut runtime, "."), Err("failed".into()));
+    let entry = |name: &str| Entry {
+        name: name.into(),
+        kind: EntryKind::File,
+    };
+    runtime.set_lister(move |name| match name {
+        "." => Ok(vec![entry("b"), entry("B"), entry("a")]),
+        "a" => Err(ListError::NotAFolder),
+        // A host can't smuggle a path in.
+        "wrong" => Ok(vec![entry("x"), entry("../y")]),
+        _ => panic!("asked for {name}"),
+    });
+    assert_eq!(go(&mut runtime, "."), Ok("B;a;b;".into()));
+    assert_eq!(go(&mut runtime, "a"), Err("no folder".into()));
+    assert_eq!(go(&mut runtime, "wrong"), Err("bad name".into()));
+    assert_eq!(go(&mut runtime, "../a"), Err("other".into()));
+}

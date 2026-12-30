@@ -24,6 +24,73 @@ pub enum FileError {
     Failed = 6,
 }
 
+/// Why a folder couldn't be listed. `std::files` knows these numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListError {
+    /// The name isn't allowed, or leads through a symbolic link.
+    Disallowed = 1,
+    /// Nothing has this name.
+    Missing = 2,
+    /// It is a file, or something else.
+    NotAFolder = 3,
+    /// Something in it has a name that isn't valid UTF-8 or has more than 255 bytes.
+    BadName = 5,
+    /// Anything else, such as a folder that this user can't look into.
+    Failed = 6,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EntryKind {
+    File,
+    Folder,
+    /// A symbolic link, which nothing follows.
+    Link,
+    /// Anything else, such as a named pipe.
+    Other,
+}
+
+/// Something in a folder, by the last part of its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub name: String,
+    pub kind: EntryKind,
+}
+
+/// Whether `std::files` would let this name through.
+pub(super) fn allowed(name: &str) -> bool {
+    let part = |part: &str| !matches!(part, "" | "." | "..") && part.len() <= 255;
+    !name.contains('\0') && name.split('/').all(part)
+}
+
+/// Answers a read for a name with a `/` at the end, which asks for a folder. Each entry
+/// becomes a letter for its kind, its name and a `/`, in the order of the names.
+pub fn listing(entries: Result<Vec<Entry>, ListError>) -> Result<String, FileError> {
+    let mut entries = entries.map_err(|error| match error {
+        ListError::Disallowed => FileError::Disallowed,
+        ListError::Missing => FileError::Missing,
+        ListError::NotAFolder => FileError::NotAFile,
+        ListError::BadName => FileError::NotText,
+        ListError::Failed => FileError::Failed,
+    })?;
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut text = String::new();
+    for Entry { name, kind } in entries {
+        // A host can give anything.
+        if !allowed(&name) || name.contains('/') {
+            return Err(FileError::NotText);
+        }
+        text.push(match kind {
+            EntryKind::File => 'F',
+            EntryKind::Folder => 'D',
+            EntryKind::Link => 'L',
+            EntryKind::Other => 'O',
+        });
+        text.push_str(&name);
+        text.push('/');
+    }
+    Ok(text)
+}
+
 /// Why a file couldn't be written. `std::files` knows these numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WriteError {
