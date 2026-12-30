@@ -1,0 +1,43 @@
+// Carry part of each pixel's error to the next pixel in the row.
+fn diffuse(row: Array<Int>) -> Array<Int> {
+    let error = 0
+    for pixel in &mut row {
+        let want = pixel + error * 7 / 16
+        if want < 128 {
+            pixel = 0
+        } else {
+            pixel = 255
+        }
+        error = want - pixel
+    }
+    return move row
+}
+
+fn label(slot: &mut String, white: Bool) {
+    if white {
+        slot = "white"
+        return
+    }
+    slot = "black"
+}
+
+fn main() {
+    let row = [100, 100, 150, 150]
+    row = diffuse(move row)
+    let mask: Array<Bool> = []
+    let values: Array<String> = []
+    for pixel in &row {
+        Array#push(&mut mask, pixel == 255)
+        Array#push(&mut values, String#fromInt(pixel))
+    }
+    let labels = Array#copy(&values)
+    for i in 0..Array#len(&mask) {
+        label(&mut labels[i], mask[i])
+    }
+    print(String#join(&labels, " "))
+    let saved = replace(&mut values, move labels)
+    let first = Array#remove(&mut saved, 0)
+    let last = replace(&mut saved[2], first)
+    print(first, String#join(&saved, ","), last)
+    print(values[1])
+}
