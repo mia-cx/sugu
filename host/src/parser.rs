@@ -1088,7 +1088,7 @@ impl Parser {
                 .iter()
                 .any(|import| import.name == *alias && import.path == ["std", "json"])
         {
-            return Err(self.error(Code::TypeMismatch, crate::lower::decode::NEEDS_TYPE));
+            return Err(self.error(Code::TypeMismatch, crate::diag::JSON_TARGET));
         }
         self.expect(Tok::LParen, "`(`")?;
         let mut args: Vec<Arg> = Vec::new();

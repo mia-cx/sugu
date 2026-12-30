@@ -15,7 +15,7 @@ use crate::ir::{
     TextOp, Ty, Variants,
 };
 
-pub(crate) mod decode;
+mod decode;
 
 /// Boxed, because every nested expression keeps room for one on the stack.
 /// `None` means a call into a module that has errors of its own, which can't be
@@ -257,23 +257,17 @@ pub fn module(
     if !complete || !errors.is_empty() {
         return Err(errors);
     }
+    decode::lower(
+        &scope,
+        interfaces,
+        &mut strings,
+        &mut functions,
+        &mut built_ins,
+    )
+    .map_err(|d| vec![d])?;
     // One can call another, which then stands behind it.
     let mut done = 0;
     while done < built_ins.len() {
-        if built_ins[done].name == "decode" {
-            let request = built_ins[done].clone();
-            decode::lower(
-                &scope,
-                interfaces,
-                request,
-                &mut strings,
-                &mut functions,
-                &mut built_ins,
-            )
-            .map_err(|d| vec![d])?;
-            done += 1;
-            continue;
-        }
         let function = lower_built_in(&scope, done, &mut strings, &mut built_ins);
         functions.insert(built_in_name(&built_ins[done]), function);
         done += 1;
@@ -2198,7 +2192,7 @@ impl<'a> FnLower<'a> {
         out: &mut Vec<Stmt>,
     ) -> LResult<()> {
         if self.decode_error(callee).is_some() {
-            return Err(error(Code::TypeMismatch, span, decode::NEEDS_TYPE));
+            return Err(error(Code::TypeMismatch, span, crate::diag::JSON_TARGET));
         }
         if is_string_call(callee) || is_map_call(callee) {
             let (value, ty) = if is_map_call(callee) {
@@ -2580,16 +2574,19 @@ impl<'a> FnLower<'a> {
             }
             (path, Rc::from(name), &export.signature)
         } else if let Some(function) = &self.built_in {
-            // One of them calls another for the same call and types.
-            let function = BuiltIn {
-                name: name.into(),
-                ..function.clone()
-            };
             let sig = self.scope.functions[name].as_ref().ok_or(None)?;
-            let name = if self.built_in.as_ref().is_some_and(|b| b.name == "decode") {
-                built_in_name(&function)
+            let name = if function.name == "decode" {
+                // All JSON readers in this module share one scanner.
+                format!("0{name}").into()
             } else {
-                request(self.built_ins, function)
+                // One list function calls another for the same call and types.
+                request(
+                    self.built_ins,
+                    BuiltIn {
+                        name: name.into(),
+                        ..function.clone()
+                    },
+                )
             };
             (self.scope.path, name, sig)
         } else if let Some((name, sig)) = self.scope.functions.get_key_value(name) {

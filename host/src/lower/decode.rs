@@ -1,10 +1,8 @@
 //! Make a private Sugu reader for each type reached from a decode call.
 //! The lexer and the generated functions run on all backends as ordinary Sugu.
 use super::*;
+use crate::diag::JSON_TARGET;
 use std::fmt::Write;
-
-pub(crate) const NEEDS_TYPE: &str =
-    "give the JSON value a type, as in `let rows: Array<Issue> = try json#decode(text)`";
 
 impl FnLower<'_> {
     pub(super) fn decode_error(&self, callee: &ast::Callee) -> Option<Ty> {
@@ -30,10 +28,10 @@ impl FnLower<'_> {
         out: &mut Vec<Stmt>,
     ) -> LResult<(Rvalue, Ty)> {
         let Some(Ty::Variant(types)) = expected else {
-            return Err(error(Code::TypeMismatch, span, NEEDS_TYPE));
+            return Err(error(Code::TypeMismatch, span, JSON_TARGET));
         };
         let Some(target) = types.value.as_ref().filter(|_| types.error.is_some()) else {
-            return Err(error(Code::TypeMismatch, span, NEEDS_TYPE));
+            return Err(error(Code::TypeMismatch, span, JSON_TARGET));
         };
         let ret = crate::structs::container(
             Ty::Variant(Variants::result(Some(target.clone()), err).into()),
@@ -143,6 +141,8 @@ return Ok(move rows)
                 )
             }
             Ty::Map(t) if t.key == Ty::String => {
+                // Keep the last result for each key. Removing it in first-key
+                // order lets even a move-only value go straight into the map.
                 let (item, child) = self.reader(&t.value, &format!("{path}[]"))?;
                 let take = take(&t.value);
                 let body = format!(
@@ -197,7 +197,7 @@ return Ok(move rows)
             }
             _ => return Err(format!("cannot decode {ty} at {path} from JSON")),
         };
-        let reader = format!("read{}_", self.known.len());
+        let reader = format!("read{}", self.known.len());
         writeln!(
             self.source,
             "fn {reader}(c: &mut Cursor, depth: Int) -> Result<{name}, Error> {{\n{body}\n}}"
@@ -232,24 +232,29 @@ if skipSpace(&mut c) == 125 {{
 pub(super) fn lower(
     scope: &Scope,
     interfaces: &Interfaces,
-    request: BuiltIn,
     strings: &mut Vec<Rc<str>>,
     functions: &mut BTreeMap<Rc<str>, Function>,
     built_ins: &mut Vec<BuiltIn>,
 ) -> Result<(), Diagnostic> {
-    let at = request.at;
-    let target = &request.types[0].1;
+    let mut requests = built_ins.extract_if(.., |b| b.name == "decode").peekable();
+    let Some(first) = requests.peek().cloned() else {
+        return Ok(());
+    };
     let mut readers = Readers {
         source: include_str!("decode.sg").into(),
         ..Readers::default()
     };
-    let (name, reader) = readers
-        .reader(target, target.name())
-        .map_err(|m| Diagnostic::new(Code::TypeMismatch, at, m))?;
-    writeln!(
-        readers.source,
-        r#"
-fn decode(source: String) -> Result<{name}, Error> {{
+    for request in requests {
+        let target = &request.types[0].1;
+        let (name, reader) = readers
+            .reader(target, target.name())
+            .map_err(|m| Diagnostic::new(Code::TypeMismatch, request.at, m))?;
+        // The leading zero that hides a function is added after parsing.
+        let entry = &built_in_name(&request)[1..];
+        writeln!(
+            readers.source,
+            r#"
+fn {entry}(source: String) -> Result<{name}, Error> {{
     let c = Cursor(source: source, at: 0, syntax: None)
     let data = {reader}(&mut c, 0)
     if let Some(e) = c.syntax {{
@@ -261,13 +266,14 @@ fn decode(source: String) -> Result<{name}, Error> {{
     return Ok(try {}data else e => Err(prefix("$", e)))
 }}
 "#,
-        take(target)
-    )
-    .unwrap();
+            take(target)
+        )
+        .unwrap();
+    }
     let parse = |source: &str| {
         let mut tokens = crate::lexer::lex(source);
         for token in &mut tokens {
-            token.span = at;
+            token.span = first.at;
         }
         crate::parser::parse(tokens).map_err(|e| *e)
     };
@@ -296,6 +302,8 @@ fn decode(source: String) -> Result<{name}, Error> {{
         }));
     file.types
         .extend(json.types.into_iter().filter(|d| d.name == "Fragments"));
+    // Keep distinct type identities even if the caller defines Cursor or
+    // Fragments. Only the private reader scope uses the original spellings.
     for def in &mut file.types {
         def.name.insert(0, '0');
     }
@@ -333,13 +341,9 @@ fn decode(source: String) -> Result<{name}, Error> {{
     for decl in &file.functions {
         let sig = hidden.functions[decl.name.as_str()].as_ref().unwrap();
         let mut lower = FnLower::new(&hidden, decl, sig, strings, built_ins, false);
-        lower.built_in = Some(request.clone());
+        lower.built_in = Some(first.clone());
         let (function, _) = lower.finish(decl).map_err(fail)?;
-        let name = built_in_name(&BuiltIn {
-            name: decl.name.clone(),
-            ..request.clone()
-        });
-        functions.insert(name, function);
+        functions.insert(format!("0{}", decl.name).into(), function);
     }
     Ok(())
 }

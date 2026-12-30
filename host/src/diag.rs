@@ -2,6 +2,9 @@
 
 use std::fmt::{self, Write};
 
+pub(crate) const JSON_TARGET: &str =
+    "give the JSON value a type, as in `let rows: Array<Issue> = try json#decode(text)`";
+
 /// A 1-based line and column within a source file. Columns count Unicode
 /// scalar values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
