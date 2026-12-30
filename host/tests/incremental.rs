@@ -246,7 +246,7 @@ fn no_alloc_sees_private_cleanup_in_a_cached_module_and_accepts_borrowed_reads()
     project.write("main.sg", "import lib\nfn main() { let s = lib#echo(\"é\")\nprint(String#len(s), String#byteAt(s, 1), s == \"é\") }");
     project.write(
         "lib.sg",
-        "export fn echo(s: String) -> String { return s }\nfn first(xs: &Array<Int>) -> Int { return xs[0] + Array#len(&xs) }\ntest \"works\" { let xs = [1]\nexpect(first(&xs), 2) }",
+        "export fn echo(s: String) -> String { return s }\nfn first(xs: &Array<Int>) -> Int { return xs[0] + Array#len(&xs) }\nfn order(xs: &mut Array<Int>) { Array#sort(&mut xs) }\ntest \"works\" { let xs = [1]\nexpect(first(&xs), 2)\nlet m: Map<Int, Int> = Map()\nlet keys = Map#keys(&m)\nexpect(Array#len(&keys), 0) }",
     );
     for mode in ["check", "build"] {
         let result = run(&[mode, "--no-alloc"]);
