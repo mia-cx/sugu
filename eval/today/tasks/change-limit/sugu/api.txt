@@ -1,1 +1,1 @@
-`setLimit(history, limit)`
+`export fn setLimit(history: &mut History, limit: Int)`

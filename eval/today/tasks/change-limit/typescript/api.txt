@@ -1,1 +1,1 @@
-method `setLimit(limit)`
+`setLimit(limit: number): void` on `History`
