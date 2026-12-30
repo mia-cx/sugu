@@ -16,8 +16,8 @@ const NONE: u32 = u32::MAX;
 const HIGHEST: usize = 45;
 
 #[derive(PartialEq, Eq)]
-pub struct Map {
-    entries: Vec<Entry>,
+pub struct Map<K = Value, V = Value> {
+    entries: Vec<Entry<K, V>>,
     len: usize,
     root: u32,
     /// The oldest and newest entry.
@@ -29,9 +29,9 @@ pub struct Map {
 }
 
 #[derive(PartialEq, Eq)]
-struct Entry {
-    key: Value,
-    value: Value,
+struct Entry<K, V> {
+    key: K,
+    value: V,
     /// The entries below this one, with smaller and with larger keys.
     below: [u32; 2],
     height: u8,
@@ -58,7 +58,7 @@ impl Clone for Map {
     }
 }
 
-impl Drop for Map {
+impl<K, V> Drop for Map<K, V> {
     fn drop(&mut self) {
         self.remaining
             .set(self.remaining.get() + self.entries.capacity() * self.entry_bytes);
@@ -164,52 +164,8 @@ fn map_mut<'l>(locals: &'l mut [Value], root: LocalId, place: &Place) -> &'l mut
 }
 
 impl Map {
-    /// `held` is the memory that a key and its value take.
-    pub fn new(held: usize, remaining: Rc<Cell<usize>>) -> Self {
-        Self {
-            entries: Vec::new(),
-            len: 0,
-            root: NONE,
-            ends: [NONE; 2],
-            free: NONE,
-            remaining,
-            entry_bytes: size_of::<Entry>() - 2 * size_of::<Value>() + held,
-        }
-    }
-
-    pub fn len(&self) -> usize {
-        self.len
-    }
-
-    /// The place of a key. It stays the same until the entry is removed.
     pub fn find(&self, key: &Value, fuel: &mut Option<u64>) -> Result<Option<u32>, Trap> {
-        let mut at = self.root;
-        while at != NONE {
-            let entry = &self.entries[at as usize];
-            match compare(key, &entry.key, fuel)? {
-                Ordering::Equal => return Ok(Some(at)),
-                order => at = entry.below[usize::from(order == Ordering::Greater)],
-            }
-        }
-        Ok(None)
-    }
-
-    pub fn key(&self, at: u32) -> &Value {
-        &self.entries[at as usize].key
-    }
-
-    pub fn value(&self, at: u32) -> &Value {
-        &self.entries[at as usize].value
-    }
-
-    pub fn value_mut(&mut self, at: u32) -> &mut Value {
-        &mut self.entries[at as usize].value
-    }
-
-    /// The oldest entry, or the one added after `at`.
-    pub fn next(&self, at: Option<u32>) -> Option<u32> {
-        let next = at.map_or(self.ends[0], |at| self.entries[at as usize].later);
-        (next != NONE).then_some(next)
+        self.find_by(key, |a, b| compare(a, b, fuel))
     }
 
     /// Adds an entry, or replaces the value of one and returns the old value.
@@ -220,9 +176,94 @@ impl Map {
         fuel: &mut Option<u64>,
         span: Span,
     ) -> Result<Option<Value>, Trap> {
-        let (path, found) = self.walk(&key, fuel)?;
+        let (_, old) = self.insert_by(
+            key,
+            value,
+            |a, b| compare(a, b, fuel),
+            || panic(PANIC_MEMORY, span),
+        )?;
+        Ok(old)
+    }
+
+    pub fn remove(&mut self, key: &Value, fuel: &mut Option<u64>) -> Result<Option<Value>, Trap> {
+        let removed = self.remove_by(
+            key,
+            |a, b| compare(a, b, fuel),
+            (Value::Moved, Value::Moved),
+        )?;
+        Ok(removed.map(|(_, _, value)| value))
+    }
+}
+
+impl<K, V> Map<K, V> {
+    /// `held` is the memory that a key and its value take.
+    pub fn new(held: usize, remaining: Rc<Cell<usize>>) -> Self {
+        Self {
+            entries: Vec::new(),
+            len: 0,
+            root: NONE,
+            ends: [NONE; 2],
+            free: NONE,
+            remaining,
+            // Both backends charge for the interpreter's representation.
+            entry_bytes: size_of::<Entry<Value, Value>>() - 2 * size_of::<Value>() + held,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// The place of a key. It stays the same until the entry is removed.
+    pub fn find_by<E>(
+        &self,
+        key: &K,
+        mut compare: impl FnMut(&K, &K) -> Result<Ordering, E>,
+    ) -> Result<Option<u32>, E> {
+        let mut at = self.root;
+        while at != NONE {
+            let entry = &self.entries[at as usize];
+            match compare(key, &entry.key)? {
+                Ordering::Equal => return Ok(Some(at)),
+                order => at = entry.below[usize::from(order == Ordering::Greater)],
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn key(&self, at: u32) -> &K {
+        &self.entries[at as usize].key
+    }
+
+    pub fn value(&self, at: u32) -> &V {
+        &self.entries[at as usize].value
+    }
+
+    pub fn value_mut(&mut self, at: u32) -> &mut V {
+        &mut self.entries[at as usize].value
+    }
+
+    /// The oldest entry, or the one added after `at`.
+    pub fn next(&self, at: Option<u32>) -> Option<u32> {
+        let next = at.map_or(self.ends[0], |at| self.entries[at as usize].later);
+        (next != NONE).then_some(next)
+    }
+
+    /// Returns the slot and the old value, keeping the original key on replacement.
+    pub fn insert_by<E>(
+        &mut self,
+        key: K,
+        value: V,
+        compare: impl FnMut(&K, &K) -> Result<Ordering, E>,
+        out_of_memory: impl FnOnce() -> E,
+    ) -> Result<(u32, Option<V>), E> {
+        let (path, found) = self.walk(&key, compare)?;
         if found != NONE {
-            return Ok(Some(std::mem::replace(self.value_mut(found), value)));
+            return Ok((found, Some(std::mem::replace(self.value_mut(found), value))));
         }
         let entry = Entry {
             key,
@@ -238,7 +279,7 @@ impl Map {
             self.entries[at as usize] = entry;
             at
         } else {
-            self.reserve(span)?;
+            self.reserve().ok_or_else(out_of_memory)?;
             self.entries.push(entry);
             self.entries.len() as u32 - 1
         };
@@ -249,12 +290,17 @@ impl Map {
         self.ends[1] = at;
         self.len += 1;
         self.balance(path, at);
-        Ok(None)
+        Ok((at, None))
     }
 
-    /// Takes an entry out and returns its value.
-    pub fn remove(&mut self, key: &Value, fuel: &mut Option<u64>) -> Result<Option<Value>, Trap> {
-        let (mut path, at) = self.walk(key, fuel)?;
+    /// Returns the freed slot and both owners. The empty pair stays in the free list.
+    pub fn remove_by<E>(
+        &mut self,
+        key: &K,
+        compare: impl FnMut(&K, &K) -> Result<Ordering, E>,
+        empty: (K, V),
+    ) -> Result<Option<(u32, K, V)>, E> {
+        let (mut path, at) = self.walk(key, compare)?;
         if at == NONE {
             return Ok(None);
         }
@@ -290,13 +336,17 @@ impl Map {
         self.len -= 1;
         let entry = &mut self.entries[at as usize];
         entry.later = std::mem::replace(&mut self.free, at);
-        // The key gives its memory back now, and not when the place is used again.
-        entry.key = Value::Moved;
-        Ok(Some(std::mem::replace(&mut entry.value, Value::Moved)))
+        let key = std::mem::replace(&mut entry.key, empty.0);
+        let value = std::mem::replace(&mut entry.value, empty.1);
+        Ok(Some((at, key, value)))
     }
 
     /// The way to a key, and its place or `NONE`.
-    fn walk(&self, key: &Value, fuel: &mut Option<u64>) -> Result<(Path, u32), Trap> {
+    fn walk<E>(
+        &self,
+        key: &K,
+        mut compare: impl FnMut(&K, &K) -> Result<Ordering, E>,
+    ) -> Result<(Path, u32), E> {
         let mut path = Path {
             steps: [(NONE, 0); HIGHEST],
             len: 0,
@@ -304,7 +354,7 @@ impl Map {
         let mut at = self.root;
         while at != NONE {
             let entry = &self.entries[at as usize];
-            let side = match compare(key, &entry.key, fuel)? {
+            let side = match compare(key, &entry.key)? {
                 Ordering::Equal => break,
                 order => usize::from(order == Ordering::Greater),
             };
@@ -314,22 +364,19 @@ impl Map {
         Ok((path, at))
     }
 
-    fn reserve(&mut self, span: Span) -> Result<(), Trap> {
+    fn reserve(&mut self) -> Option<()> {
         let cap = self.entries.capacity();
         if self.entries.len() < cap {
-            return Ok(());
+            return Some(());
         }
-        let failed = || panic(PANIC_MEMORY, span);
         let next = (cap * 2).clamp(1, i32::MAX as usize);
         if cap >= next || next - cap > self.remaining.get() / self.entry_bytes {
-            return Err(failed());
+            return None;
         }
-        self.entries
-            .try_reserve_exact(next - cap)
-            .map_err(|_| failed())?;
+        self.entries.try_reserve_exact(next - cap).ok()?;
         self.remaining
             .set(self.remaining.get() - (self.entries.capacity() - cap) * self.entry_bytes);
-        Ok(())
+        Some(())
     }
 
     fn height(&self, at: u32) -> u8 {
