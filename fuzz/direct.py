@@ -5,8 +5,8 @@
 
 Every program stays inside what the generator accepts today: structs, enums, options, results,
 lists and maps in one another, with and without a single owner, `match` and `try`, functions that take, lend, change and give any of these,
-moves, `replace`, all operators, everything in `String`, `Array` and `Map`, `if`, loops, `return` and
-`print`. Status, output and the place of a panic must be the same. The generator itself
+moves, `replace`, all operators, everything in `String`, `Array` and `Map`, `if`, loops, `return`,
+`print` and `printError`, arguments and lines of input. Status, output and the place of a panic must be the same. The generator itself
 reports text, lists and maps that are still alive at the end.
 
 Every program ends. Loops have few rounds, and a row counts the calls it went through.
@@ -66,6 +66,13 @@ class Writer:
         # Each struct holds only earlier ones. The fields, and whether it has one owner.
         self.structs, self.types = {}, [f"Array<{kind}>" for kind in KINDS]
         self.error = random.choice(["String", "Int"])
+        # Whether it reads lines, and what comes after its name.
+        self.reads, self.given = random.random() < 0.5, None
+        if random.random() < 0.3:
+            self.given = random.choices(["", "one", "two words", "--read", "é", "-7"], k=random.randint(0, 4))
+        if self.reads:
+            self.cases["Option<String>"] = [("Some", "String"), ("None", None)]
+            self.types.append("Option<String>")
         for n in range(random.randint(0, 4)):
             if random.random() < 0.5:
                 self.declare_cases(n)
@@ -329,6 +336,8 @@ class Writer:
 
     def result(self, scope, ty):
         """A call that gives this type, or nothing."""
+        if ty == "Option<String>" and self.reads and self.random.random() < 0.6:
+            return "input#line()"
         known = [n for n, (_, gives) in enumerate(self.results) if gives == ty]
         if not known:
             return None
@@ -597,7 +606,8 @@ class Writer:
 
         def show():
             kinds = random.choices(KINDS, k=random.randint(1, 4))
-            return [f"print({', '.join(self.expression(scope, ty, 1) for ty in kinds)})"]
+            to = random.choice(["print"] * 5 + ["printError"])
+            return [f"{to}({', '.join(self.expression(scope, ty, 1) for ty in kinds)})"]
 
         for _ in range(random.choice([1, 2, 3, 4, 4])):
             chance = random.random()
@@ -710,7 +720,7 @@ class Writer:
 
     def program(self):
         random = self.random
-        lines = []
+        lines = ["import std::input"] if self.reads else []
         for name in [name for name in self.cases if name[0] == "E"]:
             cases = [f"{case}({kind})" if kind else case for case, kind in self.cases[name]]
             lines += [f"{'move ' * (name in self.owners)}enum {name} {{", *cases, "}"]
@@ -727,8 +737,11 @@ class Writer:
         # Ends normally, or at the limit for active calls.
         lines += ["fn deep(n: Int) {", "if n > 0 {", "deep(n - 1)", "}", "}"]
         self.returns = "status" if random.random() < 0.3 else None
-        lines.append("fn main() -> Int {" if self.returns else "fn main() {")
+        takes = "args: Array<String>" if self.given is not None else ""
+        lines.append(f"fn main({takes}) -> Int {{" if self.returns else f"fn main({takes}) {{")
         scope = {"r0": "Row", "r1": "Row", "calls": "none"}
+        if takes:
+            scope["args"] = "Array<String>"
         for row in ("r0", "r1"):
             fields = ", ".join(f"{field}: {'0' if field == 'calls' else self.constant(ty)}" for field, ty in self.structs["Row"][0])
             lines.append(f"let {row} = Row({fields})")
@@ -772,15 +785,27 @@ def borrowed(has):
     return mode, has.removeprefix(mode)
 
 
+def lines(random):
+    """Input with every kind of line end, some of it not UTF-8."""
+    parts = [b"", b"a", b"one two", "日本".encode(), b"\xff", b"cut\xe2\x82", b"a\rb", b"\r", b"0", b"x" * 300]
+    ends = [b"\n", b"\n", b"\r\n"]
+    text = b"".join(random.choice(parts) + random.choice(ends) for _ in range(random.choice([0, 1, 3, 10, 40])))
+    return text + random.choice([b"", b"", b"last", b"last\r"])
+
+
 def compare(sugu, folder, seed):
     """How both ended, or "too large", or what differs."""
-    source = Writer(random.Random(seed)).program()
+    source = random.Random(seed)
+    writer = Writer(source)
+    program, given = writer.program(), lines(source) if writer.reads else b""
+    arguments, source = writer.given or [], program
     path = folder / f"{seed}.sg"
     path.write_text(source)
     ends = []
     for command in ("run", "direct"):
         try:
-            ran = subprocess.run([sugu, command, path.name], cwd=folder, capture_output=True, timeout=20)
+            ran = subprocess.run([sugu, command, path.name, *arguments], cwd=folder, input=given,
+                                 capture_output=True, timeout=20)
         except subprocess.TimeoutExpired:
             return None, f"seed {seed}: `{command}` took too long\n{source}"
         ends.append((ran.returncode, ran.stdout, ran.stderr))
@@ -788,11 +813,13 @@ def compare(sugu, folder, seed):
     status, _, message = ends[0]
     # Otherwise a program that the interpreter can't run, or that crashes both, would
     # count as fine. A crash has a negative status.
-    valid = status >= 0 if not message else status == 101 and message.startswith(b"panic: ")
+    refused = message.startswith((path.name.encode() + b":", b"sugu: "))
+    valid = status >= 0 and not refused
+    panicked = status == 101 and re.search(rb"^panic: ", message, re.M)
     if valid and ends[1] == TOO_LARGE:
         return "too large", None
     if valid and ends[0] == ends[1]:
-        return "panicked" if message else "ended", None
+        return "panicked" if panicked else "ended", None
     return None, f"seed {seed}\ninterpreter: {ends[0]}\ndirect: {ends[1]}\n{source}"
 
 
