@@ -4,33 +4,44 @@ import std::path
 import std::process
 import std::text
 
+struct Failure {
+    test: String
+    message: String
+}
+
+struct Mistake {
+    file: String
+    message: String
+}
+
+move struct Tested {
+    passed: Int
+    failed: Array<Failure>
+    errors: Array<Mistake>
+}
+
 struct Counts {
     passed: Int
     failed: Int
     errors: Int
 }
 
-fn report(doc: &json::Document, field: String, key: String, label: String) -> Option<Int> {
-    let rows = try json#arrayField(&doc, doc.root, field)
-    for row in &rows {
-        let name = try json#stringField(&doc, row, key)
-        let why = try json#stringField(&doc, row, "message")
-        print(label, name, why)
-    }
-    return Some(Array#len(&rows))
-}
-
 fn run(name: String, total: &mut Counts) -> Result<Nothing, String> {
     let output = try process#run("sugu", ["test", "--json", name]) else Err(
         "cannot run sugu on \(name)",
     )
-    let doc = try json#parse(output.stdout) else e => Err(
+    let tested: Tested = try json#decode(output.stdout) else e => Err(
         "\(name) invalid test output: \(e.reason)",
     )
-    let missing = "\(name) missing test results"
-    total.passed += try json#intField(&doc, doc.root, "passed") else Err(missing)
-    total.failed += try report(&doc, "failed", "test", "FAIL") else Err(missing)
-    total.errors += try report(&doc, "errors", "file", "ERROR") else Err(missing)
+    for failure in &tested.failed {
+        print("FAIL", failure.test, failure.message)
+    }
+    for mistake in &tested.errors {
+        print("ERROR", mistake.file, mistake.message)
+    }
+    total.passed += tested.passed
+    total.failed += Array#len(&tested.failed)
+    total.errors += Array#len(&tested.errors)
     return Ok()
 }
 
