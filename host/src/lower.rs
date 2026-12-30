@@ -1443,11 +1443,16 @@ impl<'a> FnLower<'a> {
             ExprKind::Field(..) | ExprKind::Index(..) => {
                 let (place, ty) = self.projection(expr, out)?;
                 if ty.move_only() {
-                    return Err(error(
-                        Code::InvalidMove,
-                        span,
-                        "cannot move a field. Borrow it or use `replace`",
-                    ));
+                    let message = if place
+                        .path
+                        .iter()
+                        .any(|step| matches!(step, Step::Index(..)))
+                    {
+                        "cannot move out of an array by index. Take the element with `Array#remove`"
+                    } else {
+                        "cannot move a field. Borrow it or use `replace`"
+                    };
+                    return Err(error(Code::InvalidMove, span, message));
                 }
                 (Rvalue::Field(place), ty)
             }

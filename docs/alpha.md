@@ -294,7 +294,8 @@ test "keep the last two" {
   return type, enclosing array element type or the actual value in `expect`.
 - Use `move xs`, `&xs` or `&mut xs` at a call. A function with a mutable borrow
   can replace the whole array. `replace(&mut xs, [])` returns the old array.
-- The built-in functions need no import. `Array#len(&xs)` gives the number
+- The built-in functions need no import. An import named `Array` needs
+  another name, as in `import Array as lists`. `Array#len(&xs)` gives the number
   of elements as an `Int`. `Array#push(&mut xs, value)` adds one at the end.
   `Array#remove(&mut xs, i)` returns the element at `i` and shifts the rest
   down one position, keeping them in order.
