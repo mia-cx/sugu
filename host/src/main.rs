@@ -31,6 +31,7 @@ Usage:
   sugu PATH [ARGUMENT]...     the same, when PATH ends in .sg or has a slash
   sugu --read FOLDER PATH ... the same, and let it read the files in FOLDER
   sugu --write FOLDER PATH ... the same, and let it write files there
+  sugu --no-write PATH ...    the same for a program that writes, but refuse every write
   sugu --run NAME PATH ...    the same, and let it start this program, once for each
   sugu --interpret PATH ...   the same, without generating machine code
   sugu test [--json] PATH     run the tests in a file or package
@@ -78,6 +79,8 @@ enum Lane {
 struct Grants {
     read: Option<PathBuf>,
     write: Option<PathBuf>,
+    /// Start a program that writes, although it can't.
+    no_write: bool,
     run: interp::Programs,
 }
 
@@ -239,7 +242,7 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
             })
         }
         Some("run") => parse_run(&rest, Lane::Fastest),
-        Some("--read" | "--write" | "--run" | "--interpret") => {
+        Some("--read" | "--write" | "--no-write" | "--run" | "--interpret") => {
             parse_run(&args.iter().collect::<Vec<_>>(), Lane::Fastest)
         }
         Some("test") => {
@@ -289,7 +292,7 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
     }
 }
 
-/// Accepts `[--read FOLDER] [--write FOLDER] [--run NAME]... [--interpret] PATH
+/// Accepts `[--read FOLDER] [--write FOLDER | --no-write] [--run NAME]... [--interpret] PATH
 /// [ARGUMENT]...`, with the options in any order.
 fn parse_run(mut rest: &[&OsString], mut lane: Lane) -> Result<Cli, String> {
     let mut grants = Grants::default();
@@ -302,6 +305,11 @@ fn parse_run(mut rest: &[&OsString], mut lane: Lane) -> Result<Cli, String> {
                     return Err("`--run` needs the NAME of a program".into());
                 };
                 allow(&mut grants.run, given)?;
+                rest = after;
+                continue;
+            }
+            Some("--no-write") => {
+                grants.no_write = true;
                 rest = after;
                 continue;
             }
@@ -322,6 +330,9 @@ fn parse_run(mut rest: &[&OsString], mut lane: Lane) -> Result<Cli, String> {
             return Err(format!("`{name}` is given more than once"));
         }
         rest = after;
+    }
+    if grants.no_write && grants.write.is_some() {
+        return Err("`--write` and `--no-write` don't go together".into());
     }
     let (path, arguments) = rest.split_at(rest.len().min(1));
     Ok(Cli::Run {
@@ -696,20 +707,20 @@ fn run(
         (Err(status), _) | (_, Err(status)) => return status,
     };
     let path_text = path.display();
-    for (service, folder, message) in [
+    for (service, settled, message) in [
         (
             ir::Services::FILE_READ,
-            &read,
-            "reads files. To allow it the files in one folder, put `--read FOLDER`",
+            read.is_some(),
+            "reads files. To allow it the files in one folder, put `--read FOLDER` before its path",
         ),
         (
             ir::Services::FILE_WRITE,
-            &write,
-            "writes files. To let it write in one folder, put `--write FOLDER`",
+            write.is_some() || grants.no_write,
+            "writes files. To let it write in one folder, put `--write FOLDER` before its path. If this run changes nothing, such as a preview, put `--no-write`",
         ),
     ] {
-        if plan.needs().has(service) && folder.is_none() {
-            complain(&format!("{path_text} {message} before its path"));
+        if plan.needs().has(service) && !settled {
+            complain(&format!("{path_text} {message}"));
             return ExitCode::from(USAGE_ERROR);
         }
     }
@@ -748,8 +759,11 @@ fn run(
             None => folder.read(name),
         }
     });
-    let mut writer =
-        write.map(|folder| move |name: &str, text: &str, mode| folder.write(name, text, mode));
+    let writes = write.is_some() || grants.no_write;
+    let mut writer = writes.then_some(|name: &str, text: &str, mode| match &write {
+        Some(folder) => folder.write(name, text, mode),
+        None => Err(interp::WriteError::Disallowed),
+    });
     let mut run = |name: &str, args: &[&str]| programs.run(name, args);
     // Each way of running borrows all of it, one after the other.
     macro_rules! world {

@@ -16,6 +16,7 @@ sugu run PATH [ARGUMENT]...     check, then run the program
 sugu PATH [ARGUMENT]...         the same, when PATH ends in .sg or has a slash
 sugu --read FOLDER PATH ...     the same, and let it read the files in FOLDER
 sugu --write FOLDER PATH ...    the same, and let it write files there
+sugu --no-write PATH ...        the same for a program that writes, but refuse every write
 sugu --run NAME PATH ...        the same, and let it start this program, once for each
 sugu --interpret PATH ...       the same, without generating machine code
                                 (also after `run`)
@@ -1675,6 +1676,9 @@ lies directly in a folder. An `Entry` has a `name: String`, which is only the la
 - Writing works the same way with `--write FOLDER` and the service `FileWrite`. It is a
   permission of its own. `--write` doesn't allow reading, both can name the same folder or
   two different ones, and each stands at most once, in any order.
+- `--no-write` starts a program that writes without giving it any folder. Each `create` and
+  `overwrite` then gives `Disallowed`, and nothing is opened. Use it for a preview, so that
+  you needn't trust the script to change nothing. It doesn't go together with `--write`.
 - A folder is a real limit only if nothing in it is trusted by others. A script that may
   write where programs, settings or a `.git` folder are can change what they do. Give it a
   folder for its results.

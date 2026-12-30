@@ -1008,3 +1008,72 @@ fn main() {
         assert_eq!(text(&output.stdout), "90000\n", "{command:?} {output:?}");
     }
 }
+
+#[test]
+fn a_preview_needs_no_folder_to_write_in() {
+    let source = r#"
+import std::files
+fn main(args: Array<String>) -> Result<Nothing, String> {
+    let text = try files#read("old") else Err("cannot read")
+    print("would change", text)
+    if Array#len(&args) > 0 {
+        match files#create("new", text) {
+            Ok => print("made")
+            Err(reason) => print(why(reason))
+        }
+        try files#overwrite("old", "new") else reason => Err(why(reason))
+        print("changed")
+    }
+    return Ok()
+}
+fn why(reason: files::WriteError) -> String {
+    match reason {
+        Disallowed => return "not allowed"
+        else => return "other"
+    }
+}
+"#;
+    let program = Program::with("preview", source, "--write");
+    let old = program.inside("old");
+    fs::write(&old, "text").unwrap();
+    let run = |lane: &str, options: &[&str], args: &[&str]| {
+        let mut all = vec![lane];
+        all.extend(options);
+        all.push("a.sg");
+        all.extend(args);
+        let output = program.sugu(&all);
+        (
+            output.status.code(),
+            text(&output.stdout),
+            text(&output.stderr),
+        )
+    };
+    let mut lanes = vec!["--interpret", "run"];
+    if cfg!(generator) {
+        lanes.push("direct");
+    }
+    for lane in lanes {
+        let preview = ["--read", "in", "--no-write"];
+        let (status, out, err) = run(lane, &preview, &[]);
+        assert_eq!(
+            (status, out.as_str(), err.as_str()),
+            (Some(0), "would change text\n", "")
+        );
+        // It really cannot write, whatever the script tries.
+        let (status, out, err) = run(lane, &preview, &["apply"]);
+        assert_eq!(status, Some(1));
+        assert_eq!(
+            (out.as_str(), err.as_str()),
+            ("would change text\nnot allowed\n", "not allowed\n")
+        );
+        assert_eq!(program.listed(), ["old", "sub"]);
+        assert_eq!(fs::read_to_string(&old).unwrap(), "text");
+        // Without any word about writing, it still doesn't start.
+        let (status, out, err) = run(lane, &["--read", "in"], &[]);
+        assert_eq!((status, out.as_str()), (Some(2), ""));
+        assert!(err.contains("put `--no-write`"), "{err}");
+        let (status, _, err) = run(lane, &["--read", "in", "--write", "in", "--no-write"], &[]);
+        assert_eq!(status, Some(2));
+        assert!(err.contains("don't go together"), "{err}");
+    }
+}
