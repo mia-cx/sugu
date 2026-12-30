@@ -47,7 +47,7 @@ This checks Sugu operations, not the C library or the OS.
 For a package, `check` reads each file and reuses a successful check when
 the source text is unchanged, its imports still exist and the declarations
 it used still match. An edit to a private function only rechecks its file.
-Results live in `check` beside the object cache described below, up to 64 MiB.
+Results live in `check-2` beside the object cache described below, up to 64 MiB.
 You can delete them at any time. `--no-cache` skips both reading and writing
 the cache and works with `--json`.
 
@@ -77,16 +77,21 @@ because the generated code uses `__builtin_*_overflow`. `build` refuses an
 `OUTPUT` that is a source file of the program or any other existing `.sg` file,
 including through a symlink.
 
-`build` keeps object files in `$XDG_CACHE_HOME/sugu/objects`, or `~/.cache/sugu/objects`
-(`~/Library/Caches/sugu/objects` on macOS), and reuses those of modules that haven't
+`build` keeps object files in `$XDG_CACHE_HOME/sugu/objects-2`, or `~/.cache/sugu/objects-2`
+(`~/Library/Caches/sugu/objects-2` on macOS), and reuses those of modules that haven't
 changed. A new compiler, option or system header compiles everything again. The folder
 holds up to 256 MB, drops what was unused for longest, and can be deleted at any time.
 On a package build, Sugu follows imports from `main.sg`. When a module's check
 is current and its object is intact, Sugu links the object without checking the
 module or generating its C again. A missing object triggers an ordinary build
 that generates all the C and still reuses any intact objects.
-`build --no-cache` bypasses both caches. Sugu uses a cache only if it belongs to you and
-nobody else can write to it.
+`build --no-cache` bypasses both caches.
+
+Sugu links what lies in its cache, so it uses one only if nobody else can change it: the
+folder, its entries and every folder above must belong to you or the system, and not be
+writable by others or a group. Folders like `/tmp`, where only the owner of something can
+replace it, are fine, and so is everything below a folder that is closed to others. Without
+a safe cache, Sugu works as with `--no-cache` and doesn't say so.
 
 A `CC` that is a script gets no cache. If yours is another kind of wrapper that changes
 its own options, pass `--no-cache`.
@@ -1303,7 +1308,7 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
 
 | `WriteError` | When |
 | --- | --- |
-| `Disallowed` | the name breaks a [rule for names](#reading-a-file), or a folder in it is a symbolic link. For `overwrite` also if the file itself is one |
+| `Disallowed` | the name breaks a [rule for names](#reading-a-file), or a folder in it is a symbolic link. For `overwrite` also if the file itself is one. Also if it would land in the cache of Sugu |
 | `Missing` | a folder in the name doesn't exist. No folder is made |
 | `AlreadyExists` | only for `create`: something has this name, also a folder or a link |
 | `NotAFile` | only for `overwrite`: it is a folder, or something else that isn't a regular file |
@@ -1325,7 +1330,11 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
 - A disk without hard links, such as many USB sticks, gives `Failed` for `create`.
 - Nothing can delete, rename or append yet.
 - Sugu's own [cache](#commands) is closed to scripts, also if it lies in the folder of
-  `--write`, because Sugu runs what is in there. A write into it gives `Disallowed`.
+  `--write`, because Sugu runs what is in there. A write into it gives `Disallowed`. This
+  covers the default place and the one that `XDG_CACHE_HOME` names when the script starts,
+  but not one that only another start uses.
+- Writing needs a folder whose folders above can all be searched. Otherwise each write gives
+  `Failed`.
 
 #### Staying inside the folder
 

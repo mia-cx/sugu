@@ -4,6 +4,8 @@
 
 use std::env;
 use std::fs::{self, File};
+#[cfg(unix)]
+use std::io;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -25,16 +27,17 @@ impl Cache {
     pub fn open(kind: &str, limit: u64) -> Option<Self> {
         let root = root()?;
         create(&root)?;
-        // Whoever starts Sugu may have put the whole cache elsewhere, through a link.
         #[cfg(unix)]
-        only_ours(&fs::metadata(&root).ok()?).then_some(())?;
+        out_of_reach(&root).then_some(())?;
         Self::at(root.join(kind), limit)
     }
 
     pub(crate) fn at(dir: PathBuf, limit: u64) -> Option<Self> {
         create(&dir)?;
         #[cfg(unix)]
-        only_ours(&fs::symlink_metadata(&dir).ok()?).then_some(())?;
+        let about = fs::symlink_metadata(&dir).ok()?;
+        #[cfg(unix)]
+        (about.is_dir() && only_ours(&about)).then_some(())?;
         Some(Cache {
             dir,
             limit,
@@ -44,9 +47,16 @@ impl Cache {
 
     /// The bytes stored under `key`. A damaged entry counts as missing.
     pub fn load(&self, key: &Digest) -> Option<Vec<u8>> {
+        let path = self.path(key);
+        // The checksum finds damage and has no secret, so anyone could make a right one.
+        #[cfg(unix)]
+        {
+            let about = fs::symlink_metadata(&path).ok()?;
+            (about.is_file() && only_ours(&about)).then_some(())?;
+        }
         // Writable, so that the entry can be marked as used.
         let mut options = File::options();
-        let mut file = options.read(true).write(true).open(self.path(key)).ok()?;
+        let mut file = options.read(true).write(true).open(path).ok()?;
         let mut checksum = Digest::default();
         file.read_exact(&mut checksum).ok()?;
         let mut bytes = Vec::new();
@@ -67,7 +77,11 @@ impl Cache {
             .dir
             .join(format!("unfinished-{}-{number}", std::process::id()));
         let write = || {
-            let mut file = File::create_new(&unfinished)?;
+            let mut options = File::options();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let mut file = options.open(&unfinished)?;
             file.write_all(&sha256(&[key, bytes]))?;
             file.write_all(bytes)?;
             drop(file);
@@ -122,15 +136,57 @@ fn create(folder: &Path) -> Option<()> {
     builder.create(folder).ok()
 }
 
-/// Whether this is a folder that nobody else can put anything into. What lies in it gets
-/// linked and run.
 #[cfg(unix)]
-fn only_ours(folder: &fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt;
+fn user() -> u32 {
     unsafe extern "C" {
         safe fn geteuid() -> u32;
     }
-    folder.is_dir() && folder.uid() == geteuid() && folder.mode() & 0o022 == 0
+    geteuid()
+}
+
+/// Whether nobody else can change this. What lies in the cache gets linked and run.
+#[cfg(unix)]
+fn only_ours(about: &fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    about.uid() == user() && about.mode() & 0o022 == 0
+}
+
+/// Whether nobody else can change this folder or put another one in its place. It may be a
+/// link, if we made that ourselves.
+#[cfg(unix)]
+fn out_of_reach(folder: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let ours = |about: io::Result<fs::Metadata>| about.is_ok_and(|about| about.uid() == user());
+    let (Ok(real), Some(Ok(parent))) = (
+        folder.canonicalize(),
+        folder.parent().map(Path::canonicalize),
+    ) else {
+        return false;
+    };
+    // From the top, because nobody else gets below a folder that is closed to them.
+    let safe = |path: &Path| {
+        let mut above: Vec<_> = path.ancestors().collect();
+        above.reverse();
+        for path in above {
+            let Ok(about) = path.metadata() else {
+                return false;
+            };
+            let (mode, owner) = (about.mode(), about.uid());
+            if owner == user() && mode & 0o011 == 0 {
+                return true;
+            }
+            // In a sticky folder such as `/tmp`, only the owner of something replaces it.
+            let shared = mode & 0o022 != 0 && mode & 0o1000 == 0;
+            if shared || (owner != 0 && owner != user()) {
+                return false;
+            }
+        }
+        true
+    };
+    ours(folder.symlink_metadata())
+        && real.metadata().is_ok_and(|about| only_ours(&about))
+        && safe(&parent)
+        && real.parent().is_some_and(safe)
 }
 
 /// The numbers of the folders that hold results, by which the system knows them under any
@@ -138,11 +194,14 @@ fn only_ours(folder: &fs::Metadata) -> bool {
 #[cfg(unix)]
 pub(crate) fn folders() -> Vec<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
-    let Some(root) = root() else {
-        return Vec::new();
-    };
-    let kinds = fs::read_dir(&root).into_iter().flatten().flatten();
-    let paths = std::iter::once(root).chain(kinds.map(|kind| kind.path()));
+    // Another start may have other variables, and then uses the default.
+    let default = env::home_dir().map(below_home);
+    let roots = root().into_iter().chain(default);
+    let paths = roots.flat_map(|root| {
+        let kinds = fs::read_dir(&root).into_iter().flatten().flatten();
+        let kinds: Vec<_> = kinds.map(|kind| kind.path()).collect();
+        std::iter::once(root).chain(kinds)
+    });
     let about = paths.filter_map(|path| path.metadata().ok());
     let folders = about.filter(|about| about.is_dir());
     folders.map(|about| (about.dev(), about.ino())).collect()
@@ -155,12 +214,16 @@ fn root() -> Option<PathBuf> {
         return Some(caches.join("sugu"));
     }
     let home = env::var_os("HOME").and_then(|path| absolute(path.into()))?;
+    Some(below_home(home))
+}
+
+fn below_home(home: PathBuf) -> PathBuf {
     let caches = if cfg!(target_os = "macos") {
         "Library/Caches"
     } else {
         ".cache"
     };
-    Some(home.join(caches).join("sugu"))
+    home.join(caches).join("sugu")
 }
 
 /// Hashes the parts one after another (FIPS 180-4).
