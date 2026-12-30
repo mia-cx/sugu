@@ -760,3 +760,61 @@ fn list(file: &Path) -> Vec<u8> {
     bytes.truncate(size.max(0) as usize);
     bytes
 }
+
+#[test]
+fn no_script_writes_into_the_cache_that_sugu_runs() {
+    let program = Program::new("cache");
+    let cache = program.dir.join("caches/sugu");
+    let planted = |folder: &Path| -> Vec<_> {
+        let files = fs::read_dir(folder).unwrap().flatten();
+        let files = files.filter(|entry| entry.path().is_file());
+        files.map(|entry| entry.file_name()).collect()
+    };
+    let run = |write: &str, name: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .current_dir(&program.dir)
+            .env("XDG_CACHE_HOME", program.dir.join("caches"))
+            .args(["--write", write, "put.sg", name])
+            .output()
+            .unwrap();
+        text(&output.stdout) + &text(&output.stderr)
+    };
+    fs::write(
+        program.dir.join("put.sg"),
+        r#"
+import std::files
+fn main(args: Array<String>) {
+    match files#create(args[0], "planted") {
+        Ok => print("written")
+        Err(reason) => match reason {
+            Disallowed => print("closed")
+            else => print("another reason")
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::create_dir_all(cache.join("objects/deeper")).unwrap();
+    symlink(program.dir.join("caches"), program.dir.join("link")).unwrap();
+    for (write, name) in [
+        (".", "caches/sugu/x"),
+        (".", "caches/sugu/objects/x"),
+        (".", "caches/sugu/objects/deeper/x"),
+        ("caches", "sugu/objects/x"),
+        ("caches/sugu", "x"),
+        ("caches/sugu", "objects/x"),
+        ("caches/sugu/objects", "x"),
+        ("caches/sugu/objects/deeper", "x"),
+        ("link", "sugu/x"),
+        ("link/sugu/objects", "x"),
+    ] {
+        assert_eq!(run(write, name), "closed\n", "{write} {name}");
+    }
+    for folder in ["", "objects", "objects/deeper"] {
+        assert!(planted(&cache.join(folder)).is_empty(), "{folder}");
+    }
+    // Everything beside it stays open.
+    assert_eq!(run(".", "caches/x"), "written\n");
+    assert_eq!(run("caches", "y"), "written\n");
+}

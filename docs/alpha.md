@@ -85,7 +85,8 @@ On a package build, Sugu follows imports from `main.sg`. When a module's check
 is current and its object is intact, Sugu links the object without checking the
 module or generating its C again. A missing object triggers an ordinary build
 that generates all the C and still reuses any intact objects.
-`build --no-cache` bypasses both caches.
+`build --no-cache` bypasses both caches. Sugu uses a cache only if it belongs to you and
+nobody else can write to it.
 
 A `CC` that is a script gets no cache. If yours is another kind of wrapper that changes
 its own options, pass `--no-cache`.
@@ -1323,6 +1324,8 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
 - If two programs overwrite a file at the same time, the last one wins.
 - A disk without hard links, such as many USB sticks, gives `Failed` for `create`.
 - Nothing can delete, rename or append yet.
+- Sugu's own [cache](#commands) is closed to scripts, also if it lies in the folder of
+  `--write`, because Sugu runs what is in there. A write into it gives `Disallowed`.
 
 #### Staying inside the folder
 
