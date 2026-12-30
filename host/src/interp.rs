@@ -198,10 +198,10 @@ pub(crate) struct LinkedFunction {
 
 /// The memory that active calls may take together, so that deep calls with large
 /// structs end in a panic as they do natively, and not in a full machine.
-const STACK: usize = 64 << 20;
+pub const STACK: usize = 64 << 20;
 
 /// The memory a value takes here, which is much more than its native layout.
-fn memory(ty: &Ty) -> usize {
+pub fn memory(ty: &Ty) -> usize {
     let inside = match ty {
         // The same named type can occur in many alternatives at each level.
         Ty::Named(def) => *def.interpreter_bytes.get_or_init(|| {
@@ -216,14 +216,14 @@ fn memory(ty: &Ty) -> usize {
         }),
         Ty::Array(_) => size_of::<Array>(),
         Ty::Map(_) => size_of::<Map>(),
-        Ty::Variant(types) => memory(&types.value).max(types.error.as_ref().map_or(0, memory)),
+        Ty::Variant(types) => types.payloads().map(memory).max().unwrap_or(0),
         Ty::Int | Ty::Bool | Ty::String => 0,
     };
     size_of::<Value>() + inside
 }
 
 /// The memory one call of a function takes.
-fn call_memory(code: &Function) -> usize {
+pub fn call_memory(code: &Function) -> usize {
     let modes = code.param_modes.iter().map(Some);
     let locals = code.locals.iter().zip(modes.chain(std::iter::repeat(None)));
     let locals = locals.map(|(local, mode)| match mode {

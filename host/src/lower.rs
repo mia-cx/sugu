@@ -606,9 +606,15 @@ fn lower_function(
     let mut body = lower.block(&decl.body)?;
     lower.release_owners(&mut body, None);
     if sig.ret.is_some() && !always_returns(&decl.body) {
+        let nothing = matches!(&sig.ret, Some(Ty::Variant(types)) if types.value.is_none());
         let message = format!(
-            "`{}` can reach the end of its body without returning a value",
-            decl.name
+            "`{}` can reach the end of its body without returning a value{}",
+            decl.name,
+            if nothing {
+                ". Write `return Ok()` when it succeeded"
+            } else {
+                ""
+            }
         );
         return Err(error(Code::MissingReturn, decl.span, message));
     }
@@ -1049,6 +1055,11 @@ impl<'a> FnLower<'a> {
                 {
                     self.call_stmt(callee, args, expr.span, out)?
                 }
+                ExprKind::Try(inner) => {
+                    if let Some((_, ty)) = self.propagate(inner, expr.span, out)? {
+                        Self::discardable(&ty, expr.span)?;
+                    }
+                }
                 _ => {
                     let (_, ty) = self.operand(expr, out)?;
                     Self::discardable(&ty, expr.span)?;
@@ -1158,10 +1169,8 @@ impl<'a> FnLower<'a> {
         });
         let at = Offset::between(self.origin, span);
         let result = |error| {
-            Ty::Variant(Rc::new(Variants {
-                value: Ty::String,
-                error,
-            }))
+            let value = Some(Ty::String);
+            Ty::Variant(Rc::new(Variants { value, error }))
         };
         if services == Services::INPUT {
             return Ok((Rvalue::ReadLine(at), result(None)));
@@ -1294,7 +1303,13 @@ impl<'a> FnLower<'a> {
         Ok((operand, types))
     }
 
-    fn propagate(&mut self, expr: &Expr, span: Span, out: &mut Vec<Stmt>) -> LResult<(Rvalue, Ty)> {
+    /// Gives the value of the success, or `None` for `Nothing`.
+    fn propagate(
+        &mut self,
+        expr: &Expr,
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<Option<(Operand, Ty)>> {
         let Some(Ty::Variant(ret)) = &self.sig.ret else {
             return Err(error(
                 Code::TypeMismatch,
@@ -1315,7 +1330,7 @@ impl<'a> FnLower<'a> {
             return Err(error(Code::TypeMismatch, span, message));
         }
         let tag = self.temp(Ty::Bool);
-        let ok = self.temp(types.value.clone());
+        let ok = types.value.clone().map(|ty| (self.temp(ty.clone()), ty));
         let err = types
             .error
             .as_ref()
@@ -1323,7 +1338,7 @@ impl<'a> FnLower<'a> {
         out.push(Stmt::Unpack {
             value,
             tag,
-            payloads: [Some(ok), err.map(|(id, _)| id)],
+            payloads: [ok.as_ref().map(|(id, _)| *id), err.map(|(id, _)| id)],
         });
 
         // On failure only, return Err or None with the caller's success type.
@@ -1354,7 +1369,7 @@ impl<'a> FnLower<'a> {
             then_body: vec![],
             else_body: failure,
         });
-        Ok((Rvalue::Use(owned(ok, &types.value)), types.value.clone()))
+        Ok(ok.map(|(id, ty)| (owned(id, &ty), ty)))
     }
 
     fn discardable(ty: &Ty, span: Span) -> LResult<()> {
@@ -2502,10 +2517,7 @@ impl<'a> FnLower<'a> {
                 } else {
                     MapOp::Remove(key)
                 };
-                let option = Ty::Variant(Rc::new(Variants {
-                    value: types.value.clone(),
-                    error: None,
-                }));
+                let option = Ty::Variant(Rc::new(Variants::option(types.value.clone())));
                 (
                     op,
                     crate::structs::container(option, span).map_err(|d| Some(Box::new(d)))?,
@@ -2716,7 +2728,14 @@ impl<'a> FnLower<'a> {
             ExprKind::Case { ty, case, value } => {
                 return self.construct_case(ty, case, value.as_deref(), out);
             }
-            ExprKind::Try(inner) => return self.propagate(inner, span, out),
+            ExprKind::Try(inner) => {
+                let value = self.propagate(inner, span, out)?;
+                let Some((value, ty)) = value else {
+                    let message = "this `try` gives no value. Write it as a statement of its own";
+                    return Err(error(Code::NoValue, span, message));
+                };
+                return Ok((Rvalue::Use(value), ty));
+            }
             ExprKind::Array(values) => return self.array(values, expected, span, out),
             ExprKind::Int(n) => (Rvalue::Use(Operand::Int(*n)), Ty::Int),
             ExprKind::Bool(b) => (Rvalue::Use(Operand::Bool(*b)), Ty::Bool),
@@ -2806,6 +2825,23 @@ impl<'a> FnLower<'a> {
                 }
                 if callee.qualifier.is_none() && matches!(name.as_str(), "Ok" | "Err" | "Some") {
                     let types = Self::variant_type(name, span, expected)?;
+                    let ty = Ty::Variant(types.clone());
+                    if name == "Ok" && types.value.is_none() {
+                        if let Some(arg) = args.first() {
+                            let message = format!("write `Ok()`, because {ty} has no value");
+                            return Err(error(Code::TooManyArguments, arg.value.span, message));
+                        }
+                        let tag = 0;
+                        let made = ty.clone();
+                        return Ok((
+                            Rvalue::Variant {
+                                ty: made,
+                                tag,
+                                value: None,
+                            },
+                            ty,
+                        ));
+                    }
                     let [arg] = args.as_slice() else {
                         return Err(error(
                             if args.is_empty() {
@@ -2834,11 +2870,11 @@ impl<'a> FnLower<'a> {
                     )?;
                     return Ok((
                         Rvalue::Variant {
-                            ty: Ty::Variant(types.clone()),
+                            ty: ty.clone(),
                             tag: usize::from(!ok),
                             value: Some(value),
                         },
-                        Ty::Variant(types),
+                        ty,
                     ));
                 }
                 if self.scope.types.constructor(callee) {
@@ -3221,7 +3257,7 @@ fn match_tags(ty: &Ty, arms: &[ast::Arm], span: Span) -> LResult<Vec<Option<usiz
         };
         if ty.case(tag).1.is_some() != arm.binding.is_some() {
             let how = if arm.binding.is_some() {
-                format!("`{name}` has no payload")
+                format!("`{name}` has no payload. Write `{name} => …`")
             } else {
                 format!("name the payload, as in `{name}(value)`")
             };

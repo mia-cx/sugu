@@ -144,9 +144,9 @@ impl Checker<'_> {
                 let Ty::Variant(types) = self.operand(*value)? else {
                     return Err("unpacking a value without variants".into());
                 };
-                if payloads[0].is_none()
+                if payloads[0].is_some() != types.value.is_some()
                     || payloads[1].is_some() != types.error.is_some()
-                    || payloads[0] == payloads[1]
+                    || (payloads[0].is_some() && payloads[0] == payloads[1])
                     || payloads.contains(&Some(*tag))
                     || std::iter::once(tag)
                         .chain(payloads.iter().flatten())
@@ -336,20 +336,10 @@ impl Checker<'_> {
             Rvalue::ReadFile(name, _) => {
                 expect(Ty::String, self.operand(*name)?, "file name")?;
                 Ok(Ty::Variant(
-                    Variants {
-                        value: Ty::String,
-                        error: Some(Ty::Int),
-                    }
-                    .into(),
+                    Variants::result(Some(Ty::String), Ty::Int).into(),
                 ))
             }
-            Rvalue::ReadLine(_) => Ok(Ty::Variant(
-                Variants {
-                    value: Ty::String,
-                    error: None,
-                }
-                .into(),
-            )),
+            Rvalue::ReadLine(_) => Ok(Ty::Variant(Variants::option(Ty::String).into())),
             Rvalue::EmptyArray(item, _) => Ok(Ty::Array(item.clone().into())),
             Rvalue::Len(place) => match self.place(place)? {
                 Ty::Array(_) | Ty::Map(_) => Ok(Ty::Int),
@@ -391,13 +381,9 @@ impl Checker<'_> {
                         expect(types.value.clone(), self.operand(fallback)?, "map fallback")?;
                         types.value.clone()
                     }
-                    MapOp::Get(_) | MapOp::Remove(_) => Ty::Variant(
-                        Variants {
-                            value: types.value.clone(),
-                            error: None,
-                        }
-                        .into(),
-                    ),
+                    MapOp::Get(_) | MapOp::Remove(_) => {
+                        Ty::Variant(Variants::option(types.value.clone()).into())
+                    }
                     _ => unreachable!(),
                 })
             }

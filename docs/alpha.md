@@ -257,9 +257,7 @@ fn main() {
   A result or option holds a tag and space for its largest payload, with
   the same 4,096-byte limit as a struct.
 
-### Success without a value (planned)
-
-The compiler doesn't know `Nothing` or `Ok()` yet.
+### Success without a value
 
 Some functions can fail but have nothing to give back. They return `Result<Nothing, E>`.
 

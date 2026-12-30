@@ -246,7 +246,7 @@ cargo run --release -- photo.jpg poster.png
 - Functions can take and give `Int`, `Bool`, `String`, these types, and enums whose cases
   carry nothing. They can take the types that belong to the host as `&T`, `&mut T` or a
   whole value, and everything else only as a whole value. They can give
-  an `Option` or a `Result` of what they can give. They have at most four parameters.
+  an `Option` or a `Result` of what they can give. `Result<(), E>` is `Result<Nothing, E>`. They have at most four parameters.
 - Names, order and documentation of the parameters come from the interface. Calls may name
   them, as in `image#dither(&mut photo, strength: 4)`.
 - A Rust type has one name in one module. A type from another crate needs a small struct

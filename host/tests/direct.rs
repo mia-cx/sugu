@@ -86,6 +86,42 @@ fn main() {
 
 #[cfg(feature = "direct")]
 #[test]
+fn large_calls_run_out_of_stack_at_the_same_reborrow() {
+    let path =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("stack-{}.sg", std::process::id()));
+    // Print the call count so a missing charge for the forwarded
+    // element borrow changes the answer even at the same panic site.
+    let mut source = String::from("fn count(n: &mut Int) {\n");
+    for i in 0..360 {
+        source.push_str(&format!("let v{i} = {i}\n"));
+    }
+    source.push_str(
+        "n = n + 1\nprint(n)\ncount(&mut n)\n}\nfn main() {\nlet a = [[0]]\ncount(&mut a[0][0])\n}\n",
+    );
+    fs::write(&path, source).unwrap();
+    let run = |command| {
+        Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .arg(command)
+            .arg(&path)
+            .output()
+            .unwrap()
+    };
+    let expected = run("run");
+    let direct = run("direct");
+    fs::remove_file(path).unwrap();
+    let message = String::from_utf8_lossy(&expected.stderr);
+    assert!(
+        message.starts_with("panic: out of stack space\n"),
+        "{message}"
+    );
+    assert_eq!(direct.status.code(), Some(101));
+    assert_eq!(String::from_utf8_lossy(&direct.stderr), message);
+    assert_eq!(direct.stdout.len(), expected.stdout.len());
+    assert_eq!(direct.stdout, expected.stdout);
+}
+
+#[cfg(feature = "direct")]
+#[test]
 fn a_full_frame_runs_and_one_more_word_refuses_the_whole_program() {
     let path =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("frame-{}.sg", std::process::id()));
@@ -127,7 +163,7 @@ fn an_unsupported_operation_refuses_the_program_before_any_output() {
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("skip-{}.sg", std::process::id()));
     fs::write(
         &path,
-        "fn main() { print(7)\nlet xs = [[9, 4]]\nprint(xs[0][1]) }",
+        "fn main() { print(7)\nlet xs: Map<Int, Int> = Map()\nprint(Map#len(&xs)) }",
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
@@ -177,17 +213,18 @@ fn main() {
 fn list_growth_and_copy_share_the_budget_with_live_text() {
     let path =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("lists-{}.sg", std::process::id()));
-    // Two strings leave just under 64 KiB. One buffer of 1,024 entries
-    // fits, but growing it or keeping a second copy does not.
-    let source = r#"fn main() {
+    // Two strings leave just under 64 KiB. The budget counts both the
+    // struct and its field, so only one buffer of 512 labels fits.
+    let source = r#"struct Label { text: String }
+fn main() {
     let text = "a"
     for i in 0..25 { text = text + text }
-    let parts = [text, String#slice(text, 0, 33554432 - 65536)]
-    for i in 2..1024 { Array#push(&mut parts, text) }
+    let parts = [Label(text: text), Label(text: String#slice(text, 0, 33554432 - 65536))]
+    for i in 2..512 { Array#push(&mut parts, parts[0]) }
     print(Array#len(&parts))
     OPERATION
 }"#;
-    for operation in ["Array#push(&mut parts, text)", "Array#copy(&parts)"] {
+    for operation in ["Array#push(&mut parts, parts[0])", "Array#copy(&parts)"] {
         fs::write(&path, source.replace("OPERATION", operation)).unwrap();
         for command in ["run", "direct"] {
             let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
@@ -196,10 +233,10 @@ fn list_growth_and_copy_share_the_budget_with_live_text() {
                 .output()
                 .unwrap();
             assert_eq!(output.status.code(), Some(101), "{command}: {output:?}");
-            assert_eq!(output.stdout, b"1024\n");
+            assert_eq!(output.stdout, b"512\n");
             assert_eq!(
                 String::from_utf8_lossy(&output.stderr),
-                format!("panic: out of memory\n  at {}:7:5\n", path.display())
+                format!("panic: out of memory\n  at {}:8:5\n", path.display())
             );
         }
     }
