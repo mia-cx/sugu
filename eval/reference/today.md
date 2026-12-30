@@ -38,7 +38,7 @@ A small, statically typed language. It looks like Rust without lifetimes, method
 
 ## Modules
 
-- `shape.sg` is module `shape`. After `import shape`, write `shape#area(s)` for a function and `shape::Shape` for a type. `import shape as s` renames it. A variable cannot have the name of an imported module.
+- `shape.sg` is module `shape`. After `import shape`, write `shape#area(s)` for a function and `shape::Shape` for a type. `import shape as s` renames it. Functions and structs cannot have the name of an import; variables can.
 - `export` makes a function or struct public. The order is `export move struct`.
 
 The standard library, after `import std::math` or `import std::text`:
