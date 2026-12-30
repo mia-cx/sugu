@@ -6,7 +6,7 @@ use crate::ir::Mode;
 /// One source file, which is one module.
 pub struct File {
     pub imports: Vec<Import>,
-    pub structs: Vec<StructDecl>,
+    pub types: Vec<TypeDecl>,
     pub functions: Vec<FnDecl>,
     /// Each `test "name" { ... }`, as a function without parameters.
     pub tests: Vec<FnDecl>,
@@ -22,14 +22,22 @@ pub struct Import {
     pub name_span: Span,
 }
 
-pub struct StructDecl {
+pub struct TypeDecl {
     pub move_only: bool,
     pub keyword_byte: usize,
     pub export: Option<Span>,
     pub docs: Option<String>,
     pub name: String,
     pub span: Span,
-    pub fields: Vec<Param>,
+    pub is_enum: bool,
+    pub members: Vec<Member>,
+}
+
+pub struct Member {
+    pub name: String,
+    pub span: Span,
+    /// Only an enum case can omit the type.
+    pub ty: Option<TypeName>,
 }
 
 pub struct FnDecl {
@@ -174,6 +182,11 @@ pub enum ExprKind {
     Index(Box<Expr>, Box<Expr>),
     Field(Box<Expr>, String),
     Try(Box<Expr>),
+    Case {
+        ty: Box<Callee>,
+        case: Box<(String, Span)>,
+        value: Option<Box<Expr>>,
+    },
     Neg(Box<Expr>),
     Not(Box<Expr>),
     Binary(BinOp, Box<Expr>, Box<Expr>),

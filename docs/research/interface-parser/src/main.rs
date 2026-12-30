@@ -62,7 +62,7 @@ fn run(command: &mut Command) -> String {
 fn production(source: &str, structs: &[&str]) -> String {
     match Interface::parse("example", source) {
         Ok(interface) => {
-            assert_eq!(interface.structs.len(), structs.len());
+            assert_eq!(interface.types.len(), structs.len());
             let mut positions = structs.iter().map(|s| s.to_string()).collect::<Vec<_>>();
             for function in &interface.exports {
                 positions.push(format!("{}:{}", function.span.line, function.span.col));

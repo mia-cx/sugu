@@ -175,7 +175,7 @@ impl Checker<'_> {
                 for value in values {
                     if matches!(
                         self.operand(*value)?,
-                        Ty::Struct(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_)
+                        Ty::Named(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_)
                     ) {
                         return Err("printing an entire struct".into());
                     }
@@ -219,8 +219,9 @@ impl Checker<'_> {
                     expect(Ty::Int, self.operand(index)?, "array index")?;
                     (*item).clone()
                 }
-                (Step::Field(index), Ty::Struct(def)) => def
-                    .fields
+                (Step::Field(index), Ty::Named(def)) => def
+                    .members
+                    .fields()
                     .get(index)
                     .map(|(_, ty)| ty.clone())
                     .ok_or_else(|| format!("unknown field {index} of {}", def.name))?,
@@ -347,13 +348,13 @@ impl Checker<'_> {
                 Ok(Ty::Variant(types.clone()))
             }
             Rvalue::Struct { def, fields } => {
-                if fields.len() != def.fields.len() {
+                if !def.members.cases().is_empty() || fields.len() != def.members.fields().len() {
                     return Err(format!("wrong field count for {}", def.name));
                 }
-                for (field, (_, ty)) in fields.iter().zip(&def.fields) {
+                for (field, (_, ty)) in fields.iter().zip(def.members.fields()) {
                     expect(ty.clone(), self.operand(*field)?, "struct field")?;
                 }
-                Ok(Ty::Struct(def.clone()))
+                Ok(Ty::Named(def.clone()))
             }
             Rvalue::Binary { op, lhs, rhs, .. } => {
                 let lhs = self.operand(*lhs)?;

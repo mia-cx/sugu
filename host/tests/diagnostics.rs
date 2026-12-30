@@ -201,7 +201,7 @@ fn every_code_names_the_mistake_it_describes() {
         ),
         (Code::UnexpectedCharacter, "fn main() { print(1 ? 2) }"),
         (Code::UnexpectedToken, "fn main( { }"),
-        (Code::UnsupportedFeature, "enum Pixel"),
+        (Code::UnsupportedFeature, "trait Pixel"),
         (Code::EmptyStruct, "struct Pixel {}\nfn main() {}"),
         (
             Code::MoveRequired,

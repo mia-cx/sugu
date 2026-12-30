@@ -38,13 +38,19 @@ impl Offset {
     }
 }
 
-/// The defining module and field order travel with the type, including
-/// across aliases. The interpreter and native targets use the same indices.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Struct {
+/// Fields coexist, while cases share storage and can have no payload.
+#[derive(Debug)]
+pub enum Members {
+    Fields(Vec<(String, Ty)>),
+    Cases(Vec<(String, Option<Ty>)>),
+}
+
+/// A named type has the same identity and layout through every import alias.
+#[derive(Debug)]
+pub struct Definition {
     pub module: Rc<str>,
     pub name: String,
-    pub fields: Vec<(String, Ty)>,
+    pub members: Members,
     layout: Layout,
     pub depth: usize,
     pub move_only: bool,
@@ -53,37 +59,90 @@ pub struct Struct {
     pub fingerprint: crate::interface::Fingerprint,
 }
 
-impl Struct {
-    pub fn new(module: Rc<str>, name: String, fields: Vec<(String, Ty)>, move_only: bool) -> Self {
-        let empty = Layout::new::<()>();
-        let add = |all: Layout, field: &(String, Ty)| {
-            all.extend(field.1.layout())
-                .expect("checked structs are small")
-                .0
-        };
-        let layout = fields.iter().fold(empty, add).pad_to_align();
-        let mut depth = 1;
+// Shared payload types can occur on exponentially many paths through an enum.
+impl PartialEq for Definition {
+    fn eq(&self, other: &Self) -> bool {
+        self.fingerprint == other.fingerprint
+    }
+}
+impl Eq for Definition {}
+
+impl Definition {
+    pub fn new(module: Rc<str>, name: String, members: Members, move_only: bool) -> Self {
+        let mut layout = Layout::new::<()>();
         let mut key = format!("{module}::{name} {move_only}").into_bytes();
-        for (field, ty) in &fields {
-            key.extend_from_slice(format!(" {field}: {ty}").as_bytes());
-            depth = depth.max(ty.depth() + 1);
-            ty.visit_structs(&mut |child| key.extend_from_slice(&child.fingerprint));
+        match &members {
+            Members::Fields(fields) => {
+                for (field, ty) in fields {
+                    key.extend_from_slice(format!(" {field}: {ty}").as_bytes());
+                    layout = layout.extend(ty.layout()).unwrap().0;
+                }
+            }
+            Members::Cases(cases) => {
+                key.extend_from_slice(b" enum");
+                for (case, payload) in cases {
+                    key.extend_from_slice(format!(" {case}").as_bytes());
+                    if let Some(ty) = payload {
+                        key.extend_from_slice(format!("({ty})").as_bytes());
+                        let item = ty.layout();
+                        layout = Layout::from_size_align(
+                            layout.size().max(item.size()),
+                            layout.align().max(item.align()),
+                        )
+                        .unwrap();
+                    }
+                }
+                layout = Layout::new::<u32>().extend(layout).unwrap().0;
+            }
         }
-        Struct {
+        let mut depth = 1;
+        let mut owns_collection = false;
+        let mut has_text = false;
+        for ty in members.contents() {
+            depth = depth.max(ty.depth() + 1);
+            owns_collection |= ty.owns_collection();
+            has_text |= ty.has_text();
+            ty.visit_named(&mut |child| key.extend_from_slice(&child.fingerprint));
+        }
+        Self {
             module,
             name,
-            owns_collection: fields.iter().any(|(_, ty)| ty.owns_collection()),
-            has_text: fields.iter().any(|(_, ty)| ty.has_text()),
-            fields,
-            layout,
-            depth,
+            members,
             move_only,
+            layout: layout.pad_to_align(),
+            depth,
+            owns_collection,
+            has_text,
             fingerprint: crate::cache::sha256(&[&key]),
         }
     }
 
     pub fn layout(&self) -> Layout {
         self.layout
+    }
+}
+
+impl Members {
+    /// The types whose layouts affect this declaration.
+    pub fn contents(&self) -> impl Iterator<Item = &Ty> {
+        self.fields()
+            .iter()
+            .map(|(_, ty)| ty)
+            .chain(self.cases().iter().filter_map(|(_, ty)| ty.as_ref()))
+    }
+
+    pub fn fields(&self) -> &[(String, Ty)] {
+        match self {
+            Members::Fields(fields) => fields,
+            Members::Cases(_) => &[],
+        }
+    }
+
+    pub fn cases(&self) -> &[(String, Option<Ty>)] {
+        match self {
+            Members::Cases(cases) => cases,
+            Members::Fields(_) => &[],
+        }
     }
 }
 
@@ -132,7 +191,7 @@ pub enum Ty {
     Array(Rc<Ty>),
     Map(Rc<MapTypes>),
     Variant(Rc<Variants>),
-    Struct(Rc<Struct>),
+    Named(Rc<Definition>),
 }
 
 impl Ty {
@@ -141,7 +200,7 @@ impl Ty {
         match self {
             Ty::Array(_) | Ty::Map(_) => true,
             Ty::Variant(types) => types.payloads().any(Ty::move_only),
-            Ty::Struct(def) => def.move_only,
+            Ty::Named(def) => def.move_only,
             _ => false,
         }
     }
@@ -160,7 +219,7 @@ impl Ty {
         match self {
             Ty::Array(_) | Ty::Map(_) => true,
             Ty::Variant(types) => types.payloads().any(Ty::owns_collection),
-            Ty::Struct(def) => def.owns_collection,
+            Ty::Named(def) => def.owns_collection,
             _ => false,
         }
     }
@@ -168,7 +227,7 @@ impl Ty {
     pub fn has_text(&self) -> bool {
         match self {
             Ty::String => true,
-            Ty::Struct(def) => def.has_text,
+            Ty::Named(def) => def.has_text,
             Ty::Array(item) => item.has_text(),
             Ty::Map(types) => types.key.has_text() || types.value.has_text(),
             Ty::Variant(types) => types.payloads().any(Ty::has_text),
@@ -181,18 +240,18 @@ impl Ty {
             Ty::Array(item) => item.depth() + 1,
             Ty::Map(types) => types.value.depth() + 1,
             Ty::Variant(types) => types.payloads().map(Ty::depth).max().unwrap() + 1,
-            Ty::Struct(def) => def.depth,
+            Ty::Named(def) => def.depth,
             _ => 0,
         }
     }
 
     /// Visit both alternatives before computing interface and cache dependencies.
-    pub fn visit_structs(&self, visit: &mut impl FnMut(&Struct)) {
+    pub fn visit_named(&self, visit: &mut impl FnMut(&Definition)) {
         match self {
-            Ty::Array(item) => item.visit_structs(visit),
-            Ty::Map(types) => types.value.visit_structs(visit),
-            Ty::Variant(types) => types.payloads().for_each(|ty| ty.visit_structs(visit)),
-            Ty::Struct(def) => visit(def),
+            Ty::Array(item) => item.visit_named(visit),
+            Ty::Map(types) => types.value.visit_named(visit),
+            Ty::Variant(types) => types.payloads().for_each(|ty| ty.visit_named(visit)),
+            Ty::Named(def) => visit(def),
             _ => {}
         }
     }
@@ -218,7 +277,7 @@ impl Ty {
                     .0
                     .pad_to_align()
             }
-            Ty::Struct(def) => def.layout,
+            Ty::Named(def) => def.layout,
         }
     }
 
@@ -231,7 +290,7 @@ impl Ty {
             Ty::Map(_) => "Map",
             Ty::Variant(types) if types.error.is_some() => "Result",
             Ty::Variant(_) => "Option",
-            Ty::Struct(def) => &def.name,
+            Ty::Named(def) => &def.name,
         }
     }
 }
@@ -250,7 +309,7 @@ impl std::fmt::Display for Ty {
         if let Ty::Map(types) = self {
             return write!(f, "Map<{}, {}>", types.key, types.value);
         }
-        if let Ty::Struct(def) = self
+        if let Ty::Named(def) = self
             && !def.module.is_empty()
         {
             write!(f, "{}::", def.module)?;
@@ -295,7 +354,7 @@ impl Module {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Module {
     /// Includes unused declarations whose imported fields must stay valid.
-    pub structs: BTreeMap<String, Rc<Struct>>,
+    pub types: BTreeMap<String, Rc<Definition>>,
     pub functions: BTreeMap<Rc<str>, Function>,
     /// String literal contents, indexed by `StrId`. Shared so a running
     /// program can hand a literal around without copying it.
@@ -496,7 +555,7 @@ pub enum Rvalue {
         span: Offset,
     },
     Struct {
-        def: Rc<Struct>,
+        def: Rc<Definition>,
         fields: Vec<Operand>,
     },
     Field(Place),

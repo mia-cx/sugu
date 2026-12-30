@@ -208,7 +208,7 @@ fn prints(stmts: &[Stmt]) -> bool {
 fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool, counted: bool) {
     if !matches!(
         ty,
-        Ty::Array(_) | Ty::Map(_) | Ty::Struct(_) | Ty::Variant(_)
+        Ty::Array(_) | Ty::Map(_) | Ty::Named(_) | Ty::Variant(_)
     ) {
         return;
     }
@@ -234,8 +234,9 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
         map::helpers(c, &name, types, heap, counted);
     } else {
         let fields: Vec<_> = match ty {
-            Ty::Struct(def) => def
-                .fields
+            Ty::Named(def) => def
+                .members
+                .fields()
                 .iter()
                 .map(|(name, ty)| (name.as_str(), ty))
                 .collect(),
@@ -604,7 +605,7 @@ fn emit_function(c: &mut String, prefix: &str, name: &str, function: &Function, 
                 Ty::Int => "0",
                 Ty::Bool => "false",
                 Ty::String => "{0}",
-                Ty::Struct(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_) => "{0}",
+                Ty::Named(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_) => "{0}",
             };
             let _ = writeln!(
                 c,
@@ -857,7 +858,7 @@ impl Emitter<'_> {
                         Ty::Int => "sugu_print_int",
                         Ty::Bool => "sugu_print_bool",
                         Ty::String => "sugu_print_str",
-                        Ty::Struct(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_) => {
+                        Ty::Named(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_) => {
                             unreachable!("only scalars reach print")
                         }
                     };
@@ -990,7 +991,7 @@ impl Emitter<'_> {
                     .map(|op| self.owned(*op))
                     .collect::<Vec<_>>()
                     .join(", ");
-                format!("({}){{ {values} }}", c_type(&Ty::Struct(def.clone())))
+                format!("({}){{ {values} }}", c_type(&Ty::Named(def.clone())))
             }
             Rvalue::Binary { op, lhs, rhs, span } => {
                 let span = span.at(self.function.origin);
@@ -1073,9 +1074,9 @@ impl Emitter<'_> {
         let mut ty = &self.function.locals[place.root].ty;
         for &step in &place.path {
             match (step, ty) {
-                (Step::Field(index), Ty::Struct(def)) => {
+                (Step::Field(index), Ty::Named(def)) => {
                     let _ = write!(text, ".f{index}");
-                    ty = &def.fields[index].1;
+                    ty = &def.members.fields()[index].1;
                 }
                 (Step::Index(slot, _), Ty::Map(types)) => {
                     text = format!(
@@ -1160,7 +1161,7 @@ fn c_type(ty: &Ty) -> Cow<'static, str> {
                 None => format!("sugu_option_{ok}").into(),
             }
         }
-        Ty::Struct(def) => format!("sugu_type_{}{}", module_prefix(&def.module), def.name).into(),
+        Ty::Named(def) => format!("sugu_type_{}{}", module_prefix(&def.module), def.name).into(),
     }
 }
 

@@ -136,7 +136,7 @@ fn modules_can_contain_each_others_types_until_a_field_would_contain_itself() {
     );
     let read =
         sugu::interface::Interface::parse_with("shape", &text, &[get("geom::point")]).unwrap();
-    assert_eq!(read.structs, drawing.structs);
+    assert_eq!(read.types, drawing.types);
 
     dir.write(
         "geom/point.sg",

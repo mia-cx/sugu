@@ -310,7 +310,7 @@ pub fn interfaces(path: &Path) -> Result<Vec<(PathBuf, Interface)>, Error> {
     Ok(published
         .filter(|(name, _)| !library::owns(name))
         .filter_map(|(name, interface)| Some((source_path(path, &name), interface?)))
-        .filter(|(_, interface)| !interface.exports.is_empty() || !interface.structs.is_empty())
+        .filter(|(_, interface)| !interface.exports.is_empty() || !interface.types.is_empty())
         .collect())
 }
 

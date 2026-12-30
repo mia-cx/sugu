@@ -11,6 +11,7 @@ pub enum Tok {
     Import,
     Export,
     Struct,
+    Enum,
     Move,
     Fn,
     Let,
@@ -86,7 +87,7 @@ pub const MAX_LITERAL_MAGNITUDE: u32 = 1 << 31;
 /// tested with alternatives, so nothing else spells it out.
 pub const EXPORT: &str = "export";
 
-const RESERVED: [&str; 6] = ["enum", "async", "await", "region", "trait", "mut"];
+const RESERVED: [&str; 5] = ["async", "await", "region", "trait", "mut"];
 
 /// A single identifier, including no whitespace, comments or reserved words.
 pub fn is_identifier(name: &str) -> bool {
@@ -131,6 +132,7 @@ struct Lexer {
     paren_depth: u32,
     type_depth: u32,
     brace_depth: u32,
+    in_enum: bool,
     tokens: Vec<Token>,
     pieces: Option<Vec<Piece>>,
 }
@@ -146,6 +148,7 @@ impl Lexer {
             paren_depth: 0,
             type_depth: 0,
             brace_depth: 0,
+            in_enum: false,
             tokens: Vec::new(),
             pieces,
         }
@@ -290,7 +293,10 @@ impl Lexer {
             Tok::LParen | Tok::LBracket => self.paren_depth += 1,
             Tok::RParen | Tok::RBracket => self.paren_depth = self.paren_depth.saturating_sub(1),
             Tok::LBrace => self.brace_depth += 1,
-            Tok::RBrace => self.brace_depth = self.brace_depth.saturating_sub(1),
+            Tok::RBrace => {
+                self.brace_depth = self.brace_depth.saturating_sub(1);
+                self.in_enum = false;
+            }
             _ => {}
         }
         for _ in 0..len {
@@ -303,8 +309,9 @@ impl Lexer {
     fn opens_type(&self) -> bool {
         matches!(&self.tokens[..], [.., before, name]
             if matches!(&name.tok, Tok::Ident(s) if matches!(s.as_str(), "Array" | "Map" | "Result" | "Option"))
-                && (self.brace_depth == 0 || self.paren_depth == 0)
+                && (self.in_enum || self.brace_depth == 0 || self.paren_depth == 0)
                 && (matches!(before.tok, Tok::Colon | Tok::Arrow | Tok::Amp | Tok::Mut | Tok::TypeOpen)
+                    || self.in_enum && before.tok == Tok::LParen
                     || self.type_depth > 0 && before.tok == Tok::Comma))
     }
 
@@ -321,6 +328,10 @@ impl Lexer {
             "import" => Tok::Import,
             EXPORT => Tok::Export,
             "struct" => Tok::Struct,
+            "enum" => {
+                self.in_enum = true;
+                Tok::Enum
+            }
             "move" => Tok::Move,
             "fn" => Tok::Fn,
             "let" => Tok::Let,

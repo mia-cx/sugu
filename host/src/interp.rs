@@ -179,7 +179,7 @@ const STACK: usize = 64 << 20;
 /// The memory a value takes here, which is much more than its native layout.
 fn memory(ty: &Ty) -> usize {
     let inside = match ty {
-        Ty::Struct(def) => def.fields.iter().map(|(_, ty)| memory(ty)).sum(),
+        Ty::Named(def) => def.members.fields().iter().map(|(_, ty)| memory(ty)).sum(),
         Ty::Array(_) => size_of::<Array>(),
         Ty::Map(_) => size_of::<Map>(),
         Ty::Variant(types) => memory(&types.value).max(types.error.as_ref().map_or(0, memory)),
@@ -426,7 +426,7 @@ impl<'a> Interp<'a, '_> {
                 Ty::Int => Value::Int(0),
                 Ty::Bool => Value::Bool(false),
                 Ty::String => Value::Str(Text::Empty),
-                Ty::Struct(_) => Value::Struct(Box::default()),
+                Ty::Named(_) => Value::Struct(Box::default()),
                 Ty::Array(_) | Ty::Map(_) | Ty::Variant(_) => Value::Moved,
             }));
         self.calls.push(Call {
@@ -1164,8 +1164,8 @@ fn compare(
                 )?;
             }
         }
-        (Value::Struct(a), Value::Struct(b), Ty::Struct(def)) => {
-            for ((a, b), (name, ty)) in a.iter().zip(b).zip(&def.fields) {
+        (Value::Struct(a), Value::Struct(b), Ty::Named(def)) => {
+            for ((a, b), (name, ty)) in a.iter().zip(b).zip(def.members.fields()) {
                 compare(a, b, ty, &field(name), env, span)?;
             }
         }

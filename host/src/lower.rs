@@ -10,8 +10,8 @@ use crate::ast::{self, Arg, Expr, ExprKind, FnDecl, TypeName};
 use crate::diag::{Code, Diagnostic, Span};
 use crate::interface::{Interface, Signature};
 use crate::ir::{
-    Argument, BinOp, Callee, Function, HostSig, Local, LocalId, MAX_FRAME, MapOp, Mode, Module,
-    Offset, Operand, Place, Rvalue, Step, Stmt, Struct, Symbol, TextOp, Ty, Variants,
+    Argument, BinOp, Callee, Definition, Function, HostSig, Local, LocalId, MAX_FRAME, MapOp, Mode,
+    Module, Offset, Operand, Place, Rvalue, Step, Stmt, Symbol, TextOp, Ty, Variants,
 };
 
 /// Boxed, because every nested expression keeps room for one on the stack.
@@ -212,7 +212,7 @@ pub fn module(
     Ok(Module {
         functions,
         strings,
-        structs: scope.types.local,
+        types: scope.types.local,
     })
 }
 
@@ -254,7 +254,7 @@ pub(crate) fn signature(
 }
 
 pub(crate) struct Types<'a> {
-    pub local: BTreeMap<String, Rc<Struct>>,
+    pub local: BTreeMap<String, Rc<Definition>>,
     /// While publishing, distinguish a private type from a misspelling.
     private: Option<BTreeSet<&'a str>>,
     imports: BTreeMap<&'a str, (&'a Rc<str>, &'a Option<Interface>)>,
@@ -289,7 +289,7 @@ impl<'a> Types<'a> {
         local: crate::structs::Definitions,
     ) -> Self {
         let private = public_only.then(|| {
-            file.structs
+            file.types
                 .iter()
                 .filter(|d| d.export.is_none())
                 .map(|d| d.name.as_str())
@@ -325,7 +325,7 @@ impl<'a> Types<'a> {
         let name = &ty.name;
         if let Some((alias, at)) = &ty.qualifier {
             let (path, interface) = self.import(alias, *at)?;
-            let Some(export) = interface.structs.iter().find(|s| s.def.name == *name) else {
+            let Some(export) = interface.types.iter().find(|s| s.def.name == *name) else {
                 if interface.export(name).is_some() {
                     return Err(error(
                         Code::WrongExportKind,
@@ -336,16 +336,16 @@ impl<'a> Types<'a> {
                 return Err(error(
                     Code::NotExported,
                     ty.span,
-                    format!("module `{path}` does not export a struct named `{name}`"),
+                    format!("module `{path}` does not export a type named `{name}`"),
                 ));
             };
-            return Ok(Ty::Struct(export.def.clone()));
+            return Ok(Ty::Named(export.def.clone()));
         }
         if let Some(ty) = scalar(name) {
             return Ok(ty);
         }
         if let Some(def) = self.local.get(name) {
-            return Ok(Ty::Struct(def.clone()));
+            return Ok(Ty::Named(def.clone()));
         }
         if self
             .private
@@ -355,7 +355,7 @@ impl<'a> Types<'a> {
             return Err(error(
                 Code::PrivateType,
                 ty.span,
-                format!("export the struct `{name}` before using it in a public signature"),
+                format!("export the type `{name}` before using it in a public signature"),
             ));
         }
         Err(error(
@@ -374,8 +374,13 @@ impl<'a> Types<'a> {
 }
 
 fn field(ty: &Ty, name: &str, span: Span) -> LResult<(usize, Ty)> {
-    if let Ty::Struct(def) = ty
-        && let Some((index, (_, ty))) = def.fields.iter().enumerate().find(|(_, (n, _))| n == name)
+    if let Ty::Named(def) = ty
+        && let Some((index, (_, ty))) = def
+            .members
+            .fields()
+            .iter()
+            .enumerate()
+            .find(|(_, (n, _))| n == name)
     {
         return Ok((index, ty.clone()));
     }
@@ -1500,8 +1505,8 @@ impl<'a> FnLower<'a> {
                 });
                 return;
             }
-            Ty::Struct(def) => {
-                for (index, (name, ty)) in def.fields.iter().enumerate() {
+            Ty::Named(def) => {
+                for (index, (name, ty)) in def.members.fields().iter().enumerate() {
                     let name = if field.is_empty() {
                         name.clone()
                     } else {
@@ -1549,6 +1554,7 @@ impl<'a> FnLower<'a> {
     fn written_out(&self, expr: &Expr) -> bool {
         match &expr.kind {
             ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::None | ExprKind::Str(_) => true,
+            ExprKind::Case { value, .. } => value.as_ref().is_none_or(|v| self.written_out(v)),
             ExprKind::Array(items) => items.iter().all(|v| self.written_out(v)),
             ExprKind::Call { callee, args } => {
                 self.scope.types.constructor(callee)
@@ -1609,7 +1615,7 @@ impl<'a> FnLower<'a> {
             let (operand, ty) = self.value_before(&arg.value, position < last_write, None, out)?;
             if matches!(
                 ty,
-                Ty::Struct(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_)
+                Ty::Named(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_)
             ) {
                 return Err(unsupported());
             }
@@ -1624,7 +1630,7 @@ impl<'a> FnLower<'a> {
             let (path, interface) = self.scope.types.import(alias, *at)?;
             let export = interface.export(name);
             let Some(export) = export else {
-                if interface.structs.iter().any(|s| s.def.name == name) {
+                if interface.types.iter().any(|s| s.def.name == name) {
                     return Err(error(
                         Code::WrongExportKind,
                         callee.span,
@@ -2219,6 +2225,13 @@ impl<'a> FnLower<'a> {
     ) -> LResult<(Rvalue, Ty)> {
         let span = expr.span;
         Ok(match &expr.kind {
+            ExprKind::Case { .. } => {
+                return Err(error(
+                    Code::UnsupportedFeature,
+                    span,
+                    "enum construction is not implemented yet",
+                ));
+            }
             ExprKind::Try(inner) => return self.propagate(inner, span, out),
             ExprKind::Array(values) => return self.array(values, expected, span, out),
             ExprKind::Int(n) => (Rvalue::Use(Operand::Int(*n)), Ty::Int),
@@ -2392,11 +2405,18 @@ impl<'a> FnLower<'a> {
                 }
                 if self.scope.types.constructor(callee) {
                     let ty = self.scope.types.named(callee)?;
-                    let Ty::Struct(def) = &ty else {
+                    let Ty::Named(def) = &ty else {
                         unreachable!("a constructor names a struct")
                     };
+                    if !def.members.cases().is_empty() {
+                        return Err(error(
+                            Code::TypeMismatch,
+                            span,
+                            format!("choose a case of `{ty}` with `#`"),
+                        ));
+                    }
                     let fields = self
-                        .arguments(callee, &def.fields, &[], args, span, out)?
+                        .arguments(callee, def.members.fields(), &[], args, span, out)?
                         .into_iter()
                         .map(|arg| arg.value())
                         .collect();

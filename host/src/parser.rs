@@ -1,7 +1,7 @@
 //! Recursive-descent parser. Stops at the first syntax error.
 
 use crate::ast::{
-    Arg, Arm, BinOp, Callee, Expr, ExprKind, File, FnDecl, Import, Over, Param, Stmt, StructDecl,
+    Arg, Arm, BinOp, Callee, Expr, ExprKind, File, FnDecl, Import, Over, Param, Stmt, TypeDecl,
     TypeName,
 };
 use crate::diag::{Code, Diagnostic, Span};
@@ -31,11 +31,21 @@ struct Parser {
     /// Complete before the first function, so every later name can be checked
     /// against it.
     imports: Vec<Import>,
+    /// A declaration can follow a use of its constructors.
+    enums: std::collections::BTreeSet<String>,
 }
 
 impl Parser {
     fn new(tokens: Vec<Token>) -> Self {
+        let enums = tokens
+            .windows(2)
+            .filter_map(|pair| match (&pair[0].tok, &pair[1].tok) {
+                (Tok::Enum, Tok::Ident(name)) => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
         Parser {
+            enums,
             tokens,
             pos: 0,
             depth: 0,
@@ -45,7 +55,7 @@ impl Parser {
 
     fn file(mut self, interface: bool) -> PResult<File> {
         let mut functions = Vec::new();
-        let mut structs = Vec::new();
+        let mut types = Vec::new();
         let mut tests = Vec::new();
         loop {
             self.skip_newlines();
@@ -53,13 +63,13 @@ impl Parser {
             if *self.peek() == Tok::Eof {
                 return Ok(File {
                     imports: self.imports,
-                    structs,
+                    types,
                     functions,
                     tests,
                 });
             }
             if *self.peek() == Tok::Import {
-                if !functions.is_empty() || !structs.is_empty() || !tests.is_empty() {
+                if !functions.is_empty() || !types.is_empty() || !tests.is_empty() {
                     return Err(self.error(
                         Code::LateImport,
                         "imports go at the top of the file, before any declaration",
@@ -81,9 +91,9 @@ impl Parser {
                 None
             };
             match self.peek() {
-                Tok::Struct | Tok::Move => {
-                    structs.push(self.struct_decl(docs, export)?);
-                    self.end_of("struct")?;
+                Tok::Struct | Tok::Enum | Tok::Move => {
+                    types.push(self.type_decl(docs, export)?);
+                    self.end_of("type declaration")?;
                 }
                 Tok::Fn => {
                     let mut decl = self.fn_header(docs)?;
@@ -106,7 +116,9 @@ impl Parser {
                     self.end_of("test")?;
                 }
                 _ if export.is_some() => {
-                    return Err(self.unexpected(&format!("`fn` or `struct` after `{EXPORT}`")));
+                    return Err(
+                        self.unexpected(&format!("`fn`, `struct` or `enum` after `{EXPORT}`"))
+                    );
                 }
                 Tok::Let => {
                     return Err(self.error(
@@ -114,7 +126,7 @@ impl Parser {
                         "module-level `let` is not supported in this alpha",
                     ));
                 }
-                _ => return Err(self.unexpected("`fn` or `struct`")),
+                _ => return Err(self.unexpected("`fn`, `struct` or `enum`")),
             }
         }
     }
@@ -137,35 +149,47 @@ impl Parser {
         })
     }
 
-    fn struct_decl(&mut self, docs: Option<String>, export: Option<Span>) -> PResult<StructDecl> {
+    fn type_decl(&mut self, docs: Option<String>, export: Option<Span>) -> PResult<TypeDecl> {
         let move_only = self.eat(&Tok::Move);
         let keyword_byte = self.tokens[self.pos].byte;
-        self.expect(Tok::Struct, "`struct`")?;
-        let (name, span) = self.new_name("a struct name")?;
+        let is_enum = self.eat(&Tok::Enum);
+        if !is_enum {
+            self.expect(Tok::Struct, "`struct` or `enum`")?;
+        }
+        let (name, span) = self.new_name("a type name")?;
         self.expect(Tok::LBrace, "`{`")?;
-        let mut fields = Vec::new();
+        let mut members = Vec::new();
         while !self.eat(&Tok::RBrace) {
-            let (name, span) = self.ident("a field name")?;
-            self.expect(Tok::Colon, "`:` and a field type")?;
-            let ty = self.type_name()?;
-            fields.push(Param {
-                name,
-                span,
-                ty,
-                mode: Mode::Value,
-            });
+            let (name, span) = self.ident(if is_enum {
+                "a case name"
+            } else {
+                "a field name"
+            })?;
+            let ty = if !is_enum {
+                self.expect(Tok::Colon, "`:` and a field type")?;
+                Some(self.type_name()?)
+            } else if self.eat(&Tok::LParen) {
+                let payload = self.type_name()?;
+                self.eat(&Tok::Comma);
+                self.expect(Tok::RParen, "`)` after the payload type")?;
+                Some(payload)
+            } else {
+                None
+            };
+            members.push(crate::ast::Member { name, span, ty });
             if !self.eat(&Tok::Newline) && *self.peek() != Tok::RBrace {
-                return Err(self.unexpected("a newline or `}` after a field"));
+                return Err(self.unexpected("a newline or `}` after a field or case"));
             }
         }
-        Ok(StructDecl {
+        Ok(TypeDecl {
             move_only,
             keyword_byte,
             name,
             span,
             export,
             docs,
-            fields,
+            is_enum,
+            members,
         })
     }
 
@@ -190,7 +214,7 @@ impl Parser {
         // Text the lexer rejected gets its own, more useful message.
         if !matches!(
             self.peek(),
-            Tok::Fn | Tok::Move | Tok::Struct | Tok::Export | Tok::Invalid(_)
+            Tok::Fn | Tok::Move | Tok::Struct | Tok::Enum | Tok::Export | Tok::Invalid(_)
         ) {
             let message = "`///` documents the declaration below it, and there is none; use `//` for other comments";
             return Err(error_at(Code::StrayDocs, start, message));
@@ -773,6 +797,37 @@ impl Parser {
 
     fn call(&mut self) -> PResult<Expr> {
         let span = self.span();
+        // An import and a local type cannot share a name. Handle T#Case
+        // before calls so a case without a payload needs no parentheses.
+        if let Tok::Ident(first) = self.peek() {
+            let local = self.peek_at(1) == &Tok::Hash && self.enums.contains(first);
+            let imported = self.peek_at(1) == &Tok::ColonColon
+                && self.peek_at(3) == &Tok::Hash
+                && self.imports.iter().any(|import| import.name == *first);
+            if local || imported {
+                let TypeName::Named(ty) = self.type_name()? else {
+                    unreachable!()
+                };
+                self.expect(Tok::Hash, "`#`")?;
+                let case = self.ident("an enum case")?;
+                let value = if self.eat(&Tok::LParen) {
+                    let value = self.expr()?;
+                    self.eat(&Tok::Comma);
+                    self.expect(Tok::RParen, "`)` after the payload")?;
+                    Some(Box::new(value))
+                } else {
+                    None
+                };
+                return self.node(
+                    ExprKind::Case {
+                        ty: Box::new(ty),
+                        case: Box::new(case),
+                        value,
+                    },
+                    span,
+                );
+            }
+        }
         let callee = Box::new(self.callee()?);
         self.expect(Tok::LParen, "`(`")?;
         let mut args: Vec<Arg> = Vec::new();
@@ -884,6 +939,9 @@ impl Parser {
             | ExprKind::Str(_)
             | ExprKind::Var(..) => (0, false),
             ExprKind::Move(_) => (0, true),
+            ExprKind::Case { value, .. } => value
+                .as_ref()
+                .map_or((0, false), |v| (v.height + 1, v.may_write)),
             ExprKind::Try(operand)
             | ExprKind::Field(operand, _)
             | ExprKind::Neg(operand)
@@ -995,6 +1053,7 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::Import => "import",
         Tok::Export => EXPORT,
         Tok::Struct => "struct",
+        Tok::Enum => "enum",
         Tok::Move => "move",
         Tok::Try => "try",
         Tok::Match => "match",
@@ -1155,7 +1214,7 @@ fn helper() {
             ),
             (
                 "export a#b\n",
-                "1:8: error: expected `fn` or `struct` after `export`, found `a`",
+                "1:8: error: expected `fn`, `struct` or `enum` after `export`, found `a`",
             ),
             (
                 "fn f() {\n    a::b#c()\n}\n",
