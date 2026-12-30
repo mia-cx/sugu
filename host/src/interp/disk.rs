@@ -2,8 +2,8 @@
 use std::ffi::{CString, c_char, c_int};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -21,6 +21,7 @@ unsafe extern "C" {
     ) -> c_int;
     fn renameat(from: c_int, old: *const c_char, to: c_int, new: *const c_char) -> c_int;
     fn unlinkat(folder: c_int, name: *const c_char, flags: c_int) -> c_int;
+    fn close(file: c_int) -> c_int;
 }
 
 // A wrong number here would follow links without a word, so only checked ones count.
@@ -103,23 +104,29 @@ impl Folder {
     /// Gives a file this text. Whoever opens it sees all of the old text or all of the new
     /// one. The new text goes into a file of its own first, which then takes the name.
     pub fn write(&self, name: &str, text: &str, how: WriteMode) -> Result<(), WriteError> {
+        if text.len() > LARGEST_FILE {
+            return Err(WriteError::TooLarge);
+        }
         let (folder, last) = self.reach(name).map_err(|error| match error {
             FileError::Disallowed => WriteError::Disallowed,
             FileError::Missing => WriteError::Missing,
             _ => WriteError::Failed,
         })?;
         let folder = folder.as_ref().unwrap_or(&self.0);
-        if text.len() > LARGEST_FILE {
-            return Err(WriteError::TooLarge);
-        }
-        let mode = match how {
+        let old = match how {
             WriteMode::Create if exists(folder, &last) => return Err(WriteError::AlreadyExists),
             WriteMode::Create => None,
             WriteMode::Overwrite => replaceable(folder, &last)?,
         };
-        let mut hidden = Hidden::new(folder, mode).map_err(|_| WriteError::Failed)?;
-        let written = hidden.file.write_all(text.as_bytes());
-        written.map_err(|_| WriteError::Failed)?;
+        let (hidden, mut file) =
+            Hidden::new(folder, old.as_ref()).map_err(|_| WriteError::Failed)?;
+        let written = file.write_all(text.as_bytes());
+        // Some disks notice only now that they are full.
+        // SAFETY: the file has just given up this descriptor, so nobody else closes it.
+        let closed = unsafe { close(file.into_raw_fd()) };
+        if written.is_err() || closed != 0 {
+            return Err(WriteError::Failed);
+        }
         hidden.publish(&last, how)
     }
 
@@ -150,9 +157,9 @@ fn exists(folder: &OwnedFd, name: &CString) -> bool {
     link >= 0 || io::Error::last_os_error().raw_os_error() == Some(NOT_A_LINK)
 }
 
-/// The permissions of a file that may be replaced, or `None` if there is none. It is opened
-/// as if to write into it, because a rename alone would also replace one that is read-only.
-fn replaceable(folder: &OwnedFd, name: &CString) -> Result<Option<u32>, WriteError> {
+/// The file that may be replaced, or `None` if there is none. It is opened as if to write
+/// into it, because a rename alone would also replace one that is read-only.
+fn replaceable(folder: &OwnedFd, name: &CString) -> Result<Option<File>, WriteError> {
     let old = match open(folder, name, FOR_WRITING | flag::NONBLOCK) {
         Ok(old) => File::from(old),
         Err(error) => {
@@ -168,22 +175,136 @@ fn replaceable(folder: &OwnedFd, name: &CString) -> Result<Option<u32>, WriteErr
     if !about.is_file() {
         return Err(WriteError::NotAFile);
     }
-    Ok(Some(about.permissions().mode() & 0o777))
+    Ok(Some(old))
+}
+
+/// Gives the new file the owner, group, access list and mode of the old one. If one of them
+/// can't be kept, the write fails, because somebody else might be able to read the text.
+fn keep(old: &File, new: &File) -> io::Result<()> {
+    let (was, is) = (old.metadata()?, new.metadata()?);
+    if (was.uid(), was.gid()) != (is.uid(), is.gid()) {
+        fchown(new, Some(was.uid()), Some(was.gid()))?;
+    }
+    access::copy(old, new)?;
+    new.set_permissions(std::fs::Permissions::from_mode(was.mode() & 0o777))
+}
+
+/// Access lists, which some disks don't have.
+#[cfg(target_os = "macos")]
+mod access {
+    use super::{AsRawFd, File, NOT_SUPPORTED, NOTHING, c_int, io};
+    use std::ffi::c_void;
+
+    unsafe extern "C" {
+        fn acl_get_fd(file: c_int) -> *mut c_void;
+        fn acl_init(entries: c_int) -> *mut c_void;
+        fn acl_set_fd(file: c_int, list: *mut c_void) -> c_int;
+        fn acl_free(list: *mut c_void) -> c_int;
+    }
+
+    struct List(*mut c_void);
+
+    impl Drop for List {
+        fn drop(&mut self) {
+            // SAFETY: the system gave this list to us alone.
+            unsafe { acl_free(self.0) };
+        }
+    }
+
+    fn list(file: &File) -> io::Result<Option<List>> {
+        // SAFETY: the descriptor is open.
+        let list = unsafe { acl_get_fd(file.as_raw_fd()) };
+        if !list.is_null() {
+            return Ok(Some(List(list)));
+        }
+        let error = io::Error::last_os_error();
+        match error.raw_os_error() {
+            Some(NOTHING | NOT_SUPPORTED | 45) => Ok(None), // 45 is ENOTSUP
+            _ => Err(error),
+        }
+    }
+
+    pub fn copy(old: &File, new: &File) -> io::Result<()> {
+        let wanted = match list(old)? {
+            Some(list) => list,
+            // A new file can get a list from its folder.
+            None if list(new)?.is_none() => return Ok(()),
+            // SAFETY: this only makes an empty list.
+            None => List(unsafe { acl_init(1) }),
+        };
+        // SAFETY: the descriptor is open, and the list lives through the call.
+        if wanted.0.is_null() || unsafe { acl_set_fd(new.as_raw_fd(), wanted.0) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+#[cfg(not(target_os = "macos"))]
+mod access {
+    use super::{AsRawFd, File, NOT_SUPPORTED, c_char, c_int, io};
+    use std::ffi::c_void;
+
+    const LIST: *const c_char = c"system.posix_acl_access".as_ptr();
+    const NONE: i32 = 61; // ENODATA
+    /// Room for 511 entries. A longer list is an error.
+    const ROOM: usize = 4096;
+
+    unsafe extern "C" {
+        fn fgetxattr(file: c_int, name: *const c_char, to: *mut c_void, size: usize) -> isize;
+        fn fsetxattr(
+            file: c_int,
+            name: *const c_char,
+            from: *const c_void,
+            size: usize,
+            flags: c_int,
+        ) -> c_int;
+        fn fremovexattr(file: c_int, name: *const c_char) -> c_int;
+    }
+
+    pub fn copy(old: &File, new: &File) -> io::Result<()> {
+        let mut list = [0_u8; ROOM];
+        // SAFETY: the name ends with a zero byte, and at most `ROOM` bytes are written.
+        let size = unsafe { fgetxattr(old.as_raw_fd(), LIST, list.as_mut_ptr().cast(), ROOM) };
+        let absent = |error: &io::Error| matches!(error.raw_os_error(), Some(NONE | NOT_SUPPORTED));
+        let error = io::Error::last_os_error();
+        let done = if size >= 0 {
+            // SAFETY: the call above wrote this many bytes.
+            unsafe {
+                fsetxattr(
+                    new.as_raw_fd(),
+                    LIST,
+                    list.as_ptr().cast(),
+                    size as usize,
+                    0,
+                )
+            }
+        } else if absent(&error) {
+            // A new file can get a list from its folder.
+            // SAFETY: the name ends with a zero byte.
+            unsafe { fremovexattr(new.as_raw_fd(), LIST) }
+        } else {
+            return Err(error);
+        };
+        let error = io::Error::last_os_error();
+        match done == 0 || size < 0 && absent(&error) {
+            true => Ok(()),
+            false => Err(error),
+        }
+    }
 }
 
 /// A new file beside the wanted one, which is removed unless it takes its name.
 struct Hidden<'f> {
     folder: &'f OwnedFd,
     name: CString,
-    file: File,
     renamed: bool,
 }
 
 impl<'f> Hidden<'f> {
-    fn new(folder: &'f OwnedFd, mode: Option<u32>) -> io::Result<Self> {
+    fn new(folder: &'f OwnedFd, old: Option<&File>) -> io::Result<(Self, File)> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         // Nobody else can read it before it has the permissions of the old file.
-        let first: u32 = if mode.is_some() { 0o600 } else { 0o666 };
+        let first: u32 = if old.is_some() { 0o600 } else { 0o666 };
         let flags = FOR_WRITING | flag::CREATE | flag::EXCLUSIVE | flag::NOFOLLOW | flag::CLOEXEC;
         loop {
             let next = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -205,14 +326,12 @@ impl<'f> Hidden<'f> {
             let hidden = Self {
                 folder,
                 name,
-                file,
                 renamed: false,
             };
-            if let Some(mode) = mode {
-                let mode = std::fs::Permissions::from_mode(mode);
-                hidden.file.set_permissions(mode)?;
+            if let Some(old) = old {
+                keep(old, &file)?;
             }
-            return Ok(hidden);
+            return Ok((hidden, file));
         }
     }
 

@@ -2,7 +2,7 @@
 //! expected results come from `docs/alpha.md`.
 
 use std::fs::{self, File};
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -478,6 +478,11 @@ fn main() {
         let mut writer = command.stdout(Stdio::null()).spawn().unwrap();
         let mut seen = [0; 2];
         while seen.iter().min() < Some(&300) {
+            assert_eq!(
+                writer.try_wait().unwrap(),
+                None,
+                "the writer stopped by itself"
+            );
             let found = fs::read(&file).unwrap();
             assert_eq!(found.len(), 1 << 18);
             assert!(found.iter().all(|byte| *byte == found[0]));
@@ -588,4 +593,129 @@ fn main(args: Array<String>) {
         "text!"
     );
     assert_eq!(fs::read_to_string(program.inside("to")).unwrap(), "text!");
+}
+
+#[test]
+fn overwrite_keeps_who_may_use_the_file() {
+    let program = Program::with("access", WRITE, "--write");
+    let file = program.inside("old");
+    let groups = Command::new("id").arg("-G").output().unwrap().stdout;
+    let own = fs::metadata(program.inside("")).unwrap().gid();
+    let mut groups = text(&groups)
+        .split_whitespace()
+        .map(|id| id.parse().unwrap())
+        .collect::<Vec<u32>>();
+    groups.retain(|group| *group != own);
+    // Some machines give a user only one group, and some disks have no access lists.
+    let group = groups.last().copied().unwrap_or(own);
+    let reset = || {
+        fs::write(&file, "old").unwrap();
+        std::os::unix::fs::chown(&file, None, Some(group)).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o640)).unwrap();
+    };
+    for listed in [false, true] {
+        reset();
+        if listed && !allow_one_more(&file) {
+            continue;
+        }
+        let access = |file| {
+            let about = fs::metadata(file).unwrap();
+            (about.uid(), about.gid(), about.mode(), list(file))
+        };
+        let before = access(&file);
+        assert_eq!(!before.3.is_empty(), listed);
+        for mut command in [program.script(), program.native()] {
+            let output = command.args(["+old", "new"]).output().unwrap();
+            assert_eq!(text(&output.stdout), "Ok\n");
+            assert_eq!(access(&file), before);
+            assert_eq!(fs::read_to_string(&file).unwrap(), "new");
+            fs::OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(&file)
+                .unwrap();
+        }
+    }
+}
+
+/// Lets one more user read the file. Gives false on a disk without access lists.
+#[cfg(target_os = "macos")]
+fn allow_one_more(file: &Path) -> bool {
+    let done = Command::new("/bin/chmod")
+        .args(["+a", "nobody allow read"])
+        .arg(file)
+        .status();
+    done.unwrap().success()
+}
+
+#[cfg(target_os = "macos")]
+fn list(file: &Path) -> Vec<u8> {
+    let shown = Command::new("/bin/ls")
+        .arg("-le")
+        .arg(file)
+        .output()
+        .unwrap()
+        .stdout;
+    let first = shown.iter().position(|byte| *byte == b'\n').unwrap();
+    shown[first + 1..].to_vec()
+}
+
+#[cfg(not(target_os = "macos"))]
+const LIST: &std::ffi::CStr = c"system.posix_acl_access";
+
+#[cfg(not(target_os = "macos"))]
+fn allow_one_more(file: &Path) -> bool {
+    unsafe extern "C" {
+        fn setxattr(
+            path: *const i8,
+            name: *const i8,
+            from: *const u8,
+            size: usize,
+            flags: i32,
+        ) -> i32;
+    }
+    let mut bytes = 2_u32.to_le_bytes().to_vec();
+    // The owner, one user, the group, the most that both can get, and everyone else.
+    for (kind, may, id) in [
+        (1_u16, 6_u16, !0),
+        (2, 4, 12_345),
+        (4, 0, !0),
+        (16, 4, !0),
+        (32, 0, !0_u32),
+    ] {
+        bytes.extend(kind.to_le_bytes());
+        bytes.extend(may.to_le_bytes());
+        bytes.extend(id.to_le_bytes());
+    }
+    let path = std::ffi::CString::new(file.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: both names end with a zero byte, and the size is that of the bytes.
+    unsafe {
+        setxattr(
+            path.as_ptr().cast(),
+            LIST.as_ptr().cast(),
+            bytes.as_ptr(),
+            bytes.len(),
+            0,
+        ) == 0
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn list(file: &Path) -> Vec<u8> {
+    unsafe extern "C" {
+        fn getxattr(path: *const i8, name: *const i8, to: *mut u8, size: usize) -> isize;
+    }
+    let path = std::ffi::CString::new(file.as_os_str().as_encoded_bytes()).unwrap();
+    let mut bytes = vec![0; 1000];
+    // SAFETY: as above, and at most 1,000 bytes are written.
+    let size = unsafe {
+        getxattr(
+            path.as_ptr().cast(),
+            LIST.as_ptr().cast(),
+            bytes.as_mut_ptr(),
+            1000,
+        )
+    };
+    bytes.truncate(size.max(0) as usize);
+    bytes
 }

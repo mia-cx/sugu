@@ -350,6 +350,35 @@ fn a_block_that_writes_files_has_the_map_for_itself() {
             "{services} {body}"
         );
     }
+    // Two maps in one value are two folders, in either order.
+    let parts = |services: &str, body: &str| {
+        let pair = "move struct Pair {\na: Map<String, String>\nb: Map<String, String>\n}\n";
+        let new = "let p = Pair(a: move m, b: move n)\nm = Map()\nn = Map()\nm[\"x\"] = \"\"";
+        let source = source(services, body).replace("provide", &format!("{new}\nprovide"));
+        fs::write(program.0.join("a.sg"), format!("{source}{pair}")).unwrap();
+        let output = program.sugu().args(["test", "a.sg"]).output().unwrap();
+        text(&output.stdout) + &text(&output.stderr)
+    };
+    let beside = format!("{write}\n{missing}\nexpect(Map#len(&p.a), 0)");
+    for services in [
+        "FileWrite = &mut p.b, FileRead = &p.a",
+        "FileRead = &p.a, FileWrite = &mut p.b",
+    ] {
+        assert_eq!(
+            parts(services, &beside),
+            "1 passed, 0 failed\n",
+            "{services}"
+        );
+        for body in [
+            "expect(Map#len(&p.b), 0)",
+            "expect(p.b[\"a\"], \"\")",
+            "expect(Map#len(&p.a), 0)\nlet q = move p",
+        ] {
+            let shown = parts(services, body);
+            let wanted = "look at it after the block";
+            assert!(shown.contains(wanted), "{services} {body}\n{shown}");
+        }
+    }
     for (services, body, wanted) in [
         (
             "FileWrite = &mut m",

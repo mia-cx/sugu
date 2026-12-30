@@ -2240,6 +2240,7 @@ impl<'a> FnLower<'a> {
             out.push(Stmt::CheckBorrow(place.clone()));
         }
         let span = base.span;
+        self.unwritten(name, &place, span)?;
         let mutable = arg.mode == Mode::Mut;
         // A nested call finishes before this call starts. It may read a
         // reservation but must leave the entire root unchanged.
@@ -2705,6 +2706,7 @@ impl<'a> FnLower<'a> {
         Ok(match &expr.kind {
             ExprKind::Move(name) => {
                 let named = self.variable(name, span)?;
+                self.unwritten(name, &named.place, span)?;
                 let (id, ty) = (named.place.root, &named.ty);
                 if !ty.move_only() {
                     return Err(error(
@@ -2719,6 +2721,7 @@ impl<'a> FnLower<'a> {
             }
             ExprKind::Var(name, byte) => {
                 let named = self.variable(name, span)?;
+                self.unwritten(name, &named.place, span)?;
                 let ty = &named.ty;
                 if ty.move_only() {
                     self.movable(name, &named, span)?;
@@ -3107,15 +3110,18 @@ impl<'a> FnLower<'a> {
             .lookup(name)
             .ok_or_else(|| unknown_variable(name, span))?;
         self.initialized(named.place.root, span)?;
-        // A `provide` that writes has the whole map for itself.
-        let taken = |by: &Reservation| {
-            by.kind == Loan::Provide && by.writes && by.place.overlaps(&named.place)
-        };
-        if self.reservations.iter().any(taken) {
-            let message = format!("`provide` writes to `{name}`, so look at it after the block");
-            return Err(error(Code::BorrowConflict, span, message));
-        }
         Ok(named.clone())
+    }
+
+    /// A `provide` that writes has its map for itself, so nothing else can even read it.
+    fn unwritten(&self, name: &str, place: &Place, span: Span) -> LResult<()> {
+        let taken =
+            |by: &Reservation| by.kind == Loan::Provide && by.writes && by.place.overlaps(place);
+        if !self.reservations.iter().any(taken) {
+            return Ok(());
+        }
+        let message = format!("`provide` writes to `{name}`, so look at it after the block");
+        Err(error(Code::BorrowConflict, span, message))
     }
 
     /// Reading a field does not consume any of the values containing it.
@@ -3143,7 +3149,11 @@ impl<'a> FnLower<'a> {
             };
             (whole(root), ty)
         };
-        self.select(place, ty, selectors, out)
+        let selected = self.select(place, ty, selectors, out)?;
+        if let ExprKind::Var(name, _) = &base.kind {
+            self.unwritten(name, &selected.place, base.span)?;
+        }
+        Ok(selected)
     }
 
     fn select(

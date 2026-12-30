@@ -1219,18 +1219,19 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
 | `Missing` | a folder in the name doesn't exist. No folder is made |
 | `AlreadyExists` | only for `create`: something has this name, also a folder or a link |
 | `NotAFile` | only for `overwrite`: it is a folder, or something else that isn't a regular file |
-| `TooLarge` | the text has more than 67,108,864 bytes |
+| `TooLarge` | the text has more than 67,108,864 bytes. A script runs out of memory before that, so only an app with a higher limit sees this |
 | `Failed` | anything else, such as a full disk or a file that this user can't change |
 
 - Anyone who opens the file sees all of the old text or all of the new one, also when the
   write fails or the program is stopped. The new text first goes into a hidden file beside
   it, which then takes the name in one step.
 - This is no promise about a power failure. The system may write to the disk later.
-- A program that is stopped by force can leave the hidden file behind. Its name starts with
-  `.sugu-`. A write that fails removes it.
-- `overwrite` keeps the permissions of the old file. A file that is read-only gives `Failed`
-  and stays, even if the folder would allow replacing it. Other hard links to the old file
-  keep the old text.
+- A program that is stopped in the middle, also with Ctrl-C, can leave the hidden file
+  behind. Its name starts with `.sugu-`. A write that fails removes it.
+- `overwrite` keeps the owner, group, permissions and access list of the old file. If it
+  can't, such as for a file of another user, it gives `Failed` and the file stays. A file
+  that is read-only stays too, even if the folder would allow replacing it. Other hard links
+  to the old file keep the old text.
 - If two programs overwrite a file at the same time, the last one wins.
 - A disk without hard links, such as many USB sticks, gives `Failed` for `create`.
 - Nothing can delete, rename or append yet.
@@ -1241,10 +1242,12 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
   links, because whoever starts the program chose it.
 - Each part of a name is opened from the folder that the part before it opened. A symbolic
   link is never followed, not even one that stays inside.
-- A folder that was reached this way stays readable for that call, also when someone moves
-  it elsewhere in the meantime. Hard links and mounted folders inside count as part of the
+- A folder that was reached this way stays readable and writable for that call, also when
+  someone moves it elsewhere in the meantime. The file is then where the folder went. Hard
+  links and mounted folders inside count as part of the
   allowed folder.
-- A named pipe or a device is refused without waiting for it.
+- A named pipe or a device is refused without waiting for it. It is opened for a moment to
+  see what it is, which a program at the other end of a pipe can notice.
 
 #### Who allows it
 
