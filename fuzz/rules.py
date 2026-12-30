@@ -23,6 +23,8 @@ element, which only a borrow may use. Reading an element is "index" instead.
 A mode is "", "&" or "&mut ". `replace` and the `Array#` functions are calls like others.
 """
 
+from itertools import takewhile
+
 STRUCTS = {
     "Point": [("x", "Int"), ("y", "Int")],
     "Line": [("a", "Point"), ("n", "Int"), ("b", "Point")],
@@ -30,7 +32,7 @@ STRUCTS = {
     "Board": [("tile", "Tile"), ("n", "Int"), ("line", "Line"), ("spare", "Tile")],
     "Bag": [("numbers", "Array<Int>"), ("n", "Int")],
 }
-ARRAYS = ["Array<Int>", "Array<Point>", "Array<Tile>", "Array<Array<Int>>"]
+ARRAYS = ["Array<Int>", "Array<Point>", "Array<Tile>", "Array<Bag>", "Array<Array<Int>>"]
 MOVE_ONLY = {"Tile", "Board", "Bag", *ARRAYS}
 TYPES = ["Int", "Int", *STRUCTS, "Tile", *ARRAYS]
 
@@ -64,20 +66,24 @@ class Writer:
         self.gone = set()
         # Variables that enclosing calls have borrowed, which can't change now.
         self.held = frozenset()
-        # Variables whose arrays a loop runs over. Mostly, nothing else changes them.
+        # The arrays that loops run over. Mostly, nothing else changes them.
         self.looped = frozenset()
         self.names = 0
 
     def place(self, scope, ty, allowed=lambda mode: True, avoid=frozenset()):
         places = [(name, *path) for name, (has, mode) in scope.items()
-                  if allowed(mode) and name not in avoid and (name not in self.gone or self.random.random() < 0.01)
-                  for path, found in inside(has) if found == ty]
+                  if allowed(mode) and (name not in self.gone or self.random.random() < 0.01)
+                  for path, found in inside(has) if found == ty and self.free((name, *path), avoid)]
         return self.random.choice(places) if places else None
+
+    def free(self, place, avoid):
+        """Whether `avoid`, which holds names and places, leaves this place alone."""
+        return not any(overlap(place, (other,) if isinstance(other, str) else other) for other in avoid)
 
     def owner(self, scope, ty):
         """A variable to move. Now and then one that is borrowed."""
         names = [name for name, (has, mode) in scope.items() if has == ty and name not in self.gone
-                 and (not mode and name not in self.held | self.looped or self.random.random() < 0.02)]
+                 and (not mode and self.free((name,), self.held | self.looped) or self.random.random() < 0.02)]
         if not names:
             return None
         name = self.random.choice(names)
@@ -259,13 +265,24 @@ class Writer:
         if depth > 0 and 0.23 <= chance < 0.31:
             mode, array = random.choice(["&", "&mut ", "&mut "]), random.choice(ARRAYS)
             writes = mode == "&mut "
-            if place := self.borrowed(scope, array, lambda has: not writes or has != "&"):
+            place = self.borrowed(scope, array, lambda has: not writes or has != "&")
+            # A list inside a struct, whose other fields the body may change.
+            owners = [(name, *path) for name, (has, own) in scope.items() if has == "Bag" and own != "&"
+                      for path, found in inside(has) if found in ARRAYS and name not in self.gone]
+            beside = random.choice(owners) if owners and random.random() < 0.5 else None
+            if beside:
+                place, array = beside, "Array<Int>"
+            if place:
                 outer, looped, gone = set(scope), self.looped, set(self.gone)
                 inner = dict(scope)
                 name = self.new_name(inner, element(array))
                 inner[name] = element(array), mode
-                self.looped = looped | {place[0]}
+                self.looped = looped | {tuple(takewhile(lambda step: isinstance(step, str), place))}
                 body = self.block(inner, returns, depth)
+                if beside and random.random() < 0.7:
+                    whole = random.random() < 0.1
+                    body.insert(0, ("assign", beside[:1], self.fresh("Bag")) if whole else (
+                        "assign", (beside[0], "n"), self.expression(inner, "Int", 1)))
                 self.looped = looped
                 for lost in sorted(self.gone & outer - gone):
                     if random.random() < 0.9:
@@ -398,15 +415,15 @@ def line(statement):
         case "store", array, index, path, value:
             return f"{written(('index', array, index, path))} = {written(value)}"
         case "show", array, ty:
-            array = text_of(array)
-            if element(ty) in ARRAYS:
-                # An element can't be borrowed, so each inner array is taken out.
-                return "\n".join([f"while Array#len(&{array}) > 0 {{", f"let inner = Array#remove(&mut {array}, 0)",
-                                  "print(Array#len(&inner))", "let at = 0", "while at < Array#len(&inner) {",
-                                  "print(inner[at])", "at = at + 1", "}", "}"])
-            values = [".".join([f"{array}[at]", *path]) for path, found in inside(element(ty)) if found == "Int"]
-            return "\n".join(["if true {", "let at = 0", f"while at < Array#len(&{array}) {{",
-                              f"print({', '.join(values)})", "at = at + 1", "}", "}"])
+            lines = [f"for item in &{text_of(array)} {{"]
+            values = [".".join(["item", *path]) for path, found in inside(element(ty)) if found == "Int"]
+            if values:
+                lines.append(f"print({', '.join(values)})")
+            for path, found in inside(element(ty)):
+                if found in ARRAYS:
+                    inner = ".".join(["item", *path])
+                    lines += [f"print(Array#len(&{inner}))", f"for n in &{inner} {{", "print(n)", "}"]
+            return "\n".join([*lines, "}"])
         case "assign", place, value:
             return f"{'.'.join(place)} = {written(value)}"
         case "call", call:
@@ -438,8 +455,9 @@ def program(functions, main):
 
 def overlap(a, b):
     for one, other in zip(a, b):
-        # Elements of one array overlap, whatever their indices and fields.
-        if isinstance(one, tuple) and isinstance(other, tuple):
+        # Elements of one array overlap, whatever their indices and fields. Only the name
+        # of a loop always means the same element.
+        if isinstance(one, tuple) and isinstance(other, tuple) and (one != other or one[0] == "at"):
             return True
         if one != other:
             return False
@@ -640,7 +658,7 @@ class Rules:
                     self.change(array)
                 before = dict(self.moved)
                 lent = self.stands_for.get(array[0], ((), ()))[1]
-                self.stands_for[name] = (*self.full(array), ("at", None)), (*lent, len(self.loops))
+                self.stands_for[name] = (*self.full(array), ("each", name)), (*lent, len(self.loops))
                 self.types[name], self.modes[name] = element(self.type_of(array)), mode
                 self.loops.append(self.full(array))
                 if not self.block(body):
@@ -784,17 +802,16 @@ class Machine:
                 case "show", place, ty:
                     container, key = self.find(scope, place)
                     for value in container[key]:
-                        if isinstance(value, list):
-                            self.printed += map(str, [len(value), *value])
-                            continue
-                        numbers = []
+                        numbers, lists = [], []
                         for path, found in inside(element(ty)):
+                            inner = value
+                            for field in path:
+                                inner = inner[field]
                             if found == "Int":
-                                inner = value
-                                for field in path:
-                                    inner = inner[field]
                                 numbers.append(str(inner))
-                        self.printed.append(" ".join(numbers))
+                            elif found in ARRAYS:
+                                lists += map(str, [len(inner), *inner])
+                        self.printed += [" ".join(numbers)] * bool(numbers) + lists
                 case "assign", place, value:
                     new = self.value(value, scope)
                     container, key = self.find(scope, place)
