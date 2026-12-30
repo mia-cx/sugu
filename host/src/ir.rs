@@ -217,6 +217,8 @@ pub struct MapTypes {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Int,
+    /// A finite binary64 number.
+    Float,
     Bool,
     String,
     Array(Rc<Ty>),
@@ -277,7 +279,7 @@ impl Ty {
             Ty::Map(types) => types.value.owns_foreign(),
             Ty::Variant(types) => types.payloads().any(Ty::owns_foreign),
             Ty::Named(def) => def.owns_foreign,
-            Ty::Int | Ty::Bool | Ty::String => false,
+            Ty::Int | Ty::Float | Ty::Bool | Ty::String => false,
         }
     }
 
@@ -333,6 +335,7 @@ impl Ty {
     pub fn layout(&self) -> Layout {
         match self {
             Ty::Int => Layout::new::<i32>(),
+            Ty::Float => Layout::new::<f64>(),
             Ty::Bool => Layout::new::<bool>(),
             Ty::String | Ty::Array(_) => Layout::new::<[u64; 2]>(),
             // Entry buffer, length, capacity, root, oldest, newest and free list.
@@ -356,6 +359,7 @@ impl Ty {
     pub fn name(&self) -> &str {
         match self {
             Ty::Int => "Int",
+            Ty::Float => "Float",
             Ty::Bool => "Bool",
             Ty::String => "String",
             Ty::Array(_) => "Array",
@@ -540,6 +544,8 @@ pub enum Operand {
     /// Transfer the contents of an owned slot, leaving it uninitialized.
     Take(LocalId),
     Int(i32),
+    /// The bits, so that operands can be compared.
+    Float(u64),
     Bool(bool),
     Str(StrId),
 }
@@ -622,6 +628,10 @@ pub enum TextOp {
     Slice(Operand, Operand, Operand),
     Join(Place, Operand),
     FromInt(Operand),
+    /// The text that `print` shows.
+    FromFloat(Operand),
+    /// A Float with this many digits after the point.
+    Fixed(Operand, Operand),
     Concat(Operand, Operand),
     Equal(Operand, Operand, bool),
 }
@@ -631,7 +641,12 @@ impl TextOp {
         match self {
             Self::Len(_) | Self::ByteAt(..) => Ty::Int,
             Self::Equal(..) => Ty::Bool,
-            Self::Slice(..) | Self::Join(..) | Self::FromInt(_) | Self::Concat(..) => Ty::String,
+            Self::Slice(..)
+            | Self::Join(..)
+            | Self::FromInt(_)
+            | Self::FromFloat(_)
+            | Self::Fixed(..)
+            | Self::Concat(..) => Ty::String,
         }
     }
 }
@@ -652,6 +667,27 @@ pub enum MapOp {
     Key(Operand),
 }
 
+/// What takes one number and gives a Float, or takes a Float and gives a whole number.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloatOp {
+    FromInt,
+    Round,
+    Floor,
+    Ceil,
+    Sqrt,
+}
+
+impl FloatOp {
+    /// What it takes and gives.
+    pub fn types(self) -> (Ty, Ty) {
+        match self {
+            Self::FromInt => (Ty::Int, Ty::Float),
+            Self::Round | Self::Floor | Self::Ceil => (Ty::Float, Ty::Int),
+            Self::Sqrt => (Ty::Float, Ty::Float),
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Rvalue {
     Use(Operand),
@@ -661,6 +697,9 @@ pub enum Rvalue {
         value: Option<Operand>,
     },
     Text(TextOp, Offset),
+    Float(FloatOp, Operand, Offset),
+    /// The Float that a text spells, or a number that says why it doesn't.
+    ReadFloat(Operand, Offset),
     /// The next line of the input, as an option.
     ReadLine(Offset),
     /// The text of the file with this name, or a number that says why not.
@@ -945,7 +984,11 @@ impl Function {
             }
             Stmt::Assign {
                 dst,
-                value: Rvalue::ReadLine(_) | Rvalue::ReadFile(..) | Rvalue::WriteFile { .. },
+                value:
+                    Rvalue::ReadLine(_)
+                    | Rvalue::ReadFile(..)
+                    | Rvalue::WriteFile { .. }
+                    | Rvalue::ReadFloat(..),
             } => result(*dst),
             Stmt::Assign {
                 dst,
@@ -965,6 +1008,7 @@ impl Function {
         match operand {
             Operand::Local(id) | Operand::Take(id) => self.locals[id].ty.clone(),
             Operand::Int(_) => Ty::Int,
+            Operand::Float(_) => Ty::Float,
             Operand::Bool(_) => Ty::Bool,
             Operand::Str(_) => Ty::String,
         }
@@ -978,6 +1022,9 @@ pub const MAX_CALL_DEPTH: u32 = 10_000;
 /// Runtime panic messages shared by every lane.
 pub const PANIC_OVERFLOW: &str = "integer overflow";
 pub const PANIC_DIVIDE_BY_ZERO: &str = "division by zero";
+pub const PANIC_FLOAT: &str = "float overflow";
+pub const PANIC_ROOT: &str = "square root of a negative number";
+pub const PANIC_DIGITS: &str = "digits out of range";
 pub const PANIC_CALL_DEPTH: &str = "call depth limit exceeded";
 pub const PANIC_STACK: &str = "out of stack space";
 pub const PANIC_INDEX: &str = "index out of range";

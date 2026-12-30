@@ -7,6 +7,8 @@ pub enum Tok {
     Ident(String),
     /// Magnitude of a decimal literal, at most 2^31 so that `-2147483648` fits.
     Int(u32),
+    /// The bits of a decimal literal.
+    Float(u64),
     Str(String),
     Import,
     Export,
@@ -357,8 +359,8 @@ impl Lexer {
         }
     }
 
-    fn number(&mut self, span: Span) -> Tok {
-        let mut text = String::new();
+    /// Letters and digits, as far as they go.
+    fn run_of_letters(&mut self, text: &mut String) {
         while let Some(c) = self
             .peek(0)
             .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
@@ -366,8 +368,31 @@ impl Lexer {
             text.push(c);
             self.bump();
         }
+    }
+
+    fn number(&mut self, span: Span) -> Tok {
+        let mut text = String::new();
+        self.run_of_letters(&mut text);
         if self.peek(0) == Some('.') && self.peek(1).is_some_and(|c| c.is_ascii_digit()) {
-            return unsupported("floating-point numbers", span);
+            text.push('.');
+            self.bump();
+            self.run_of_letters(&mut text);
+        }
+        // Only a sign after the last `e` belongs to the number.
+        if text.ends_with(['e', 'E'])
+            && text
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b".eE".contains(&b))
+            && let Some(sign @ ('+' | '-')) = self.peek(0)
+            && self.peek(1).is_some_and(|c| c.is_ascii_digit())
+        {
+            text.push(sign);
+            self.bump();
+            self.run_of_letters(&mut text);
+        }
+        let start = text.trim_start_matches(|c: char| c.is_ascii_digit());
+        if start.starts_with(['.', 'e', 'E']) {
+            return decimal(&text, span);
         }
         if !text.bytes().all(|b| b.is_ascii_digit()) {
             return invalid(
@@ -542,6 +567,34 @@ fn unsupported(what: &str, span: Span) -> Tok {
 }
 
 /// Whether a newline after this token ends a statement, outside parentheses.
+fn decimal(text: &str, span: Span) -> Tok {
+    let plain = |digits: &str| digits == "0" || !digits.starts_with('0');
+    let (number, exponent) = text.split_once('e').unwrap_or((text, "0"));
+    let whole = number.split('.').next().unwrap_or(number);
+    // Everything else that isn't a number is no JSON number either.
+    let valid = plain(whole)
+        && plain(exponent.strip_prefix('-').unwrap_or(exponent))
+        && !text.contains(['E', '+']);
+    match crate::float::read(text) {
+        Ok(value) if valid => {
+            if value == 0.0 && number.bytes().any(|b| b.is_ascii_digit() && b != b'0') {
+                let message = format!("`{text}` is too small to differ from zero");
+                return invalid(Code::FloatRange, span, message);
+            }
+            Tok::Float(value.to_bits())
+        }
+        Err(crate::float::ReadError::TooLarge) if valid => {
+            let message = format!("`{text}` is out of range for Float");
+            invalid(Code::FloatRange, span, message)
+        }
+        _ => {
+            let message =
+                format!("invalid decimal number `{text}`. Write it like `1.5`, `2e10` or `1.5e-7`");
+            invalid(Code::InvalidFloat, span, message)
+        }
+    }
+}
+
 pub fn ends_statement(tok: &Tok) -> bool {
     ends_operand(tok)
         || matches!(
@@ -555,6 +608,7 @@ pub fn ends_operand(tok: &Tok) -> bool {
         tok,
         Tok::Ident(_)
             | Tok::Int(_)
+            | Tok::Float(_)
             | Tok::Str(_)
             | Tok::True
             | Tok::False

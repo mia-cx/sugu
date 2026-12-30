@@ -28,9 +28,10 @@ pub use text::longest_text;
 
 use crate::diag::Span;
 use crate::ir::{
-    Argument, BinOp, Callee, Function, HostId, HostSig, LocalId, MAX_CALL_DEPTH, MatchMode, Mode,
-    Operand, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_INPUT, PANIC_MEMORY,
-    PANIC_OVERFLOW, PANIC_STACK, PANIC_STATUS, Place, Program, Rvalue, Step, Stmt, Ty,
+    Argument, BinOp, Callee, FloatOp, Function, HostId, HostSig, LocalId, MAX_CALL_DEPTH,
+    MatchMode, Mode, Operand, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_FLOAT, PANIC_INDEX,
+    PANIC_INPUT, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_ROOT, PANIC_STACK, PANIC_STATUS, Place,
+    Program, Rvalue, Step, Stmt, Ty,
 };
 
 /// Why a run stopped early.
@@ -50,11 +51,34 @@ pub enum Trap {
     Output(io::Error),
 }
 
+/// A binary64 number that is neither infinite nor "not a number", so it equals itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Finite(f64);
+
+impl Eq for Finite {}
+
+impl Finite {
+    /// Zero loses its sign, since a program has no way to see one.
+    pub fn new(value: f64) -> Option<Self> {
+        value.is_finite().then_some(Self(value + 0.0))
+    }
+
+    /// What a host gives. [`Value::finite`] tells whether a script may have it.
+    pub fn unchecked(value: f64) -> Self {
+        Self(value + 0.0)
+    }
+
+    pub fn get(self) -> f64 {
+        self.0
+    }
+}
+
 /// A runtime value. Strings are shared rather than indexed, so a string
 /// outlives the program whose literal or host call produced it.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Value {
     Int(i32),
+    Float(Finite),
     Bool(bool),
     Str(Text),
     Struct(Box<[Value]>),
@@ -70,6 +94,17 @@ pub enum Value {
     Ref(Place),
     /// A transfer emptied this local. A later assignment can fill it again.
     Moved,
+}
+
+impl Value {
+    /// Whether a script may have this value of a host.
+    pub fn finite(&self) -> bool {
+        match self {
+            Self::Float(n) => n.0.is_finite(),
+            Self::Variant { value, .. } => value.as_deref().is_none_or(Self::finite),
+            _ => true,
+        }
+    }
 }
 
 /// Default budget for arrays, maps and computed text per call, separate from the stack.
@@ -170,13 +205,20 @@ pub struct Env<'e> {
     pub heap_limit: usize,
 }
 
+/// What to tell a host that gives an infinity or "not a number".
+pub const NOT_FINITE: &str = "gave a number that isn't finite";
+
 impl Env<'_> {
     /// Test assertions and embedded calls both send values to the host.
     fn send(&mut self, host: HostId, args: Vec<Value>, span: Span) -> Result<Option<Value>, Trap> {
         for arg in &args {
             text::charge(&mut self.fuel, longest_text(arg))?;
         }
-        (self.host)(host, args).map_err(|message| Trap::Host {
+        let result = (self.host)(host, args).and_then(|value| {
+            let fine = value.as_ref().is_none_or(Value::finite);
+            fine.then_some(value).ok_or_else(|| NOT_FINITE.into())
+        });
+        result.map_err(|message| Trap::Host {
             host,
             message,
             span,
@@ -222,7 +264,7 @@ pub fn memory(ty: &Ty) -> usize {
         Ty::Array(_) => size_of::<Array>(),
         Ty::Map(_) => size_of::<Map>(),
         Ty::Variant(types) => types.payloads().map(memory).max().unwrap_or(0),
-        Ty::Int | Ty::Bool | Ty::String => 0,
+        Ty::Int | Ty::Float | Ty::Bool | Ty::String => 0,
     };
     size_of::<Value>() + inside
 }
@@ -531,6 +573,7 @@ impl<'a> Interp<'a, '_> {
         self.locals
             .extend(function.code.locals.iter().map(|local| match local.ty {
                 Ty::Int => Value::Int(0),
+                Ty::Float => Value::Float(Finite(0.0)),
                 Ty::Bool => Value::Bool(false),
                 Ty::String => Value::Str(Text::Empty),
                 Ty::Named(_) => Value::Struct(Box::default()),
@@ -765,6 +808,18 @@ impl<'a> Interp<'a, '_> {
                                 value: done.err().map(|error| Box::new(Value::Int(error as i32))),
                             }
                         }
+                        Rvalue::ReadFloat(text, _) => {
+                            let Value::Str(text) = read(locals, *text) else {
+                                unreachable!("validated text")
+                            };
+                            text::charge(&mut self.env.fuel, text.len())?;
+                            let (tag, value) = match crate::float::read(&text) {
+                                Ok(n) => (0, Value::Float(Finite::new(n).expect("checked"))),
+                                Err(error) => (1, Value::Int(error as i32)),
+                            };
+                            let value = Some(Box::new(value));
+                            Value::Variant { tag, value }
+                        }
                         Rvalue::ReadFile(name, span) => {
                             let Value::Str(name) = read(locals, *name) else {
                                 unreachable!("validated text")
@@ -919,6 +974,7 @@ impl<'a> Interp<'a, '_> {
                                 unreachable!("only scalars reach print")
                             }
                             Value::Int(n) => write!(out, "{n}"),
+                            Value::Float(n) => out.write_all(crate::float::text(n.0).as_bytes()),
                             Value::Bool(b) => write!(out, "{b}"),
                             Value::Str(text) => out.write_all(text.as_bytes()),
                         }
@@ -1247,6 +1303,7 @@ fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
         }
         Rvalue::Text(..)
         | Rvalue::ReadLine(_)
+        | Rvalue::ReadFloat(..)
         | Rvalue::ReadFile(..)
         | Rvalue::WriteFile { .. }
         | Rvalue::EmptyArray(..)
@@ -1270,6 +1327,28 @@ fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
             &read(locals, *rhs),
             span.at(origin),
         )?,
+        Rvalue::Float(op, value, span) => {
+            let whole = |value: f64| {
+                let fits = value >= f64::from(i32::MIN) && value <= f64::from(i32::MAX);
+                let overflow = || panic(PANIC_OVERFLOW, span.at(origin));
+                fits.then_some(Value::Int(value as i32))
+                    .ok_or_else(overflow)
+            };
+            match (op, read(locals, *value)) {
+                (FloatOp::FromInt, value) => finite(f64::from(int(&value)), span.at(origin))?,
+                (FloatOp::Round, Value::Float(n)) => whole(n.0.round())?,
+                (FloatOp::Floor, Value::Float(n)) => whole(n.0.floor())?,
+                (FloatOp::Ceil, Value::Float(n)) => whole(n.0.ceil())?,
+                (FloatOp::Sqrt, Value::Float(n)) if n.0 < 0.0 => {
+                    return Err(panic(PANIC_ROOT, span.at(origin)));
+                }
+                (FloatOp::Sqrt, Value::Float(n)) => finite(n.0.sqrt(), span.at(origin))?,
+                _ => unreachable!("the validator checks operand types"),
+            }
+        }
+        Rvalue::Neg { operand, .. } if let Value::Float(n) = read(locals, *operand) => {
+            Value::Float(Finite(0.0 - n.0))
+        }
         Rvalue::Neg { operand, span } => {
             let n = int(&read(locals, *operand));
             Value::Int(
@@ -1282,7 +1361,33 @@ fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
     })
 }
 
+fn finite(value: f64, span: Span) -> Result<Value, Trap> {
+    let value = Finite::new(value).ok_or_else(|| panic(PANIC_FLOAT, span))?;
+    Ok(Value::Float(value))
+}
+
+fn float(op: BinOp, a: f64, b: f64, span: Span) -> Result<Value, Trap> {
+    let result = match op {
+        BinOp::Add => a + b,
+        BinOp::Sub => a - b,
+        BinOp::Mul => a * b,
+        BinOp::Div | BinOp::Rem if b == 0.0 => return Err(panic(PANIC_DIVIDE_BY_ZERO, span)),
+        BinOp::Div => a / b,
+        BinOp::Rem => a % b,
+        BinOp::Lt => return Ok(Value::Bool(a < b)),
+        BinOp::Le => return Ok(Value::Bool(a <= b)),
+        BinOp::Gt => return Ok(Value::Bool(a > b)),
+        BinOp::Ge => return Ok(Value::Bool(a >= b)),
+        BinOp::Eq => return Ok(Value::Bool(a == b)),
+        BinOp::Ne => return Ok(Value::Bool(a != b)),
+    };
+    finite(result, span)
+}
+
 fn binary(op: BinOp, lhs: &Value, rhs: &Value, span: Span) -> Result<Value, Trap> {
+    if let (Value::Float(a), Value::Float(b)) = (lhs, rhs) {
+        return float(op, a.0, b.0, span);
+    }
     let overflow = || panic(PANIC_OVERFLOW, span);
     let divide_by_zero = || panic(PANIC_DIVIDE_BY_ZERO, span);
     Ok(match op {
@@ -1435,6 +1540,7 @@ fn read(slots: Slots, operand: Operand) -> Value {
         Operand::Take(_) => unreachable!("move in a read-only operation"),
         Operand::Local(id) => slots.get(id).clone(),
         Operand::Int(n) => Value::Int(n),
+        Operand::Float(bits) => Value::Float(Finite::new(f64::from_bits(bits)).expect("validated")),
         Operand::Bool(b) => Value::Bool(b),
         Operand::Str(id) => Value::Str(Text::Shared(Rc::clone(&slots.strings[id]))),
     }
@@ -1443,7 +1549,8 @@ fn read(slots: Slots, operand: Operand) -> Value {
 fn int(value: &Value) -> i32 {
     match value {
         Value::Int(n) => *n,
-        Value::Bool(_)
+        Value::Float(_)
+        | Value::Bool(_)
         | Value::Str(_)
         | Value::Struct(_)
         | Value::Variant { .. }
@@ -1530,6 +1637,7 @@ fn compare(
             let id = match ty {
                 Ty::Int => 0,
                 Ty::Bool => 1,
+                Ty::Float => 4,
                 Ty::String => 2,
                 _ => unreachable!(),
             };

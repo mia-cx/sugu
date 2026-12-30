@@ -173,7 +173,7 @@ mod sealed {
     pub trait Binds<Args> {}
 }
 
-/// A value that crosses between Rust and a script: `i32`, `bool`, `String`, a [`HostType`],
+/// A value that crosses between Rust and a script: `i32`, `f64`, `bool`, `String`, a [`HostType`],
 /// or an `Option` or `Result` of these. `Result<(), E>` is `Result<Nothing, E>`.
 pub trait Crosses: sealed::Crosses + Sized {
     #[doc(hidden)]
@@ -207,6 +207,7 @@ macro_rules! plain {
     };
 }
 plain!(i32, Int, interp::Value::Int(n) => n, n => interp::Value::Int(n));
+plain!(f64, Float, interp::Value::Float(n) => n.get(), n => interp::Value::Float(interp::Finite::unchecked(n)));
 plain!(bool, Bool, interp::Value::Bool(b) => b, b => interp::Value::Bool(b));
 plain!(String, String, interp::Value::Str(text) => text.to_string(), text => interp::Value::Str(text.into()));
 

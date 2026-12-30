@@ -7,7 +7,10 @@ use std::rc::Rc;
 
 use super::{Slots, Trap, Value, int, panic, read, spend};
 use crate::diag::Span;
-use crate::ir::{Operand, PANIC_BOUNDARY, PANIC_INDEX, PANIC_MEMORY, PANIC_SLICE, TextOp};
+use crate::float;
+use crate::ir::{
+    Operand, PANIC_BOUNDARY, PANIC_DIGITS, PANIC_INDEX, PANIC_MEMORY, PANIC_SLICE, TextOp,
+};
 
 #[derive(Clone)]
 pub enum Text {
@@ -117,6 +120,10 @@ pub(super) fn evaluate(
         _ => unreachable!("validated text"),
     };
     let number = |v| int(&read(locals, v));
+    let decimal = |v| match read(locals, v) {
+        Value::Float(n) => n.get(),
+        _ => unreachable!("the validator checks operand types"),
+    };
     let allocate = |len: usize, fuel: &mut Option<u64>| {
         if len > longest(remaining) {
             return Err(panic(PANIC_MEMORY, at));
@@ -190,6 +197,22 @@ pub(super) fn evaluate(
             let digits = n.unsigned_abs().checked_ilog10().unwrap_or(0) as usize + 1;
             let mut out = allocate(digits + usize::from(n < 0), fuel)?;
             write!(out, "{n}").unwrap();
+            out
+        }
+        TextOp::FromFloat(n) => {
+            let spelled = float::text(decimal(n));
+            let mut out = allocate(spelled.len(), fuel)?;
+            out.push_str(&spelled);
+            out
+        }
+        TextOp::Fixed(n, digits) => {
+            let digits = number(digits);
+            if !(0..=float::MOST_DIGITS).contains(&digits) {
+                return Err(panic(PANIC_DIGITS, at));
+            }
+            let spelled = float::fixed(decimal(n), digits as usize);
+            let mut out = allocate(spelled.len(), fuel)?;
+            out.push_str(&spelled);
             out
         }
     };

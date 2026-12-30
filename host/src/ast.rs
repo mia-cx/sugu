@@ -182,6 +182,8 @@ pub enum Over {
 
 pub enum ExprKind {
     Int(i32),
+    /// The bits of a decimal number.
+    Float(u64),
     Bool(bool),
     None,
     Str(String),

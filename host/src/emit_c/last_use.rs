@@ -90,7 +90,9 @@ impl Transfers {
                         Rvalue::Struct { fields, .. } => self.values(f, stmt, state, fields),
                         Rvalue::Call { args, .. } => self.call(f, stmt, state, args),
                         Rvalue::Field(place) => state[place.root] = Use::Live,
-                        Rvalue::ReadFile(name, _) => read(state, name),
+                        Rvalue::ReadFile(name, _) | Rvalue::ReadFloat(name, _) => {
+                            read(state, name);
+                        }
                         Rvalue::WriteFile { name, text, .. } => {
                             read(state, name);
                             read(state, text);
@@ -118,11 +120,12 @@ impl Transfers {
                                 read(state, a);
                                 read(state, b);
                             }
-                            TextOp::FromInt(_) => {}
+                            TextOp::FromInt(_) | TextOp::FromFloat(_) | TextOp::Fixed(..) => {}
                         },
                         // Numbers, indices and array owners cannot be text copies.
                         Rvalue::Variant { value: None, .. }
                         | Rvalue::ReadLine(_)
+                        | Rvalue::Float(..)
                         | Rvalue::EmptyArray(..)
                         | Rvalue::EmptyMap(..)
                         | Rvalue::Len(_)

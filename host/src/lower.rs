@@ -10,9 +10,9 @@ use crate::ast::{self, Arg, Expr, ExprKind, FnDecl, TypeName};
 use crate::diag::{Code, Diagnostic, Span};
 use crate::interface::{Interface, Signature};
 use crate::ir::{
-    Argument, BinOp, Callee, Definition, Function, HostSig, Local, LocalId, MAX_FRAME, MapOp,
-    MatchMode, Mode, Module, Offset, Operand, Place, Rvalue, Services, Step, Stmt, Symbol, TextOp,
-    Ty, Variants,
+    Argument, BinOp, Callee, Definition, FloatOp, Function, HostSig, Local, LocalId, MAX_FRAME,
+    MapOp, MatchMode, Mode, Module, Offset, Operand, Place, Rvalue, Services, Step, Stmt, Symbol,
+    TextOp, Ty, Variants,
 };
 
 /// Boxed, because every nested expression keeps room for one on the stack.
@@ -64,6 +64,7 @@ pub fn expectations() -> Vec<HostSig> {
         compare(Ty::Bool),
         compare(Ty::String),
         length,
+        compare(Ty::Float),
     ]
 }
 
@@ -427,6 +428,7 @@ pub(crate) struct Types<'a> {
 pub(crate) fn scalar(name: &str) -> Option<Ty> {
     match name {
         "Int" => Some(Ty::Int),
+        "Float" => Some(Ty::Float),
         "Bool" => Some(Ty::Bool),
         "String" => Some(Ty::String),
         _ => None,
@@ -699,6 +701,22 @@ fn reaches(callee: &ast::Callee, module: &str) -> Option<Services> {
     }
 }
 
+/// How to make a Float of a whole number.
+fn as_float(expr: &Expr) -> String {
+    match expr.kind {
+        ExprKind::Int(n) => format!("Write `{n}.0`"),
+        _ => "Turn the Int into a Float with `Float#fromInt`".into(),
+    }
+}
+
+/// What to add to a message about these types.
+fn float_hint(expected: &Ty, found: &Ty, expr: &Expr) -> String {
+    match (expected, found) {
+        (Ty::Float, Ty::Int) => format!(". {}", as_float(expr)),
+        _ => String::new(),
+    }
+}
+
 fn is_print(callee: &ast::Callee) -> bool {
     callee.qualifier.is_none() && matches!(callee.name.as_str(), "print" | "printError")
 }
@@ -715,8 +733,17 @@ fn is_map_call(callee: &ast::Callee) -> bool {
     !callee.is_type && matches!(&callee.qualifier, Some((name, _)) if name == "Map")
 }
 
+/// The functions of `String` and `Float`.
 fn is_string_call(callee: &ast::Callee) -> bool {
-    !callee.is_type && matches!(&callee.qualifier, Some((name, _)) if name == "String")
+    !callee.is_type
+        && matches!(&callee.qualifier, Some((name, _)) if matches!(name.as_str(), "String" | "Float"))
+}
+
+/// Only `std::text` reads a number itself.
+fn reads_float(callee: &ast::Callee, module: &str) -> bool {
+    module == "std::text"
+        && callee.name == "read"
+        && matches!(&callee.qualifier, Some((name, _)) if name == "Floats")
 }
 
 /// A subscript evaluates its key now. A store must wait until after the
@@ -1879,6 +1906,7 @@ impl<'a> FnLower<'a> {
             Ty::Int => 0,
             Ty::Bool => 1,
             Ty::String => 2,
+            Ty::Float => 4,
             Ty::Named(def) if def.members.cases().is_empty() => {
                 for (index, (name, ty)) in def.members.fields().iter().enumerate() {
                     let name = if field.is_empty() {
@@ -1945,7 +1973,11 @@ impl<'a> FnLower<'a> {
     /// Whether a value stands in the source as it is, with nothing to calculate.
     fn written_out(&self, expr: &Expr) -> bool {
         match &expr.kind {
-            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::None | ExprKind::Str(_) => true,
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::None
+            | ExprKind::Str(_) => true,
             ExprKind::Case { value, .. } => value.as_ref().is_none_or(|v| self.written_out(v)),
             ExprKind::Array(items) => items.iter().all(|v| self.written_out(v)),
             ExprKind::Call { callee, args } => {
@@ -2347,8 +2379,11 @@ impl<'a> FnLower<'a> {
             };
             if ty != *param_ty {
                 let message = format!(
-                    "argument `{param}` of `{}` expects {}, found {}",
-                    function, param_ty, ty
+                    "argument `{param}` of `{}` expects {}, found {}{}",
+                    function,
+                    param_ty,
+                    ty,
+                    float_hint(param_ty, &ty, &arg.value)
                 );
                 return Err(error(Code::TypeMismatch, arg.value.span, message));
             }
@@ -2454,6 +2489,9 @@ impl<'a> FnLower<'a> {
     ) -> LResult<(Rvalue, Ty)> {
         let text = ("text".into(), Ty::String);
         let name = callee.name.as_str();
+        if matches!(&callee.qualifier, Some((name, _)) if name == "Float") {
+            return self.float_call(callee, args, span, out);
+        }
         let params = match name {
             "len" => vec![text],
             "byteAt" => vec![text, ("index".into(), Ty::Int)],
@@ -2463,6 +2501,8 @@ impl<'a> FnLower<'a> {
                 ("separator".into(), Ty::String),
             ],
             "fromInt" => vec![("value".into(), Ty::Int)],
+            "fromFloat" => vec![("value".into(), Ty::Float)],
+            "fixed" => vec![("value".into(), Ty::Float), ("digits".into(), Ty::Int)],
             _ => {
                 return Err(error(
                     Code::UnknownFunction,
@@ -2483,10 +2523,37 @@ impl<'a> FnLower<'a> {
             ("slice", [Value(s), Value(a), Value(b)]) => TextOp::Slice(*s, *a, *b),
             ("join", [Borrow { place, .. }, Value(sep)]) => TextOp::Join(place.clone(), *sep),
             ("fromInt", [Value(n)]) => TextOp::FromInt(*n),
+            ("fromFloat", [Value(n)]) => TextOp::FromFloat(*n),
+            ("fixed", [Value(n), Value(digits)]) => TextOp::Fixed(*n, *digits),
             _ => unreachable!("checked string arguments"),
         };
         let ty = op.result();
         Ok((Rvalue::Text(op, Offset::between(self.origin, span)), ty))
+    }
+
+    fn float_call(
+        &mut self,
+        callee: &ast::Callee,
+        args: &[Arg],
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<(Rvalue, Ty)> {
+        let op = match callee.name.as_str() {
+            "fromInt" => FloatOp::FromInt,
+            "round" => FloatOp::Round,
+            "floor" => FloatOp::Floor,
+            "ceil" => FloatOp::Ceil,
+            "sqrt" => FloatOp::Sqrt,
+            name => {
+                let message = format!("no float function named `{name}`");
+                return Err(error(Code::UnknownFunction, span, message));
+            }
+        };
+        let (takes, gives) = op.types();
+        let params = [("value".into(), takes)];
+        let args = self.arguments(callee, &params, &[Mode::Value], args, span, out)?;
+        let span = Offset::between(self.origin, span);
+        Ok((Rvalue::Float(op, args[0].value(), span), gives))
     }
 
     fn map_call(
@@ -2792,6 +2859,7 @@ impl<'a> FnLower<'a> {
             }
             ExprKind::Array(values) => return self.array(values, expected, span, out),
             ExprKind::Int(n) => (Rvalue::Use(Operand::Int(*n)), Ty::Int),
+            ExprKind::Float(bits) => (Rvalue::Use(Operand::Float(*bits)), Ty::Float),
             ExprKind::Bool(b) => (Rvalue::Use(Operand::Bool(*b)), Ty::Bool),
             ExprKind::None => {
                 let types = Self::variant_type("None", span, expected)?;
@@ -2815,9 +2883,13 @@ impl<'a> FnLower<'a> {
                 return self.read_place(expr, out);
             }
             ExprKind::Neg(inner) => {
-                let operand = self.typed_operand(inner, Ty::Int, "unary `-`", out)?;
+                let (operand, ty) = self.value_before(inner, false, None, out)?;
+                if !matches!(ty, Ty::Int | Ty::Float) {
+                    let message = format!("unary `-` expects Int or Float, found {ty}");
+                    return Err(error(Code::TypeMismatch, inner.span, message));
+                }
                 let span = Offset::between(self.origin, span);
-                (Rvalue::Neg { operand, span }, Ty::Int)
+                (Rvalue::Neg { operand, span }, ty)
             }
             ExprKind::Not(inner) => {
                 let operand = self.typed_operand(inner, Ty::Bool, "`not`", out)?;
@@ -2851,6 +2923,13 @@ impl<'a> FnLower<'a> {
                 }
                 if is_map_call(callee) {
                     return self.map_call(callee, args, span, out);
+                }
+                if reads_float(callee, self.scope.path) {
+                    let params = [("text".into(), Ty::String)];
+                    let args = self.arguments(callee, &params, &[Mode::Value], args, span, out)?;
+                    let ty = Ty::Variant(Variants::result(Some(Ty::Float), Ty::Int).into());
+                    let span = Offset::between(self.origin, span);
+                    return Ok((Rvalue::ReadFloat(args[0].value(), span), ty));
                 }
                 if let Some(services) = reaches(callee, self.scope.path) {
                     return self.reach(services, callee, args, span, out);
@@ -3026,15 +3105,21 @@ impl<'a> FnLower<'a> {
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<(Rvalue, Ty)> {
+        let whole = [lhs, rhs].map(as_float);
         let (lhs, lhs_ty) = self.value_before(lhs, rhs.may_write, None, out)?;
         let (rhs, rhs_ty) = self.operand(rhs, out)?;
         let symbol = op.symbol();
+        // Arithmetic gives what it takes.
+        let number = match lhs_ty {
+            Ty::Float => Ty::Float,
+            _ => Ty::Int,
+        };
         let (op, ty) = match op {
-            ast::BinOp::Add => (BinOp::Add, Ty::Int),
-            ast::BinOp::Sub => (BinOp::Sub, Ty::Int),
-            ast::BinOp::Mul => (BinOp::Mul, Ty::Int),
-            ast::BinOp::Div => (BinOp::Div, Ty::Int),
-            ast::BinOp::Rem => (BinOp::Rem, Ty::Int),
+            ast::BinOp::Add => (BinOp::Add, number),
+            ast::BinOp::Sub => (BinOp::Sub, number),
+            ast::BinOp::Mul => (BinOp::Mul, number),
+            ast::BinOp::Div => (BinOp::Div, number),
+            ast::BinOp::Rem => (BinOp::Rem, number),
             ast::BinOp::Lt => (BinOp::Lt, Ty::Bool),
             ast::BinOp::Le => (BinOp::Le, Ty::Bool),
             ast::BinOp::Gt => (BinOp::Gt, Ty::Bool),
@@ -3053,11 +3138,9 @@ impl<'a> FnLower<'a> {
             let ty = op.result();
             return Ok((Rvalue::Text(op, Offset::between(self.origin, span)), ty));
         }
-        let valid = if equality {
-            lhs_ty == rhs_ty && (matches!(lhs_ty, Ty::Int | Ty::Bool) || lhs_ty.plain_enum())
-        } else {
-            lhs_ty == Ty::Int && rhs_ty == Ty::Int
-        };
+        let numbers = matches!(lhs_ty, Ty::Int | Ty::Float);
+        let comparable = numbers || lhs_ty == Ty::Bool || lhs_ty.plain_enum();
+        let valid = lhs_ty == rhs_ty && if equality { comparable } else { numbers };
         if !valid {
             let message = if op == BinOp::Add
                 && matches!(
@@ -3065,18 +3148,31 @@ impl<'a> FnLower<'a> {
                     (Ty::String, Ty::Int) | (Ty::Int, Ty::String)
                 ) {
                 "use `String#fromInt` to turn the Int into a String before adding".into()
+            } else if op == BinOp::Add
+                && matches!(
+                    (&lhs_ty, &rhs_ty),
+                    (Ty::String, Ty::Float) | (Ty::Float, Ty::String)
+                )
+            {
+                "use `String#fromFloat` to turn the Float into a String before adding".into()
+            } else if matches!(
+                (&lhs_ty, &rhs_ty),
+                (Ty::Int, Ty::Float) | (Ty::Float, Ty::Int)
+            ) {
+                let side = usize::from(lhs_ty == Ty::Float);
+                format!("`{symbol}` never mixes Int and Float. {}", whole[side])
             } else if equality && lhs_ty.case_count() > 0 {
                 format!(
                     "compare cases of {lhs_ty} with `match`. Only a copyable enum without payloads supports `{symbol}`"
                 )
             } else if equality {
                 format!(
-                    "`{symbol}` compares two Int, two Bool or two String values, found {} and {}",
+                    "`{symbol}` compares two Int, two Float, two Bool or two String values, found {} and {}",
                     lhs_ty, rhs_ty
                 )
             } else {
                 format!(
-                    "`{symbol}` expects Int operands, found {} and {}",
+                    "`{symbol}` expects two Int or two Float operands, found {} and {}",
                     lhs_ty, rhs_ty
                 )
             };
@@ -3095,7 +3191,8 @@ impl<'a> FnLower<'a> {
     ) -> LResult<Operand> {
         let (operand, ty) = self.value_before(expr, false, Some(&expected), out)?;
         if ty != expected {
-            let message = format!("{what} expects {}, found {}", expected, ty);
+            let hint = float_hint(&expected, &ty, expr);
+            let message = format!("{what} expects {expected}, found {ty}{hint}");
             return Err(error(Code::TypeMismatch, expr.span, message));
         }
         Ok(operand)
