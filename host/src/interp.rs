@@ -43,9 +43,9 @@ pub enum Value {
     Bool(bool),
     Str(Text),
     Struct(Box<[Value]>),
-    Result {
+    Variant {
         ok: bool,
-        value: Box<Value>,
+        value: Option<Box<Value>>,
     },
     Array(Box<Array>),
     /// Only in parameter slots. Points directly to the owning frame.
@@ -177,7 +177,7 @@ fn memory(ty: &Ty) -> usize {
     let inside = match ty {
         Ty::Struct(def) => def.fields.iter().map(|(_, ty)| memory(ty)).sum(),
         Ty::Array(_) => size_of::<Array>(),
-        Ty::Result(types) => memory(&types[0]).max(memory(&types[1])),
+        Ty::Variant(types) => memory(&types.value).max(types.error.as_ref().map_or(0, memory)),
         Ty::Int | Ty::Bool | Ty::String => 0,
     };
     size_of::<Value>() + inside
@@ -422,7 +422,7 @@ impl<'a> Interp<'a, '_> {
                 Ty::Bool => Value::Bool(false),
                 Ty::String => Value::Str(Text::Empty),
                 Ty::Struct(_) => Value::Struct(Box::default()),
-                Ty::Array(_) | Ty::Result(_) => Value::Moved,
+                Ty::Array(_) | Ty::Variant(_) => Value::Moved,
             }));
         self.calls.push(Call {
             function,
@@ -495,13 +495,16 @@ impl<'a> Interp<'a, '_> {
                     tag,
                     payloads,
                 } => {
-                    let Value::Result { ok, value } =
+                    let Value::Variant { ok, value } =
                         consume(&mut self.locals, base, &call.function.strings, *value)
                     else {
-                        unreachable!("only a result can be unpacked")
+                        unreachable!("only a tagged value can be unpacked")
                     };
                     self.locals[base + tag] = Value::Bool(ok);
-                    self.locals[base + payloads[usize::from(!ok)]] = *value;
+                    if let Some(value) = value {
+                        let dst = payloads[usize::from(!ok)].expect("validated payload");
+                        self.locals[base + dst] = *value;
+                    }
                 }
                 Stmt::Drop(id) => self.locals[base + id] = Value::Moved,
                 Stmt::CompareOwned {
@@ -569,14 +572,16 @@ impl<'a> Interp<'a, '_> {
                         Rvalue::Use(op) => {
                             consume(&mut self.locals, base, &call.function.strings, *op)
                         }
-                        Rvalue::Result { ok, value, .. } => Value::Result {
+                        Rvalue::Variant { ok, value, .. } => Value::Variant {
                             ok: *ok,
-                            value: Box::new(consume(
-                                &mut self.locals,
-                                base,
-                                &call.function.strings,
-                                *value,
-                            )),
+                            value: value.map(|op| {
+                                Box::new(consume(
+                                    &mut self.locals,
+                                    base,
+                                    &call.function.strings,
+                                    op,
+                                ))
+                            }),
                         },
                         Rvalue::Struct { fields, .. } => Value::Struct(
                             fields
@@ -620,7 +625,7 @@ impl<'a> Interp<'a, '_> {
                             Value::Moved
                             | Value::Array(_)
                             | Value::Struct(_)
-                            | Value::Result { .. }
+                            | Value::Variant { .. }
                             | Value::Ref(_) => {
                                 unreachable!("only scalars reach print")
                             }
@@ -776,7 +781,7 @@ fn spend(fuel: &mut Option<u64>, cost: u64) -> Result<(), Trap> {
 
 fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
     Ok(match rvalue {
-        Rvalue::Use(_) | Rvalue::Struct { .. } | Rvalue::Result { .. } => {
+        Rvalue::Use(_) | Rvalue::Struct { .. } | Rvalue::Variant { .. } => {
             unreachable!("assignments consume their inputs")
         }
         Rvalue::Text(..)
@@ -951,7 +956,7 @@ fn int(value: &Value) -> i32 {
         Value::Bool(_)
         | Value::Str(_)
         | Value::Struct(_)
-        | Value::Result { .. }
+        | Value::Variant { .. }
         | Value::Array(_)
         | Value::Ref(_)
         | Value::Moved => {
@@ -990,31 +995,33 @@ fn compare(
             }
         }
         (
-            Value::Result { ok: left, value: a },
-            Value::Result {
+            Value::Variant { ok: left, value: a },
+            Value::Variant {
                 ok: right,
                 value: b,
             },
-            Ty::Result(types),
+            Ty::Variant(types),
         ) => {
-            let tag = |ok: bool| if ok { "Ok" } else { "Err" };
-            if left != right {
-                env.send(
-                    2,
-                    vec![
-                        Value::Str(tag(*left).into()),
-                        Value::Str(tag(*right).into()),
-                        Value::Str(path.into()),
-                    ],
-                    span,
-                )?;
-            } else {
+            if left == right
+                && let (Some(a), Some(b)) = (a, b)
+            {
                 compare(
                     a,
                     b,
-                    &types[usize::from(!left)],
-                    &field(tag(*left)),
+                    types.payload(*left).expect("validated payload"),
+                    &field(types.tag(*left)),
                     env,
+                    span,
+                )?;
+            } else {
+                // Equal None values still count as an executed assertion.
+                env.send(
+                    2,
+                    vec![
+                        Value::Str(types.tag(*left).into()),
+                        Value::Str(types.tag(*right).into()),
+                        Value::Str(path.into()),
+                    ],
                     span,
                 )?;
             }

@@ -109,7 +109,7 @@ fn results_keep_nested_type_arguments_together_and_patterns_parseable() {
     let dir = Folder::new("results");
     dir.write(
         "main.sg",
-        "fn read(input:Result < Int,Result<Array<String>,String>>,fallback:Result<Array<Int>,String>)->Result<Int,String>{\nmatch input {\nOk( // the byte\nvalue)=>return Ok(value)\nErr(reason)=>return Ok(try next())\n}}",
+        "fn read(input:Result < Int,Result<Array<String>,String>>,fallback:Option<Result<Array<Int>,String>>)->Result<Int,String>{\nmatch input {\nOk( // the byte\nvalue)=>return Ok(value)\nErr(reason)=>return Ok(try next())\n}}",
     );
     let path = dir.0.join("main.sg");
     let result = fmt(&[], &path);
@@ -117,6 +117,10 @@ fn results_keep_nested_type_arguments_together_and_patterns_parseable() {
     let out = dir.read("main.sg");
     assert!(
         out.contains("    input: Result<Int, Result<Array<String>, String>>,\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("fallback: Option<Result<Array<Int>, String>>,"),
         "{out}"
     );
     assert!(

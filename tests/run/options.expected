@@ -1,0 +1,6 @@
+status 0
+--- stdout
+empty 0
+first ab 1
+empty 1
+true

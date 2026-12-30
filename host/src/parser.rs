@@ -322,6 +322,8 @@ impl Parser {
             let ty = if name == "Result" {
                 self.expect(Tok::Comma, "`,` and an error type")?;
                 TypeName::Result(Box::new([first, self.type_name()?]), span)
+            } else if name == "Option" {
+                TypeName::Option(Box::new(first), span)
             } else {
                 TypeName::Array(Box::new(first))
             };
@@ -459,21 +461,27 @@ impl Parser {
         self.expect(Tok::LBrace, "`{`")?;
         self.enter()?;
         let mut arms = [None, None];
+        let mut optional = None;
         self.skip_newlines();
         while !self.eat(&Tok::RBrace) {
             let at = self.span();
-            let (variant, _) = self.ident("`Ok(name)` or `Err(name)`")?;
-            let slot = match variant.as_str() {
-                "Ok" => &mut arms[0],
-                "Err" => &mut arms[1],
-                _ => {
-                    return Err(error_at(
-                        Code::UnexpectedToken,
-                        at,
-                        "expected `Ok(name)` or `Err(name)`",
-                    ));
-                }
+            let variant = match self.peek() {
+                Tok::None => "None",
+                Tok::Ident(name) if name == "Some" => "Some",
+                Tok::Ident(name) if name == "Ok" => "Ok",
+                Tok::Ident(name) if name == "Err" => "Err",
+                _ => return Err(self.unexpected("`Ok(name)`, `Err(name)`, `Some(name)` or `None`")),
             };
+            self.bump();
+            let option = matches!(variant, "Some" | "None");
+            if *optional.get_or_insert(option) != option {
+                return Err(error_at(
+                    Code::UnexpectedToken,
+                    at,
+                    "cannot mix Result and Option arms",
+                ));
+            }
+            let slot = &mut arms[usize::from(matches!(variant, "Err" | "None"))];
             if slot.is_some() {
                 return Err(error_at(
                     Code::UnexpectedToken,
@@ -481,23 +489,28 @@ impl Parser {
                     format!("duplicate `{variant}` arm"),
                 ));
             }
-            self.expect(Tok::LParen, "`(`")?;
-            let (name, span) = self.ident("a payload name")?;
-            if name == "_" {
-                return Err(error_at(
-                    Code::UnexpectedToken,
-                    span,
-                    "give the payload a name instead of `_`",
-                ));
-            }
-            self.expect(Tok::RParen, "`)`")?;
+            let binding = if variant == "None" {
+                None
+            } else {
+                self.expect(Tok::LParen, "`(`")?;
+                let (name, span) = self.ident("a payload name")?;
+                if name == "_" {
+                    return Err(error_at(
+                        Code::UnexpectedToken,
+                        span,
+                        "give the payload a name instead of `_`",
+                    ));
+                }
+                self.expect(Tok::RParen, "`)`")?;
+                Some((name, span))
+            };
             self.expect(Tok::FatArrow, "`=>`")?;
             let body = if self.peek() == &Tok::LBrace {
                 self.block()?
             } else {
                 vec![self.stmt()?]
             };
-            *slot = Some(Arm { name, span, body });
+            *slot = Some(Arm { binding, body });
             if !matches!(self.peek(), Tok::Newline | Tok::RBrace) {
                 return Err(self.unexpected("a newline or `}` after a match arm"));
             }
@@ -508,7 +521,11 @@ impl Parser {
             return Err(error_at(
                 Code::UnexpectedToken,
                 value.span,
-                "a `match` needs both an `Ok` and an `Err` arm",
+                match optional {
+                    Some(true) => "a `match` needs both a `Some` and a `None` arm",
+                    Some(false) => "a `match` needs both an `Ok` and an `Err` arm",
+                    None => "a `match` needs two arms",
+                },
             ));
         };
         Ok(Stmt::Match {
@@ -707,6 +724,7 @@ impl Parser {
             }
             Tok::True => ExprKind::Bool(true),
             Tok::False => ExprKind::Bool(false),
+            Tok::None => ExprKind::None,
             Tok::Str(text) => ExprKind::Str(text),
             Tok::Ident(_)
                 if matches!(self.peek_at(1), Tok::LParen | Tok::Hash | Tok::ColonColon) =>
@@ -847,9 +865,11 @@ impl Parser {
     /// so every node checks its full height from the current depth.
     fn node(&self, kind: ExprKind, span: Span) -> PResult<Expr> {
         let (height, may_write) = match &kind {
-            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var(..) => {
-                (0, false)
-            }
+            ExprKind::Int(_)
+            | ExprKind::Bool(_)
+            | ExprKind::None
+            | ExprKind::Str(_)
+            | ExprKind::Var(..) => (0, false),
             ExprKind::Move(_) => (0, true),
             ExprKind::Try(operand)
             | ExprKind::Field(operand, _)
@@ -978,6 +998,7 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::Return => "return",
         Tok::True => "true",
         Tok::False => "false",
+        Tok::None => "None",
         Tok::And => "and",
         Tok::Or => "or",
         Tok::Not => "not",

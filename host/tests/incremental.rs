@@ -67,10 +67,10 @@ impl Drop for Project {
 #[test]
 fn both_result_payloads_reach_callers_through_the_cached_interface() {
     let project = Project::new("results");
-    project.write("main.sg", "import lib\nfn main() { match lib#read() { Ok(rows) => print(rows[0].x + 1)\nErr(e) => print(e.code + 1) } }");
+    project.write("main.sg", "import lib\nfn main() { match lib#read() { Ok(rows) => match rows[0] { Some(p) => print(p.x + 1)\nNone => {} }\nErr(e) => print(e.code + 1) } }");
     project.write("point.sg", "export struct P { x: Int }");
     project.write("failure.sg", "export struct E { code: Int }");
-    let library = "import point as p\nimport failure as f\nexport fn read() -> Result<Array<p::P>, f::E> { return Ok([]) }";
+    let library = "import point as p\nimport failure as f\nexport fn read() -> Result<Array<Option<p::P>>, f::E> { return Ok([]) }";
     project.write("lib.sg", library);
     project.compare("original");
     assert!(project.check(COMPILER, true).status.success());

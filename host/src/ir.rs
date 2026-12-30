@@ -87,14 +87,43 @@ impl Struct {
     }
 }
 
+/// Result has two payloads. Option's second alternative, None, has no payload.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Variants {
+    pub value: Ty,
+    pub error: Option<Ty>,
+}
+
+impl Variants {
+    pub fn payloads(&self) -> impl Iterator<Item = &Ty> {
+        std::iter::once(&self.value).chain(&self.error)
+    }
+
+    pub fn payload(&self, ok: bool) -> Option<&Ty> {
+        if ok {
+            Some(&self.value)
+        } else {
+            self.error.as_ref()
+        }
+    }
+
+    pub fn tag(&self, ok: bool) -> &'static str {
+        match (self.error.is_some(), ok) {
+            (true, true) => "Ok",
+            (true, false) => "Err",
+            (false, true) => "Some",
+            (false, false) => "None",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Ty {
     Int,
     Bool,
     String,
     Array(Rc<Ty>),
-    /// Success and error payloads, in that order.
-    Result(Rc<[Ty; 2]>),
+    Variant(Rc<Variants>),
     Struct(Rc<Struct>),
 }
 
@@ -103,7 +132,7 @@ impl Ty {
     pub fn move_only(&self) -> bool {
         match self {
             Ty::Array(_) => true,
-            Ty::Result(pair) => pair.iter().any(Ty::move_only),
+            Ty::Variant(types) => types.payloads().any(Ty::move_only),
             Ty::Struct(def) => def.move_only,
             _ => false,
         }
@@ -116,7 +145,7 @@ impl Ty {
     pub fn owns_array(&self) -> bool {
         match self {
             Ty::Array(_) => true,
-            Ty::Result(pair) => pair.iter().any(Ty::owns_array),
+            Ty::Variant(types) => types.payloads().any(Ty::owns_array),
             Ty::Struct(def) => def.owns_array,
             _ => false,
         }
@@ -127,7 +156,7 @@ impl Ty {
             Ty::String => true,
             Ty::Struct(def) => def.has_text,
             Ty::Array(item) => item.has_text(),
-            Ty::Result(pair) => pair.iter().any(Ty::has_text),
+            Ty::Variant(types) => types.payloads().any(Ty::has_text),
             _ => false,
         }
     }
@@ -135,7 +164,7 @@ impl Ty {
     pub fn depth(&self) -> usize {
         match self {
             Ty::Array(item) => item.depth() + 1,
-            Ty::Result(pair) => pair[0].depth().max(pair[1].depth()) + 1,
+            Ty::Variant(types) => types.payloads().map(Ty::depth).max().unwrap() + 1,
             Ty::Struct(def) => def.depth,
             _ => 0,
         }
@@ -145,7 +174,7 @@ impl Ty {
     pub fn visit_structs(&self, visit: &mut impl FnMut(&Struct)) {
         match self {
             Ty::Array(item) => item.visit_structs(visit),
-            Ty::Result(pair) => pair.iter().for_each(|ty| ty.visit_structs(visit)),
+            Ty::Variant(types) => types.payloads().for_each(|ty| ty.visit_structs(visit)),
             Ty::Struct(def) => visit(def),
             _ => {}
         }
@@ -158,8 +187,9 @@ impl Ty {
             Ty::Int => Layout::new::<i32>(),
             Ty::Bool => Layout::new::<bool>(),
             Ty::String | Ty::Array(_) => Layout::new::<[u64; 2]>(),
-            Ty::Result(pair) => {
-                let (a, b) = (pair[0].layout(), pair[1].layout());
+            Ty::Variant(types) => {
+                let a = types.value.layout();
+                let b = types.error.as_ref().map_or(Layout::new::<()>(), Ty::layout);
                 let payload =
                     Layout::from_size_align(a.size().max(b.size()), a.align().max(b.align()))
                         .unwrap();
@@ -179,7 +209,8 @@ impl Ty {
             Ty::Bool => "Bool",
             Ty::String => "String",
             Ty::Array(_) => "Array",
-            Ty::Result(_) => "Result",
+            Ty::Variant(types) if types.error.is_some() => "Result",
+            Ty::Variant(_) => "Option",
             Ty::Struct(def) => &def.name,
         }
     }
@@ -187,8 +218,11 @@ impl Ty {
 
 impl std::fmt::Display for Ty {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        if let Ty::Result(pair) = self {
-            return write!(f, "Result<{}, {}>", pair[0], pair[1]);
+        if let Ty::Variant(types) = self {
+            return match &types.error {
+                Some(error) => write!(f, "Result<{}, {error}>", types.value),
+                None => write!(f, "Option<{}>", types.value),
+            };
         }
         if let Ty::Array(item) = self {
             return write!(f, "Array<{item}>");
@@ -395,10 +429,10 @@ impl TextOp {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Rvalue {
     Use(Operand),
-    Result {
-        types: Rc<[Ty; 2]>,
+    Variant {
+        types: Rc<Variants>,
         ok: bool,
-        value: Operand,
+        value: Option<Operand>,
     },
     Text(TextOp, Offset),
     EmptyArray(Ty, Offset),
@@ -441,7 +475,7 @@ pub enum Stmt {
     Unpack {
         value: Operand,
         tag: LocalId,
-        payloads: [LocalId; 2],
+        payloads: [Option<LocalId>; 2],
     },
     /// Check the saved indices at the argument, before evaluating later ones.
     CheckBorrow(Place),
@@ -585,7 +619,7 @@ impl Function {
             Stmt::Push { value, .. } => aligned(self.operand_ty(*value).layout().size()),
             Stmt::Assign {
                 dst,
-                value: Rvalue::Struct { .. } | Rvalue::Result { .. } | Rvalue::Remove { .. },
+                value: Rvalue::Struct { .. } | Rvalue::Variant { .. } | Rvalue::Remove { .. },
             } if self.param_modes.get(*dst) == Some(&Mode::Mut) => result(*dst),
             _ => 0,
         };

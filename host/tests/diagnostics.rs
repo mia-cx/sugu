@@ -90,6 +90,59 @@ fn results_require_a_known_type_and_exhaustive_handling() {
 }
 
 #[test]
+fn option_patterns_and_constructors_must_match_their_context() {
+    use Code::*;
+    for (body, code) in [
+        ("let x = None", TypeMismatch),
+        ("let x = Some(3)", TypeMismatch),
+        ("let x: Option<Int> = Some(true)", TypeMismatch),
+        ("let x: Option<Int> = Ok(3)", TypeMismatch),
+        ("let None = 1", UnexpectedToken),
+        ("let x: Option<Int> = None()", UnexpectedToken),
+        ("match item { Some(x) => {} }", UnexpectedToken),
+        ("match item { None => {}\nNone => {} }", UnexpectedToken),
+        (
+            "match item { None(x) => {}\nSome(v) => {} }",
+            UnexpectedToken,
+        ),
+        ("match item { Ok(x) => {}\nNone => {} }", UnexpectedToken),
+        ("match item { Ok(x) => {}\nErr(e) => {} }", TypeMismatch),
+        (
+            "let xs: Option<Array<Int>> = None\nmatch xs { None => {}\nSome(x) => {} }",
+            MoveRequired,
+        ),
+    ] {
+        let source = format!("fn main() {{ let item: Option<Int> = None\n{body} }}");
+        assert_eq!(
+            errors(&source).first().map(|d| d.code),
+            Some(code),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn try_explains_how_to_convert_between_an_option_and_a_result() {
+    for (input, output, arm) in [
+        (
+            "Option<Int>",
+            "Result<Int, String>",
+            "None => return Err(...)",
+        ),
+        (
+            "Result<Int, String>",
+            "Option<Int>",
+            "Err(reason) => return None",
+        ),
+    ] {
+        let source =
+            format!("fn read(x: {input}) -> {output} {{ try x\nreturn read(x) }}\nfn main() {{}}");
+        let found = errors(&source);
+        assert!(found[0].message.contains(arm), "{}", found[0].message);
+    }
+}
+
+#[test]
 fn assignment_starts_with_a_bare_variable_even_for_nested_fields() {
     let program = |target: &str| {
         format!(

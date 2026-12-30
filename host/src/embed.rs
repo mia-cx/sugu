@@ -43,7 +43,7 @@ impl Value {
         match value {
             interp::Value::Moved
             | interp::Value::Struct(_)
-            | interp::Value::Result { .. }
+            | interp::Value::Variant { .. }
             | interp::Value::Array(_)
             | interp::Value::Ref(_) => {
                 unreachable!("the embedding boundary accepts only scalars")
@@ -219,9 +219,14 @@ impl Runtime {
                 "`{name}` returns an array, but the host accepts only scalar results"
             )));
         }
-        if matches!(func.code.ret, Some(Ty::Result(_))) {
+        if let Some(Ty::Variant(types)) = &func.code.ret {
+            let kind = if types.error.is_some() {
+                "a Result"
+            } else {
+                "an Option"
+            };
             return Err(CallError::Arguments(format!(
-                "`{name}` returns a Result, but the host accepts only scalar results"
+                "`{name}` returns {kind}, but the host accepts only scalar results"
             )));
         }
         if matches!(func.code.ret, Some(Ty::Struct(_))) {

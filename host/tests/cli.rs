@@ -234,6 +234,18 @@ Undo tile 11 pixel 0 red 11 -> 244
 
 #[test]
 #[cfg(target_os = "linux")]
+fn discarded_options_and_early_returns_release_their_owners() {
+    let fixture = Fixture::new(include_str!("../../tests/run/options.sg"));
+    let program = track_storage(&fixture, &["-O2"]);
+    let result = Command::new(program).output().unwrap();
+    success(&result);
+    let [_, empty, used, ..] = storage(&result);
+    assert_eq!(empty, 0);
+    assert!(used > 0);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn joining_many_parts_allocates_just_the_result() {
     let fixture = Fixture::new(
         r#"fn main() {
