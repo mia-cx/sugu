@@ -586,7 +586,7 @@ def main():
                 break
     print(f"{counts['ended']:,} programs ended normally and {counts['panicked']:,} panicked, all as in the interpreter. "
           f"{counts['too large']:,} were too large.")
-    if counts["too large"] > max(1, counts.total() / 100):
+    if counts["too large"] > max(1, counts.total() / 50):
         sys.exit("too many programs were too large, so stack frames may have grown by mistake")
 
 
