@@ -1,0 +1,30 @@
+// A variable can have the name of a module. `text#` and `text.` never mean the same.
+import std::math
+import std::text
+
+struct Named {
+    text: String
+    math: Int
+}
+
+fn clean(text: String) -> String {
+    return text#trim(text)
+}
+
+fn largest() -> Int {
+    let found = 0
+    for math in 0..3 {
+        found = math#max(found, math)
+    }
+    return found
+}
+
+fn main() {
+    let text = Named(text: clean(" a "), math: math#abs(-4))
+    text.text = text#replaceAll(text.text, old: "a", new: "b")
+    print(text.text, text.math, largest())
+    let words = text#split("x y", separator: " ")
+    for math in &words {
+        print(math, text#startsWith(math, prefix: "x"))
+    }
+}
