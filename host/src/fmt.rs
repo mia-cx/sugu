@@ -250,7 +250,10 @@ impl Reader {
         loop {
             if let Some(Node::Comment { text, alone }) = self.comment() {
                 let ends_item = type_depth == 0
-                    && matches!(self.peek(), Some(Tok::Comma | Tok::RParen | Tok::RBracket));
+                    && matches!(
+                        self.peek(),
+                        Some(Tok::Comma | Tok::RParen | Tok::RBracket | Tok::RBrace)
+                    );
                 let before = items.last_mut().filter(|last| last.beside.is_none());
                 if !item.nodes.is_empty() {
                     if !alone && ends_item && item.beside.is_none() {
@@ -799,6 +802,12 @@ mod tests {
             long.join(",\n    ")
         );
         assert_eq!(format(&source).as_deref(), Some(expected.as_str()));
+        // A comment stays beside the last service, which has no comma after it.
+        let source = "fn f() needs {FileRead, FileWrite, // writes\n} { return }";
+        let expected =
+            "fn f() needs {\n    FileRead,\n    FileWrite // writes\n} {\n    return\n}\n";
+        assert_eq!(format(source).as_deref(), Some(expected));
+        assert_eq!(format(expected).as_deref(), Some(expected));
     }
 
     #[test]
