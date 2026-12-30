@@ -11,6 +11,7 @@ mod layout;
 mod memory;
 mod runtime;
 mod stack;
+mod variant;
 
 use arch::{A, ARGS, B, FP, SP};
 use layout::{Kind, Layout, Layouts};
@@ -58,6 +59,11 @@ const MAX_CODE: usize = 128 * 1024 * 1024;
 const UNSUPPORTED: &str = "program outside the direct generator's supported subset";
 type Result<T> = std::result::Result<T, &'static str>;
 type Site = (Rc<str>, Span, &'static str);
+
+// Aggregates travel by address even if a particular type takes one word.
+fn indirect(ty: &Ty) -> bool {
+    matches!(ty, Ty::Named(_) | Ty::Variant(_))
+}
 
 enum Branch {
     Call,
@@ -270,7 +276,7 @@ impl<'p> Generator<'p> {
         }
         // Save every incoming register before calling helpers. Each text
         // argument owns a reference even when two refer to the same buffer.
-        // A whole struct travels as a pointer to the caller's slot.
+        // A whole aggregate travels as a pointer to the caller's slot.
         // Consume or duplicate its fields before any user code runs.
         for (i, &mode) in f.param_modes.iter().enumerate() {
             if mode != Mode::Value {
@@ -279,7 +285,7 @@ impl<'p> Generator<'p> {
             let slot = locals[i];
             let ty = &f.locals[i].ty;
             match ty {
-                Ty::Named(_) => {
+                _ if indirect(ty) => {
                     let layout = layouts.get(ty);
                     self.code.load(ARGS[2], SP, slot);
                     self.code.constant(0);
@@ -387,7 +393,7 @@ impl<'p> Body<'_, 'p> {
             Operand::Str(id) => self
                 .code
                 .constant((self.literals + id).try_into().map_err(|_| UNSUPPORTED)?),
-            Operand::Local(id) if !matches!(self.f.locals[id].ty, Ty::Named(_)) => {
+            Operand::Local(id) if self.layouts.get(&self.f.locals[id].ty).words.len() == 1 => {
                 self.code.load(A, SP, self.locals[id]);
                 if self.borrowed(id) {
                     self.code.load(A, A, 0);
@@ -412,7 +418,7 @@ impl<'p> Body<'_, 'p> {
 
     // Leave the selected address in ARGS[1]. Resolve it only when used,
     // since the right side of a store can change a list after indexing.
-    fn address(&mut self, place: &Place) -> Result<()> {
+    fn address(&mut self, place: &Place) -> Result<&'p Ty> {
         self.pointer(ARGS[1], place.root);
         let mut ty = &self.f.locals[place.root].ty;
         for step in &place.path {
@@ -421,6 +427,11 @@ impl<'p> Body<'_, 'p> {
                     let offset = self.layouts.get(ty).offsets[i];
                     self.code.address(ARGS[1], ARGS[1], offset);
                     &def.members.fields()[i].1
+                }
+                (_, Step::Payload(i)) => {
+                    let offset = self.layouts.get(ty).offsets[i];
+                    self.code.address(ARGS[1], ARGS[1], offset);
+                    ty.case(i).1.expect("validated payload")
                 }
                 (Ty::Array(item), Step::Index(index, span)) => {
                     self.code.load(ARGS[1], ARGS[1], 0);
@@ -434,14 +445,14 @@ impl<'p> Body<'_, 'p> {
                 _ => return Err(UNSUPPORTED),
             };
         }
-        Ok(())
+        Ok(ty)
     }
 
     fn write(&mut self, op: Operand) -> Result<()> {
         let ty = self.f.operand_ty(op);
         let layout = self.layouts.get(&ty);
         if let Operand::Local(id) | Operand::Take(id) = op
-            && matches!(ty, Ty::Named(_))
+            && indirect(&ty)
         {
             self.pointer(ARGS[2], id);
             self.code.transfer(layout, matches!(op, Operand::Take(_)));
@@ -465,14 +476,15 @@ impl<'p> Body<'_, 'p> {
     fn assign(&mut self, dst: usize, value: &'p Rvalue) -> Result<()> {
         let ty = &self.f.locals[dst].ty;
         match value {
-            Rvalue::Use(op) if matches!(ty, Ty::Named(_)) => {
+            Rvalue::Variant { tag, value, .. } => return self.variant(dst, *tag, *value),
+            Rvalue::Use(op) if indirect(ty) => {
                 self.pointer(ARGS[1], dst);
                 return self.write(*op);
             }
             Rvalue::Use(op) => self.operand(*op)?,
             Rvalue::Field(place) => {
                 self.address(place)?;
-                if matches!(ty, Ty::Named(_)) {
+                if indirect(ty) {
                     self.code.copy(ARGS[2], ARGS[1]);
                     self.pointer(ARGS[1], dst);
                     self.code.transfer(self.layouts.get(ty), false);
@@ -649,7 +661,7 @@ impl<'p> Body<'_, 'p> {
         for (i, arg) in args.iter().enumerate() {
             match arg {
                 Argument::Value(Operand::Local(id) | Operand::Take(id))
-                    if matches!(self.f.locals[*id].ty, Ty::Named(_)) =>
+                    if indirect(&self.f.locals[*id].ty) =>
                 {
                     self.pointer(A, *id)
                 }
@@ -673,6 +685,16 @@ impl<'p> Body<'_, 'p> {
         Ok(())
     }
 
+    fn drop_local(&mut self, id: usize) {
+        let layout = self.layouts.get(&self.f.locals[id].ty);
+        for (i, &kind) in layout.words.iter().enumerate() {
+            if kind != Kind::Word {
+                self.code.constant(0);
+                self.code.put(SP, self.locals[id] + i, kind, false);
+            }
+        }
+    }
+
     fn statements(&mut self, body: &'p [Stmt], mut enclosing: Option<&mut Loop>) -> Result<()> {
         for stmt in body {
             if self.code.0.len() - self.start > MAX_FUNCTION {
@@ -680,7 +702,17 @@ impl<'p> Body<'_, 'p> {
             }
             match stmt {
                 Stmt::Assign { dst, value } => self.assign(*dst, value)?,
-                Stmt::CheckBorrow(place) => self.address(place)?,
+                Stmt::Match { source, mode, arms } => {
+                    self.match_cases(source, *mode, arms, enclosing.as_deref_mut())?;
+                }
+                Stmt::Unpack {
+                    value,
+                    tag,
+                    payloads,
+                } => self.unpack(*value, *tag, *payloads)?,
+                Stmt::CheckBorrow(place) => {
+                    self.address(place)?;
+                }
                 Stmt::Push { place, value, span } => {
                     self.list(place)?;
                     self.code.helper(runtime::push as *const () as usize);
@@ -709,15 +741,7 @@ impl<'p> Body<'_, 'p> {
                         self.code.store(B, SP, slot);
                     }
                 }
-                Stmt::Drop(id) => {
-                    let layout = self.layouts.get(&self.f.locals[*id].ty);
-                    for (i, &kind) in layout.words.iter().enumerate() {
-                        if kind != Kind::Word {
-                            self.code.constant(0);
-                            self.code.put(SP, self.locals[*id] + i, kind, false);
-                        }
-                    }
-                }
+                Stmt::Drop(id) => self.drop_local(*id),
                 // Discarded scalar results may use the status slot. Its
                 // value is written only once this procedure is exiting.
                 Stmt::Call {
