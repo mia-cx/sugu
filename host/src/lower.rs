@@ -599,27 +599,17 @@ struct BuiltIn {
     key: String,
     /// Where the call stands, for whatever goes wrong in it.
     at: Span,
-    /// Whether a test calls it.
-    test: bool,
 }
 
 const LISTS: &str = include_str!("lists.sg");
 
 /// No source can write a name that begins with a digit, and C only sees it after others.
 fn built_in_name(function: &BuiltIn, index: usize) -> Rc<str> {
-    let start = if function.test { TESTED } else { "0" };
-    format!("{start}{}{index}", function.name).into()
+    format!("0{}{index}", function.name).into()
 }
-
-const TESTED: &str = "00";
 
 pub(crate) fn built_in(name: &str) -> bool {
     name.starts_with('0')
-}
-
-/// Whether this is a test, or something that only a test calls.
-pub(crate) fn only_tested(name: &str) -> bool {
-    test_in(name).is_some() || name.starts_with(TESTED)
 }
 
 /// Which one of them this is, a new one if there is none like it yet.
@@ -2858,7 +2848,6 @@ impl<'a> FnLower<'a> {
                 types: vec![("K", types.key.clone()), ("V", types.value.clone())],
                 key: String::new(),
                 at: span,
-                test: self.test,
             };
             let params = [("map".to_string(), ty.clone())];
             let ret = Ty::Array(types.key.clone().into());
@@ -3080,7 +3069,6 @@ impl<'a> FnLower<'a> {
             types: vec![("T", item.clone())],
             key,
             at: span,
-            test: self.test,
         };
         let modes = &[mode, Mode::Value][..params.len()];
         self.call_built_in(callee, function, (&params, modes, ret), &args, span, out)

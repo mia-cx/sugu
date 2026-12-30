@@ -402,3 +402,20 @@ fn damaged_entries_are_repaired_and_another_compiler_uses_its_own_entries() {
     assert!(project.check(&other, true).status.success());
     assert_eq!(project.entries().len(), 6);
 }
+
+#[test]
+fn a_list_function_that_allocates_is_reported_once_at_its_call() {
+    let project = Project::new("allocator-lists");
+    project.write(
+        "main.sg",
+        "fn f(m: &Map<Int, Int>) {\n    Map#keys(&m)\n}\nfn g(xs: &mut Array<Int>) { Array#sort(&mut xs) }\nfn main() {}",
+    );
+    let check = Command::new(COMPILER)
+        .args(["check", "--no-alloc"])
+        .arg(project.0.join("src"))
+        .output()
+        .unwrap();
+    let message = String::from_utf8(check.stderr).unwrap();
+    assert_eq!(message.lines().count(), 1, "{message}");
+    assert!(message.contains("main.sg:2:5: error:"), "{message}");
+}

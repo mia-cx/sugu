@@ -73,7 +73,8 @@ fn require_no_alloc(root: &Path, program: &Program) -> Result<(), Error> {
         let errors: Vec<_> = module
             .functions
             .iter()
-            .filter(|(name, _)| !lower::only_tested(name))
+            // What a list function makes belongs to its caller, which then needs one itself.
+            .filter(|(name, _)| lower::test_in(name).is_none() && !lower::built_in(name))
             .filter_map(|(_, f)| {
                 let span = f.allocation()?;
                 Some(Diagnostic::new(
