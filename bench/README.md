@@ -28,3 +28,28 @@ a half on Linux amd64, and needs Python, Cargo, GCC and curl.
   with that cache empty. Before timing an edit, the benchmark also measures
   a check or build with no changes. Release builds use Clang when available.
 - It doesn't run in CI, where timings vary too much.
+
+## First direct development build
+
+On Linux amd64 or Apple silicon, run the two-module program from
+[issue 161](https://github.com/mia-cx/sugu/issues/161).
+
+```sh
+cargo run --features direct -- direct host/tests/direct
+cargo test --features direct --bin sugu --test direct
+```
+
+The first command prints `36 37` twice. The second also tries the call with
+its final argument set to `true`. That run prints one line, then panics at
+`edit.sg:23:23`. The tests check both runs against written results and record
+when each of the three text buffers loses its last owner.
+
+The experimental command generates machine code in memory from checked Sugu.
+It handles a parameterless `main` calling functions that make no further Sugu
+calls. This first program needs flat structs, borrows, checked addition,
+`String#fromInt`, an `if` and printing. Other operations can be refused before
+execution. Use only trusted inputs. Normal builds omit this command.
+
+On Linux amd64, `sh bench/direct-size.sh` builds the same revision twice.
+The enabled compiler must fit in 2 MiB and the difference in 128 KiB.
+This proof leaves the 50,000-line development build timings open.

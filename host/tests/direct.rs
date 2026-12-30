@@ -4,6 +4,23 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+#[cfg(feature = "direct")]
+#[test]
+fn an_unsupported_operation_refuses_the_program_before_any_output() {
+    let path =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("skip-{}.sg", std::process::id()));
+    fs::write(&path, "fn main() { print(7)\nprint(9 * 4) }").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .arg("direct")
+        .arg(&path)
+        .output()
+        .unwrap();
+    fs::remove_file(path).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("supported subset"));
+}
+
 #[test]
 fn borrowed_row_survives_a_stack_argument_and_reports_overflow_in_the_callee() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("row-{}", std::process::id()));
@@ -20,14 +37,20 @@ fn borrowed_row_survives_a_stack_argument_and_reports_overflow_in_the_callee() {
         ),
     ] {
         fs::write(root.join("main.sg"), main.replace("false", flag)).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
-            .current_dir(&root)
-            .args(["run", "."])
-            .output()
-            .unwrap();
-        assert_eq!(output.status.code(), Some(status), "{output:?}");
-        assert_eq!(output.stdout, stdout.as_bytes());
-        assert_eq!(output.stderr, stderr.as_bytes());
+        for command in [
+            "run",
+            #[cfg(feature = "direct")]
+            "direct",
+        ] {
+            let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
+                .current_dir(&root)
+                .args([command, "."])
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(status), "{command}: {output:?}");
+            assert_eq!(output.stdout, stdout.as_bytes());
+            assert_eq!(output.stderr, stderr.as_bytes());
+        }
     }
     fs::remove_dir_all(root).unwrap();
 }
