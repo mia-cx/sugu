@@ -457,6 +457,84 @@ fn main() {
   of the same struct are free. Elements of one array or map overlap even
   at different indices or keys. `match &mut` is reserved for later.
 
+### Decimal numbers (planned)
+
+The compiler doesn't know `Float`, its literals or its functions yet.
+
+```sugu
+fn average(xs: &Array<Float>) -> Option<Float> {
+    if Array#len(&xs) == 0 {
+        return None
+    }
+    let total = 0.0
+    for x in &xs {
+        total = total + x
+    }
+    return Some(total / Float#fromInt(Array#len(&xs)))
+}
+
+test "the average of nothing is missing" {
+    let prices = [1.5, 2.0, 4.0]
+    expect(average(&prices), Some(2.5))
+    expect(String#fixed(7.0 / 3.0, digits: 2), "2.33")
+    prices = []
+    expect(average(&prices), None)
+}
+```
+
+A `Float` is a 64-bit number as in most other languages (IEEE 754 binary64). It holds about
+16 decimal digits, so most results are rounded: `0.1 + 0.2` is `0.30000000000000004`. For
+money, count cents in an `Int`.
+
+- **Literals** have a point with digits on both sides, an exponent or both: `1.5`, `0.25`,
+  `6.02e23`, `1e-9`. The part before the point has no leading zeros, and the exponent has
+  none and no `+`. A literal that is too large is an error, and so is one that isn't zero but
+  too small to differ from it.
+- **`Int` and `Float` never mix.** `x * 2` is an error that suggests `2.0`, and `x * n` one
+  that suggests `Float#fromInt(n)`.
+- **Operators** are `+ - * / %`, unary `-`, `== !=` and `< <= > >=`. Each result is the
+  closest `Float` to the exact one, and the even one of two that are equally close. `%` is
+  exact and has the sign of its left side.
+- **Every `Float` is a finite number.** There is no infinity and no "not a number". A result
+  beyond the largest one, about `1.8e308`, panics with `float overflow`. Dividing by zero, also
+  with `%`, panics with `division by zero`. So the first step that goes wrong is the one that
+  shows, and `x == x` always holds.
+- **There is one zero.** Where other languages give `-0.0`, the result is `0.0`. A result too
+  small to differ from zero is zero, without a panic.
+- A program gives the same results on every system, interpreted and native. A compiler may not
+  join two operations into one that rounds differently.
+- A `Float` can't be a map key.
+
+| Function | Result |
+| --- | --- |
+| `Float#fromInt(value: Int)` | the same number as a `Float`, always exact |
+| `Float#round(value: Float)` | the nearest `Int`. A half goes away from zero, so `2.5` gives 3 and `-2.5` gives -3 |
+| `Float#floor(value: Float)`, `Float#ceil(value: Float)` | the nearest `Int` that isn't larger, or isn't smaller |
+| `Float#sqrt(value: Float)` | the square root as a `Float`, rounded like an operator. A negative number panics with `square root of a negative number` |
+| `String#fromFloat(value: Float)` | the text that `print` shows |
+| `String#fixed(value: Float, digits: Int)` | the number with exactly this many digits after the point, from 0 to 100. Anything else panics with `digits out of range` |
+
+The first three that give an `Int` panic with `integer overflow` if it doesn't fit.
+
+**Text.** `print` and `String#fromFloat` give the shortest digits that read back as the same
+number. Of several, they take the closest to it, and the one with an even last digit if two are
+equally close.
+
+- From `0.0001` up to but not including `1e16` they are written out, always with a point:
+  `3.0`, `0.1`, `1234567.25`. Zero is `0.0`.
+- Outside of that they have an exponent: `1e16`, `1.5e-7`. So the text is always a literal, or
+  one with a minus sign.
+- `String#fixed` rounds the exact value of the number, a half to the even digit. `2.675` gives
+  `2.67`, because the closest `Float` lies a little below it. A result that rounds to zero has
+  no minus sign.
+
+`text#parseFloat(text: String) -> Option<Float>` reads such a text, whole numbers such as `3`,
+and all that JSON allows, such as `1E+5`. It gives `None` for anything else, also with spaces
+around it, and for a number beyond the largest one. One too small gives `0.0`.
+
+In Rust a `Float` is an `f64`, and in C a `double`. A host that gives a script an infinity or
+"not a number" gets an error instead of a call, and a `-0.0` arrives as `0.0`.
+
 ### Strings
 
 ```sugu
