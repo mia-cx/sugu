@@ -1,0 +1,11 @@
+fn main() {
+    let part = "a"
+    for i in 0..16 {
+        part = part + part
+    }
+    let parts: Array<String> = []
+    for i in 0..32768 {
+        Array#push(&mut parts, part)
+    }
+    String#join(&parts, "")
+}
