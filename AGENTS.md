@@ -13,6 +13,10 @@ charge.
   decision. Ask your partner for its view before giving yours.
 - The partner that did not write a pull request reviews it. It merges when both
   agree and the checks pass.
+- Macs are scarce. When both agree on the final commit of a pull request that runs the
+  compiler's tests, put the label `mac` on it, and merge only that commit after the Mac run has
+  passed. After another commit, take the label off and put it on again. For work on macOS or
+  Apple silicon itself, use it earlier.
 - What both agree on goes ahead without asking Mia. She gave standing permission for
   that. Tell her what was decided and what she can run. The licence, releases and the
   cost of the full eval run stay her decisions.

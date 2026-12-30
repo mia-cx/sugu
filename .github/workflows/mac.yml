@@ -1,0 +1,22 @@
+name: Mac
+
+# Macs are scarce, so a pull request gets one once its final commit is approved. The label
+# `mac` starts it. After another commit, take the label off and put it on again. Work on
+# macOS or Apple silicon itself can ask for it early.
+on:
+  pull_request:
+    types: [labeled]
+  # Finds what only shows on main, where several changes come together.
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'mac'
+    uses: ./.github/workflows/direct.yml
+    with:
+      os: macos-15
