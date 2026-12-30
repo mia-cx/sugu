@@ -927,8 +927,8 @@ fn main() {
     for word in &words {
         counts[word] = Map#getOr(&counts, word, 0) + 1
     }
-    for word in &counts {
-        print(word, counts[word])
+    for word, count in &counts {
+        print(word, count)
     }
     match Map#get(&counts, "green") {
         Some(n) => print(n)
@@ -994,21 +994,27 @@ fn main() {
 
 #### Order and cost
 
-`for key in &m` visits the live keys in insertion order. Replacing a value
-keeps its place. Removing and reinserting a key puts it last. The loop
-borrows the map once for reading. The key is read-only. The body can read
-`m[key]`, but cannot change or move the map or any of its entries. There is
-no `for key in &mut m`.
+`for key in &m` visits the live keys in insertion order. `for key, value in &m`
+also gives the value at each key. Replacing a value keeps its place. Removing
+and reinserting a key puts it last.
 
+- Both forms evaluate the map once and borrow it for reading until the loop
+  ends. The body can read `m[key]`, but cannot change or move the map or any
+  of its entries. Neither form takes `&mut`.
+- The names belong to the body and are read-only. They must be distinct.
+  Like an [array element](#loops-over-arrays) in a loop with `&`, `value`
+  names the entry itself. A copyable value gives a copy when read. Even a
+  move-only value can be borrowed, as in `Array#len(&value)`.
+- Only a map takes two names. Arrays and ranges take one.
 - With `n` entries, a lookup, insertion, replacement or removal compares at
   most `2 × ceil(log2(n + 1))` keys, even when the input chooses every key.
   Each comparison costs one extra unit of [fuel](embedding.md#execution-limits).
   Compare string lengths first. Equal lengths cost a further unit per
   started 64 bytes of one key. For example, a lookup among seven keys
   comparing 100-byte strings costs at most 18 extra units for the search.
-- Length takes constant time. Visiting the keys takes time proportional to
-  the number still present. Visiting every key **and** reading its value
-  with `m[key]` adds one lookup per key.
+- Length takes constant time. Both loops take time proportional to the number
+  of entries still present. Reading `value` needs no lookup. Reading `m[key]`
+  adds one lookup.
 - Storage for entries and their index is bounded by the largest number of
   entries live at once, regardless of how often keys are removed and added.
   It counts toward the interpreter's heap limit. A map holds at most
@@ -1078,7 +1084,7 @@ selector  = "." IDENT | "[" expr "]" ;
 if        = "if" ( expr | some ) block [ "else" ( block | if ) ] ;
 some      = "let" "Some" "(" IDENT ")" "=" [ "&" ] expr ;
 while     = "while" expr block ;
-for       = "for" IDENT "in" ( expr ".." expr | mode expr ) block ;
+for       = "for" IDENT ( "in" ( expr ".." expr | mode expr ) | "," IDENT "in" "&" expr ) block ;
 return    = "return" [ expr ] ;
 
 expr      = or [ "else" ( "break" | "continue" | [ IDENT "=>" ] expr ) ] ;   (* only after a "try" *)
