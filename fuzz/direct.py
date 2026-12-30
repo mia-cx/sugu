@@ -3,8 +3,8 @@
     python3 fuzz/direct.py --seconds 60
     python3 fuzz/direct.py --seed 1234      # a failure again
 
-Every program stays inside what the generator accepts today: structs and lists in one another,
-with and without a single owner, functions that take, lend, change and give any of these,
+Every program stays inside what the generator accepts today: structs, enums, options, results
+and lists in one another, with and without a single owner, `match` and `try`, functions that take, lend, change and give any of these,
 moves, `replace`, all operators, everything in `String` and `Array`, `if`, loops, `return` and
 `print`. Status, output and the place of a panic must be the same. The generator itself
 reports text and lists that are still alive at the end.
@@ -55,9 +55,16 @@ class Writer:
         # an outer block needs back. Only simple statements move anything.
         self.moved, self.kept, self.outer, self.moving = [], None, set(), False
         self.origins = {}
+        # The cases of each enum, option and result, with the type of what is in them, and the
+        # enums that have one owner.
+        self.cases, self.owners = {}, set()
         # Each struct holds only earlier ones. The fields, and whether it has one owner.
         self.structs, self.types = {}, [f"Array<{kind}>" for kind in KINDS]
-        for n in range(random.randint(0, 3)):
+        self.error = random.choice(["String", "Int"])
+        for n in range(random.randint(0, 4)):
+            if random.random() < 0.5:
+                self.declare_cases(n)
+                continue
             kinds = random.choices(KINDS * 2 + self.types, k=random.randint(1, 5))
             while sum(map(self.words, kinds)) > 8:
                 kinds.pop()
@@ -73,13 +80,48 @@ class Writer:
         random.shuffle(fields)
         self.structs["Row"] = fields, any(map(self.single, kinds))
 
+    def declare_cases(self, n):
+        """An enum with an option or result of something."""
+        random = self.random
+        kinds = random.choices([None, None, *KINDS, *self.types], k=random.randint(1, 5))
+        kinds = [None if kind and self.words(kind) > 7 else kind for kind in kinds]
+        name = f"E{n}"
+        self.cases[name] = [(f"C{at}", kind) for at, kind in enumerate(kinds)]
+        if random.random() < 0.2 or any(kind and self.single(kind) for kind in kinds):
+            self.owners.add(name)
+        self.types += [name, name]
+        if random.random() < 0.4:
+            self.error = name
+        for _ in range(random.randint(1, 3)):
+            kind = random.choice(KINDS + self.types)
+            if self.words(kind) > 7:
+                continue
+            if random.random() < 0.5:
+                ty = f"Option<{kind}>"
+                self.cases[ty] = [("Some", kind), ("None", None)]
+            else:
+                kind = random.choice([kind, kind, None])
+                ty = f"Result<{kind or 'Nothing'}, {self.error}>"
+                self.cases[ty] = [("Ok", kind), ("Err", self.error)]
+            self.types.append(ty)
+
+    def build(self, ty, case, value):
+        """This case, with something in it or not."""
+        name, kind = case
+        text = f"{ty}#{name}" if ty[0] == "E" else name
+        return f"{text}({value(kind)})" if kind else f"{text}()" if name == "Ok" else text
+
     def words(self, ty):
         """The size, roughly."""
+        if ty in self.cases:
+            return 1 + max(self.words(kind) if kind else 0 for _, kind in self.cases[ty])
         return sum(self.words(kind) for _, kind in self.structs[ty][0]) if ty in self.structs else 1 if ty in ("Int", "Bool") else 2
 
     def single(self, ty):
         """Whether it has one owner and moves."""
-        return ty.startswith("Array<") or ty in self.structs and self.structs[ty][1]
+        if ty[0] != "E" and ty in self.cases:
+            return any(kind and self.single(kind) for _, kind in self.cases[ty])
+        return ty.startswith("Array<") or ty in self.owners or ty in self.structs and self.structs[ty][1]
 
     def constant(self, ty):
         if ty == "Int":
@@ -87,6 +129,8 @@ class Writer:
             return str(self.random.choice(NUMBERS) if odd else self.random.randint(-1000, 1000))
         if ty == "Bool":
             return self.random.choice(["true", "false"])
+        if ty in self.cases:
+            return self.build(ty, self.random.choice(self.cases[ty]), self.constant)
         if ty in self.structs:
             return f"{ty}({', '.join(f'{field}: {self.constant(kind)}' for field, kind in self.structs[ty][0])})"
         if ty.startswith("Array<"):
@@ -151,12 +195,27 @@ class Writer:
         """Something of this type: a variable, a part of one, or something new."""
         if self.nested < 3 and self.random.random() < 0.04 and (taken := self.taken(scope, ty)):
             return taken
-        if self.single(ty) or ty in self.structs:
+        if self.random.random() < 0.15 and (passed := self.passed(scope, ty)):
+            return passed
+        if ty not in KINDS:
             return self.fresh(scope, ty)
         if ty == "String" and self.random.random() < 0.2:
             return f"String#fromInt({self.value(scope, 'Int')})"
         found = self.pick(scope, lambda has: has == ty) if self.random.random() < 0.85 else None
         return found[0] if found else self.constant(ty)
+
+    def passed(self, scope, ty):
+        """`try` on a call or a variable, if this function can pass on what goes wrong."""
+        if self.returns not in self.cases or self.returns[0] == "E" or self.nested > 2:
+            return None
+        wanted = f"Option<{ty}>" if self.returns.startswith("Option<") else f"Result<{ty}, {self.cases[self.returns][1][1]}>"
+        self.nested += 1
+        call = self.result(scope, wanted)
+        self.nested -= 1
+        if call:
+            return f"(try {call})"
+        place = None if self.single(wanted) or wanted not in self.cases else self.pick(scope, lambda has: has == wanted)
+        return f"(try {place[0]})" if place else None
 
     def new(self, scope, ty):
         self.names += 1
@@ -198,6 +257,9 @@ class Writer:
         if chance < 0.7:
             kind = random.choice(["Bool", "String", "String"])
             return f"({inner(kind)} {random.choice(['==', '!='])} {inner(kind)})"
+        plain = lambda ty: ty[0] == "E" and ty not in self.owners and not any(kind for _, kind in self.cases[ty])
+        if chance < 0.75 and (some := self.pick(scope, plain)):
+            return f"({some[0]} {random.choice(['==', '!='])} {self.constant(some[1])})"
         if chance < 0.8:
             return f"(not {inner('Bool')})"
         return f"({inner('Bool')} {random.choice(['and', 'or'])} {inner('Bool')})"
@@ -269,12 +331,16 @@ class Writer:
                 return f"Array#copy(&{known[0]})"
         if self.nested > 2:
             return self.constant(ty)
+        if ty in self.cases and random.random() < 0.8:
+            return self.build(ty, random.choice(self.cases[ty]), lambda kind: self.expression(scope, kind, 1))
         if random.random() < 0.2 and (call := self.result(scope, ty)):
             return call
         if random.random() < 0.1 and (taken := self.taken(scope, ty)):
             return taken
         if ty.startswith("Array<"):
             return f"[{', '.join(self.expression(scope, ty[6:-1], 1) for _ in range(random.choice([0] + [1, 2, 3, 5] * 5)))}]"
+        if ty in self.cases:
+            return self.constant(ty)
         # They run in the order written, whatever the struct says.
         fields = random.sample(self.structs[ty][0], len(self.structs[ty][0]))
         return f"{ty}({', '.join(f'{field}: {self.expression(scope, kind, 1)}' for field, kind in fields)})"
@@ -298,11 +364,62 @@ class Writer:
             if chance < 0.45:
                 return [f"Array#push(&mut {text}, {self.expression(self.reading(scope, text), item)})"]
             removed = f"Array#remove(&mut {text}, {self.element(text)})"
-            return [removed if random.random() < 0.5 else f"let {self.new(scope, item)} = {removed}"]
+            return [self.unused(scope, removed, item)]
         if chance < 0.75:
             old = f"replace(&mut {text}, {self.fresh(self.reading(scope, text), ty)})"
-            return [old if random.random() < 0.3 else f"let {self.new(scope, ty)} = {old}"]
+            return [self.unused(scope, old, ty)]
         return self.assign(scope, text, ty)
+
+    def unused(self, scope, value, ty):
+        """Nobody has to look at a value, except at a result."""
+        if ty.startswith("Result<") or self.random.random() < 0.6:
+            return f"let {self.new(scope, ty)}: {ty} = {value}"
+        return value
+
+    def choose(self, scope, depth):
+        """A `match` that looks at a value, copies it, takes it or gets it from a call."""
+        random, lines, first = self.random, [], []
+        inner, given = dict(scope), ""
+        wanted = random.choice(list(self.cases))
+        owned = [name for name, has in scope.items() if has in self.cases and self.single(has)]
+        chance = random.random()
+        if chance < 0.2 and (call := self.result(scope, wanted)):
+            ty, text = wanted, call
+        elif chance < 0.5 and owned:
+            name = random.choice(owned)
+            ty, text = scope[name], f"move {name}"
+            if name in self.outer:
+                # Each arm gives it a new value first, so any way out of the arm is fine.
+                first = [name, ty]
+            else:
+                del scope[name], inner[name]
+        elif place := self.pick(scope, lambda ty: ty in self.cases):
+            text, ty = place
+            if self.single(ty) or random.random() < 0.6:
+                inner = {**self.beside(scope, text), text: f"&{ty}"}
+                given, text = "&", f"&{text}"
+        else:
+            return []
+        cases = random.sample(self.cases[ty], len(self.cases[ty]))
+        named = random.randint(1, len(cases) - 1) if ty[0] == "E" and len(cases) > 1 and random.random() < 0.3 else len(cases)
+        for at, (name, kind) in enumerate(cases[:named + 1]):
+            known = dict(inner)
+            header = name
+            if at == named:
+                header = "else"
+            elif kind:
+                self.names += 1
+                header = f"{name}(c{self.names})"
+                known[f"c{self.names}"] = f"{given}{kind}"
+                if given:
+                    self.origins[f"c{self.names}"] = self.root(text[1:])
+            again = []
+            if first:
+                self.moved.append(first[0])
+                again = [f"{first[0]} = {self.fresh(known, first[1])}"]
+                self.moved.pop()
+            lines += [f"{header} => {{", *again, *self.block(known, depth - 1), "}"]
+        return [f"match {text} {{", *lines, "}"]
 
     def assign(self, scope, text, ty):
         # A part can only be stored while the whole is there.
@@ -400,7 +517,9 @@ class Writer:
                 lines += self.simple(scope, declare)
             elif chance < 0.6:
                 lines += self.simple(scope, lambda: self.edit(scope))
-            elif chance < 0.68 and depth:
+            elif chance < 0.67 and depth and self.cases:
+                lines += self.choose(scope, depth)
+            elif chance < 0.7 and depth:
                 lines += [f"if {self.expression(scope, 'Bool')} {{", *self.block(scope, depth - 1), "}"]
                 if random.random() < 0.4:
                     lines[-1:] = ["} else {", *self.block(scope, depth - 1), "}"]
@@ -409,8 +528,10 @@ class Writer:
             elif chance < 0.8 and depth:
                 lines += self.each(scope, depth)
             elif chance < 0.83:
-                unused = random.choice([gives for _, gives in self.results] or [None])
-                lines += self.simple(scope, lambda: [call] if (call := self.result(scope, unused)) else [])
+                gives = random.choice([gives for _, gives in self.results] or [None])
+                lines += self.simple(scope, lambda: [self.unused(scope, call, gives)] if (call := self.result(scope, gives)) else [])
+                if random.random() < 0.5 and (nothing := self.passed(scope, "Nothing")):
+                    lines.append(nothing[1:-1])
             elif chance < 0.88 and self.functions and "calls" in scope:
                 lines += self.simple(scope, lambda: self.call(scope, random.randrange(len(self.functions))))
             else:
@@ -449,6 +570,8 @@ class Writer:
 
     def shorten(self, text, ty):
         """Text and lists that grow in every call would soon fill the output."""
+        if ty in self.cases and self.words(ty) > 1:
+            return [f"{text} = {self.constant(ty)}"] if self.random.random() < 0.5 else []
         if ty == "String":
             return [f"if String#len({text}) > 500 {{", f'{text} = ""', "}"]
         if ty in self.structs:
@@ -458,7 +581,7 @@ class Writer:
         self.names += 1
         name = f"e{self.names}"
         inner = self.shorten(name, ty[6:-1])
-        return [f"while Array#len(&{text}) > 9 {{", f"Array#remove(&mut {text}, 0)", "}",
+        return [f"while Array#len(&{text}) > 9 {{", self.unused({}, f"Array#remove(&mut {text}, 0)", ty[6:-1]), "}",
                 *([f"for {name} in &mut {text} {{", *inner, "}"] if inner else [])]
 
     def with_result(self):
@@ -491,6 +614,9 @@ class Writer:
     def program(self):
         random = self.random
         lines = []
+        for name in [name for name in self.cases if name[0] == "E"]:
+            cases = [f"{case}({kind})" if kind else case for case, kind in self.cases[name]]
+            lines += [f"{'move ' * (name in self.owners)}enum {name} {{", *cases, "}"]
         for name, (fields, single) in random.sample(list(self.structs.items()), len(self.structs)):
             lines += [f"{'move ' * single}struct {name} {{", *(f"{field}: {ty}" for field, ty in fields), "}"]
         for _ in range(random.randint(0, 3)):
