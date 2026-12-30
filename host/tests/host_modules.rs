@@ -643,3 +643,45 @@ fn a_value_is_dropped_where_its_owner_ends_and_not_later() {
         app.dropped();
     }
 }
+
+#[test]
+fn a_function_that_only_succeeds_or_fails_gives_nothing() {
+    let mut runtime = Runtime::new();
+    let mut saved = Vec::new();
+    runtime
+        .module(
+            "host::disk",
+            "enum OpenError {\nMissing\nNotAnImage\n}\nfn save(name: String) -> Result<Nothing, OpenError>\nfn wipe() -> Result<Nothing, OpenError>",
+        )
+        .bind("save", move |name: String| {
+            if saved.contains(&name) {
+                return Err(OpenError::NotAnImage);
+            }
+            saved.push(name);
+            Ok(())
+        })
+        .bind("wipe", || -> Result<Result<(), OpenError>, Stop> { Err(Stop("no".into())) })
+        .register()
+        .unwrap();
+    let script = runtime
+        .compile(
+            "import host::disk
+            fn twice(a: String, b: String) -> Result<Nothing, disk::OpenError> {
+                try disk#save(a)
+                try disk#save(b)
+                return Ok()
+            }
+            fn wipe() -> Result<Nothing, disk::OpenError> { return disk#wipe() }",
+        )
+        .unwrap();
+    let mut twice = |a: &str, b: &str| -> Result<(), OpenError> {
+        let names = (a.to_string(), b.to_string());
+        runtime.call_as(&script, "twice", names).unwrap()
+    };
+    assert_eq!(twice("a", "b"), Ok(()));
+    assert_eq!(twice("c", "a"), Err(OpenError::NotAnImage));
+    let error = runtime.call_as::<Result<(), OpenError>>(&script, "wipe", ());
+    assert!(matches!(error, Err(CallError::Host { .. })));
+    let error = runtime.call_as::<Result<i32, OpenError>>(&script, "wipe", ());
+    assert!(matches!(error, Err(CallError::Arguments(_))));
+}

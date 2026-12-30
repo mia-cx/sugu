@@ -1,0 +1,23 @@
+status 0
+--- stdout
+ok
+low
+over 10
+at 0 1 2 3
+a0 2
+nothing owned
+counted 2
+over 12
+outer
+some -1
+both
+none
+inner 41
+some 1
+both
+some 2
+ok
+in a list
+ok
+over 12
+ok

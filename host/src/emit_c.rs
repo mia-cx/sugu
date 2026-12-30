@@ -179,13 +179,7 @@ pub(crate) fn unit(
         declare(&mut c, ty, &mut declared, heap, counted);
     }
     if reads_files {
-        let result = Ty::Variant(
-            crate::ir::Variants {
-                value: Ty::String,
-                error: Some(Ty::Int),
-            }
-            .into(),
-        );
+        let result = Ty::Variant(crate::ir::Variants::result(Some(Ty::String), Ty::Int).into());
         let result = c_type(&result);
         let _ = write!(
             c,
@@ -403,13 +397,7 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
         if declared.insert("sugu_map".into()) {
             c.push_str(include_str!("map.c"));
         }
-        let option = Ty::Variant(
-            crate::ir::Variants {
-                value: types.value.clone(),
-                error: None,
-            }
-            .into(),
-        );
+        let option = Ty::Variant(crate::ir::Variants::option(types.value.clone()).into());
         declare(c, &option, declared, heap, counted);
         map::helpers(c, &name, types, heap, counted);
     } else {
@@ -955,7 +943,8 @@ impl Emitter<'_> {
                 };
                 let source = self.local(src);
                 self.line(depth, &format!("l{tag} = !{source}.tag;"));
-                for (i, dst) in payloads.iter().flatten().enumerate() {
+                for (i, dst) in payloads.iter().enumerate() {
+                    let Some(dst) = dst else { continue };
                     let field = format!("{source}.f{i}");
                     let payload = if matches!(value, Operand::Take(_)) {
                         field
@@ -965,7 +954,7 @@ impl Emitter<'_> {
                     let branch = if i == 0 {
                         format!("if (l{tag})")
                     } else {
-                        "else".into()
+                        format!("if (!l{tag})")
                     };
                     self.line(depth, &format!("{branch} l{dst} = {payload};"));
                     self.written[*dst] = true;
@@ -1422,7 +1411,7 @@ fn c_type(ty: &Ty) -> Cow<'static, str> {
             format!("sugu_map_{}_{}", c_type(&types.key), c_type(&types.value)).into()
         }
         Ty::Variant(types) => {
-            let ok = c_type(&types.value);
+            let ok = types.value.as_ref().map_or("".into(), c_type);
             match &types.error {
                 Some(err) => format!("sugu_result_{}_{ok}_{}", ok.len(), c_type(err)).into(),
                 None => format!("sugu_option_{ok}").into(),
