@@ -315,6 +315,73 @@ fn a_test_can_provide_both_services_and_keeps_the_map() {
 }
 
 #[test]
+fn a_block_that_writes_files_has_the_map_for_itself() {
+    let source = |services: &str, body: &str| {
+        format!(
+            "import std::files\ntest \"t\" {{\nlet m: Map<String, String> = Map()\nlet n: Map<String, String> = Map()\n\
+             provide {{{services}}} {{\n{body}\n}}\nexpect(Map#len(&m), 1)\n}}\nfn main() {{}}\n"
+        )
+    };
+    let write = "expect(files#create(\"a\", \"x\"), Ok())";
+    let program = Program::new("writes", &source("FileWrite = &mut m", write));
+    let test = |services: &str, body: &str| {
+        fs::write(program.0.join("a.sg"), source(services, body)).unwrap();
+        let output = program.sugu().args(["test", "a.sg"]).output().unwrap();
+        text(&output.stdout) + &text(&output.stderr)
+    };
+    let both = "FileRead = &m, FileWrite = &mut m";
+    let turned = "FileWrite = &mut m, FileRead = &m";
+    let read = "expect(files#read(\"a\"), Ok(\"x\"))";
+    let missing = "expect(files#read(\"a\"), Err(files::ReadError#Missing))";
+    let inner = format!("{write}\nprovide {{FileRead = &n}} {{ {missing} }}");
+    for (services, body) in [
+        ("FileWrite = &mut m", write.to_string()),
+        (both, format!("{write}\n{read}")),
+        (turned, format!("{write}\n{read}")),
+        (
+            "FileRead = &n, FileWrite = &mut m",
+            format!("{write}\n{missing}"),
+        ),
+        (both, inner),
+    ] {
+        assert_eq!(
+            test(services, &body),
+            "1 passed, 0 failed\n",
+            "{services} {body}"
+        );
+    }
+    for (services, body, wanted) in [
+        (
+            "FileWrite = &mut m",
+            "expect(Map#len(&m), 0)",
+            "look at it after the block",
+        ),
+        (
+            "FileWrite = &mut m",
+            "m[\"b\"] = \"\"",
+            "look at it after the block",
+        ),
+        (both, "expect(Map#len(&m), 0)", "look at it after the block"),
+        (
+            "FileWrite = &mut m",
+            "provide {FileRead = &m} { expect(1 + 0, 1) }",
+            "look at it after the block",
+        ),
+        ("FileWrite = &m", write, "&mut"),
+        ("FileRead = &mut m", missing, "&"),
+        ("FileRead = &m", write, "FileWrite = &mut files"),
+        (
+            "FileWrite = &mut m, FileWrite = &mut n",
+            write,
+            "provided twice",
+        ),
+    ] {
+        let shown = test(services, body);
+        assert!(shown.contains(wanted), "{services} {body}\n{shown}");
+    }
+}
+
+#[test]
 fn a_test_that_fails_inside_provide_says_why() {
     let source = "import std::input\ntest \"t\" {\nlet a = \"a\"\nprovide {Input = a + \"b\"} {\nexpect(input#line(), Some(\"x\"))\n}\n}\nfn main() {}\n";
     let program = Program::new("fails", source);

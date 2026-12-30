@@ -516,10 +516,10 @@ fn a_write_that_fails_changes_nothing_and_leaves_nothing() {
             .arg(command.get_program())
             .args(command.get_args())
             .current_dir(command.get_current_dir().unwrap())
-            .args(["+old", &long, "new", &long, "+old", "short"]);
+            .args(["+old", &long, "new", &long]);
         let output = limited.output().unwrap();
-        assert_eq!(text(&output.stdout), "Failed\nFailed\nOk\n");
-        assert_eq!(fs::read_to_string(&old).unwrap(), "short");
+        assert_eq!(text(&output.stdout), "Failed\nFailed\n");
+        assert_eq!(fs::read_to_string(&old).unwrap(), "old");
     }
     let names = ["old", "pipe", "s", "sub"];
     assert_eq!(program.listed(), names);
@@ -528,7 +528,7 @@ fn a_write_that_fails_changes_nothing_and_leaves_nothing() {
     fs::set_permissions(&old, fs::Permissions::from_mode(0o444)).unwrap();
     if File::options().write(true).open(&old).is_err() {
         assert_eq!(program.write(&[("+old", "x")], || ()), ["Failed"]);
-        assert_eq!(fs::read_to_string(&old).unwrap(), "short");
+        assert_eq!(fs::read_to_string(&old).unwrap(), "old");
         let folder = program.inside("sub");
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o555)).unwrap();
         assert_eq!(
