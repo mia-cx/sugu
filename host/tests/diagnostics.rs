@@ -184,6 +184,42 @@ fn try_explains_how_to_convert_between_an_option_and_a_result() {
 }
 
 #[test]
+fn a_failed_try_obeys_the_same_rules_as_a_loop_jump() {
+    use Code::*;
+    for (body, code, hint) in [
+        ("try x else break", UnexpectedToken, "inside a loop"),
+        (
+            "while true { while (try x else continue) > 0 {} }",
+            MisplacedElse,
+            "loop body",
+        ),
+        (
+            "while true { try x else e => break }",
+            MisplacedElse,
+            "without an error name",
+        ),
+        (
+            "while true { use(move xs, try x else continue)\nxs = [] }",
+            MovedValue,
+            "before the next iteration",
+        ),
+        (
+            "while true { use(move xs, try x else break)\nxs = [] }\nprint(Array#len(&xs))",
+            MovedValue,
+            "may have been moved",
+        ),
+    ] {
+        let source = format!(
+            "fn use(xs: Array<Int>, n: Int) {{}}\nfn main() {{\n\
+             let x: Result<Int, String> = Err(\"bad\")\nlet xs = [1]\n{body}\n}}"
+        );
+        let found = errors(&source);
+        assert_eq!(found.first().map(|d| d.code), Some(code), "{body}");
+        assert!(found[0].message.contains(hint), "{}", found[0].message);
+    }
+}
+
+#[test]
 fn a_decimal_number_says_how_to_write_it() {
     let shape = "is too small to differ from zero";
     for (literal, wanted) in [

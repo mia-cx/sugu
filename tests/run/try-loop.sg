@@ -1,0 +1,41 @@
+fn count(calls: &mut Int) -> Array<Int> {
+    calls += 1
+    return [calls]
+}
+
+fn add(first: Array<Int>, n: Int, last: Array<Int>) -> Int {
+    return first[0] + n + last[0]
+}
+
+fn check(n: Int) -> Result<Nothing, Array<String>> {
+    if n > 1 {
+        return Err([String#fromInt(n)])
+    }
+    return Ok()
+}
+
+fn sum() -> Int {
+    let calls = 0
+    let total = 0
+    let items: Array<Option<Int>> = [Some(1), None, Some(2), Some(3)]
+    for item in &items {
+        let n = add(count(&mut calls), try item else continue, count(&mut calls))
+        try check(n - 4) else break
+        total += n
+    }
+    print(calls)
+    return total
+}
+
+fn main() {
+    print(sum())
+    let limits: Array<Option<Int>> = [None, Some(2), Some(1)]
+    for limit in &limits {
+        for i in 0..(try limit else continue) {
+            let values = [i]
+            try check(i + 1) else break
+            print(values[0])
+        }
+        print("done")
+    }
+}
