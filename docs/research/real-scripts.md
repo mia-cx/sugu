@@ -16,8 +16,8 @@ the library well because we built it, so another agent may stumble over more.
 | [issues](real-scripts/issues.sg) counts open issues and labels, and lists the oldest | 100 lines, 2,797 bytes | 79 lines, 2,280 bytes | [11 lines](real-scripts/issues.py), 497 bytes |
 | [summary](real-scripts/summary.sg) adds up `sugu test --json` over a folder tree | 93 lines, 2,941 bytes | 68 lines, 2,135 bytes | [29 lines](real-scripts/summary.py), 948 bytes |
 | [headers](real-scripts/headers.sg) adds a missing comment to each `.sg` file in a tree | — | 66 lines, 2,037 bytes | [32 lines](real-scripts/headers.py), 1,068 bytes |
-| [compare](real-scripts/compare.sg) lists what changed between two logs of `go test -json` | — | 87 lines, 2,668 bytes | [32 lines](real-scripts/compare.py), 1,062 bytes |
-| [links](real-scripts/links.sg) lists broken relative links in the Markdown files of a tree | — | 155 lines, 4,352 bytes | [53 lines](real-scripts/links.py), 1,607 bytes |
+| [compare](real-scripts/compare.sg) lists which named tests changed between two logs of `go test -json` | — | 87 lines, 2,668 bytes | [32 lines](real-scripts/compare.py), 1,062 bytes |
+| [links](real-scripts/links.sg) lists broken relative links in the Markdown files of a tree: plain inline links, and headings in ASCII | — | 155 lines, 4,352 bytes | [53 lines](real-scripts/links.py), 1,607 bytes |
 
 Start `summary` in the folder it should inspect. In Sugu, run
 `sugu --read . --run sugu PATH/summary.sg`. The child process inherits the script's
@@ -99,6 +99,9 @@ and on test folders with eight broken links and with none.
 sugu --read . docs/research/real-scripts/links.sg
 sugu --read . docs/research/real-scripts/compare.sg before.jsonl after.jsonl
 ```
+
+Both do what we needed, in both languages. `compare` doesn't see a package that no longer builds,
+except that its tests are gone. `links` skips reference links and doesn't know titles after a target.
 
 | What got in the way | Where | What it costs |
 | --- | --- | --- |
