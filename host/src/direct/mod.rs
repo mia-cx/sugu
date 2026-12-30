@@ -8,6 +8,7 @@ mod arch;
 #[path = "arm64.rs"]
 mod arch;
 mod float;
+mod helper;
 mod layout;
 mod link;
 mod memory;
@@ -18,6 +19,7 @@ mod variant;
 
 use crate::world::{Outcome, Refused, World};
 use arch::{A, ARGS, B, FP, SP};
+use helper::Helper;
 use layout::{Kind, Layout, Layouts};
 use link::{Call, Object, Reference};
 use runtime::Runtime;
@@ -27,8 +29,9 @@ use sugu::interp::Trap;
 use sugu::ir::{
     Argument, BinOp, Callee, Function, MapOp, Mode, Offset, Operand, PANIC_CALL_DEPTH,
     PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_KEY, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_STACK,
-    PANIC_STATUS, Place, Program, Rvalue, Step, Stmt, TextOp, Ty,
+    PANIC_STATUS, Place, Rvalue, Step, Stmt, TextOp, Ty,
 };
+use sugu::package::Plan;
 
 // Leave space for the saved frame pointer and return address in 4 KiB.
 // The frame size and every local address fit in ARM64's 12-bit immediate.
@@ -98,9 +101,9 @@ impl Code {
         }
     }
 
-    fn helper(&mut self, address: usize) {
+    fn helper(&mut self, helper: Helper) {
         self.load(ARGS[0], SP, CONTEXT);
-        self.host(address);
+        self.host(helper);
     }
 
     fn put(&mut self, base: u8, slot: usize, kind: Kind, take: bool) {
@@ -111,11 +114,11 @@ impl Code {
         self.argument(2);
         self.address(ARGS[1], base, slot);
         self.helper(if matches!(kind, Kind::List | Kind::Map) {
-            runtime::move_buffer as *const () as usize
+            Helper::MoveBuffer
         } else if take {
-            runtime::move_text as *const () as usize
+            Helper::MoveText
         } else {
-            runtime::assign as *const () as usize
+            Helper::Assign
         });
     }
 
@@ -139,24 +142,19 @@ impl Code {
     }
 }
 
-/// Accepts the validated program from package::compile. Check every
-/// reachable function before mapping any executable memory. `world` has
+/// Check every reachable function before mapping any executable memory. `world` has
 /// what `main` needs, and arguments only if it takes them. An error means that
 /// nothing of the program ran.
-pub(super) fn run<'a>(
-    program: &'a Program,
-    world: World<'a>,
-) -> std::result::Result<Outcome, Refused> {
-    let entry = program.main.as_ref().unwrap();
-    let main = &program.modules[&entry.module].functions[&entry.name];
+pub(super) fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<Outcome, Refused> {
+    let entry = plan.main();
     let mut runtime = Runtime::new(world);
-    let image = link::build(program, entry, &mut runtime)?;
-    let argument = match main.param_modes.is_empty() {
-        true => 0,
-        false => runtime.arguments(),
+    let image = link::build(plan, &mut runtime)?;
+    let argument = match plan.takes_arguments() {
+        true => runtime.arguments(),
+        false => 0,
     };
-    if argument == 0 && !main.param_modes.is_empty() {
-        let (message, span) = (PANIC_MEMORY, main.origin);
+    if argument == 0 && plan.takes_arguments() {
+        let (message, span) = (PANIC_MEMORY, plan.origin());
         return Ok(Outcome {
             result: Err((entry.module.clone(), Trap::Panic { message, span })),
             leaked: false,
@@ -192,7 +190,7 @@ pub(super) fn run<'a>(
                 entry.module.clone(),
                 Trap::Panic {
                     message: PANIC_STATUS,
-                    span: main.origin,
+                    span: plan.origin(),
                 },
             )
         })
@@ -205,8 +203,8 @@ pub(super) fn run<'a>(
     })
 }
 
-impl<'p> Object<'p> {
-    fn function(&mut self, f: &'p Function, layouts: &mut Layouts) -> Result<usize> {
+impl Object {
+    fn function(&mut self, f: &Function, layouts: &mut Layouts) -> Result<usize> {
         if let Some(ty) = &f.ret {
             layouts.check(ty)?;
         }
@@ -294,7 +292,7 @@ impl<'p> Object<'p> {
                 }
                 Ty::String => {
                     self.code.load(ARGS[1], SP, slot);
-                    self.code.helper(runtime::retain as *const () as usize);
+                    self.code.helper(Helper::Retain);
                 }
                 _ => {}
             }
@@ -347,7 +345,7 @@ struct Body<'a, 'p> {
     check_stack: bool,
     start: usize,
     code: &'a mut Code,
-    calls: &'a mut Vec<Call<'p>>,
+    calls: &'a mut Vec<Call>,
     exits: Vec<usize>,
     f: &'p Function,
     locals: Vec<usize>,
@@ -424,7 +422,7 @@ impl<'p> Body<'_, 'p> {
                     self.code.load(ARGS[1], ARGS[1], 0);
                     self.operand(index)?;
                     self.code.argument(2);
-                    self.code.helper(runtime::element as *const () as usize);
+                    self.code.helper(Helper::Element);
                     // A map subscript has already checked the key and saved its slot.
                     let item = match ty {
                         Ty::Array(item) => {
@@ -468,7 +466,7 @@ impl<'p> Body<'_, 'p> {
         }
     }
 
-    fn assign(&mut self, dst: usize, value: &'p Rvalue) -> Result<()> {
+    fn assign(&mut self, dst: usize, value: &Rvalue) -> Result<()> {
         let ty = &self.f.locals[dst].ty;
         match value {
             Rvalue::Variant { tag, value, .. } => return self.variant(dst, *tag, *value),
@@ -491,7 +489,7 @@ impl<'p> Body<'_, 'p> {
                 self.code
                     .reference(Reference::Layout(self.layouts.id(item)));
                 self.code.argument(1);
-                self.code.helper(runtime::empty as *const () as usize);
+                self.code.helper(Helper::Empty);
             }
             Rvalue::EmptyMap(types, _) => {
                 self.code
@@ -500,7 +498,7 @@ impl<'p> Body<'_, 'p> {
                 self.code
                     .reference(Reference::Layout(self.layouts.id(&types.value)));
                 self.code.argument(2);
-                self.code.helper(runtime::empty_map as *const () as usize);
+                self.code.helper(Helper::EmptyMap);
             }
             Rvalue::Map { place, op, span } => return self.map(dst, place, *op, *span),
             Rvalue::ReadLine(span) => {
@@ -521,11 +519,11 @@ impl<'p> Body<'_, 'p> {
             } => return self.write_file(dst, *name, *text, *overwrite),
             Rvalue::Len(place) => {
                 self.buffer(place)?;
-                self.code.helper(runtime::length as *const () as usize);
+                self.code.helper(Helper::Length);
             }
             Rvalue::CopyArray { place, span } => {
                 self.buffer(place)?;
-                self.code.helper(runtime::copy_list as *const () as usize);
+                self.code.helper(Helper::CopyList);
                 self.require(Branch::Nonzero, *span, PANIC_MEMORY);
             }
             Rvalue::Remove { place, index, span } => {
@@ -534,14 +532,14 @@ impl<'p> Body<'_, 'p> {
                 self.code.argument(2);
                 self.code.store(ARGS[1], SP, REMOVE_LIST);
                 self.code.store(ARGS[2], SP, REMOVE_INDEX);
-                self.code.helper(runtime::element as *const () as usize);
+                self.code.helper(Helper::Element);
                 self.require(Branch::Nonzero64, *span, PANIC_INDEX);
                 self.code.argument(2);
                 self.pointer(ARGS[1], dst);
                 self.code.transfer(self.layouts.get(ty), true);
                 self.code.load(ARGS[1], SP, REMOVE_LIST);
                 self.code.load(ARGS[2], SP, REMOVE_INDEX);
-                self.code.helper(runtime::erase as *const () as usize);
+                self.code.helper(Helper::Erase);
                 return Ok(());
             }
             Rvalue::Struct { fields, .. } => {
@@ -566,7 +564,7 @@ impl<'p> Body<'_, 'p> {
                 self.operand(*text)?;
                 self.code.argument(1);
                 self.pointer(ARGS[2], dst);
-                self.code.helper(runtime::read_float as *const () as usize);
+                self.code.helper(Helper::ReadFloat);
                 return Ok(());
             }
             Rvalue::Float(op, value, span) => return self.float(dst, *op, *value, *span),
@@ -628,21 +626,21 @@ impl<'p> Body<'_, 'p> {
         let Ty::Map(types) = self.buffer(place)? else {
             unreachable!("validated map")
         };
-        let (helper, arg): (*const (), _) = match op {
-            MapOp::Has(key) => (runtime::has as _, key),
+        let (helper, arg) = match op {
+            MapOp::Has(key) => (Helper::Has, key),
             MapOp::Index(key) => {
                 self.pointer(ARGS[3], dst);
-                (runtime::index as _, key)
+                (Helper::Index, key)
             }
-            MapOp::Get(key) | MapOp::GetOr(key, _) => (runtime::get as _, key),
-            MapOp::Remove(key) => (runtime::remove as _, key),
-            MapOp::First => (runtime::next as _, Operand::Int(-1)),
-            MapOp::Next(slot) => (runtime::next as _, slot),
-            MapOp::Key(slot) => (runtime::key as _, slot),
+            MapOp::Get(key) | MapOp::GetOr(key, _) => (Helper::Get, key),
+            MapOp::Remove(key) => (Helper::Remove, key),
+            MapOp::First => (Helper::Next, Operand::Int(-1)),
+            MapOp::Next(slot) => (Helper::Next, slot),
+            MapOp::Key(slot) => (Helper::Key, slot),
         };
         self.operand(arg)?;
         self.code.argument(2);
-        self.code.helper(helper as usize);
+        self.code.helper(helper);
         match op {
             MapOp::Index(_) => self.require(Branch::Nonzero, span, PANIC_KEY),
             MapOp::Get(_) | MapOp::Remove(_) | MapOp::GetOr(..) => {
@@ -675,30 +673,30 @@ impl<'p> Body<'_, 'p> {
     }
 
     fn text(&mut self, dst: usize, op: &TextOp, span: Offset) -> Result<()> {
-        let (helper, args): (*const (), &[_]) = match *op {
-            TextOp::FromInt(n) => (runtime::from_int as _, &[n]),
-            TextOp::FromFloat(n) => (runtime::from_float as _, &[n]),
-            TextOp::Fixed(n, digits) => (runtime::fixed as _, &[n, digits]),
-            TextOp::Len(s) => (runtime::len as _, &[s]),
-            TextOp::Equal(a, b, _) => (runtime::equal as _, &[a, b]),
-            TextOp::Concat(a, b) => (runtime::concat as _, &[a, b]),
-            TextOp::Slice(s, start, end) => (runtime::slice as _, &[s, start, end]),
+        let (helper, args): (_, &[_]) = match *op {
+            TextOp::FromInt(n) => (Helper::FromInt, &[n]),
+            TextOp::FromFloat(n) => (Helper::FromFloat, &[n]),
+            TextOp::Fixed(n, digits) => (Helper::Fixed, &[n, digits]),
+            TextOp::Len(s) => (Helper::Len, &[s]),
+            TextOp::Equal(a, b, _) => (Helper::Equal, &[a, b]),
+            TextOp::Concat(a, b) => (Helper::Concat, &[a, b]),
+            TextOp::Slice(s, start, end) => (Helper::Slice, &[s, start, end]),
             TextOp::ByteAt(s, index) => {
                 self.pointer(ARGS[3], dst);
-                (runtime::byte_at as _, &[s, index])
+                (Helper::ByteAt, &[s, index])
             }
             TextOp::Join(ref place, sep) => {
                 self.buffer(place)?;
                 self.operand(sep)?;
                 self.code.argument(2);
-                (runtime::join as _, &[])
+                (Helper::Join, &[])
             }
         };
         for (i, &arg) in args.iter().enumerate() {
             self.operand(arg)?;
             self.code.argument(i + 1);
         }
-        self.code.helper(helper as usize);
+        self.code.helper(helper);
         match op {
             TextOp::ByteAt(..) => {
                 self.require(Branch::Nonzero, span, PANIC_INDEX);
@@ -715,7 +713,7 @@ impl<'p> Body<'_, 'p> {
     fn call(
         &mut self,
         id: usize,
-        args: &'p [Argument],
+        args: &[Argument],
         span: Offset,
         result: Option<usize>,
     ) -> Result<()> {
@@ -744,10 +742,10 @@ impl<'p> Body<'_, 'p> {
         let mut check = None;
         if self.check_stack {
             self.code.argument(2);
-            check = Some((self.code.bytes.len(), args));
+            check = Some((self.code.bytes.len(), stack::loans(args)));
             self.code.constant(0);
             self.code.argument(1);
-            self.code.helper(stack::enter as *const () as usize);
+            self.code.helper(Helper::Enter);
             self.require(Branch::Nonzero, span, PANIC_STACK);
         }
         self.code.argument(1);
@@ -774,7 +772,7 @@ impl<'p> Body<'_, 'p> {
         self.code.load(ARGS[0], SP, CONTEXT);
         self.calls.push(Call {
             at: self.code.branch(Branch::Call),
-            target: &self.f.callees[id],
+            target: self.f.callees[id].clone(),
             check,
         });
         self.exits.push(self.code.branch(Branch::Nonzero));
@@ -795,9 +793,6 @@ impl<'p> Body<'_, 'p> {
     // must already have released or transferred every owned word.
     #[cfg(debug_assertions)]
     fn check_empty(&mut self, id: usize) {
-        extern "C" fn empty(handle: usize) {
-            assert_eq!(handle, 0, "temporary still owns a value");
-        }
         let local = &self.f.locals[id];
         if local.reusable_from == usize::MAX {
             return;
@@ -805,12 +800,12 @@ impl<'p> Body<'_, 'p> {
         for (i, &kind) in self.layouts.get(&local.ty).words.iter().enumerate() {
             if kind != Kind::Word {
                 self.code.load(ARGS[0], SP, self.locals[id] + i);
-                self.code.host(empty as *const () as usize);
+                self.code.host(Helper::CheckEmpty);
             }
         }
     }
 
-    fn statements(&mut self, body: &'p [Stmt], mut enclosing: Option<&mut Loop>) -> Result<()> {
+    fn statements(&mut self, body: &[Stmt], mut enclosing: Option<&mut Loop>) -> Result<()> {
         for stmt in body {
             if self.code.bytes.len() - self.start > MAX_FUNCTION {
                 return Err("direct generator function limit exceeded");
@@ -846,9 +841,9 @@ impl<'p> Body<'_, 'p> {
                     if let Stmt::Insert { key, .. } = stmt {
                         self.operand(*key)?;
                         self.code.argument(2);
-                        self.code.helper(runtime::insert as *const () as usize);
+                        self.code.helper(Helper::Insert);
                     } else {
-                        self.code.helper(runtime::push as *const () as usize);
+                        self.code.helper(Helper::Push);
                     }
                     self.require(Branch::Nonzero64, *span, PANIC_MEMORY);
                     self.code.argument(1);
@@ -950,7 +945,7 @@ impl<'p> Body<'_, 'p> {
                         self.code.argument(2);
                         self.operand(op)?;
                         self.code.argument(1);
-                        self.code.helper(runtime::print as *const () as usize);
+                        self.code.helper(Helper::Print);
                         self.exits.push(self.code.branch(Branch::Nonzero));
                     }
                 }
@@ -974,7 +969,7 @@ fn replacement_and_both_exits_release_each_buffer_at_its_last_owner() {
     let main = include_str!("../../tests/direct/main.sg");
     for (flag, printed) in [("false", 2), ("true", 1)] {
         fs::write(root.join("main.sg"), main.replace("false", flag)).unwrap();
-        let program = sugu::package::compile(&root).unwrap();
+        let program = sugu::package::plan(&root, false).unwrap();
         let world = World {
             arguments: &[],
             input: &mut sugu::interp::Input::new(std::io::empty()),

@@ -1,6 +1,6 @@
 //! Float travels as a word. Each arithmetic instruction rounds once before
 //! another operation can use its result.
-use super::{A, ARGS, B, BinOp, Body, Branch, Offset, Operand, Result, runtime};
+use super::{A, ARGS, B, BinOp, Body, Branch, Helper, Offset, Operand, Result};
 use sugu::ir::{FloatOp, PANIC_DIVIDE_BY_ZERO, PANIC_FLOAT, PANIC_OVERFLOW, PANIC_ROOT};
 
 impl Body<'_, '_> {
@@ -22,7 +22,7 @@ impl Body<'_, '_> {
         if op == BinOp::Rem {
             self.code.argument(0);
             self.code.copy(ARGS[1], B);
-            self.code.host(runtime::remainder as *const () as usize);
+            self.code.host(Helper::Remainder);
             return Ok(());
         }
         self.code.float_binary(op);
@@ -53,7 +53,7 @@ impl Body<'_, '_> {
                 self.code.constant(op as u32);
                 self.code.argument(2);
                 self.pointer(ARGS[3], dst);
-                self.code.helper(runtime::whole as *const () as usize);
+                self.code.helper(Helper::Whole);
                 self.require(Branch::Nonzero, span, PANIC_OVERFLOW);
                 return Ok(());
             }

@@ -1,10 +1,10 @@
 //! Count the same bytes as the interpreter even though native frames are
 //! smaller. A forwarded reference still carries its path from the owner.
-use super::{MAX_PARAMS, Runtime};
+use super::{MAX_PARAMS, Result, Runtime};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use sugu::interp::{STACK, call_memory};
-use sugu::ir::{Argument, MAX_CALL_DEPTH, Mode, Program, Step, Symbol};
+use sugu::ir::{Argument, Function, MAX_CALL_DEPTH, Mode, Step, Symbol};
 
 #[derive(Default)]
 struct Frame {
@@ -13,64 +13,98 @@ struct Frame {
     paths: [u8; MAX_PARAMS],
 }
 
+// A reborrow adds its own steps to the path passed into the caller.
+// Only parameters can carry a path. Every other local starts at zero.
+pub(super) struct Loan {
+    parameter: u8,
+    root: u8,
+    steps: u8,
+}
+
+pub(super) fn loans(args: &[Argument]) -> Box<[Loan]> {
+    args.iter()
+        .enumerate()
+        .filter_map(|(i, arg)| match arg {
+            Argument::Value(_) => None,
+            Argument::Borrow { place, .. } => Some(Loan {
+                parameter: i as u8,
+                root: place.root.min(MAX_PARAMS) as u8,
+                steps: place.path.len() as u8,
+            }),
+        })
+        .collect()
+}
+
+/// All the linker needs from a function before it knows which code to load.
+pub(super) struct Summary {
+    pub size: usize,
+    pub depth: usize,
+    pub borrows: usize,
+    pub callees: Vec<Symbol>,
+}
+
+impl Summary {
+    pub fn of(f: &Function) -> Self {
+        Self {
+            size: call_memory(f),
+            depth: f.locals.iter().map(|l| l.ty.depth()).max().unwrap_or(0),
+            borrows: f.param_modes.iter().filter(|&&m| m != Mode::Value).count(),
+            callees: f.callees.clone(),
+        }
+    }
+}
+
+// Sorting by name keeps each module independent of the order in which
+// another module calls its functions.
+type Sizes = BTreeMap<Rc<str>, BTreeMap<Rc<str>, usize>>;
+
 #[derive(Default)]
-pub(super) struct Stack<'p> {
-    sizes: BTreeMap<(&'p Rc<str>, &'p Rc<str>), usize>,
-    sites: Vec<(usize, &'p [Argument])>,
+pub(super) struct Stack {
+    sites: Vec<(usize, Box<[Loan]>)>,
     frames: Vec<Frame>,
 }
 
-impl<'p> Stack<'p> {
+impl Stack {
     pub fn plan(
         &mut self,
-        program: &'p Program,
-        entry: &'p Symbol,
-    ) -> BTreeMap<&'p Rc<str>, Vec<&'p Rc<str>>> {
-        let mut pending = vec![entry];
+        entry: &Symbol,
+        mut summary: impl FnMut(&Symbol) -> Result<Summary>,
+    ) -> Result<Sizes> {
+        let mut sizes = Sizes::new();
+        let mut pending = vec![entry.clone()];
         let mut largest = 0;
         let mut deepest = 0;
         let mut most_borrows = 0;
         while let Some(symbol) = pending.pop() {
-            let key = (&symbol.module, &symbol.name);
-            if self.sizes.contains_key(&key) {
+            let functions = sizes.entry(symbol.module.clone()).or_default();
+            if functions.contains_key(&symbol.name) {
                 continue;
             }
-            let f = &program.modules[&symbol.module].functions[&symbol.name];
-            let size = call_memory(f);
-            self.sizes.insert(key, size);
-            largest = largest.max(size);
-            for local in &f.locals {
-                deepest = deepest.max(local.ty.depth());
-            }
-            let loans = f.param_modes.iter().filter(|&&m| m != Mode::Value);
-            most_borrows = most_borrows.max(loans.count());
-            pending.extend(&f.callees);
+            let f = summary(&symbol)?;
+            functions.insert(symbol.name, f.size);
+            largest = largest.max(f.size);
+            deepest = deepest.max(f.depth);
+            most_borrows = most_borrows.max(f.borrows);
+            pending.extend(f.callees);
         }
         // Even a reborrow can't be deeper than the type of its owner.
         // Small programs only need the ordinary depth check.
         if largest + deepest * most_borrows * size_of::<Step>() > STACK / MAX_CALL_DEPTH as usize {
             self.frames.push(Frame {
-                used: self.sizes[&(&entry.module, &entry.name)],
+                used: sizes[&entry.module][&entry.name],
                 ..Frame::default()
             });
         }
-        // The same set of functions gives the same object, whatever order
-        // the calls in another module happen to reach them in.
-        let mut modules = BTreeMap::<_, Vec<_>>::new();
-        for &(module, name) in self.sizes.keys() {
-            modules.entry(module).or_default().push(name);
-        }
-        modules
+        Ok(sizes)
     }
 
     pub fn needs_check(&self) -> bool {
         !self.frames.is_empty()
     }
 
-    pub fn site(&mut self, target: &Symbol, args: &'p [Argument]) -> u32 {
+    pub fn site(&mut self, size: usize, loans: Box<[Loan]>) -> u32 {
         let id = self.sites.len();
-        self.sites
-            .push((self.sizes[&(&target.module, &target.name)], args));
+        self.sites.push((size, loans));
         id as u32
     }
 }
@@ -79,19 +113,18 @@ impl<'p> Stack<'p> {
 // Return the depth unchanged on success and zero on failure.
 pub(super) extern "C" fn enter(rt: &mut Runtime, site: usize, depth: usize) -> usize {
     let stack = &mut rt.stack;
-    let (size, args) = stack.sites[site];
+    let (size, loans) = &stack.sites[site];
     let next = MAX_CALL_DEPTH as usize - depth;
     let caller = &stack.frames[next - 1];
     let mut frame = Frame {
         used: caller.used + size,
         ..Frame::default()
     };
-    for (i, arg) in args.iter().enumerate() {
-        if let Argument::Borrow { place, .. } = arg {
-            let inherited = caller.paths.get(place.root).copied().unwrap_or(0);
-            frame.paths[i] = inherited + place.path.len() as u8;
-            frame.used += usize::from(frame.paths[i]) * size_of::<Step>();
-        }
+    for loan in loans {
+        let inherited = caller.paths.get(loan.root as usize).copied().unwrap_or(0);
+        let depth = inherited + loan.steps;
+        frame.paths[loan.parameter as usize] = depth;
+        frame.used += usize::from(depth) * size_of::<Step>();
     }
     if frame.used > STACK {
         return 0;
