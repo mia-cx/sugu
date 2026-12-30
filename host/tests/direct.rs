@@ -125,7 +125,11 @@ fn a_full_frame_runs_and_one_more_word_refuses_the_whole_program() {
 fn an_unsupported_operation_refuses_the_program_before_any_output() {
     let path =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("skip-{}.sg", std::process::id()));
-    fs::write(&path, "fn main() { print(7)\nprint(9 * 4) }").unwrap();
+    fs::write(
+        &path,
+        "fn main() { print(7)\nlet xs = [9, 4]\nprint(xs[1]) }",
+    )
+    .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
         .arg("direct")
         .arg(&path)
@@ -135,6 +139,55 @@ fn an_unsupported_operation_refuses_the_program_before_any_output() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).contains("supported subset"));
+}
+
+#[cfg(feature = "direct")]
+#[test]
+fn scalar_results_preserve_the_first_panic_and_the_program_status() {
+    let root =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("return-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let source = r#"fn divide(n: Int) -> Int {
+    print(n)
+    return 42 / n
+}
+fn main() -> Int {
+    divide(7)
+    return EXPRESSION
+}
+"#;
+    for (expression, status, stdout, stderr) in [
+        ("divide(2) + divide(1)", 63, "7\n2\n1\n", ""),
+        (
+            "divide(0) + divide(2147483647 + 1)",
+            101,
+            "7\n0\n",
+            "panic: division by zero\n  at result.sg:3:15\n",
+        ),
+        (
+            "divide(-1)",
+            101,
+            "7\n-1\n",
+            "panic: exit status out of range\n  at result.sg:5:4\n",
+        ),
+    ] {
+        fs::write(
+            root.join("result.sg"),
+            source.replace("EXPRESSION", expression),
+        )
+        .unwrap();
+        for command in ["run", "direct"] {
+            let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
+                .current_dir(&root)
+                .args([command, "result.sg"])
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(status), "{command}: {output:?}");
+            assert_eq!(output.stdout, stdout.as_bytes());
+            assert_eq!(output.stderr, stderr.as_bytes());
+        }
+    }
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

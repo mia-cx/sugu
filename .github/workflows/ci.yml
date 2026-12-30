@@ -40,6 +40,7 @@ jobs:
           components: clippy
       - run: cargo clippy --features direct --bin sugu -- -D warnings
       - run: cargo test --features direct --bin sugu --test direct
+      - run: cargo test --features direct --test conformance direct_matches_the_written_scalar_results
       - run: python3 fuzz/direct.py --seconds 20
       # The other jobs cover these on Linux.
       - if: runner.os == 'macOS'
