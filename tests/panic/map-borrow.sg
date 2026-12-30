@@ -1,0 +1,9 @@
+fn next() -> Int {
+    print("too late")
+    return 3
+}
+
+fn main() {
+    let values: Map<Int, Int> = Map()
+    replace(&mut values[1], next())
+}

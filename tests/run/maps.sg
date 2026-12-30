@@ -1,0 +1,41 @@
+fn fallback() -> Int {
+    print("fallback")
+    return -1
+}
+
+fn reset(groups: &mut Map<String, Array<Int>>, key: &mut String) -> Array<Int> {
+    groups = Map()
+    key = "new"
+    return [2]
+}
+
+fn main() {
+    let words = ["red", "blue", "red"]
+    let counts: Map<String, Int> = Map()
+    for word in &words {
+        counts[word] = Map#getOr(&counts, word, 0) + 1
+    }
+    for word in &counts {
+        print(word, counts[word])
+    }
+    match Map#get(&counts, "green") {
+        Some(n) => print(n)
+        None => print("missing")
+    }
+    print(Map#getOr(key: "red", fallback: fallback(), map: &counts))
+    Map#remove(&mut counts, "red")
+    counts["re" + "d"] = 3
+    for word in &counts {
+        print(word)
+        if word == "blue" { continue }
+        break
+    }
+    let groups: Map<String, Array<Int>> = Map()
+    let key = "o" + "ld"
+    groups[key] = reset(&mut groups, &mut key)
+    Array#push(&mut groups["old"], 4)
+    match Map#remove(&mut groups, "old") {
+        Some(numbers) => print(key, numbers[0], numbers[1], Map#len(&groups))
+        None => print("missing")
+    }
+}

@@ -698,6 +698,17 @@ impl Function {
             }
             Stmt::Assign {
                 dst,
+                value: Rvalue::Map { op, .. },
+            } => {
+                let fallback = if let MapOp::GetOr(_, value) = op {
+                    aligned(self.operand_ty(*value).layout().size())
+                } else {
+                    0
+                };
+                fallback + result(*dst)
+            }
+            Stmt::Assign {
+                dst,
                 value: Rvalue::Struct { .. } | Rvalue::Variant { .. } | Rvalue::Remove { .. },
             } if self.param_modes.get(*dst) == Some(&Mode::Mut) => result(*dst),
             _ => 0,

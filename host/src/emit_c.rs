@@ -17,6 +17,7 @@ use crate::ir::{
 use crate::lower::Interfaces;
 
 mod last_use;
+mod map;
 
 /// Every unit includes these. GCC would silently use a
 /// precompiled copy of the first header, which may be out of date, unless a
@@ -205,7 +206,10 @@ fn prints(stmts: &[Stmt]) -> bool {
 
 /// C needs a complete definition of every field before its containing type.
 fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool, counted: bool) {
-    if !matches!(ty, Ty::Array(_) | Ty::Struct(_) | Ty::Variant(_)) {
+    if !matches!(
+        ty,
+        Ty::Array(_) | Ty::Map(_) | Ty::Struct(_) | Ty::Variant(_)
+    ) {
         return;
     }
     let name = c_type(ty);
@@ -215,6 +219,19 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
     if let Ty::Array(item) = ty {
         declare(c, item, declared, heap, counted);
         array_helpers(c, &name, item, heap, counted);
+    } else if let Ty::Map(types) = ty {
+        if declared.insert("sugu_map".into()) {
+            c.push_str(include_str!("map.c"));
+        }
+        let option = Ty::Variant(
+            crate::ir::Variants {
+                value: types.value.clone(),
+                error: None,
+            }
+            .into(),
+        );
+        declare(c, &option, declared, heap, counted);
+        map::helpers(c, &name, types, heap, counted);
     } else {
         let fields: Vec<_> = match ty {
             Ty::Struct(def) => def
@@ -727,7 +744,26 @@ impl Emitter<'_> {
                 let name = c_type(&self.function.locals[*id].ty);
                 self.line(depth, &format!("drop_{name}(&l{id});"));
             }
-            Stmt::Insert { .. } => unreachable!("maps"),
+            Stmt::Insert {
+                place,
+                key,
+                value,
+                span,
+            } => {
+                let (slot, ty) = self.project(place);
+                let at = span.at(self.function.origin);
+                self.line(
+                    depth,
+                    &format!(
+                        "insert_{}(&{slot}, {}, {}, {}, {});",
+                        c_type(&ty),
+                        self.owned(*key),
+                        self.owned(*value),
+                        at.line,
+                        at.col
+                    ),
+                );
+            }
             Stmt::Push { place, value, span } => {
                 let (slot, ty) = self.project(place);
                 let at = span.at(self.function.origin);
@@ -916,7 +952,8 @@ impl Emitter<'_> {
                 }
             }
             Rvalue::EmptyArray(item, _) => format!("(sugu_array_{}){{0}}", c_type(item)),
-            Rvalue::EmptyMap(..) | Rvalue::Map { .. } => unreachable!("maps"),
+            Rvalue::EmptyMap(types, _) => format!("({}){{0}}", c_type(&Ty::Map(types.clone()))),
+            Rvalue::Map { place, op, span } => self.map_op(place, *op, *span),
             Rvalue::Len(place) => format!("{}.len", self.place(place)),
             Rvalue::CopyArray { place, span } => {
                 let (slot, ty) = self.project(place);
@@ -1039,6 +1076,14 @@ impl Emitter<'_> {
                 (Step::Field(index), Ty::Struct(def)) => {
                     let _ = write!(text, ".f{index}");
                     ty = &def.fields[index].1;
+                }
+                (Step::Index(slot, _), Ty::Map(types)) => {
+                    text = format!(
+                        "entries_{}(&{text})[{}].value",
+                        c_type(ty),
+                        self.operand(slot)
+                    );
+                    ty = &types.value;
                 }
                 (Step::Index(index, span), Ty::Array(item)) => {
                     let at = span.at(self.function.origin);
