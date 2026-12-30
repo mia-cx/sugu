@@ -1,0 +1,6 @@
+12
+cannot read missing.json
+invalid JSON in broken.json
+missing passed in old.json
+0
+cannot read last run.json

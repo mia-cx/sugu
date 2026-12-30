@@ -1,0 +1,41 @@
+FILE src/report.rs
+<<<<<<< SEARCH
+=======
+use crate::reader;
+
+/// How many tests passed in the named report.
+pub fn passed(name: &str) -> Result<i32, String> {
+    let source = reader::read(name)?;
+    let doc = reader::parse(&source)?;
+    Ok(doc.passed.unwrap_or(0))
+}
+>>>>>>> REPLACE
+
+FILE src/reader.rs
+<<<<<<< SEARCH
+=======
+pub struct Report {
+    pub passed: Option<i32>,
+}
+
+/// Reads the named report or returns a read error.
+pub fn read(name: &str) -> Result<String, String> {
+    match name {
+        "run.json" => Ok("{\"passed\":12}".into()),
+        "empty.json" => Ok("{\"passed\":0}".into()),
+        "old.json" => Ok("{}".into()),
+        "broken.json" => Ok("{".into()),
+        _ => Err("file not found".into()),
+    }
+}
+
+/// Parses a report or returns a JSON error.
+pub fn parse(source: &str) -> Result<Report, String> {
+    match source {
+        "{\"passed\":12}" => Ok(Report { passed: Some(12) }),
+        "{\"passed\":0}" => Ok(Report { passed: Some(0) }),
+        "{}" => Ok(Report { passed: None }),
+        _ => Err("unexpected end".into()),
+    }
+}
+>>>>>>> REPLACE

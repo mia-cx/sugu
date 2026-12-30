@@ -1,0 +1,11 @@
+import report
+
+fn main() {
+    let names = ["run.json", "missing.json", "broken.json", "old.json", "empty.json", "last run.json"]
+    for name in &names {
+        match report#passed(name) {
+            Ok(count) => print(count)
+            Err(message) => print(message)
+        }
+    }
+}

@@ -1,0 +1,9 @@
+5
+docs 12
+api 12
+web 3
+worker 3
+build 1
+0
+1
+tests 2

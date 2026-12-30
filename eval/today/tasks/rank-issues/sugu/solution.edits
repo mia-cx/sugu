@@ -1,0 +1,7 @@
+FILE ranking.sg
+<<<<<<< SEARCH
+    return move rows
+=======
+    Array#sortBy(&mut rows, by: .count, descending: true)
+    return move rows
+>>>>>>> REPLACE

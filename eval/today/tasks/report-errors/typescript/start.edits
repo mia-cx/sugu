@@ -1,0 +1,36 @@
+FILE src/report.ts
+<<<<<<< SEARCH
+=======
+import * as reader from "./reader.ts";
+
+/** How many tests passed in the named report. */
+export function passed(name: string): number {
+  const source = reader.read(name);
+  const doc = reader.parse(source);
+  return doc.passed ?? 0;
+}
+>>>>>>> REPLACE
+
+FILE src/reader.ts
+<<<<<<< SEARCH
+=======
+export interface Report {
+  readonly passed?: number;
+}
+
+/** Reads the named report or throws a read error. */
+export function read(name: string): string {
+  switch (name) {
+    case "run.json": return '{"passed":12}';
+    case "empty.json": return '{"passed":0}';
+    case "old.json": return "{}";
+    case "broken.json": return "{";
+    default: throw new Error("file not found");
+  }
+}
+
+/** Parses a report or throws a JSON error. */
+export function parse(source: string): Report {
+  return JSON.parse(source);
+}
+>>>>>>> REPLACE

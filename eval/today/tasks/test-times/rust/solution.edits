@@ -1,0 +1,16 @@
+FILE src/durations.rs
+<<<<<<< SEARCH
+    match times.len() {
+        1 => "1 test".into(),
+        count => format!("{count} tests"),
+    }
+=======
+    let label = match times.len() {
+        1 => "1 test".into(),
+        count => format!("{count} tests"),
+    };
+    match times.iter().min() {
+        None => label,
+        Some(best) => format!("{label}, {} ms total, {best} ms fastest", times.iter().sum::<i32>()),
+    }
+>>>>>>> REPLACE

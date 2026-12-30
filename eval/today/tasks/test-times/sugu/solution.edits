@@ -1,0 +1,17 @@
+FILE durations.sg
+<<<<<<< SEARCH
+    if count == 1 {
+        return "1 test"
+    }
+    return String#fromInt(count) + " tests"
+=======
+    let label = String#fromInt(count) + " tests"
+    if count == 1 {
+        label = "1 test"
+    }
+    match Array#min(&times) {
+        None => return label
+        Some(best) => return label + ", " + String#fromInt(Array#sum(&times)) +
+            " ms total, " + String#fromInt(best) + " ms fastest"
+    }
+>>>>>>> REPLACE

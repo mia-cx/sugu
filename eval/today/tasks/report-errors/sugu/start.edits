@@ -1,0 +1,54 @@
+FILE report.sg
+<<<<<<< SEARCH
+=======
+import reader
+
+/// How many tests passed in the named report.
+export fn passed(name: String) -> Result<Int, String> {
+    let source = try reader#read(name)
+    let doc = try reader#parse(source)
+    match doc.passed {
+        Some(count) => return Ok(count)
+        None => return Ok(0)
+    }
+}
+>>>>>>> REPLACE
+
+FILE reader.sg
+<<<<<<< SEARCH
+=======
+export struct Report {
+    passed: Option<Int>
+}
+
+/// Reads the named report or returns a read error.
+export fn read(name: String) -> Result<String, String> {
+    if name == "run.json" {
+        return Ok("{\"passed\":12}")
+    }
+    if name == "empty.json" {
+        return Ok("{\"passed\":0}")
+    }
+    if name == "old.json" {
+        return Ok("{}")
+    }
+    if name == "broken.json" {
+        return Ok("{")
+    }
+    return Err("file not found")
+}
+
+/// Parses a report or returns a JSON error.
+export fn parse(source: String) -> Result<Report, String> {
+    if source == "{\"passed\":12}" {
+        return Ok(Report(passed: Some(12)))
+    }
+    if source == "{\"passed\":0}" {
+        return Ok(Report(passed: Some(0)))
+    }
+    if source == "{}" {
+        return Ok(Report(passed: None))
+    }
+    return Err("unexpected end")
+}
+>>>>>>> REPLACE
