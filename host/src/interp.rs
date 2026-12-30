@@ -163,12 +163,10 @@ pub struct Env<'e> {
 }
 
 impl Env<'_> {
-    /// Test assertions and embedded calls both send scalars to the host.
+    /// Test assertions and embedded calls both send values to the host.
     fn send(&mut self, host: HostId, args: Vec<Value>, span: Span) -> Result<Option<Value>, Trap> {
         for arg in &args {
-            if let Value::Str(s) = arg {
-                text::charge(&mut self.fuel, s.len())?;
-            }
+            text::charge(&mut self.fuel, longest_text(arg))?;
         }
         (self.host)(host, args).map_err(|message| Trap::Host {
             host,
@@ -935,9 +933,9 @@ impl<'a> Interp<'a, '_> {
                         consume(&mut self.locals, base, &call.function.strings, operand)
                     });
                     if self.calls.len() == 1
-                        && let Some(Value::Str(s)) = &value
+                        && let Some(value) = &value
                     {
-                        text::charge(&mut self.env.fuel, s.len())?;
+                        text::charge(&mut self.env.fuel, longest_text(value))?;
                     }
                     let value = self.leave(value);
                     if self.calls.is_empty() {

@@ -25,7 +25,7 @@ pub struct Buffer {
 // overhead. These dominate the cost of a list of short strings.
 pub(super) const BUFFER_OVERHEAD: usize = 96;
 
-/// The length of the text in a value that came from the host.
+/// The length of the text in a value that crosses to or from the host. There is at most one.
 pub fn longest_text(value: &Value) -> usize {
     match value {
         Value::Str(text) => text.len(),

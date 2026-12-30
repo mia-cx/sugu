@@ -473,6 +473,34 @@ fn a_binding_that_does_not_match_fails_at_the_start_and_changes_nothing() {
         assert!(runtime.compile("import host::image\nfn f() {}").is_err());
     }
 
+    // An enum is copied, so there is nothing to lend.
+    let color = "enum OpenError {\nMissing\nNotAnImage\n}\n";
+    let lent = "`red` borrows OpenError";
+    for mode in ["&", "&mut "] {
+        let interface = format!("{color}fn red(c: {mode}OpenError) -> Bool");
+        let module = runtime.module("host::paint", &interface);
+        let found = match mode {
+            "&" => module.bind("red", |c: &OpenError| *c == OpenError::Missing),
+            _ => module.bind("red", |c: &mut OpenError| *c == OpenError::Missing),
+        };
+        let found = found.register().unwrap_err().to_string();
+        assert!(found.contains(lent), "{found}");
+    }
+    // Without cases, it still isn't a type that belongs to the host.
+    #[derive(Clone, PartialEq)]
+    struct Nothing;
+    impl HostType for Nothing {
+        const KIND: HostKind<Self> = HostKind::cases("Image", &[]);
+    }
+    let found = runtime
+        .module("host::none", "move struct Image\nfn a(image: Image)")
+        .bind("a", |_: Nothing| ())
+        .register();
+    assert!(
+        matches!(found, Err(RegisterError::Module { .. })),
+        "{found:?}"
+    );
+
     // Two Rust types can't both be the same type of the script.
     struct Other;
     impl HostType for Other {
@@ -540,4 +568,30 @@ fn a_call_with_other_types_runs_nothing() {
     arguments(error);
     assert_eq!(app.runtime.take_output(), "");
     assert_eq!(app.dropped(), ["a", "b"]);
+}
+
+#[test]
+fn text_inside_an_option_or_result_costs_fuel_too() {
+    let mut runtime = Runtime::new();
+    runtime
+        .module("host::text", "fn give(text: Option<String>)")
+        .bind("give", |_: Option<String>| ())
+        .register()
+        .unwrap();
+    let script = runtime
+        .compile(
+            "import host::text
+            fn send(text: Option<String>) { text#give(text) }
+            fn back(text: Option<String>) -> Option<String> { return text }",
+        )
+        .unwrap();
+    // One unit for each 64 bytes, and a few for the statements.
+    let text = |units: usize| (Some("x".repeat(units * 64)),);
+    for (fuel, fits) in [(90, false), (120, true)] {
+        runtime.set_fuel(fuel);
+        let sent = runtime.call_as::<()>(&script, "send", text(100));
+        assert_eq!(sent.is_ok(), fits, "{sent:?}");
+        let back = runtime.call_as::<Option<String>>(&script, "back", text(100));
+        assert_eq!(back.is_ok(), fits, "{back:?}");
+    }
 }

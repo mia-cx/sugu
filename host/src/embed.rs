@@ -285,12 +285,6 @@ impl Runtime {
             )));
         }
         for (arg, param) in args.iter().zip(params) {
-            if matches!(arg, Value::String(s) if s.len() > i32::MAX as usize) {
-                return Err(CallError::Arguments(format!(
-                    "argument `{}` of `{name}` exceeds 2147483647 bytes",
-                    param.name
-                )));
-            }
             if arg.ty() != param.ty {
                 return Err(CallError::Arguments(format!(
                     "argument `{}` of `{name}` expects {}, found {}",
@@ -370,6 +364,14 @@ impl Runtime {
         name: &str,
         args: Vec<interp::Value>,
     ) -> Result<Option<interp::Value>, CallError> {
+        for (arg, param) in args.iter().zip(&func.code.locals) {
+            if interp::longest_text(arg) > i32::MAX as usize {
+                return Err(CallError::Arguments(format!(
+                    "argument `{}` of `{name}` exceeds 2147483647 bytes",
+                    param.name
+                )));
+            }
+        }
         let program = &script.program;
         let mut missing = func.code.needs;
         if self.input.is_some() {

@@ -244,7 +244,8 @@ cargo run --release -- photo.jpg poster.png
   script can lend it, move it, replace it and keep it in its own structs, lists, maps,
   options and results. It can't copy it.
 - Functions can take and give `Int`, `Bool`, `String`, these types, and enums whose cases
-  carry nothing. They can take the host's types as `&T`, `&mut T` or a whole value, and give
+  carry nothing. They can take the types that belong to the host as `&T`, `&mut T` or a
+  whole value, and everything else only as a whole value. They can give
   an `Option` or a `Result` of what they can give. They have at most four parameters.
 - Names, order and documentation of the parameters come from the interface. Calls may name
   them, as in `image#dither(&mut photo, strength: 4)`.

@@ -18,8 +18,8 @@ const MODULES: [(&str, &str); 4] = [
 /// Modules with such a name come from the app that runs a script.
 pub const HOST: &str = "host::";
 
-/// Whether a module name belongs to the library, also when no such module exists.
-/// No package can have a module like that.
+/// Whether a module name belongs to the library or to the app that runs a script, also when
+/// no such module exists. No package can have a module like that.
 pub fn owns(module: &str) -> bool {
     module == "std" || module.starts_with("std::") || module.starts_with(HOST)
 }

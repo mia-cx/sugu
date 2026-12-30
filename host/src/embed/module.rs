@@ -88,7 +88,8 @@ pub enum Shape {
         id: TypeId,
         rust: &'static str,
         name: &'static str,
-        cases: Vec<&'static str>,
+        /// `None` for a type that belongs to the host.
+        cases: Option<Vec<&'static str>>,
     },
     Option(Box<Shape>),
     Result(Box<[Shape; 2]>),
@@ -105,12 +106,13 @@ impl Shape {
                 },
                 Ty::Named(def),
             ) => {
-                let known = def.members.cases().iter();
+                let known = def.members.cases().iter().map(|(case, _)| case.as_str());
                 *name == def.name
                     && module(*id).as_ref() == Some(&def.module)
-                    && known
-                        .map(|(case, _)| case.as_str())
-                        .eq(cases.iter().copied())
+                    && match cases {
+                        Some(cases) => !def.is_foreign() && known.eq(cases.iter().copied()),
+                        None => def.is_foreign(),
+                    }
             }
             (Shape::Option(value), Ty::Variant(types)) => {
                 types.error.is_none() && value.is(&types.value, module)
@@ -139,8 +141,14 @@ impl std::fmt::Display for Shape {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
             Shape::Plain(ty) => write!(f, "{ty}"),
-            Shape::Host { name, cases, .. } if cases.is_empty() => f.write_str(name),
-            Shape::Host { name, cases, .. } => write!(f, "{name} {{ {} }}", cases.join(" ")),
+            Shape::Host {
+                name, cases: None, ..
+            } => f.write_str(name),
+            Shape::Host {
+                name,
+                cases: Some(cases),
+                ..
+            } => write!(f, "{name} {{ {} }}", cases.join(" ")),
             Shape::Option(value) => write!(f, "Option<{value}>"),
             Shape::Result(both) => write!(f, "Result<{}, {}>", both[0], both[1]),
         }
@@ -195,8 +203,8 @@ impl<T: HostType> sealed::Crosses for T {}
 impl<T: HostType> Crosses for T {
     fn shape() -> Shape {
         let cases = match T::KIND.form {
-            Form::Owned(_) => Vec::new(),
-            Form::Cases { cases, .. } => cases.iter().map(|(name, _)| *name).collect(),
+            Form::Owned(_) => None,
+            Form::Cases { cases, .. } => Some(cases.iter().map(|(name, _)| *name).collect()),
         };
         Shape::Host {
             id: TypeId::of::<T>(),
@@ -384,8 +392,8 @@ impl<T: HostType> Parameter for Changed<T> {
 }
 
 /// A Rust function or closure that [`Module::bind`] accepts: up to four parameters, each a
-/// value that [`Crosses`], or `&T` or `&mut T` of a [`HostType`], and a result that
-/// [`Returns`]. Rust works out `Args`.
+/// value that [`Crosses`], or `&T` or `&mut T` of a [`HostKind::owned`] type, and a result
+/// that [`Returns`]. Rust works out `Args`.
 pub trait Binds<Args>: sealed::Binds<Args> + 'static {
     #[doc(hidden)]
     fn signature() -> (Vec<(Shape, Mode)>, Option<Shape>);
@@ -611,6 +619,19 @@ impl Module<'_> {
                 continue;
             }
             let signature = &export.signature;
+            for (shape, mode) in &bound.params {
+                if let Shape::Host {
+                    name: ty,
+                    cases: Some(_),
+                    ..
+                } = shape
+                    && *mode != Mode::Value
+                {
+                    problems.push(format!(
+                        "`{name}` borrows {ty}, but an enum can only be taken as a whole value"
+                    ));
+                }
+            }
             if !signature.needs.is_empty() {
                 problems.push(format!(
                     "`{name}` needs {}, which a host's function can't",
