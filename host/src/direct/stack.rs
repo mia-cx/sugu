@@ -13,10 +13,32 @@ struct Frame {
     paths: [u8; MAX_PARAMS],
 }
 
+// A reborrow adds its own steps to the path passed into the caller.
+// Only parameters can carry a path. Every other local starts at zero.
+pub(super) struct Loan {
+    parameter: u8,
+    root: u8,
+    steps: u8,
+}
+
+pub(super) fn loans(args: &[Argument]) -> Box<[Loan]> {
+    args.iter()
+        .enumerate()
+        .filter_map(|(i, arg)| match arg {
+            Argument::Value(_) => None,
+            Argument::Borrow { place, .. } => Some(Loan {
+                parameter: i as u8,
+                root: place.root.min(MAX_PARAMS) as u8,
+                steps: place.path.len() as u8,
+            }),
+        })
+        .collect()
+}
+
 #[derive(Default)]
 pub(super) struct Stack<'p> {
     sizes: BTreeMap<(&'p Rc<str>, &'p Rc<str>), usize>,
-    sites: Vec<(usize, &'p [Argument])>,
+    sites: Vec<(usize, Box<[Loan]>)>,
     frames: Vec<Frame>,
 }
 
@@ -67,10 +89,10 @@ impl<'p> Stack<'p> {
         !self.frames.is_empty()
     }
 
-    pub fn site(&mut self, target: &Symbol, args: &'p [Argument]) -> u32 {
+    pub fn site(&mut self, target: &Symbol, loans: Box<[Loan]>) -> u32 {
         let id = self.sites.len();
         self.sites
-            .push((self.sizes[&(&target.module, &target.name)], args));
+            .push((self.sizes[&(&target.module, &target.name)], loans));
         id as u32
     }
 }
@@ -79,19 +101,18 @@ impl<'p> Stack<'p> {
 // Return the depth unchanged on success and zero on failure.
 pub(super) extern "C" fn enter(rt: &mut Runtime, site: usize, depth: usize) -> usize {
     let stack = &mut rt.stack;
-    let (size, args) = stack.sites[site];
+    let (size, loans) = &stack.sites[site];
     let next = MAX_CALL_DEPTH as usize - depth;
     let caller = &stack.frames[next - 1];
     let mut frame = Frame {
         used: caller.used + size,
         ..Frame::default()
     };
-    for (i, arg) in args.iter().enumerate() {
-        if let Argument::Borrow { place, .. } = arg {
-            let inherited = caller.paths.get(place.root).copied().unwrap_or(0);
-            frame.paths[i] = inherited + place.path.len() as u8;
-            frame.used += usize::from(frame.paths[i]) * size_of::<Step>();
-        }
+    for loan in loans {
+        let inherited = caller.paths.get(loan.root as usize).copied().unwrap_or(0);
+        let depth = inherited + loan.steps;
+        frame.paths[loan.parameter as usize] = depth;
+        frame.used += usize::from(depth) * size_of::<Step>();
     }
     if frame.used > STACK {
         return 0;
