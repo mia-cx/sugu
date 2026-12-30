@@ -240,6 +240,19 @@ static inline {item} remove_{name}({name} *a, int32_t i, int line, int col) {{
     if !heap {
         return;
     }
+    if !ty.move_only() {
+        let _ = writeln!(
+            c,
+            r#"static inline {name} copy_{name}({name} a, int line, int col) {{
+    if (!a.len) return ({name}){{0}};
+    size_t bytes = (size_t)a.len * sizeof *a.data;
+    {item} *data = malloc(bytes);
+    if (!data) sugu_panic("{memory}", line, col);
+    __builtin_memcpy(data, a.data, bytes);
+    return ({name}){{data, a.len, a.len}};
+}}"#
+        );
+    }
     let _ = writeln!(
         c,
         r#"static inline void push_{name}({name} *a, {item} value, int line, int col) {{
@@ -581,6 +594,11 @@ impl Emitter<'_> {
         match rvalue {
             Rvalue::EmptyArray(item, _) => format!("(sugu_array_{}){{0}}", c_type(item)),
             Rvalue::Len(place) => format!("{}.len", self.place(place)),
+            Rvalue::CopyArray { place, span } => {
+                let (slot, ty) = self.project(place);
+                let at = span.at(self.function.origin);
+                format!("copy_{}({slot}, {}, {})", c_type(&ty), at.line, at.col)
+            }
             Rvalue::Remove { place, index, span } => {
                 let (slot, ty) = self.project(place);
                 let at = span.at(self.function.origin);

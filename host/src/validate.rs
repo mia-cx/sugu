@@ -196,6 +196,13 @@ impl Checker<'_> {
         match rvalue {
             Rvalue::EmptyArray(item, _) => Ok(Ty::Array(item.clone().into())),
             Rvalue::Len(place) => self.item(place).map(|_| Ty::Int),
+            Rvalue::CopyArray { place, .. } => {
+                let item = self.item(place)?;
+                if item.move_only() {
+                    return Err("copy of a move-only element".into());
+                }
+                Ok(Ty::Array(item.into()))
+            }
             Rvalue::Remove { place, index, .. } => {
                 self.writable(place.root)?;
                 expect(Ty::Int, self.operand(*index)?, "removed index")?;

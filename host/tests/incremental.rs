@@ -158,6 +158,14 @@ fn no_alloc_sees_private_cleanup_in_a_cached_module_and_accepts_borrowed_reads()
     }
     project.write(
         "lib.sg",
+        "fn snapshot(xs: &Array<Int>) {\n    Array#copy(&xs)\n}",
+    );
+    let reject = run(&["check", "--no-alloc"]);
+    assert_eq!(reject.status.code(), Some(1));
+    let message = String::from_utf8(reject.stderr).unwrap();
+    assert!(message.contains("lib.sg:2:5: error:"), "{message}");
+    project.write(
+        "lib.sg",
         "fn first(xs: &Array<Int>) -> Int { return xs[0] + Array#len(&xs) }\ntest \"works\" { let xs = [1]\nexpect(first(&xs), 2) }",
     );
     for mode in ["check", "build"] {
