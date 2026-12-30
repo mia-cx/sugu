@@ -169,7 +169,9 @@ Most of the rest is reading JSON.
 
 ## `prs` and `lock`
 
-`prs` starts `gh`. For the comparison, a stand-in for `gh` printed five saved answers. `lock` found
+`prs` starts `gh`. For the comparison, a stand-in for `gh` printed five saved answers. In both
+languages, checks with the same name count as one, also from two workflows, and only the checks
+that `gh` lists for a pull request count. `lock` found
 the same 215 changes as Python in two real lockfiles.
 
 ```sh
