@@ -17,7 +17,7 @@ use crate::interp::Executable;
 use crate::lexer::{self, Piece, Tok};
 use crate::package::{self, Error, Parts};
 use crate::testing::{self, Failure, Name, Passed, STEPS};
-use crate::{lower, parser};
+use crate::{library, lower, parser};
 
 /// More than anyone reads, and a minute of work at the very most.
 const LIMIT: usize = 20_000;
@@ -69,6 +69,9 @@ pub fn find(path: &Path) -> Result<Outcome, Error> {
     let Parts { program, .. } = package::parts(path)?;
     let mut functions = Vec::new();
     for (name, module) in &program.modules {
+        if library::owns(name) {
+            continue;
+        }
         for (function, code) in &module.functions {
             // Printing from `main` is seen by whoever runs the program.
             if lower::test_in(function).is_none() && **function != *"main" {

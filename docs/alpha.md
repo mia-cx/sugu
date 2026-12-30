@@ -18,7 +18,7 @@ sugu test [--json] PATH         run the tests in a file or package
 sugu test --faults [--json] PATH
                                 plant faults and list those that no test notices
 sugu fmt [--check] PATH         lay out a file, or every file of a package
-sugu interface PATH             print what a file or package exports
+sugu interface PATH|MODULE      print what a file or package exports
 sugu emit c PATH                check, then print the generated C to stdout
 sugu build PATH -o OUTPUT       check, generate C, and compile it to a native executable
                                 (--no-cache compiles every module again)
@@ -320,8 +320,8 @@ test "half rounds towards zero" {
 ```
 
 `sugu test` runs the tests of a file, or of every file in a package. It prints each
-failure with its place and both values, and exits with 1 if there is one. A file that is
-only tested needs no `main`.
+failure with its place and both values, and exits with 1 if there is one. A file or
+package that is only tested needs no `main`.
 
 - `expect(actual, expected)` compares two values of one type, a struct field by field. The
   test ends at the first difference and names the full field path, such as `to.x`.
@@ -391,7 +391,27 @@ fn main() {
 - `check` checks every source in the directory tree, including new modules
   that nothing imports yet. `run` checks and runs the program reachable
   from `main.sg` through imports.
-- Standalone files and embedded scripts have no imports or exports.
+- Standalone files and embedded scripts can import only from the
+  [standard library](#standard-library), and export nothing.
+
+### Standard library
+
+Modules whose names start with `std::` ship inside the compiler. Every program can import
+them, also a single file or an embedded script, and it contains only the modules it imports.
+
+```sugu
+import std::math
+
+fn main() {
+    print(math#clamp(300, low: 0, high: 255))  // 255
+}
+```
+
+- `sugu interface std` prints everything the library offers, and `sugu interface std::math`
+  one module of it.
+- `std::math` has `min`, `max`, `clamp` and `abs`.
+- No package can have a module called `std`, or a folder of that name with `.sg` files.
+- A panic inside the library names its module as the place, as in `at std::math:45:16`.
 
 ### Declarations and names
 

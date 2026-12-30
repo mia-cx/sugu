@@ -9,6 +9,7 @@ mod cache;
 mod embed;
 mod incremental;
 mod lexer;
+mod library;
 mod lower;
 mod parser;
 mod structs;
@@ -49,11 +50,15 @@ pub fn compile(
     hosts: &[ir::HostSig],
     require_main: bool,
 ) -> Result<ir::Program, CompileError> {
-    lowered(source, hosts, require_main, false)
+    lowered(source, hosts, require_main, false).map(|(program, _)| program)
 }
 
-/// Like `compile`, with the tests in the source and what `expect` calls.
-pub(crate) fn compile_tests(source: &str, require_main: bool) -> Result<ir::Program, CompileError> {
+/// Like `compile`, with the tests in the source and what `expect` calls. Also
+/// returns what the imported modules publish.
+pub(crate) fn compile_tests(
+    source: &str,
+    require_main: bool,
+) -> Result<(ir::Program, lower::Interfaces), CompileError> {
     lowered(source, &lower::expectations(), require_main, true)
 }
 
@@ -62,38 +67,39 @@ fn lowered(
     hosts: &[ir::HostSig],
     require_main: bool,
     tests: bool,
-) -> Result<ir::Program, CompileError> {
+) -> Result<(ir::Program, lower::Interfaces), CompileError> {
     let file =
         parser::parse(lexer::lex(source)).map_err(|error| CompileError::Source(vec![*error]))?;
     if let Some(span) = module_syntax(&file) {
         let error = Diagnostic::new(
             Code::NeedsPackage,
             span,
-            "imports and exports need a package directory, not a single file",
+            "imports and exports need a package directory, not a single file; only `std::` modules work here",
         );
         return Err(CompileError::Source(vec![error]));
     }
     let path: std::rc::Rc<str> = "".into();
-    let module = lower::module(
-        &path,
-        &file,
-        &Default::default(),
-        hosts,
-        require_main,
-        tests,
-    )
-    .map_err(CompileError::Source)?;
+    let files = library::imported(&file);
+    let interfaces = library::publish(&files);
+    let module = lower::module(&path, &file, &interfaces, hosts, require_main, tests)
+        .map_err(CompileError::Source)?;
+    let mut modules = std::collections::BTreeMap::from([(path.clone(), module)]);
+    for (name, file) in files {
+        let module = lower::module(&name, &file, &interfaces, &[], false, false);
+        let module = module.unwrap_or_else(|_| panic!("`{name}` is tested"));
+        modules.insert(name, module);
+    }
     let program = ir::Program {
         main: require_main.then(|| ir::Symbol {
-            module: path.clone(),
+            module: path,
             name: "main".into(),
         }),
-        modules: [(path, module)].into(),
+        modules,
         hosts: hosts.to_vec(),
     };
     validate::validate(&program)
         .map_err(|error| CompileError::Internal(format!("invalid IR {error}")))?;
-    Ok(program)
+    Ok((program, interfaces))
 }
 
 /// What a self-contained module at `path`, such as `net::http`, publishes.
@@ -106,9 +112,14 @@ pub fn publish(path: &str, source: &str) -> Result<interface::Interface, Compile
     interface::Interface::publish(path, &file, &Default::default()).map_err(CompileError::Source)
 }
 
-/// The first import or export in the file.
+/// The first import or export in the file that needs a package.
 fn module_syntax(file: &ast::File) -> Option<Span> {
-    let import = file.imports.first().map(|import| import.span);
+    let elsewhere = |import: &&ast::Import| !library::owns(&import.path.join("::"));
+    let import = file
+        .imports
+        .iter()
+        .find(elsewhere)
+        .map(|import| import.span);
     import
         .or_else(|| file.structs.iter().find_map(|decl| decl.export))
         .or_else(|| file.functions.iter().find_map(|function| function.export))

@@ -1,0 +1,54 @@
+/// The smaller of two numbers.
+export fn min(a: Int, b: Int) -> Int {
+    if a < b {
+        return a
+    }
+    return b
+}
+
+test "min" {
+    expect(min(2, 5), 2)
+    expect(min(5, 2), 2)
+    expect(min(-3, 0), -3)
+}
+
+/// The larger of two numbers.
+export fn max(a: Int, b: Int) -> Int {
+    if a > b {
+        return a
+    }
+    return b
+}
+
+test "max" {
+    expect(max(2, 5), 5)
+    expect(max(5, 2), 5)
+    expect(max(-3, 0), 0)
+}
+
+/// `n`, or the end of the range from `low` to `high` that is nearest to it.
+/// If `low` is larger than `high`, the result is `high`.
+export fn clamp(n: Int, low: Int, high: Int) -> Int {
+    return min(max(n, low), high)
+}
+
+test "clamp" {
+    expect(clamp(5, low: 0, high: 9), 5)
+    expect(clamp(-5, low: 0, high: 9), 0)
+    expect(clamp(50, low: 0, high: 9), 9)
+    expect(clamp(5, low: 9, high: 0), 0)
+}
+
+/// The distance of `n` from 0. Panics for -2147483648, whose distance is no `Int`.
+export fn abs(n: Int) -> Int {
+    if n < 0 {
+        return -n
+    }
+    return n
+}
+
+test "abs" {
+    expect(abs(-7), 7)
+    expect(abs(7), 7)
+    expect(abs(-1), 1)
+}

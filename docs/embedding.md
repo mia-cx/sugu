@@ -92,7 +92,7 @@ when there is one certain edit. `CompileError::Internal` reports a compiler bug.
 | `UnknownFunction` | The script has no function by that name. | No |
 | `Arguments` | Wrong argument count or types, or a struct result. | No |
 | `ForeignScript` | Another runtime compiled the script. | No |
-| `Panic { message, span }` | `integer overflow`, `division by zero`, `call depth limit exceeded`, or `out of stack space`. | Yes |
+| `Panic { message, span, module }` | `integer overflow`, `division by zero`, `call depth limit exceeded`, or `out of stack space`. | Yes |
 | `OutOfFuel` | The call used up its fuel. | Yes |
 | `Host { function, message, span }` | A host function returned `Err`. | Yes |
 

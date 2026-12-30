@@ -9,6 +9,7 @@ meaning between versions; messages can change.
 | --- | --- |
 | `unreadable-file` | The file or folder doesn't exist or can't be opened. |
 | `missing-main-file` | A package needs a `main.sg` in its top folder. |
+| `reserved-module` | Names that start with `std` belong to the standard library. Move the file to another folder. |
 | `invalid-module-path` | Folder and file names become module names, so each must be a Sugu name such as `color_mix`. |
 | `invalid-utf8` | Source files are UTF-8 text. Save the file in that encoding. |
 | `unexpected-character` | This character means nothing in Sugu outside strings and comments. Names use ASCII letters, digits and `_`. |
@@ -29,7 +30,7 @@ meaning between versions; messages can change.
 | `unimported-module` | Import the module at the top of the file, then call it by its last name, such as `http#get()`. |
 | `not-exported` | The module has no exported declaration of this kind with this name. |
 | `wrong-export-kind` | The module exports a different kind of declaration. Use `#` for functions and `::` for structs. |
-| `needs-package` | Imports and exports work only in a folder with `main.sg`. Pass the folder instead of the file. |
+| `needs-package` | In a single file, only modules of the standard library can be imported, such as `std::math`. For anything else, and for exports, make a folder with `main.sg` and pass that. |
 | `missing-main` | A program needs `fn main()`. |
 | `invalid-main` | `main` takes no parameters and returns no value. |
 | `duplicate-name` | The name is already taken here. Choose another. |

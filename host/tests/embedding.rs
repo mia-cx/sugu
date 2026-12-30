@@ -296,7 +296,8 @@ fn run(n: Int, d: Int) -> Int {
         divide.unwrap_err(),
         CallError::Panic {
             message: "division by zero",
-            span: Span { line: 5, col: 20 }
+            span: Span { line: 5, col: 20 },
+            ..
         }
     ));
     assert_eq!(ok.unwrap(), int(2));
@@ -369,7 +370,8 @@ fn odd(n: Int) -> Bool {
         runtime.call(&script, "forever", &[]),
         Err(CallError::Panic {
             message: "call depth limit exceeded",
-            span: Span { line: 7, col: 12 }
+            span: Span { line: 7, col: 12 },
+            ..
         })
     ));
     // 10000 active calls, counting the entry call, is the limit.
@@ -546,7 +548,7 @@ fn embedded_scripts_are_standalone() {
         Err(CompileError::Source(errors)) => errors[0].to_string(),
         other => panic!("expected a source error, got {:?}", other.map(|_| ())),
     };
-    let reason = "imports and exports need a package directory, not a single file";
+    let reason = "imports and exports need a package directory, not a single file; only `std::` modules work here";
     assert_eq!(
         refusal("import net::http\nfn f() {\n    http#get()\n}\n"),
         format!("1:8: error: {reason}")

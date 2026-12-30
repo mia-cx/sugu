@@ -214,6 +214,10 @@ fn every_code_names_the_mistake_it_describes() {
         (Code::UnreadableFile, &[]),
         (Code::MissingMainFile, &[("lib.sg", b"")]),
         (
+            Code::ReservedModule,
+            &[("main.sg", b"fn main() { }"), ("std/own.sg", b"fn x() { }")],
+        ),
+        (
             Code::InvalidModulePath,
             &[("main.sg", b"fn main() { }"), ("not-a-name.sg", b"")],
         ),
