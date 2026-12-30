@@ -1676,9 +1676,10 @@ lies directly in a folder. An `Entry` has a `name: String`, which is only the la
 - Writing works the same way with `--write FOLDER` and the service `FileWrite`. It is a
   permission of its own. `--write` doesn't allow reading, both can name the same folder or
   two different ones, and each stands at most once, in any order.
-- `--no-write` starts a program that writes without giving it any folder. Each `create` and
-  `overwrite` then gives `Disallowed`, and nothing is opened. Use it for a preview, so that
-  you needn't trust the script to change nothing. It doesn't go together with `--write`.
+- `--no-write` starts a program that writes without giving it any folder. The script's own
+  `create` and `overwrite` calls always give `Disallowed`, and nothing is opened. Use it for a
+  preview. Programs allowed with `--run` keep their usual access, so they can still change
+  files. It doesn't go together with `--write`.
 - A folder is a real limit only if nothing in it is trusted by others. A script that may
   write where programs, settings or a `.git` folder are can change what they do. Give it a
   folder for its results.
