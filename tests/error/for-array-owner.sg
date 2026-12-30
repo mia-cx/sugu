@@ -1,0 +1,13 @@
+move struct Tile {
+    shade: Int
+    dots: Array<Int>
+}
+
+fn main() {
+    let tiles = [Tile(shade: 1, dots: [2, 3])]
+    for tile in &mut tiles {
+        for dot in &tile.dots {
+            tile = Tile(shade: dot, dots: [])
+        }
+    }
+}

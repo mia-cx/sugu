@@ -272,12 +272,15 @@ impl Place {
             return false;
         }
         for (lhs, rhs) in self.path.iter().zip(&other.path) {
-            // Only separate fields before the first index prove disjointness.
-            let (Step::Field(a), Step::Field(b)) = (lhs, rhs) else {
-                return true;
-            };
-            if a != b {
-                return false;
+            match (lhs, rhs) {
+                (Step::Field(a), Step::Field(b)) if a == b => {}
+                (Step::Field(_), Step::Field(_)) => return false,
+                // Lowering saves every written index in a local of its own. Two places
+                // share one only through the name of a loop, for the same element.
+                (Step::Index(Operand::Local(a), _), Step::Index(Operand::Local(b), _))
+                    if a == b => {}
+                // Different indices may still be equal.
+                _ => return true,
             }
         }
         true
