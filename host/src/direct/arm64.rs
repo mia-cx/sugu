@@ -1,5 +1,7 @@
 //! Apple silicon. All arguments occupy one 64-bit word, including stack arguments.
-use super::{Branch, Code, FRAME};
+use super::{BinOp, Branch, Code, FRAME};
+
+const BL: u32 = 0x94000000;
 
 pub(super) const A: u8 = 0;
 pub(super) const B: u8 = 9;
@@ -49,9 +51,24 @@ impl Code {
         self.emit(0x2b090000); // adds w0,w0,w9
     }
 
+    pub fn compare(&mut self, op: BinOp) {
+        let cond = match op {
+            BinOp::Eq => 0,
+            BinOp::Ne => 1,
+            BinOp::Ge => 10,
+            BinOp::Lt => 11,
+            BinOp::Gt => 12,
+            BinOp::Le => 13,
+            _ => unreachable!(),
+        };
+        self.emit(0x6b09001f); // cmp w0,w9
+        self.emit(0x1a9f07e0 | (cond ^ 1) << 12); // cset w0,cond
+    }
+
     pub fn branch(&mut self, when: Branch) -> usize {
         let at = self.0.len();
         self.emit(match when {
+            Branch::Call => BL,
             Branch::Always => 0x5400000e,     // b.al
             Branch::NoOverflow => 0x54000007, // b.vc
             Branch::Zero => 0x34000000,       // cbz w0
@@ -60,17 +77,17 @@ impl Code {
         at
     }
 
-    pub fn patch(&mut self, at: usize) {
-        // All four forms use the same signed 19-bit word displacement.
-        let words = (self.0.len() - at) as u32 / 4;
+    pub fn patch_to(&mut self, at: usize, target: usize) {
+        let words = ((target as i32 - at as i32) / 4) as u32;
         let instruction = &mut self.0[at..at + 4];
         let word = u32::from_le_bytes(instruction.try_into().unwrap());
-        instruction.copy_from_slice(&(word | words << 5).to_le_bytes());
-    }
-
-    pub fn call(&mut self, target: usize) {
-        let words = (target as i32 - self.0.len() as i32) / 4;
-        self.emit(0x94000000 | words as u32 & 0x03ffffff); // bl
+        // BL has a signed 26-bit displacement, the other forms use 19 bits.
+        let offset = if word == BL {
+            words & 0x03ffffff
+        } else {
+            (words & 0x7ffff) << 5
+        };
+        instruction.copy_from_slice(&(word | offset).to_le_bytes());
     }
 
     pub fn host(&mut self, address: usize) {

@@ -117,17 +117,15 @@ fn execute(args: &[OsString]) -> ExitCode {
                 Ok(program) => program,
                 Err(error) => return report(error),
             };
-            let outcome = match direct::run(&program) {
+            let mut out = BufWriter::new(io::stdout().lock());
+            let outcome = match direct::run(&program, &mut out) {
                 Ok(outcome) => outcome,
                 Err(message) => return fail(&message),
             };
-            let written = flush_stdout(outcome.output.as_bytes());
-            if let Some((module, span)) = outcome.panic {
-                return panic_at(&source, &module, span, ir::PANIC_OVERFLOW);
-            }
-            match written {
-                Ok(()) => ExitCode::SUCCESS,
-                Err(error) => program_output_error(error),
+            match (outcome.result, out.flush()) {
+                (Ok(Some((module, span, message))), _) => panic_at(&source, &module, span, message),
+                (Err(error), _) | (Ok(None), Err(error)) => program_output_error(error),
+                (Ok(None), Ok(())) => ExitCode::SUCCESS,
             }
         }
         Cli::Help => write_stdout(format!("{USAGE}\n").as_bytes()),

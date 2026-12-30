@@ -29,7 +29,7 @@ a half on Linux amd64, and needs Python, Cargo, GCC and curl.
   a check or build with no changes. Release builds use Clang when available.
 - It doesn't run in CI, where timings vary too much.
 
-## First direct development build
+## Direct development builds
 
 On Linux amd64 or Apple silicon, run the two-module program from
 [issue 161](https://github.com/mia-cx/sugu/issues/161).
@@ -45,10 +45,15 @@ its final argument set to `true`. That run prints one line, then panics at
 when each of the three text buffers loses its last owner.
 
 The experimental command generates machine code in memory from checked Sugu.
-It handles a parameterless `main` calling functions that make no further Sugu
-calls. This first program needs flat structs, borrows, checked addition,
-`String#fromInt`, an `if` and printing. Other operations can be refused before
-execution. Use only trusted inputs. Normal builds omit this command.
+Start with a parameterless `main`. Procedures can call each other recursively
+and pass borrowed flat structs on to other procedures. The same 10,000-call
+limit applies as in the interpreter.
+
+Try a range or `while` loop with `break`, `continue`, `if`/`else` and early
+`return`. The generator supports checked addition, integer comparisons, boolean
+equality, `String#fromInt` and printing integers and text. It refuses unsupported
+operations before execution. Use only trusted inputs. Normal builds omit this
+command.
 
 On Linux amd64, `sh bench/direct-size.sh` builds the same revision twice.
 The enabled compiler must fit in 2 MiB and the difference in 128 KiB.

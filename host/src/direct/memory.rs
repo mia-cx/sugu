@@ -2,6 +2,7 @@
 use super::Runtime;
 use std::ffi::c_void;
 use std::{io, ptr};
+use sugu::ir::MAX_CALL_DEPTH;
 
 const READ: i32 = 1;
 const WRITE: i32 = 2;
@@ -70,8 +71,8 @@ pub(super) unsafe fn execute(
         }
         // SAFETY: the encoder supplies the entry ABI. The mapping remains
         // executable and the runtime exclusively borrowed for the whole call.
-        let entry: unsafe extern "C" fn(&mut Runtime) -> usize =
+        let entry: unsafe extern "C" fn(&mut Runtime, usize) -> usize =
             std::mem::transmute(address.byte_add(start));
-        Ok(entry(runtime))
+        Ok(entry(runtime, MAX_CALL_DEPTH as usize))
     }
 }
