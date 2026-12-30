@@ -95,6 +95,24 @@ fn every_test_runs_and_each_failure_says_where_and_why() {
 }
 
 #[test]
+fn checking_a_move_only_owner_or_one_of_its_fields_leaves_it_available() {
+    let source = r#"move struct Tile { n: Int }
+move struct Frame { tile: Tile }
+test "frame" {
+    let a = Frame(tile: Tile(n: 4))
+    expect(a, Frame(tile: Tile(n: 4)))
+    expect(a.tile, Tile(n: 4))
+    let b = move a
+    expect(b.tile.n, 4)
+}"#;
+    let dir = Folder::new("move", &[("frame.sg", source)]);
+    assert_eq!(
+        dir.stdout(&["test", "frame.sg"]),
+        (Some(0), "1 passed, 0 failed\n".into())
+    );
+}
+
+#[test]
 fn a_nested_difference_names_the_whole_path() {
     let source = r#"struct Point { x: Int }
 struct Line { from: Point

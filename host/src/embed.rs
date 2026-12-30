@@ -42,7 +42,7 @@ impl Value {
 
     fn from_interp(value: interp::Value) -> Self {
         match value {
-            interp::Value::Struct(_) | interp::Value::Ref(_) => {
+            interp::Value::Moved | interp::Value::Struct(_) | interp::Value::Ref(_) => {
                 unreachable!("the embedding boundary accepts only scalars")
             }
             interp::Value::Int(n) => Value::Int(n),

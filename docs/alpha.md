@@ -1,7 +1,7 @@
 # Sugu alpha
 
 > **Status:** `0.1.0-alpha.1`, an early alpha of the stage-zero host in `host/`.
-> It implements scalars and plain structs from the [bootstrap language](bootstrap-language.md).
+> It implements scalars, copyable structs and move-only structs from the [bootstrap language](bootstrap-language.md).
 > It cannot compile itself and has no regions or resources.
 
 This document is the contract for what the alpha accepts and how programs behave.
@@ -132,7 +132,7 @@ also reports at most one body error per function, in source order.
   (see [Statement ends](#statement-ends)).
 - Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. Identifiers are ASCII only;
   non-ASCII text may appear only in strings and comments.
-- Keywords: `import export struct fn let if else while return true false and or not`.
+- Keywords: `import export struct move fn let if else while return true false and or not`.
 - Reserved words, rejected wherever they appear with "this alpha does not
   support": `enum match for in break continue try async await region
   trait`. The word `mut` is reserved for use after `&`.
@@ -208,7 +208,8 @@ fn invert(p: &mut Pixel) {
 - Read a field with `p.r`. Assign a field of a variable with `p.r = 0`.
   Both work at any depth. For example, if a line holds two points,
   `line.to.x = line.from.x` makes the line vertical.
-  Binding, assigning, passing by value or returning a struct makes an independent copy.
+  Binding, assigning, passing by value or returning an ordinary struct makes an
+  independent copy. Use a [move-only struct](#move-only-structs) for a single owner.
   To print a struct, pass its fields to `print`.
 - `export struct` publishes the type and all its fields. After `import color`,
   use `color::Pixel` for both the type and the constructor. An alias still
@@ -219,12 +220,51 @@ fn invert(p: &mut Pixel) {
   defining module. To name or construct the type, import that module.
   Only private functions can use private structs in their signatures.
 
+### Move-only structs
+
+Declare a value that can have only one owner with `move struct`. Write `move`
+before a variable to hand its value to another owner.
+
+```sugu
+move struct Tile { shade: Int }
+
+fn exchange(slot: &mut Tile, next: Tile) -> Tile {
+    return replace(&mut slot, move next)
+}
+
+fn main() {
+    let a = Tile(shade: 3)
+    let b = move a
+    a = Tile(shade: 7)
+    let old = exchange(&mut a, move b)
+    print(a.shade, old.shade)  // 3 7
+}
+```
+
+- Write `export move struct` to publish the rule. A struct containing a move-only
+  field must itself say `move struct`.
+- Move a whole local or an owned parameter. The same rule applies in a
+  constructor, an assignment, a call or a return, as in `return move tile`.
+  Fresh values from constructors and calls already belong to the recipient.
+  A copyable value takes no `move` marker.
+- You can still read copyable fields and borrow any field. You cannot move a
+  field or a borrowed parameter. Use `replace(&mut slot, next)` to install a
+  value of the same type and receive the old one. A slot can be a nested field.
+- A move happens when the argument is evaluated. Later arguments cannot use
+  that variable. An earlier borrow reserves it and prevents the move.
+- Assigning a new value to the whole variable makes it usable again. After
+  an `if`, every branch that continues must leave a value before you can use it.
+  The right side of `and` or `or` might run, so a move there counts too.
+- Every outer variable that has a value when the loop starts must have one
+  again on every path back to the condition. A move in the condition also
+  counts on the path out of the loop.
+
 ### Grammar
 
 ```ebnf
 file      = { import FN_END } { ( fn_decl | struct_decl | test ) FN_END } ;  (* FN_END: newline or end of file *)
 import    = "import" IDENT { "::" IDENT } [ "as" IDENT ] ;
-struct_decl = [ "export" ] "struct" IDENT "{" field { field } "}" ;
+struct_decl = [ "export" ] [ "move" ] "struct" IDENT "{" field { field } "}" ;
 field     = IDENT ":" type END ;
 test      = "test" STRING block ;
 fn_decl   = [ "export" ] "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
@@ -248,7 +288,7 @@ not       = "not" not | compare ;
 compare   = sum [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) sum ] ;
 sum       = product { ( "+" | "-" ) product } ;
 product   = unary { ( "*" | "/" | "%" ) unary } ;
-unary     = "-" unary | primary { "." IDENT } ;
+unary     = "-" unary | "move" IDENT | primary { "." IDENT } ;
 primary   = INT | STRING | "true" | "false" | IDENT | call | "(" expr ")" ;
 call      = [ IDENT ( "#" | "::" ) ] IDENT "(" [ args ] ")" ;
 args      = arg { "," arg } [ "," ] ;
@@ -285,6 +325,7 @@ package that is only tested needs no `main`.
 
 - `expect(actual, expected)` compares two values of one type, a struct field by field. The
   test ends at the first difference and names the full field path, such as `to.x`.
+  Checking a variable or field this way leaves its owner in place.
 - The expected value must be written out: a number, text, `true`, `false`, or a struct made
   of those. To check something that has no single answer, compare it yourself, as in
   `expect(sum == total, true)`.
@@ -375,8 +416,8 @@ fn main() {
 ### Declarations and names
 
 - The entry file needs `fn main()` with no parameters and no return type.
-- Function names are unique within each module. The prelude function `print`
-  cannot be redefined.
+- Function names are unique within each module. Functions and structs cannot
+  redefine `print`, `replace` or `expect`.
 - Functions may call each other in any order, including recursively.
 - A call names a function or constructs a struct. Variables have a separate namespace.
 - Parameters and `let` bindings are mutable except for read-only parameters (`&T`).
@@ -431,13 +472,14 @@ The parameter and argument must agree on how to pass a value.
 | Parameter | Argument | What the function can do |
 | --- | --- | --- |
 | `p: Pixel` | `pixel` | Change its own copy. |
+| `t: Tile` | `move tile` | Own the move-only tile. |
 | `p: &Pixel` | `&pixel` | Read the caller's pixel. |
 | `p: &mut Pixel` | `&mut pixel` | Read, change or replace the caller's pixel. |
 
 Borrow a variable or one of its fields, as in `invert(&mut pixel)` or
 `swap(&mut pixel.r, &mut pixel.b)`. A borrow lasts for one call. The function can
-pass it on with the same or less access. Reading a borrowed parameter as a
-value makes a copy. A borrow itself cannot be stored or returned.
+pass it on with the same or less access. Reading a borrowed parameter of
+copyable type as a value makes a copy. A borrow itself cannot be stored or returned.
 
 Each value argument keeps the value it had when evaluated. In
 `print(x, bump(&mut x), x)`, the first argument keeps the old value and the
@@ -449,7 +491,7 @@ disjoint, and the whole struct overlaps every field. For example, a call can bor
 `&mut line.from.x` and `&mut line.to.x` together. Borrowing `&line.to` alongside
 `&mut line.to.x` would overlap.
 
-`print` is the only prelude function. It takes one or more positional arguments
+`print` takes one or more positional arguments
 of type `Int`, `Bool`, or `String`. A single argument may be named `value`.
 It evaluates all arguments before writing any of them, separates the values
 with one space and ends the line with `\n`. It returns no value.

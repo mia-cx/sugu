@@ -418,6 +418,11 @@ impl Emitter<'_> {
                 let value = self.rvalue(value);
                 self.line(depth, &format!("{} = {value};", self.local(*dst)));
             }
+            Stmt::Replace { dst, place, next } => {
+                let slot = self.place(place);
+                self.line(depth, &format!("{} = {slot};", self.local(*dst)));
+                self.line(depth, &format!("{slot} = {};", self.operand(*next)));
+            }
             Stmt::SetField { place, value } => {
                 self.line(
                     depth,
@@ -567,7 +572,7 @@ impl Emitter<'_> {
 
     fn operand(&self, operand: Operand) -> String {
         match operand {
-            Operand::Local(id) => self.local(id),
+            Operand::Local(id) | Operand::Take(id) => self.local(id),
             Operand::Int(i32::MIN) => "INT32_MIN".into(),
             Operand::Int(n) if n < 0 => format!("({n})"),
             Operand::Int(n) => n.to_string(),

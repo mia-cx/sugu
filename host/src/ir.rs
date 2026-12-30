@@ -47,11 +47,12 @@ pub struct Struct {
     pub fields: Vec<(String, Ty)>,
     layout: Layout,
     pub depth: usize,
+    pub move_only: bool,
     pub fingerprint: crate::interface::Fingerprint,
 }
 
 impl Struct {
-    pub fn new(module: Rc<str>, name: String, fields: Vec<(String, Ty)>) -> Self {
+    pub fn new(module: Rc<str>, name: String, fields: Vec<(String, Ty)>, move_only: bool) -> Self {
         let empty = Layout::new::<()>();
         let add = |all: Layout, field: &(String, Ty)| {
             all.extend(field.1.layout())
@@ -60,7 +61,7 @@ impl Struct {
         };
         let layout = fields.iter().fold(empty, add).pad_to_align();
         let mut depth = 1;
-        let mut key = format!("{module}::{name}").into_bytes();
+        let mut key = format!("{module}::{name} {move_only}").into_bytes();
         for (field, ty) in &fields {
             key.extend_from_slice(format!(" {field}: {ty}").as_bytes());
             if let Ty::Struct(child) = ty {
@@ -74,6 +75,7 @@ impl Struct {
             fields,
             layout,
             depth,
+            move_only,
             fingerprint: crate::cache::sha256(&[&key]),
         }
     }
@@ -92,6 +94,11 @@ pub enum Ty {
 }
 
 impl Ty {
+    /// Only a whole owner can supply a value of this type.
+    pub fn move_only(&self) -> bool {
+        matches!(self, Ty::Struct(def) if def.move_only)
+    }
+
     /// The space a value takes in native programs on 64-bit machines, as a C
     /// compiler lays it out.
     pub fn layout(&self) -> Layout {
@@ -195,6 +202,8 @@ pub enum Callee {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Operand {
     Local(LocalId),
+    /// Transfer the contents of an owned slot, leaving it uninitialized.
+    Take(LocalId),
     Int(i32),
     Bool(bool),
     Str(StrId),
@@ -282,6 +291,12 @@ pub enum Stmt {
         place: Place,
         value: Operand,
     },
+    /// Give the old value to a fresh local and leave the slot initialized.
+    Replace {
+        dst: LocalId,
+        place: Place,
+        next: Operand,
+    },
     /// A call whose result, if any, is discarded.
     Call {
         callee: Callee,
@@ -352,7 +367,7 @@ impl Function {
 
     pub fn operand_ty(&self, operand: Operand) -> Ty {
         match operand {
-            Operand::Local(id) => self.locals[id].ty.clone(),
+            Operand::Local(id) | Operand::Take(id) => self.locals[id].ty.clone(),
             Operand::Int(_) => Ty::Int,
             Operand::Bool(_) => Ty::Bool,
             Operand::Str(_) => Ty::String,

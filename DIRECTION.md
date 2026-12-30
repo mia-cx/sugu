@@ -112,13 +112,14 @@ Stage 1 of the [build plan](docs/build-plan.md) is done, and
 owned data, is under way.
 
 - **Language.** Programs span several modules and use numbers, text, booleans, nested
-  structs and borrows for the length of a call. Moves are in review. Lists, freeing,
+  structs, borrows for the length of a call, and structs with a single owner. Lists, freeing,
   decimals, `match` and failures with `try` don't exist yet. The
   [alpha contract](docs/alpha.md) says exactly what works.
 - **Tools.** One program checks, runs, builds, formats and tests, and gives agents errors
   and interfaces as data. `sugu test --faults` shows what tests miss.
 - **Running.** An interpreter is the reference. Release builds go through C. Both must
-  agree. A fuzzer that compares them with a separate model of the rules is in review.
+  agree, and a [fuzzer](fuzz/README.md) compares them with a separate model of the rules.
+  Modules that only calculate run without the C library.
 - **Embedding.** Rust programs can run Sugu functions with limits on work and memory. It
   is a [prototype](docs/embedding.md) and not a sandbox.
 - **Not started:** Sugu's own code generator, JIT, permissions, plugins, web, Windows, and
@@ -127,8 +128,8 @@ owned data, is under way.
 ## Immediate priority
 
 Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29:
-moves, then one owned list together with its freeing, then text and the first library
-functions. After that, measure again whether Sugu saves tokens.
+one owned list together with its freeing, then text, with a standard library that grows
+alongside. After that, measure again whether Sugu saves tokens.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.
 

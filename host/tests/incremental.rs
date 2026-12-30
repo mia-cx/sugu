@@ -65,6 +65,31 @@ impl Drop for Project {
 }
 
 #[test]
+fn a_new_ownership_rule_rechecks_a_caller_that_only_knows_the_factory() {
+    let project = Project::new("move");
+    project.write(
+        "main.sg",
+        "import lib\nfn main() { let t = lib#make()\nlet u = t\nprint(u.n) }",
+    );
+    project.write(
+        "lib.sg",
+        "import tile\nexport fn make() -> tile::T { return tile::T(n: 1) }",
+    );
+    project.write("tile.sg", "export struct T { n: Int }");
+    assert!(project.check(COMPILER, true).status.success());
+    project.write("tile.sg", "export move struct T { n: Int }");
+    project.compare("the same layout now has one owner");
+    let errors = String::from_utf8(project.check(COMPILER, true).stdout).unwrap();
+    assert!(errors.contains("move-required"), "{errors}");
+    project.write(
+        "main.sg",
+        "import lib\nfn main() { let t = lib#make()\nlet u = move t\nprint(u.n) }",
+    );
+    assert!(project.check(COMPILER, true).status.success());
+    project.compare("move-only declaration reread from its interface");
+}
+
+#[test]
 fn field_types_invalidate_callers_and_unused_declarations() {
     let project = Project::new("nested");
     project.write(
