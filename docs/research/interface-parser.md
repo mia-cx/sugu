@@ -5,7 +5,9 @@ The [parser using `try`](interface-parser/parse.sg) and the [original
 parser](interface-parser/before.sg) both agreed with the compiler on all 22
 inputs, interpreted and native. The rewrite removed seven checks of a shared
 error field and added six source tokens. On the three valid modules we timed,
-the rewrite took about 24% longer natively.
+the rewrite originally took about 24% longer natively. [Changing how native
+functions return large results](#why-the-native-parser-slowed-down) reduced
+the gap on the text module to 4% with GCC 14.
 
 With `try`, a helper can return the first error immediately. In the original
 parser, forgetting to check the error in a loop could leave it reading the
@@ -126,6 +128,53 @@ Each column uses one warm-up batch and the median of nine further batches.
   measures 1,000 calls returning the input string unchanged through the
   same API. It includes argument and result conversion. The interpreter
   column includes that overhead, which was below 0.3 µs in the echo test.
+
+## Why the native parser slowed down
+
+The cost was in returning large values. On Linux amd64 a token occupies 24
+bytes and a `Result<Token, String>` occupies 32. GCC 14 stored a 16-byte
+piece of the payload at offset 8 and immediately loaded 16 bytes at offsets
+0 and 16 to return the whole result. Both loads straddled earlier stores.
+Callgrind counted only 0.24% more instructions for the rewrite over 5,000
+parses of the text module. Instruction count misses the wait for those loads.
+
+Moving the tag to the end alone saved about 4 ms per batch. Having
+`require` return a Boolean and read the token only on failure saved less
+than 1 ms. The larger gain came from returning the tag in a register and
+writing just the active field into the caller's space. Native functions now
+do this for results and options larger than 16 bytes.
+
+| 5,000 parses of the text module | Original parser | With `try`, old returns | With `try`, separate tag |
+| --- | ---: | ---: | ---: |
+| GCC 14.2 | 46.76 ms | 58.05 ms | 48.59 ms |
+| Clang 19.1 | 35.78 ms | 41.59 ms | 39.38 ms |
+
+These are medians of 11 batches after warm-up on the same machine and core
+as above, alternating run order. With GCC's `-fstack-usage`, the frame of
+`parseInterface` fell from 2,976 to 2,256 bytes and `members` from 1,056
+to 704. The three [speed programs](../../bench/README.md) produced identical
+Clang binaries. In the 50,000-line benchmark, 11 alternating one-line edits
+and cached rebuilds with GCC took a median 660 ms before and 652 ms after.
+
+### Three levels of `try`
+
+Build [the small program](interface-parser/chain.sg) and [its plain
+equivalent](interface-parser/plain.sg) with `sugu build`. Both print
+`219999965` over 20 million inputs. Each wrapper adds one so it has work
+to do on success. Before this change GCC took 451 ms for the chain. Its
+estimate in Sugu was 152 bytes per wrapper, too large for inlining. Writing
+the two return constructors straight into the caller's slot brings the
+estimate to 96 bytes, exactly the existing cutoff.
+
+With the wrappers inlined, GCC took 17.87 ms against 16.93 ms plain, and
+Clang 13.81 ms against 13.77 ms. The gap on GCC varied around 5%. A
+blanket 5% bound doesn't hold. Remove the three additions and both programs
+print `159999965`. Clang still took about 10.5 ms each, but GCC took
+18.59 ms against 10.57 ms. In `objdump -d` all three calls and the tag
+checks are gone. The larger `main` still checks the stack in the loop, and
+GCC uses signed remainder instructions where it proved the plain input
+nonnegative. Removing the stack check in an isolated measurement still
+took 15.96 ms. The compiler keeps the check.
 
 ## Where the language got in the way
 

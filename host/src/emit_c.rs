@@ -540,8 +540,15 @@ fn prototype<'a>(
     ret: Option<&Ty>,
     types: impl Iterator<Item = (&'a Ty, &'a Mode)>,
 ) -> String {
-    let ret = ret.map_or(Cow::Borrowed("void"), c_type);
     let mut params = String::new();
+    let ret = match ret {
+        Some(ty) if ty.split_return() => {
+            let _ = write!(params, "{} *restrict out, ", c_type(ty));
+            Cow::Borrowed("bool")
+        }
+        Some(ty) => c_type(ty),
+        None => Cow::Borrowed("void"),
+    };
     for (id, (ty, mode)) in types.enumerate() {
         let (qualifier, pointer) = match mode {
             Mode::Value => ("", ""),
@@ -567,7 +574,14 @@ fn linkage(function: &Function) -> &'static str {
 fn emit_function(c: &mut String, prefix: &str, name: &str, function: &Function, counted: bool) {
     let signature = signature(prefix, name, function);
     let _ = writeln!(c, "{}{signature} {{", linkage(function));
+    if function.ret.as_ref().is_some_and(Ty::split_return) {
+        // A function that only returns None writes no payload.
+        c.push_str("    (void)out;\n");
+    }
     for (id, local) in function.locals.iter().enumerate() {
+        if local.return_failed.is_some() {
+            continue;
+        }
         if id >= function.param_modes.len() {
             let zero = match local.ty {
                 Ty::Int => "0",
@@ -732,6 +746,43 @@ impl Emitter<'_> {
                 // dropped before a loop runs its initializer again. A nested
                 // call can also refill a slot the previous call just cleared.
                 let first = !std::mem::replace(&mut self.written[*dst], true);
+                let local = &self.function.locals[*dst];
+                if let Rvalue::Variant { value, .. } = value
+                    && let Some(failed) = local.return_failed
+                {
+                    if let Some(op) = value {
+                        self.line(
+                            depth,
+                            &format!("out->f{} = {};", usize::from(failed), self.owned(*op)),
+                        );
+                    }
+                    return;
+                }
+                if let Rvalue::Call {
+                    callee,
+                    args,
+                    span,
+                    reassign,
+                } = value
+                    && local.ty.split_return()
+                {
+                    let slot = self.local(*dst);
+                    if !reassign {
+                        let call = self.call(callee, args, *span, Some(&slot));
+                        self.line(depth, &format!("{slot}.failed = {call};"));
+                        return;
+                    }
+                    let name = c_type(&local.ty);
+                    let call = self.call(callee, args, *span, Some("next"));
+                    self.line(depth, &format!("{{ {name} next = {{0}};"));
+                    self.line(depth + 1, &format!("next.failed = {call};"));
+                    if managed(&local.ty, self.counted) && !self.moved.contains(dst) {
+                        self.line(depth + 1, &format!("drop_{name}(&{slot});"));
+                    }
+                    self.line(depth + 1, &format!("{slot} = next;"));
+                    self.line(depth, "}");
+                    return;
+                }
                 if self.moved.contains(dst)
                     || cleared.contains(dst)
                     || (first && !self.moved.is_empty())
@@ -757,7 +808,7 @@ impl Emitter<'_> {
                 self.store(depth, &slot, &ty, &Rvalue::Use(*value));
             }
             Stmt::Call { callee, args, span } => {
-                let call = self.call(callee, args, *span);
+                let call = self.call(callee, args, *span, None);
                 self.line(depth, &format!("{call};"));
             }
             Stmt::Print(values) => {
@@ -799,23 +850,42 @@ impl Emitter<'_> {
             Stmt::Break => self.line(depth, "break;"),
             Stmt::Continue => self.line(depth, "continue;"),
             Stmt::Return(None) => self.line(depth, "return;"),
-            Stmt::Return(Some(value)) => {
-                // An owned result transfers its reference. A borrowed
-                // parameter belongs to the caller even after this return.
-                let value = match *value {
-                    Operand::Local(id)
-                        if matches!(
-                            self.function.param_modes.get(id),
-                            Some(Mode::Read | Mode::Mut)
-                        ) =>
-                    {
-                        self.owned(*value)
-                    }
-                    _ => self.operand(*value),
-                };
-                self.line(depth, &format!("return {value};"));
-            }
+            Stmt::Return(Some(value)) => self.return_value(depth, *value),
         }
+    }
+
+    fn return_value(&mut self, depth: usize, value: Operand) {
+        let borrowed = matches!(value, Operand::Local(id)
+            if matches!(self.function.param_modes.get(id), Some(Mode::Read | Mode::Mut)));
+        if let Some(ty @ Ty::Variant(types)) = &self.function.ret
+            && ty.split_return()
+        {
+            let (Operand::Local(id) | Operand::Take(id)) = value else {
+                unreachable!()
+            };
+            if let Some(failed) = self.function.locals[id].return_failed {
+                self.line(depth, &format!("return {failed};"));
+                return;
+            }
+            // A saved variant still needs its active field transferred.
+            // A borrowed parameter keeps its own reference as well.
+            let slot = self.local(id);
+            if borrowed && self.counted && ty.has_text() {
+                self.line(depth, &format!("(void)retain_{}(&{slot});", c_type(ty)));
+            }
+            self.line(depth, &format!("if (!{slot}.failed) out->f0 = {slot}.f0;"));
+            if types.error.is_some() {
+                self.line(depth, &format!("else out->f1 = {slot}.f1;"));
+            }
+            self.line(depth, &format!("return {slot}.failed;"));
+            return;
+        }
+        let value = if borrowed {
+            self.owned(value)
+        } else {
+            self.operand(value)
+        };
+        self.line(depth, &format!("return {value};"));
     }
 
     fn rvalue(&self, rvalue: &Rvalue) -> String {
@@ -913,18 +983,23 @@ impl Emitter<'_> {
                 )
             }
             Rvalue::Not(operand) => format!("!{}", self.operand(*operand)),
-            Rvalue::Call { callee, args, span } => self.call(callee, args, *span),
+            Rvalue::Call {
+                callee, args, span, ..
+            } => self.call(callee, args, *span, None),
         }
     }
 
     /// Arguments are operands without side effects, so checking the depth among
     /// them is the same as checking it before the call.
-    fn call(&self, callee: &Callee, args: &[Argument], span: Offset) -> String {
+    fn call(&self, callee: &Callee, args: &[Argument], span: Offset, out: Option<&str>) -> String {
         let Callee::Fn(index) = callee else {
             unreachable!("the CLI registers no host functions")
         };
         let func = &self.function.callees[*index];
         let mut arguments = String::new();
+        if let Some(out) = out {
+            let _ = write!(arguments, "&{out}, ");
+        }
         for arg in args {
             match arg {
                 Argument::Value(value) => arguments.push_str(&self.owned(*value)),

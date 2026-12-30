@@ -1,0 +1,29 @@
+// The old value may also be an argument of the call replacing it.
+fn next(old: Result<String, String>) -> Result<String, String> {
+    return Ok(try old + "!")
+}
+
+fn swap(slot: &mut Result<String, String>) -> Result<String, String> {
+    let saved = slot
+    slot = Err("discard " + "me")
+    return saved
+}
+
+fn read(slot: &Result<String, String>) -> Result<String, String> {
+    return slot
+}
+
+fn main() {
+    let r: Result<String, String> = Ok("a" + "b")
+    r = next(r)
+    r = swap(&mut r)
+    r = read(&r)
+    for i in 0..2 {
+        r = next(r)
+        match r {
+            Ok(text) => print(text)
+            Err(message) => print(message)
+        }
+        r = Err("not " + "here")
+    }
+}
