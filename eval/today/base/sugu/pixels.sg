@@ -15,12 +15,12 @@ export move struct Pixels {
 
 /// A new image with every pixel set to one RGBA colour.
 export fn create(size: Size, red: Int, green: Int, blue: Int, alpha: Int) -> Pixels {
+    let levels = [level(red), level(green), level(blue), level(alpha)]
     let channels: Array<Int> = []
     for pixel in 0..size.width * size.height {
-        Array#push(&mut channels, level(red))
-        Array#push(&mut channels, level(green))
-        Array#push(&mut channels, level(blue))
-        Array#push(&mut channels, level(alpha))
+        for value in &levels {
+            Array#push(&mut channels, value)
+        }
     }
     return Pixels(size: size, channels: move channels)
 }
