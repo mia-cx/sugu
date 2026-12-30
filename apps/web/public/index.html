@@ -452,9 +452,10 @@ colorize()
 function focusHeight(){
  const i=source.value.indexOf('height = ')
  source.focus({preventScroll:true})
+ if(i<0)return
  const lines=text=>text.split('\n').length
  source.scrollTo(0,(lines(source.value.slice(0,i))-4)*source.scrollHeight/lines(source.value))
- if(i>=0)source.setSelectionRange(i+9,i+9+source.value.slice(i+9).match(/^-?\d*/)[0].length)
+ source.setSelectionRange(i+9,i+9+source.value.slice(i+9).match(/^-?\d*/)[0].length)
 }
 function showEditor(open){
  demo.hidden=!open
