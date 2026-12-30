@@ -44,8 +44,8 @@ meaning between versions; messages can change.
 | `invalid-move` | Only an owned, noncopyable variable can move. To take a field or borrowed value, replace it. |
 | `moved-value` | This variable has already given up its value. Assign a new one before using it again. |
 | `recursive-struct` | A struct cannot contain itself, even through other structs. |
-| `struct-depth` | Structs, results, options and arrays can nest at most 32 levels deep. |
-| `needs-allocator` | With `--no-alloc`, code cannot create text or own, grow or free an array. Reading text and borrowed arrays is allowed. |
+| `struct-depth` | Structs, results, options, arrays and maps can nest at most 32 levels deep. |
+| `needs-allocator` | With `--no-alloc`, code cannot create text or own, grow or free an array or map. Reading text and borrowed collections is allowed. |
 | `unknown-field` | This type has no field with that name. |
 | `missing-field` | Give a value for every field when creating a struct. |
 | `duplicate-field` | Give each field a value only once. |
@@ -65,6 +65,6 @@ meaning between versions; messages can change.
 | `duplicate-argument` | The call gives one parameter two values. |
 | `positional-after-named` | Arguments without a name come before named ones. |
 | `argument-mode` | Match the parameter's `&` or `&mut` at the call. Pass ordinary values without either marker. |
-| `invalid-borrow` | Only parameters can have borrowed types. Pass a variable, field or array element at the call. |
+| `invalid-borrow` | Only parameters can have borrowed types. Pass a variable, field, array element or map entry at the call. |
 | `read-only` | A parameter borrowed with `&` cannot be changed or passed on with `&mut`. |
 | `borrow-conflict` | A mutable borrow needs exclusive access during the call. Later arguments can read a reserved variable but cannot change it. |

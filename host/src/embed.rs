@@ -137,12 +137,13 @@ impl Runtime {
     /// Copying a struct of more than 8 values costs one more per 8 further ones,
     /// and so does a constructor, call or `print` with more than 8 of them.
     /// Building, comparing, printing or exporting text costs one per started
-    /// 64 bytes. Joining strings also costs one per part.
+    /// 64 bytes. Joining strings also costs one per part. Map searches cost
+    /// one per key compared, plus the text cost for equal-length strings.
     pub fn set_fuel(&mut self, fuel: u64) {
         self.fuel = fuel;
     }
 
-    /// Bounds live array storage and computed text in each subsequent call.
+    /// Bounds live arrays, maps and computed text in each subsequent call.
     pub fn set_heap_limit(&mut self, bytes: usize) {
         self.heap_limit = bytes;
     }

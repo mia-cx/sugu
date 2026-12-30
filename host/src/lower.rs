@@ -1735,7 +1735,7 @@ impl<'a> FnLower<'a> {
             return Err(error(
                 Code::InvalidBorrow,
                 base.span,
-                "borrow a variable, field or array element",
+                "borrow a variable, field, array element or map entry",
             ));
         };
         self.variable(name, base.span)
