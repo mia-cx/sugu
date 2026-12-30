@@ -445,7 +445,11 @@ fn swapping_a_folder_for_a_link_never_writes_outside() {
         for output in outputs {
             let printed = text(&output.stdout);
             for wanted in ["Ok", "Disallowed"] {
-                assert!(printed.lines().any(|line| line == wanted), "no {wanted}");
+                let mut counts = std::collections::BTreeMap::new();
+                printed
+                    .lines()
+                    .for_each(|line| *counts.entry(line).or_insert(0) += 1);
+                assert!(counts.contains_key(wanted), "no {wanted}: {counts:?}");
             }
         }
     });
