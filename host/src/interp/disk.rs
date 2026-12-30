@@ -16,7 +16,10 @@ unsafe extern "C" {
 // A wrong number here would follow links without a word, so only checked ones count.
 #[cfg(not(any(
     target_os = "macos",
-    all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))
+    all(
+        target_os = "linux",
+        any(target_arch = "x86_64", target_arch = "aarch64")
+    )
 )))]
 compile_error!("check the numbers in this file for this target, then add it here");
 

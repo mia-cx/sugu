@@ -40,6 +40,9 @@ jobs:
           components: clippy
       - run: cargo clippy --features direct --bin sugu -- -D warnings
       - run: cargo test --features direct --bin sugu --test direct
+      # The other jobs cover these on Linux.
+      - if: runner.os == 'macOS'
+        run: cargo test --test files --test input
       - if: runner.os == 'Linux'
         run: sh bench/direct-size.sh
 
