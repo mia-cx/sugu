@@ -23,6 +23,8 @@ meaning between versions; messages can change.
 | `stray-docs` | `///` documents the declaration below it. Use `//` for other comments. |
 | `invalid-integer` | Whole numbers are written with digits only, without a leading zero. |
 | `integer-range` | Int holds -2147483648 to 2147483647. |
+| `invalid-float` | Decimal numbers are written like `1.5`, `2e10` or `1.5e-7`. |
+| `float-range` | Float holds numbers up to about 1.8e308, and the smallest above zero is about 5e-324. |
 | `unterminated-string` | A string ends with `"` on the line where it starts. |
 | `invalid-string` | The string has an unknown escape or a NUL character. |
 | `late-import` | Imports go above every declaration. |

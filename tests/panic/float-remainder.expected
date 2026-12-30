@@ -1,0 +1,7 @@
+status 101
+--- stdout
+before
+--- stderr
+panic: division by zero
+  at {program}:6:15
+before

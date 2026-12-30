@@ -945,7 +945,8 @@ impl<'a> FnLower<'a> {
         let (dst, ty) = (named.place.root, named.ty);
         let (mut rvalue, value_ty) = self.rvalue(value, Some(&ty), out)?;
         if ty != value_ty {
-            let message = format!("cannot assign {} to `{name}`, which is {}", value_ty, ty);
+            let hint = float_hint(&ty, &value_ty, value);
+            let message = format!("cannot assign {value_ty} to `{name}`, which is {ty}{hint}");
             return Err(error(Code::TypeMismatch, value.span, message));
         }
         self.moved.remove(&dst);
@@ -973,9 +974,9 @@ impl<'a> FnLower<'a> {
                 if let Some(declared) = declared_ty
                     && declared != value_ty
                 {
+                    let hint = float_hint(&declared, &value_ty, value);
                     let message = format!(
-                        "`{name}` is declared as {}, but its value is {}",
-                        declared, value_ty
+                        "`{name}` is declared as {declared}, but its value is {value_ty}{hint}"
                     );
                     return Err(error(Code::TypeMismatch, value.span, message));
                 }

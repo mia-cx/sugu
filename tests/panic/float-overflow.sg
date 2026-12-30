@@ -1,0 +1,7 @@
+// overflow
+fn main() {
+    let one = 1.0
+    let large = 1.7976931348623157e308
+    print("before")
+    print(large * (one + one))
+}
