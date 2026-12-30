@@ -1080,6 +1080,16 @@ impl Parser {
     fn call(&mut self) -> PResult<Expr> {
         let span = self.span();
         let callee = Box::new(self.callee()?);
+        if self.peek() == &Tok::Lt
+            && callee.name == "decode"
+            && let Some((alias, _)) = &callee.qualifier
+            && self
+                .imports
+                .iter()
+                .any(|import| import.name == *alias && import.path == ["std", "json"])
+        {
+            return Err(self.error(Code::TypeMismatch, crate::diag::JSON_TARGET));
+        }
         self.expect(Tok::LParen, "`(`")?;
         let mut args: Vec<Arg> = Vec::new();
         while *self.peek() != Tok::RParen {

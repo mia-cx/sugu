@@ -1,0 +1,10 @@
+status 0
+--- stdout
+ok
+next 50.0
+9 $[0].name: expected String, got number
+10 $[0].name: expected String, got missing
+7 expected a value
+15 $[0].name: expected String, got missing
+x 0 0
+y 1 1

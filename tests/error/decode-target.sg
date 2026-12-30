@@ -1,0 +1,5 @@
+import std::json as j
+
+fn main() {
+    let n = j#decode<Int>("42")
+}

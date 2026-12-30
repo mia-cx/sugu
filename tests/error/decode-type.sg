@@ -1,0 +1,19 @@
+import std::json
+
+enum Color {
+    Red
+}
+
+struct Label {
+    color: Color
+}
+
+move struct Issue {
+    labels: Array<Label>
+}
+
+fn load(text: String) -> Result<Issue, json::Error> {
+    return json#decode(text)
+}
+
+fn main() {}

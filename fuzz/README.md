@@ -19,6 +19,10 @@ seed, and shows the program.
 [direct.py](direct.py) stands on its own. It compares the direct generator with the
 interpreter, and runs on Apple silicon too.
 
+[decode.py](decode.py) stands on its own, too. It decodes random JSON documents into random
+types and compares every value, or the place and reason of the error, with a model of the
+[rules](../docs/research/json-decode.md). The model was written before the decoder.
+
 Only Sugu, the C compiler and the programs they make are started, each with a limit on
 time, memory and the size of files, in a temporary folder that is removed afterwards. It
 needs Python 3.11 or newer on Linux, and Cargo.
