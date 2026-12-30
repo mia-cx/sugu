@@ -6,7 +6,7 @@
 
 use crate::ir::{
     Argument, BinOp, Callee, Function, Mode, Module, Operand, Place, Program, Rvalue, Step, Stmt,
-    Symbol, Ty,
+    Symbol, TextOp, Ty,
 };
 use crate::lower::Interfaces;
 
@@ -194,6 +194,32 @@ impl Checker<'_> {
 
     fn rvalue(&self, rvalue: &Rvalue) -> Result<Ty, String> {
         match rvalue {
+            Rvalue::Text(op, _) => {
+                let string = |v| expect(Ty::String, self.operand(v)?, "text");
+                let int = |v| expect(Ty::Int, self.operand(v)?, "integer");
+                match *op {
+                    TextOp::Len(s) => string(s)?,
+                    TextOp::ByteAt(s, i) => {
+                        string(s)?;
+                        int(i)?;
+                    }
+                    TextOp::Slice(s, a, b) => {
+                        string(s)?;
+                        int(a)?;
+                        int(b)?;
+                    }
+                    TextOp::FromInt(n) => int(n)?,
+                    TextOp::Join(ref place, sep) => {
+                        expect(Ty::String, self.item(place)?, "joined element")?;
+                        string(sep)?;
+                    }
+                    TextOp::Concat(a, b) | TextOp::Equal(a, b, _) => {
+                        string(a)?;
+                        string(b)?;
+                    }
+                }
+                Ok(op.result())
+            }
             Rvalue::EmptyArray(item, _) => Ok(Ty::Array(item.clone().into())),
             Rvalue::Len(place) => self.item(place).map(|_| Ty::Int),
             Rvalue::CopyArray { place, .. } => {

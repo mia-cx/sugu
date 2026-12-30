@@ -1,0 +1,20 @@
+fn label(n: Int) -> String {
+    return "N" + String#fromInt(value: n)
+}
+
+fn change(s: &mut String) -> Int {
+    s = "changed"
+    return 3
+}
+
+fn main() {
+    let s = "Aé🐈"
+    print(String#len(s), String#byteAt(s, 1), String#byteAt(index: 2, text: s))
+    print(String#slice(s, 1, 3), String#slice(end: 7, text: s, start: 3))
+    print(String#slice(s, 7, 7) == "", "é" != "é", "🐈" == String#slice(s, 3, 7))
+    let parts = [label(-2147483648), "", String#fromInt(0), label(2147483647)]
+    print(String#join(&parts, "·"))
+    let none: Array<String> = []
+    print(String#join(&none, "!") == "", label(3) != label(4))
+    print(String#slice(s, 0, change(&mut s)), s)
+}

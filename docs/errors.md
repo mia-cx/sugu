@@ -45,7 +45,7 @@ meaning between versions; messages can change.
 | `moved-value` | This variable has already given up its value. Assign a new one before using it again. |
 | `recursive-struct` | A struct cannot contain itself, even through other structs. |
 | `struct-depth` | Structs and arrays can nest at most 32 levels deep. |
-| `needs-allocator` | With `--no-alloc`, code cannot own, grow or free an array. A borrowed read is allowed. |
+| `needs-allocator` | With `--no-alloc`, code cannot create text or own, grow or free an array. Reading text and borrowed arrays is allowed. |
 | `unknown-field` | This type has no field with that name. |
 | `missing-field` | Give a value for every field when creating a struct. |
 | `duplicate-field` | Give each field a value only once. |

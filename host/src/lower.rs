@@ -11,7 +11,7 @@ use crate::diag::{Code, Diagnostic, Span};
 use crate::interface::{Interface, Signature};
 use crate::ir::{
     Argument, BinOp, Callee, Function, HostSig, Local, LocalId, MAX_FRAME, Mode, Module, Offset,
-    Operand, Place, Rvalue, Step, Stmt, Struct, Symbol, Ty,
+    Operand, Place, Rvalue, Step, Stmt, Struct, Symbol, TextOp, Ty,
 };
 
 /// Boxed, because every nested expression keeps room for one on the stack.
@@ -386,6 +386,11 @@ fn field(ty: &Ty, name: &str, span: Span) -> LResult<(usize, Ty)> {
 fn indexed(ty: Ty, span: Span) -> LResult<Ty> {
     match ty {
         Ty::Array(item) => Ok((*item).clone()),
+        Ty::String => Err(error(
+            Code::TypeMismatch,
+            span,
+            "use `String#byteAt(text, index)` to read a UTF-8 byte",
+        )),
         _ => Err(error(
             Code::TypeMismatch,
             span,
@@ -495,6 +500,10 @@ fn is_array_call(callee: &ast::Callee) -> bool {
     !callee.is_type && matches!(&callee.qualifier, Some((name, _)) if name == "Array")
 }
 
+fn is_string_call(callee: &ast::Callee) -> bool {
+    !callee.is_type && matches!(&callee.qualifier, Some((name, _)) if name == "String")
+}
+
 /// What a name stands for.
 #[derive(Clone)]
 struct Named {
@@ -553,7 +562,7 @@ impl<'a> FnLower<'a> {
 
     fn finish_temps(&mut self, out: &mut Vec<Stmt>, keep: Option<Operand>) {
         for id in self.temps.drain(..).rev() {
-            if keep != Some(Operand::Take(id)) {
+            if keep != Some(Operand::Take(id)) && keep != Some(Operand::Local(id)) {
                 out.push(Stmt::Drop(id));
             }
         }
@@ -687,7 +696,9 @@ impl<'a> FnLower<'a> {
                 let value = match (value, &self.sig.ret) {
                     (None, None) => None,
                     (Some(value), Some(ret)) => {
-                        let (operand, ty) = self.value_before(value, false, Some(ret), out)?;
+                        // The result must own its text before local owners are released.
+                        let (operand, ty) =
+                            self.value_before(value, ret.has_text(), Some(ret), out)?;
                         if ty != *ret {
                             let message =
                                 format!("`{name}` returns {}, but this value is {}", ret, ty);
@@ -884,6 +895,14 @@ impl<'a> FnLower<'a> {
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<()> {
+        if is_string_call(callee) {
+            let (value, ty) = self.string_call(callee, args, span, out)?;
+            out.push(Stmt::Assign {
+                dst: self.discard(ty),
+                value,
+            });
+            return Ok(());
+        }
         if is_array_call(callee) {
             if let Some((value, ty)) = self.array_call(callee, args, span, out)? {
                 let dst = self.discard(ty);
@@ -911,7 +930,7 @@ impl<'a> FnLower<'a> {
         let ignored = sig
             .ret
             .clone()
-            .filter(|ty| matches!(ty, Ty::Struct(_) | Ty::Array(_)));
+            .filter(|ty| matches!(ty, Ty::Struct(_) | Ty::Array(_) | Ty::String));
         out.push(match ignored {
             Some(ty) => Stmt::Assign {
                 dst: self.discard(ty),
@@ -1554,6 +1573,50 @@ impl<'a> FnLower<'a> {
         Ok((Rvalue::Use(Operand::Take(root)), ty))
     }
 
+    fn string_call(
+        &mut self,
+        callee: &ast::Callee,
+        args: &[Arg],
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<(Rvalue, Ty)> {
+        let text = ("text".into(), Ty::String);
+        let name = callee.name.as_str();
+        let params = match name {
+            "len" => vec![text],
+            "byteAt" => vec![text, ("index".into(), Ty::Int)],
+            "slice" => vec![text, ("start".into(), Ty::Int), ("end".into(), Ty::Int)],
+            "join" => vec![
+                ("parts".into(), Ty::Array(Ty::String.into())),
+                ("separator".into(), Ty::String),
+            ],
+            "fromInt" => vec![("value".into(), Ty::Int)],
+            _ => {
+                return Err(error(
+                    Code::UnknownFunction,
+                    span,
+                    format!("no string function named `{name}`"),
+                ));
+            }
+        };
+        let mut modes = [Mode::Value; 3];
+        if name == "join" {
+            modes[0] = Mode::Read;
+        }
+        let args = self.arguments(callee, &params, &modes, args, span, out)?;
+        use Argument::{Borrow, Value};
+        let op = match (name, args.as_slice()) {
+            ("len", [Value(s)]) => TextOp::Len(*s),
+            ("byteAt", [Value(s), Value(i)]) => TextOp::ByteAt(*s, *i),
+            ("slice", [Value(s), Value(a), Value(b)]) => TextOp::Slice(*s, *a, *b),
+            ("join", [Borrow { place, .. }, Value(sep)]) => TextOp::Join(place.clone(), *sep),
+            ("fromInt", [Value(n)]) => TextOp::FromInt(*n),
+            _ => unreachable!("checked string arguments"),
+        };
+        let ty = op.result();
+        Ok((Rvalue::Text(op, Offset::between(self.origin, span)), ty))
+    }
+
     fn array_call(
         &mut self,
         callee: &ast::Callee,
@@ -1711,6 +1774,9 @@ impl<'a> FnLower<'a> {
             ExprKind::Binary(op, lhs, rhs) => self.binary(*op, lhs, rhs, span, out)?,
             ExprKind::Call { callee, args } => {
                 let name = &callee.name;
+                if is_string_call(callee) {
+                    return self.string_call(callee, args, span, out);
+                }
                 if is_array_call(callee) {
                     return self.array_call(callee, args, span, out)?.ok_or_else(|| {
                         error(Code::NoValue, span, "`Array#push` returns no value")
@@ -1831,23 +1897,30 @@ impl<'a> FnLower<'a> {
             ast::BinOp::And | ast::BinOp::Or => unreachable!("lowered by short_circuit"),
         };
         let equality = matches!(op, BinOp::Eq | BinOp::Ne);
+        if lhs_ty == Ty::String && rhs_ty == Ty::String && (equality || op == BinOp::Add) {
+            let op = if equality {
+                TextOp::Equal(lhs, rhs, op == BinOp::Eq)
+            } else {
+                TextOp::Concat(lhs, rhs)
+            };
+            let ty = op.result();
+            return Ok((Rvalue::Text(op, Offset::between(self.origin, span)), ty));
+        }
         let valid = if equality {
             lhs_ty == rhs_ty && matches!(lhs_ty, Ty::Int | Ty::Bool)
         } else {
             lhs_ty == Ty::Int && rhs_ty == Ty::Int
         };
         if !valid {
-            let strings = equality && lhs_ty == Ty::String && rhs_ty == Ty::String;
-            let code = if strings {
-                Code::UnsupportedFeature
-            } else {
-                Code::TypeMismatch
-            };
-            let message = if strings {
-                format!("`{symbol}` on String is not supported in this alpha")
+            let message = if op == BinOp::Add
+                && matches!(
+                    (&lhs_ty, &rhs_ty),
+                    (Ty::String, Ty::Int) | (Ty::Int, Ty::String)
+                ) {
+                "use `String#fromInt` to turn the Int into a String before adding".into()
             } else if equality {
                 format!(
-                    "`{symbol}` compares two Int or two Bool values, found {} and {}",
+                    "`{symbol}` compares two Int, two Bool or two String values, found {} and {}",
                     lhs_ty, rhs_ty
                 )
             } else {
@@ -1856,7 +1929,7 @@ impl<'a> FnLower<'a> {
                     lhs_ty, rhs_ty
                 )
             };
-            return Err(error(code, span, message));
+            return Err(error(Code::TypeMismatch, span, message));
         }
         let span = Offset::between(self.origin, span);
         Ok((Rvalue::Binary { op, lhs, rhs, span }, ty))

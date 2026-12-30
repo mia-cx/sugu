@@ -132,11 +132,13 @@ impl Runtime {
     /// statement and loop iteration costs one unit. Removing an element
     /// costs one more per group of up to 64 elements shifted. Copying an
     /// array costs one more per element and per field, including nested fields.
+    /// Building, comparing, printing or exporting text costs one per started
+    /// 64 bytes. Joining strings also costs one per part.
     pub fn set_fuel(&mut self, fuel: u64) {
         self.fuel = fuel;
     }
 
-    /// Bounds the bytes of live array storage in each subsequent call.
+    /// Bounds live array storage and computed text in each subsequent call.
     pub fn set_heap_limit(&mut self, bytes: usize) {
         self.heap_limit = bytes;
     }
@@ -173,7 +175,13 @@ impl Runtime {
                 params,
                 ret,
             },
-            callback: Box::new(move |args| function.call(args)),
+            callback: Box::new(move |args| {
+                let result = function.call(args)?;
+                if matches!(&result, Some(interp::Value::Str(s)) if s.len() > i32::MAX as usize) {
+                    return Err("returned string exceeds 2147483647 bytes".into());
+                }
+                Ok(result)
+            }),
         });
         Ok(())
     }
@@ -234,6 +242,12 @@ impl Runtime {
             )));
         }
         for (arg, param) in args.iter().zip(params) {
+            if matches!(arg, Value::String(s) if s.len() > i32::MAX as usize) {
+                return Err(CallError::Arguments(format!(
+                    "argument `{}` of `{name}` exceeds 2147483647 bytes",
+                    param.name
+                )));
+            }
             if arg.ty() != param.ty {
                 return Err(CallError::Arguments(format!(
                     "argument `{}` of `{name}` expects {}, found {}",

@@ -220,11 +220,11 @@ impl Parser {
             self.bump();
             (name, name_span) = self.ident("a name after `as`")?;
         }
-        if name == "Array" {
+        if matches!(name.as_str(), "Array" | "String") {
             return Err(error_at(
                 Code::DuplicateName,
                 name_span,
-                "`Array` names the built-in array functions. Choose another import name with `as`",
+                format!("`{name}` names built-in functions. Choose another import name with `as`"),
             ));
         }
         if let Some(earlier) = self.imports.iter().find(|import| import.name == name) {
