@@ -65,13 +65,6 @@ fn scan(file: String, source: String, known: &mut Map<String, Bool>, links: &mut
     }
 }
 
-fn parent(name: String) -> String {
-    match path#parent(name) {
-        Some(folder) => return folder
-        None => return "."
-    }
-}
-
 fn resolve(link: Link) -> String {
     let file = link.target
     let fragment = ""
@@ -84,18 +77,10 @@ fn resolve(link: Link) -> String {
     if file == "" {
         return link.source + fragment
     }
-    let name = parent(link.source)
-    for part in &text#split(file, "/") {
-        if part == ".." {
-            if name == "." {
-                return ""
-            }
-            name = parent(name)
-        } else if part != "." and part != "" {
-            name = path#join(name, part)
-        }
+    if let Some(folder) = path#parent(link.source) {
+        file = path#join(folder, file)
     }
-    return name + fragment
+    return path#normalize(file) + fragment
 }
 
 fn main() -> Result<Int, String> {

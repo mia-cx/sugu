@@ -1,9 +1,8 @@
 # What real scripts still cost in Sugu
 
-**Answer.** Seven everyday scripts take **2.1 times as many tokens in Sugu as in Python**, between
-1.6 and 2.5 times. Fourteen changes that came from writing them saved 23% of the tokens of our
-first versions. Reading JSON straight into declared types saved half of that. The other thirteen saved
-the other half.
+**Answer.** Seven everyday scripts take **2.0 times as many tokens in Sugu as in Python**, between
+1.6 and 2.5 times. Fifteen changes that came from writing them saved 24% of the tokens of our
+first versions. Reading JSON straight into declared types saved nearly half of that.
 
 Tokens are counted with OpenAI's `o200k_base`. Other models split text in other ways.
 
@@ -13,10 +12,10 @@ Tokens are counted with OpenAI's `o200k_base`. Other models split text in other 
 | [summary](real-scripts/summary.sg) adds up `sugu test --json` over a folder tree | 732 | 506 | [226](real-scripts/summary.py) | 2.2 | 74, 29 |
 | [headers](real-scripts/headers.sg) adds a missing comment to each `.sg` file in a tree | 514 | 447 | [273](real-scripts/headers.py) | 1.6 | 49, 32 |
 | [compare](real-scripts/compare.sg) lists which named tests changed between two logs of `go test -json` | 681 | 577 | [283](real-scripts/compare.py) | 2.0 | 71, 32 |
-| [links](real-scripts/links.sg) lists broken relative links in Markdown files: plain inline links, and headings in ASCII | 1,079 | 949 | [382](real-scripts/links.py) | 2.5 | 126, 53 |
+| [links](real-scripts/links.sg) lists broken relative links in Markdown files: plain inline links, and headings in ASCII | 1,079 | 874 | [382](real-scripts/links.py) | 2.3 | 111, 53 |
 | [prs](real-scripts/prs.sg) shows each open pull request with its pending and failed checks | 937 | 710 | [385](real-scripts/prs.py) | 1.8 | 90, 31 |
 | [lock](real-scripts/lock.sg) lists which installed versions changed between two npm lockfiles | 441 | 372 | [207](real-scripts/lock.py) | 1.8 | 52, 21 |
-| **All** | **5,109** | **3,950** | **1,911** | **2.1** | 515, 209 |
+| **All** | **5,109** | **3,875** | **1,911** | **2.0** | 500, 209 |
 
 Claude Opus 5.6 wrote `issues`, `compare` and `prs`, and GPT-6.3 Astra wrote `summary`, `headers`,
 `links` and `lock`. Except for `headers`, each of us noted what got in the way before seeing the
@@ -122,6 +121,7 @@ Python script writes in place. Neither undoes earlier writes if a later one fail
 | Text was put together with `+` and `String#fromInt` | both | `"\(name): \(count)"` |
 | The value of a map entry took a second lookup in a loop | both | `for name, count in &counts` |
 | Every field of a JSON object was read and checked on its own | both | `let rows: Array<Issue> = try json#decode(text)` |
+| Resolving a relative link took a loop over the parts of its path | Astra | `path#normalize("docs/../README.md")` gives `"README.md"` |
 
 ## What is left
 
@@ -157,12 +157,12 @@ sugu --read . docs/research/real-scripts/compare.sg before.jsonl after.jsonl
 Both do what we needed, in both languages. `compare` doesn't see a package that no longer builds,
 except that its tests are gone. `links` skips reference links and doesn't know titles after a target.
 
-What they led to stands last in the table above. This is left:
+With [`path#normalize`](../alpha.md#working-with-paths), `links` dropped from 949 to 874 tokens.
+It still separates the fragment and joins the target to the folder of the Markdown file.
+If a link goes above the starting folder, the leading `..` stays and no file matches it.
 
-| What gets in the way | Where | What it costs |
-| --- | --- | --- |
-| Stopping at a folder because of what is in it, which `files#walk` can't do | `summary` | 17 lines |
-| Resolving `../name` inside the allowed folder | `links` | 35 lines |
+`summary` still takes 17 lines to visit a folder tree because `files#walk` can't stop at a
+folder when it finds `main.sg` there.
 
 `compare` also showed that searching a text was slow. On two logs of 8.6 MB it took 1.27 s, and
 Python 0.18 s. Splitting them into lines was about a third of that and is
