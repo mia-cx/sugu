@@ -881,8 +881,19 @@ impl<'a> FnLower<'a> {
         let mut out = Vec::new();
         let reached = self.reached;
         for stmt in stmts {
+            let first = self.locals.len();
             self.stmt(stmt, &mut out)?;
             self.finish_temps(&mut out, None);
+            // A temporary must be dropped or moved before the next statement
+            // in this block. Keep loop counters and borrowed projections for
+            // the entire statement, including its body. Nested statements
+            // have already filled in their own boundaries.
+            let end = self.locals.len();
+            for local in &mut self.locals[first..] {
+                if local.reusable_from == 0 {
+                    local.reusable_from = end;
+                }
+            }
             self.reached &= !always_returns(std::slice::from_ref(stmt));
         }
         self.reached = reached;
@@ -1822,6 +1833,8 @@ impl<'a> FnLower<'a> {
             return *id;
         }
         let id = self.temp(ty);
+        // The same discard slot can be written again by a later statement.
+        self.locals[id].reusable_from = LocalId::MAX;
         self.discards.push(id);
         id
     }
@@ -3345,7 +3358,9 @@ impl<'a> FnLower<'a> {
         if ty.needs_drop() {
             self.temps.push(self.locals.len());
         }
-        self.push_local("tmp", ty)
+        let id = self.push_local("tmp", ty);
+        self.locals[id].reusable_from = 0;
+        id
     }
 
     fn push_local(&mut self, name: &str, ty: Ty) -> LocalId {
@@ -3353,6 +3368,7 @@ impl<'a> FnLower<'a> {
             name: name.to_string(),
             ty,
             return_failed: None,
+            reusable_from: LocalId::MAX,
         });
         self.locals.len() - 1
     }

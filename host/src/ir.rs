@@ -527,6 +527,9 @@ pub struct Local {
     /// A constructor used only to return. Native code writes its payload
     /// before releasing the other locals and returns this tag afterwards.
     pub return_failed: Option<bool>,
+    /// First later local that may share this temporary's storage.
+    /// Permanent slots, including parameters, use `LocalId::MAX`.
+    pub reusable_from: LocalId,
 }
 
 /// The function a call runs: one defined in the program, or one the host
