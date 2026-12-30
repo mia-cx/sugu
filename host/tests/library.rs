@@ -81,6 +81,12 @@ fn repeat(part: String) -> String {
     return String#join(&all, "")
 }
 
+// Many escapes, then one run that fits three times but not four.
+fn tail() -> String {
+    let run = repeat("01234567")
+    return repeat("\t") + run + run + run
+}
+
 fn main() {
     print(json#quote(repeat("a\t")) == "\"" + repeat("a\\t") + "\"")
     match json#parse("\"" + repeat("\\u96ea") + "\"") {
@@ -90,12 +96,13 @@ fn main() {
         }
         Err(e) => print(e.reason)
     }
+    print(String#len(json#quote(tail())))
 }
 "#;
     let dir = Folder::new("json", &[("large.sg", source)]);
     assert_eq!(
         dir.answer(&["direct", "large.sg"]),
-        (Some(0), "true\ntrue\n".into())
+        (Some(0), "true\ntrue\n18200002\n".into())
     );
 }
 

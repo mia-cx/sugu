@@ -328,6 +328,8 @@ fn finish(out: &mut Fragments) -> String {
     if Array#len(&out.chunks) == 0 {
         return last
     }
+    // A long run in there would otherwise be in memory twice while the whole is made.
+    out.parts = []
     Array#push(&mut out.chunks, last)
     return String#join(&out.chunks, "")
 }
