@@ -1350,8 +1350,8 @@ fn main(args: Array<String>) -> Int {
             None => break
         }
     }
-    for word in &counts {
-        print(word, counts[word])
+    for word, count in &counts {
+        print(word, count)
     }
     if Map#has(&counts, "error") {
         printError("found errors")
@@ -1942,6 +1942,7 @@ use it at your keyboard.
   `for x in &mut xs` also lets the body change them. See
   [loops over arrays](#loops-over-arrays).
 - `for key in &m` visits the [map](#maps) keys in insertion order.
+  `for key, value in &m` visits each key with its value.
 - `break` leaves the innermost loop, and `continue` goes on with its next round. In a
   `for` loop the counter, element or key still moves on. Both release what the blocks they
   leave own. A variable that was moved on the way to a `break` counts as moved after the
