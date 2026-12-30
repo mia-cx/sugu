@@ -475,6 +475,9 @@ pub enum Rvalue {
         callee: Callee,
         args: Vec<Argument>,
         span: Offset,
+        /// The old destination can still be in use during the call, as
+        /// in `slot = next(&mut slot)`. Native output needs a fresh slot.
+        reassign: bool,
     },
 }
 
@@ -624,10 +627,10 @@ impl Function {
             // The result may need a place of its own before it is copied to `dst`.
             Stmt::Assign {
                 dst,
-                value: Rvalue::Call { args, .. },
+                value: Rvalue::Call { args, reassign, .. },
             } => {
                 let extra = if self.locals[*dst].ty.split_return() {
-                    POINTER
+                    POINTER + if *reassign { result(*dst) } else { 0 }
                 } else {
                     result(*dst)
                 };

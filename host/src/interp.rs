@@ -528,7 +528,10 @@ impl<'a> Interp<'a, '_> {
                 }
                 Stmt::Assign {
                     dst,
-                    value: Rvalue::Call { callee, args, span },
+                    value:
+                        Rvalue::Call {
+                            callee, args, span, ..
+                        },
                 } => self.invoke(callee, args, span.at(origin), Some(*dst))?,
                 Stmt::Assign { dst, value } => {
                     let result = match value {

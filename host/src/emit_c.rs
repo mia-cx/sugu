@@ -758,11 +758,29 @@ impl Emitter<'_> {
                     }
                     return;
                 }
-                if let Rvalue::Call { callee, args, span } = value
+                if let Rvalue::Call {
+                    callee,
+                    args,
+                    span,
+                    reassign,
+                } = value
                     && local.ty.split_return()
                 {
-                    let call = self.call(callee, args, *span, Some(*dst));
-                    self.line(depth, &format!("l{dst}.failed = {call};"));
+                    let slot = self.local(*dst);
+                    if !reassign {
+                        let call = self.call(callee, args, *span, Some(&slot));
+                        self.line(depth, &format!("{slot}.failed = {call};"));
+                        return;
+                    }
+                    let name = c_type(&local.ty);
+                    let call = self.call(callee, args, *span, Some("next"));
+                    self.line(depth, &format!("{{ {name} next = {{0}};"));
+                    self.line(depth + 1, &format!("next.failed = {call};"));
+                    if managed(&local.ty, self.counted) && !self.moved.contains(dst) {
+                        self.line(depth + 1, &format!("drop_{name}(&{slot});"));
+                    }
+                    self.line(depth + 1, &format!("{slot} = next;"));
+                    self.line(depth, "}");
                     return;
                 }
                 if self.moved.contains(dst)
@@ -965,26 +983,22 @@ impl Emitter<'_> {
                 )
             }
             Rvalue::Not(operand) => format!("!{}", self.operand(*operand)),
-            Rvalue::Call { callee, args, span } => self.call(callee, args, *span, None),
+            Rvalue::Call {
+                callee, args, span, ..
+            } => self.call(callee, args, *span, None),
         }
     }
 
     /// Arguments are operands without side effects, so checking the depth among
     /// them is the same as checking it before the call.
-    fn call(
-        &self,
-        callee: &Callee,
-        args: &[Argument],
-        span: Offset,
-        out: Option<LocalId>,
-    ) -> String {
+    fn call(&self, callee: &Callee, args: &[Argument], span: Offset, out: Option<&str>) -> String {
         let Callee::Fn(index) = callee else {
             unreachable!("the CLI registers no host functions")
         };
         let func = &self.function.callees[*index];
         let mut arguments = String::new();
         if let Some(out) = out {
-            let _ = write!(arguments, "&l{out}, ");
+            let _ = write!(arguments, "&{out}, ");
         }
         for arg in args {
             match arg {

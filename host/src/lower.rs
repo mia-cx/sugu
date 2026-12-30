@@ -426,7 +426,7 @@ fn lower_function(
         reservations: Vec::new(),
         loops: Vec::new(),
         reached: true,
-        scratch: Vec::new(),
+        discards: Vec::new(),
         temps: Vec::new(),
         moved: BTreeMap::new(),
     };
@@ -566,8 +566,8 @@ struct FnLower<'a> {
     loops: Vec<Around>,
     /// Whether the current statement can run, as far as `always_returns` sees it.
     reached: bool,
-    /// One slot per type for results discarded or reassigned immediately.
-    scratch: Vec<LocalId>,
+    /// Locals that take results nobody looks at, one for each type.
+    discards: Vec<LocalId>,
     /// Temporary owners created in the current statement.
     temps: Vec<LocalId>,
     /// A variable absent here is initialized on every path reaching this point.
@@ -675,25 +675,16 @@ impl<'a> FnLower<'a> {
                 }
                 self.unlent(name, &named.place, &[], target.span)?;
                 let (dst, ty) = (named.place.root, named.ty);
-                let (rvalue, value_ty) = self.rvalue(value, Some(&ty), out)?;
+                let (mut rvalue, value_ty) = self.rvalue(value, Some(&ty), out)?;
                 if ty != value_ty {
                     let message =
                         format!("cannot assign {} to `{name}`, which is {}", value_ty, ty);
                     return Err(error(Code::TypeMismatch, value.span, message));
                 }
                 self.moved.remove(&dst);
-                // A call writing its payload directly must not overwrite
-                // an argument, as in slot = next(&mut slot).
-                let rvalue = if matches!(rvalue, Rvalue::Call { .. }) && ty.split_return() {
-                    let fresh = self.scratch(ty.clone());
-                    out.push(Stmt::Assign {
-                        dst: fresh,
-                        value: rvalue,
-                    });
-                    Rvalue::Use(owned(fresh, &ty))
-                } else {
-                    rvalue
-                };
+                if let Rvalue::Call { reassign, .. } = &mut rvalue {
+                    *reassign = true;
+                }
                 out.push(Stmt::Assign { dst, value: rvalue });
             }
             ast::Stmt::If {
@@ -1171,7 +1162,7 @@ impl<'a> FnLower<'a> {
         if is_string_call(callee) {
             let (value, ty) = self.string_call(callee, args, span, out)?;
             out.push(Stmt::Assign {
-                dst: self.scratch(ty),
+                dst: self.discard(ty),
                 value,
             });
             return Ok(());
@@ -1179,7 +1170,7 @@ impl<'a> FnLower<'a> {
         if is_array_call(callee) {
             if let Some((value, ty)) = self.array_call(callee, args, span, out)? {
                 Self::discardable(&ty, span)?;
-                let dst = self.scratch(ty);
+                let dst = self.discard(ty);
                 out.push(Stmt::Assign { dst, value });
             }
             return Ok(());
@@ -1210,11 +1201,12 @@ impl<'a> FnLower<'a> {
             .filter(|ty| !matches!(ty, Ty::Int | Ty::Bool));
         out.push(match ignored {
             Some(ty) => Stmt::Assign {
-                dst: self.scratch(ty),
+                dst: self.discard(ty),
                 value: Rvalue::Call {
                     callee: target,
                     args,
                     span,
+                    reassign: false,
                 },
             },
             None => Stmt::Call {
@@ -1259,10 +1251,9 @@ impl<'a> FnLower<'a> {
         Ok((Rvalue::Use(owned(dst, &ty)), ty))
     }
 
-    /// Only the outermost call in a statement may use this slot. The
-    /// statement drops it before the next one can reuse it.
-    fn scratch(&mut self, ty: Ty) -> LocalId {
-        let known = self.scratch.iter().find(|id| self.locals[**id].ty == ty);
+    /// Nothing reads these, so calls with the same type of result share one.
+    fn discard(&mut self, ty: Ty) -> LocalId {
+        let known = self.discards.iter().find(|id| self.locals[**id].ty == ty);
         if let Some(id) = known {
             if ty.needs_drop() {
                 self.temps.push(*id);
@@ -1270,7 +1261,7 @@ impl<'a> FnLower<'a> {
             return *id;
         }
         let id = self.temp(ty);
-        self.scratch.push(id);
+        self.discards.push(id);
         id
     }
 
@@ -2155,6 +2146,7 @@ impl<'a> FnLower<'a> {
                         callee: target,
                         args,
                         span,
+                        reassign: false,
                     },
                     ty,
                 )
