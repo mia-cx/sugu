@@ -47,7 +47,7 @@ jobs:
       # As a script, as a native program and with the direct generator.
       - run: cargo test --test files --test input --test programs
       # The numbers that the system calls of each platform need.
-      - run: cargo test --lib interp::
+      - run: cargo test --lib interp
       - if: runner.os == 'Linux'
         run: sh bench/direct-size.sh
 
