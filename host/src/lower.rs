@@ -10,8 +10,9 @@ use crate::ast::{self, Arg, Expr, ExprKind, FnDecl, TypeName};
 use crate::diag::{Code, Diagnostic, Span};
 use crate::interface::{Interface, Signature};
 use crate::ir::{
-    Argument, BinOp, Callee, Definition, Function, HostSig, Local, LocalId, MAX_FRAME, MapOp, Mode,
-    Module, Offset, Operand, Place, Rvalue, Step, Stmt, Symbol, TextOp, Ty, Variants,
+    Argument, BinOp, Callee, Definition, Function, HostSig, Local, LocalId, MAX_FRAME, MapOp,
+    MatchMode, Mode, Module, Offset, Operand, Place, Rvalue, Step, Stmt, Symbol, TextOp, Ty,
+    Variants,
 };
 
 /// Boxed, because every nested expression keeps room for one on the stack.
@@ -898,8 +899,7 @@ impl<'a> FnLower<'a> {
 
     fn match_cases(&mut self, input: &Arg, arms: &[ast::Arm], out: &mut Vec<Stmt>) -> LResult<()> {
         let span = input.value.span;
-        let borrowed = input.mode == Mode::Read;
-        let (source, ty, lent) = if borrowed {
+        let (source, ty, mode, lent) = if input.mode == Mode::Read {
             let (place, ty, mut lent) = self.borrow_place(input, self.reservations.len(), out)?;
             self.finish_temps(out, None);
             lent.push(self.reservations.len());
@@ -908,10 +908,19 @@ impl<'a> FnLower<'a> {
                 writes: false,
                 kind: Loan::Match,
             });
-            (place, ty, lent)
+            (place, ty, MatchMode::Borrow, lent)
+        } else if matches!(input.value.projection().0.kind, ExprKind::Var(..)) {
+            // Read the tag in place. Only the binding has to survive a write in the arm.
+            let (value, ty) = self.read_place(&input.value, out)?;
+            let place = match value {
+                Rvalue::Use(Operand::Local(id)) => whole(id),
+                Rvalue::Field(place) => place,
+                _ => unreachable!("a variable and its selectors name a place"),
+            };
+            self.finish_temps(out, None);
+            (place, ty, MatchMode::Copy, Vec::new())
         } else {
-            // Keep the input in a fresh slot. Its arm may reassign the original.
-            let (op, ty) = self.value_before(&input.value, true, None, out)?;
+            let (op, ty) = self.operand(&input.value, out)?;
             let (Operand::Local(id) | Operand::Take(id)) = op else {
                 return Err(error(
                     Code::TypeMismatch,
@@ -920,7 +929,7 @@ impl<'a> FnLower<'a> {
                 ));
             };
             self.finish_temps(out, Some(op));
-            (whole(id), ty, Vec::new())
+            (whole(id), ty, MatchMode::Take, Vec::new())
         };
         let tags = match_tags(&ty, arms, span)?;
         let entry = self.moved.clone();
@@ -934,7 +943,7 @@ impl<'a> FnLower<'a> {
                 self.unused(name, *at)?;
                 let index = tag.unwrap();
                 let payload = ty.case(index).1.unwrap().clone();
-                if borrowed {
+                if mode == MatchMode::Borrow {
                     let mut place = source.clone();
                     place.path.push(Step::Payload(index));
                     let named = Named {
@@ -954,13 +963,13 @@ impl<'a> FnLower<'a> {
             }
             lowered.push(crate::ir::MatchArm { tag, binding, body });
         }
-        if borrowed {
+        if mode == MatchMode::Borrow {
             self.reservations.pop();
         }
         self.moved = after;
         out.push(Stmt::Match {
             source,
-            borrowed,
+            mode,
             arms: lowered,
         });
         Ok(())

@@ -16,9 +16,9 @@ use text::Text;
 
 use crate::diag::Span;
 use crate::ir::{
-    Argument, BinOp, Callee, Function, HostId, HostSig, LocalId, MAX_CALL_DEPTH, Mode, Operand,
-    PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_STACK,
-    Place, Program, Rvalue, Step, Stmt, Ty,
+    Argument, BinOp, Callee, Function, HostId, HostSig, LocalId, MAX_CALL_DEPTH, MatchMode, Mode,
+    Operand, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_MEMORY, PANIC_OVERFLOW,
+    PANIC_STACK, Place, Program, Rvalue, Step, Stmt, Ty,
 };
 
 /// Why a run stopped early.
@@ -503,12 +503,8 @@ impl<'a> Interp<'a, '_> {
                 Stmt::CheckBorrow(place) => {
                     locals.project(place, origin)?;
                 }
-                Stmt::Match {
-                    source,
-                    borrowed,
-                    arms,
-                } => {
-                    let Value::Variant { tag, .. } = locals.project(source, origin)? else {
+                Stmt::Match { source, mode, arms } => {
+                    let Value::Variant { tag, value } = locals.project(source, origin)? else {
                         unreachable!()
                     };
                     let selected = arms
@@ -517,14 +513,25 @@ impl<'a> Interp<'a, '_> {
                         .expect("exhaustive match");
                     spend(&mut self.env.fuel, selected as u64)?;
                     let arm = &arms[selected];
-                    if !borrowed {
-                        let slot = &mut self.locals[base + source.root];
-                        let Value::Variant { value, .. } = std::mem::replace(slot, Value::Moved)
-                        else {
-                            unreachable!()
-                        };
-                        if let Some(id) = arm.binding {
-                            self.locals[base + id] = *value.expect("validated payload");
+                    match mode {
+                        MatchMode::Borrow => {}
+                        MatchMode::Copy => {
+                            if let Some(id) = arm.binding {
+                                let payload = value.as_deref().expect("validated payload");
+                                spend(&mut self.env.fuel, price(payload))?;
+                                self.locals[base + id] = payload.clone();
+                            }
+                        }
+                        MatchMode::Take => {
+                            let slot = &mut self.locals[base + source.root];
+                            let Value::Variant { value, .. } =
+                                std::mem::replace(slot, Value::Moved)
+                            else {
+                                unreachable!()
+                            };
+                            if let Some(id) = arm.binding {
+                                self.locals[base + id] = *value.expect("validated payload");
+                            }
                         }
                     }
                     self.control.push(Block {
