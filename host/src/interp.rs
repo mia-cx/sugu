@@ -22,7 +22,7 @@ use std::rc::Rc;
 #[cfg(unix)]
 pub use disk::Folder;
 pub use files::{
-    Entry, EntryKind, FileError, LARGEST_FILE, ListError, WriteError, WriteMode, listing,
+    Entry, EntryKind, FileError, LARGEST_FILE, ListError, WriteError, WriteMode, listing, too_large,
 };
 use files::{Expected, ExpectedCall, Provided};
 pub use held::Held;
@@ -1190,7 +1190,7 @@ impl<'a> Interp<'a, '_> {
         let files = self.env.files.as_mut();
         let files = files.expect("the caller checked what the function needs");
         match files(name) {
-            Ok(text) if text.len() > LARGEST_FILE => Ok(Err(FileError::TooLarge)),
+            Ok(text) if too_large(name, &text) => Ok(Err(FileError::TooLarge)),
             Ok(text) => text::received(text, span, &mut self.env.fuel, &self.remaining).map(Ok),
             Err(error) => Ok(Err(error)),
         }
