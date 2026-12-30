@@ -249,6 +249,44 @@ fn check_all<T: Sync>(items: &[T], check: impl Fn(&T) -> Result<(), String> + Sy
 }
 
 #[test]
+#[cfg(feature = "direct")]
+fn direct_matches_the_written_scalar_results() {
+    // Keep this list explicit until the generator can run the entire suite.
+    // A refusal, a missing case or a missing answer must fail the job.
+    let programs = [
+        "run/arithmetic.sg",
+        "run/bayer.sg",
+        "run/integer-boundaries.sg",
+        "run/operand-order.sg",
+        "run/recursive-factorial.sg",
+        "run/short-circuit.sg",
+        "run/statement-ends.sg",
+        "panic/add-overflow.sg",
+        "panic/divide-by-zero.sg",
+        "panic/divide-overflow.sg",
+        "panic/multiply-overflow.sg",
+        "panic/negate-overflow.sg",
+        "panic/remainder-by-zero.sg",
+        "panic/subtract-overflow.sg",
+    ];
+    let cases = cases();
+    check_all(&programs, |program| {
+        let case = cases
+            .iter()
+            .find(|case| case.program == *program)
+            .ok_or_else(|| format!("missing direct case {program}"))?;
+        let actual = sugu(&["direct", program]);
+        if case.accepts(&actual) {
+            return Ok(());
+        }
+        Err(format!(
+            "{program}\n=== expected\n{}=== got\n{actual}",
+            case.expected
+        ))
+    });
+}
+
+#[test]
 fn every_program_gives_its_expected_result_in_every_lane() {
     // Proves a program behaves as documented however it is run.
     let scratch = Scratch::new("lanes");
