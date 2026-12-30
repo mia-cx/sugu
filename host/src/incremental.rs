@@ -6,8 +6,9 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::cache::{Cache, Digest, sha256};
+use crate::diag::Span;
 use crate::interface::Interface;
-use crate::ir::Module;
+use crate::ir::{Function, Module, Services};
 use crate::lower::Interfaces;
 use crate::{ast, native};
 
@@ -16,13 +17,42 @@ pub struct Checks {
     compiler: Digest,
 }
 
+/// What a module was compiled for. Each keeps other results.
+#[derive(Clone, Copy)]
+pub enum Kind {
+    Build,
+    /// With its tests.
+    Check,
+    Run,
+}
+
+/// What starting a program needs to know about `main`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub origin: Span,
+    pub takes_arguments: bool,
+    pub needs: Services,
+}
+
+impl Entry {
+    pub fn new(main: &Function) -> Self {
+        Self {
+            origin: main.origin,
+            takes_arguments: !main.param_modes.is_empty(),
+            needs: main.needs,
+        }
+    }
+}
+
 pub struct Record {
     pub imports: Vec<String>,
     pub interface: String,
     pub exports: Vec<Digest>,
     pub c_digest: Option<Digest>,
     pub computes_text: bool,
-    used: Vec<Digest>,
+    /// Only for the module of a program that has `main`.
+    pub entry: Option<Entry>,
+    pub used: Vec<Digest>,
 }
 
 impl Checks {
@@ -33,17 +63,15 @@ impl Checks {
     pub fn new(cache: Cache) -> Option<Self> {
         Some(Self {
             cache,
-            compiler: compiler("check-v5")?,
+            compiler: compiler("check-v6")?,
         })
     }
 
-    /// `tests` keeps a check, which covers tests, apart from a build, which
-    /// leaves them out.
-    pub fn key(&self, path: &Path, name: &str, source: &str, tests: bool) -> Digest {
+    pub fn key(&self, path: &Path, name: &str, source: &str, kind: Kind) -> Digest {
         // The spelling of the source path appears in native panic messages.
         sha256(&[
             &self.compiler,
-            &[u8::from(tests)],
+            &[kind as u8],
             path.as_os_str().as_encoded_bytes(),
             b"\0",
             name.as_bytes(),
@@ -69,6 +97,25 @@ impl Checks {
             }
             _ => return None,
         };
+        let (entry, data) = match data {
+            [0, data @ ..] => (None, data),
+            [1, data @ ..] => {
+                let (line, data) = data.split_first_chunk()?;
+                let (col, data) = data.split_first_chunk()?;
+                let ([arguments, needs], data) = data.split_first_chunk()?;
+                let origin = Span {
+                    line: u32::from_le_bytes(*line),
+                    col: u32::from_le_bytes(*col),
+                };
+                let entry = Entry {
+                    origin,
+                    takes_arguments: *arguments == 1,
+                    needs: Services::from_bits(*needs),
+                };
+                (Some(entry), data)
+            }
+            _ => return None,
+        };
         let (count, data) = data.split_first_chunk::<4>()?;
         let (hashes, rest) = data.as_chunks::<32>();
         let (exports, used) = hashes.split_at_checked(u32::from_le_bytes(*count) as usize)?;
@@ -76,6 +123,7 @@ impl Checks {
             imports,
             c_digest,
             computes_text,
+            entry,
             interface: interface.to_owned(),
             exports: exports.to_vec(),
             used: used.to_vec(),
@@ -106,6 +154,16 @@ impl Checks {
         } else {
             bytes.push(0);
         }
+        match module.functions.get("main").filter(|_| name == "main") {
+            Some(main) => {
+                let entry = Entry::new(main);
+                bytes.push(1);
+                bytes.extend_from_slice(&entry.origin.line.to_le_bytes());
+                bytes.extend_from_slice(&entry.origin.col.to_le_bytes());
+                bytes.extend([u8::from(entry.takes_arguments), entry.needs.bits()]);
+            }
+            None => bytes.push(0),
+        }
         // Check for changed declarations without parsing every interface.
         let count = interface.exports.len() + interface.types.len();
         bytes.extend_from_slice(&(count as u32).to_le_bytes());
@@ -119,8 +177,8 @@ impl Checks {
     }
 }
 
-/// The declarations of other modules that this one relies on.
-fn used(name: &str, module: &Module, interfaces: &Interfaces) -> BTreeSet<Digest> {
+/// The declarations of other modules that this one relies on, in a fixed order.
+pub fn used(name: &str, module: &Module, interfaces: &Interfaces) -> BTreeSet<Digest> {
     // Every imported call survives in the IR. Every constructed or named
     // type appears in a parameter, return type, local or temporary.
     let mut used = BTreeSet::new();
@@ -155,18 +213,14 @@ fn used(name: &str, module: &Module, interfaces: &Interfaces) -> BTreeSet<Digest
 
 /// Stands for everything that decides what one module compiles to, except its place on
 /// disk. Two of them are the same only if the results are.
-pub fn identity(
-    compiler: &Digest,
-    name: &str,
-    source: &Digest,
-    module: &Module,
-    interfaces: &Interfaces,
-) -> Digest {
-    let used: Vec<u8> = used(name, module, interfaces)
-        .into_iter()
-        .flatten()
-        .collect();
-    sha256(&[compiler, name.as_bytes(), b"\0", source, &used])
+pub fn identity(compiler: &Digest, name: &str, source: &Digest, used: &[Digest]) -> Digest {
+    sha256(&[
+        compiler,
+        name.as_bytes(),
+        b"\0",
+        source,
+        used.as_flattened(),
+    ])
 }
 
 /// Stands for this very build of the compiler. Without it, nothing can be reused.

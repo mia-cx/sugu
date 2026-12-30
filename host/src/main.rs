@@ -755,8 +755,12 @@ fn run(
             }
         };
     }
+    let program = match plan.program() {
+        Ok(program) => program,
+        Err(error) => return report(error),
+    };
     if lane != Lane::Interpreter {
-        match direct::run(plan.checked(), world!()) {
+        match direct::run(&program, world!()) {
             Ok(outcome) if outcome.leaked && lane == Lane::Direct => {
                 return fail("the direct generator left owned storage alive");
             }
@@ -766,10 +770,6 @@ fn run(
             Err(Refused(_)) => {}
         }
     }
-    let program = match plan.program() {
-        Ok(program) => program,
-        Err(error) => return report(error),
-    };
     let result = interp::run(program, world!());
     drop(err);
     finish_run(path, result, &mut out)

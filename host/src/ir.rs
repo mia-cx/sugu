@@ -469,6 +469,14 @@ pub struct HostSig {
 pub struct Services(u8);
 
 impl Services {
+    pub(crate) fn bits(self) -> u8 {
+        self.0
+    }
+
+    pub(crate) fn from_bits(bits: u8) -> Self {
+        Self(bits)
+    }
+
     pub const INPUT: Self = Self(1);
     pub const FILE_READ: Self = Self(2);
     pub const FILE_WRITE: Self = Self(4);
