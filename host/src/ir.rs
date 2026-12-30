@@ -653,13 +653,15 @@ pub enum TextOp {
     Fixed(Operand, Operand),
     Concat(Operand, Operand),
     Equal(Operand, Operand, bool),
+    /// Whether the first text comes before the second, by their bytes, is this.
+    Less(Operand, Operand, bool),
 }
 
 impl TextOp {
     pub fn result(&self) -> Ty {
         match self {
             Self::Len(_) | Self::ByteAt(..) => Ty::Int,
-            Self::Equal(..) => Ty::Bool,
+            Self::Equal(..) | Self::Less(..) => Ty::Bool,
             Self::Slice(..)
             | Self::Join(..)
             | Self::FromInt(_)
@@ -825,6 +827,13 @@ pub enum Stmt {
         values: [Place; 2],
         ty: Ty,
         field: String,
+        span: Offset,
+    },
+    /// Exchanges two elements of an array in place.
+    Swap {
+        place: Place,
+        a: Operand,
+        b: Operand,
         span: Offset,
     },
     Push {

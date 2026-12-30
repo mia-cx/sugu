@@ -195,6 +195,7 @@ pub fn module(
         hosts,
     };
     let mut strings = Vec::new();
+    let mut built_ins = Vec::new();
     let mut functions = BTreeMap::new();
     let mut uses = BTreeMap::new();
     let mut complete = true;
@@ -204,7 +205,7 @@ pub fn module(
             complete = false;
             continue;
         };
-        match lower_function(&scope, decl, sig, &mut strings, false) {
+        match lower_function(&scope, decl, sig, &mut strings, &mut built_ins, false) {
             Ok((function, used)) => {
                 functions.insert(name.clone(), function);
                 uses.insert(name.clone(), used);
@@ -222,7 +223,7 @@ pub fn module(
         needs: Services::default(),
     };
     for test in file.tests.iter().filter(|_| tests) {
-        match lower_function(&scope, test, &nothing, &mut strings, true) {
+        match lower_function(&scope, test, &nothing, &mut strings, &mut built_ins, true) {
             Ok((function, used)) => {
                 let name: Rc<str> = test_name(&test.name).into();
                 functions.insert(name.clone(), function);
@@ -240,6 +241,13 @@ pub fn module(
     }
     if !complete || !errors.is_empty() {
         return Err(errors);
+    }
+    // One can call another, which then stands behind it.
+    let mut done = 0;
+    while done < built_ins.len() {
+        let function = lower_built_in(&scope, done, &mut strings, &mut built_ins);
+        functions.insert(built_in_name(&built_ins[done].0, done), function);
+        done += 1;
     }
     Ok(Module {
         functions,
@@ -419,11 +427,14 @@ fn service_named((name, span): &(String, Span)) -> LResult<Services> {
     })
 }
 
+#[derive(Clone)]
 pub(crate) struct Types<'a> {
     pub local: BTreeMap<String, Rc<Definition>>,
     /// While publishing, distinguish a private type from a misspelling.
     private: Option<BTreeSet<&'a str>>,
     imports: BTreeMap<&'a str, (&'a Rc<str>, &'a Option<Interface>)>,
+    /// What `T`, `K` and `V` stand for in a built-in function.
+    given: Vec<(&'static str, Ty)>,
 }
 
 pub(crate) fn scalar(name: &str) -> Option<Ty> {
@@ -466,6 +477,7 @@ impl<'a> Types<'a> {
             local,
             private,
             imports: BTreeMap::new(),
+            given: Vec::new(),
         }
     }
 
@@ -507,6 +519,9 @@ impl<'a> Types<'a> {
                 ));
             };
             return Ok(Ty::Named(export.def.clone()));
+        }
+        if let Some((_, ty)) = self.given.iter().find(|(given, _)| given == name) {
+            return Ok(ty.clone());
         }
         if let Some(ty) = scalar(name) {
             return Ok(ty);
@@ -575,74 +590,102 @@ fn indexed(ty: Ty, span: Span) -> LResult<Ty> {
     }
 }
 
+/// A function of `lists.sg` for the types of one use.
+#[derive(Clone, PartialEq)]
+struct BuiltIn {
+    name: String,
+    types: Vec<(&'static str, Ty)>,
+    /// The field that `sortBy` looks at.
+    key: String,
+    /// One that can panic belongs to a single call, and says where that is.
+    only: Option<Span>,
+}
+
+const LISTS: &str = include_str!("lists.sg");
+
+/// No source can write a name that begins with a digit, and C only sees it after others.
+fn built_in_name(function: &BuiltIn, index: usize) -> Rc<str> {
+    format!("0{}{index}", function.name).into()
+}
+
+pub(crate) fn built_in(name: &str) -> bool {
+    name.starts_with('0')
+}
+
+/// Which one of them this is, a new one if there is none like it yet.
+fn request(built_ins: &mut Vec<(BuiltIn, Span)>, function: BuiltIn, at: Span) -> Rc<str> {
+    let index = built_ins.iter().position(|(known, _)| *known == function);
+    let index = index.unwrap_or_else(|| {
+        built_ins.push((function, at));
+        built_ins.len() - 1
+    });
+    built_in_name(&built_ins[index].0, index)
+}
+
+/// Lowers a function of `lists.sg` as if this module had written it for its own types.
+fn lower_built_in(
+    scope: &Scope,
+    index: usize,
+    strings: &mut Vec<Rc<str>>,
+    built_ins: &mut Vec<(BuiltIn, Span)>,
+) -> Function {
+    let (function, at) = built_ins[index].clone();
+    let zero = match &function.types[..] {
+        [(_, Ty::Float)] => "0.0",
+        _ => "0",
+    };
+    let mut source = LISTS.replace("ZERO", zero);
+    // The text is only complete with a field, but the others don't look at one.
+    if !function.key.is_empty() {
+        source = source.replace("KEY", &function.key);
+    }
+    let mut tokens = crate::lexer::lex(&source);
+    // Whatever goes wrong in it went wrong at the call.
+    for token in &mut tokens {
+        token.span = at;
+    }
+    let file = crate::parser::parse(tokens).expect("`lists.sg` parses");
+    let mut types = scope.types.clone();
+    types.given.clone_from(&function.types);
+    let sigs = file.functions.iter().map(|decl| {
+        // The types of one function mean nothing to another.
+        let sig = signature(decl, &[], &[], &types).ok();
+        (Rc::from(decl.name.as_str()), sig)
+    });
+    let scope = Scope {
+        path: scope.path,
+        functions: sigs.collect(),
+        types,
+        hosts: Vec::new(),
+    };
+    let decl = file
+        .functions
+        .iter()
+        .find(|decl| decl.name == function.name);
+    let decl = decl.expect("a function of `lists.sg`");
+    let sig = scope.functions[function.name.as_str()].as_ref();
+    let sig = sig.expect("its types are given");
+    let mut lower = FnLower::new(&scope, decl, sig, strings, built_ins, false);
+    lower.built_in = Some((function, at));
+    match lower.finish(decl) {
+        Ok((function, _)) => function,
+        Err(error) => unreachable!("`lists.sg` fits these types: {error:?}"),
+    }
+}
+
 fn lower_function(
     scope: &Scope,
     decl: &FnDecl,
     sig: &Signature,
     strings: &mut Vec<Rc<str>>,
+    built_ins: &mut Vec<(BuiltIn, Span)>,
     test: bool,
 ) -> LResult<(Function, Vec<Use>)> {
     if test && !checks_something(&decl.body) {
         let message = "this test has no `expect`, so it cannot fail";
         return Err(error(Code::UselessTest, decl.span, message));
     }
-    let mut lower = FnLower {
-        test,
-        scope,
-        origin: decl.span,
-        name: &decl.name,
-        sig,
-        strings,
-        callees: Vec::new(),
-        uses: Vec::new(),
-        provided: Services::default(),
-        locals: Vec::new(),
-        scopes: vec![Vec::new()],
-        reservations: Vec::new(),
-        loops: Vec::new(),
-        reached: true,
-        discards: Vec::new(),
-        temps: Vec::new(),
-        moved: BTreeMap::new(),
-    };
-    for (name, ty) in &sig.params {
-        lower.declare(name, ty.clone());
-    }
-    let mut body = lower.block(&decl.body)?;
-    lower.release_owners(&mut body, None);
-    if sig.ret.is_some() && !always_returns(&decl.body) {
-        let nothing = matches!(&sig.ret, Some(Ty::Variant(types)) if types.value.is_none());
-        let message = format!(
-            "`{}` can reach the end of its body without returning a value{}",
-            decl.name,
-            if nothing {
-                ". Write `return Ok()` when it succeeded"
-            } else {
-                ""
-            }
-        );
-        return Err(error(Code::MissingReturn, decl.span, message));
-    }
-    let function = Function {
-        exported: decl.export.is_some(),
-        origin: decl.span,
-        param_modes: sig.modes.clone(),
-        locals: lower.locals,
-        callees: lower.callees,
-        ret: sig.ret.clone(),
-        needs: Services::default(),
-        body,
-    };
-    let frame = function.frame();
-    // Tests run only in the interpreter, which limits the memory of all calls.
-    if frame > MAX_FRAME && !test {
-        let message = format!(
-            "`{}` keeps {frame} bytes in variables, and a function at most {MAX_FRAME}",
-            decl.name
-        );
-        return Err(error(Code::TooLarge, decl.span, message));
-    }
-    Ok((function, lower.uses))
+    FnLower::new(scope, decl, sig, strings, built_ins, test).finish(decl)
 }
 
 /// A structural check: nothing after these statements in the same block runs.
@@ -825,6 +868,10 @@ struct FnLower<'a> {
     name: &'a str,
     sig: &'a Signature,
     strings: &'a mut Vec<Rc<str>>,
+    /// The functions of `lists.sg` that this module needs, and where first.
+    built_ins: &'a mut Vec<(BuiltIn, Span)>,
+    /// Set while lowering one of them.
+    built_in: Option<(BuiltIn, Span)>,
     callees: Vec<Symbol>,
     uses: Vec<Use>,
     /// What `provide` blocks around the current statement give.
@@ -848,6 +895,79 @@ struct FnLower<'a> {
 }
 
 impl<'a> FnLower<'a> {
+    fn new(
+        scope: &'a Scope<'a>,
+        decl: &'a FnDecl,
+        sig: &'a Signature,
+        strings: &'a mut Vec<Rc<str>>,
+        built_ins: &'a mut Vec<(BuiltIn, Span)>,
+        test: bool,
+    ) -> Self {
+        Self {
+            test,
+            scope,
+            origin: decl.span,
+            name: &decl.name,
+            sig,
+            strings,
+            built_ins,
+            built_in: None,
+            callees: Vec::new(),
+            uses: Vec::new(),
+            provided: Services::default(),
+            locals: Vec::new(),
+            scopes: vec![Vec::new()],
+            reservations: Vec::new(),
+            loops: Vec::new(),
+            reached: true,
+            discards: Vec::new(),
+            temps: Vec::new(),
+            moved: BTreeMap::new(),
+        }
+    }
+
+    fn finish(mut self, decl: &FnDecl) -> LResult<(Function, Vec<Use>)> {
+        let sig = self.sig;
+        for (name, ty) in &sig.params {
+            self.declare(name, ty.clone());
+        }
+        let mut body = self.block(&decl.body)?;
+        self.release_owners(&mut body, None);
+        if sig.ret.is_some() && !always_returns(&decl.body) {
+            let nothing = matches!(&sig.ret, Some(Ty::Variant(types)) if types.value.is_none());
+            let message = format!(
+                "`{}` can reach the end of its body without returning a value{}",
+                decl.name,
+                if nothing {
+                    ". Write `return Ok()` when it succeeded"
+                } else {
+                    ""
+                }
+            );
+            return Err(error(Code::MissingReturn, decl.span, message));
+        }
+        let function = Function {
+            exported: decl.export.is_some(),
+            origin: decl.span,
+            param_modes: sig.modes.clone(),
+            locals: self.locals,
+            callees: self.callees,
+            ret: sig.ret.clone(),
+            needs: Services::default(),
+            body,
+        };
+        let frame = function.frame();
+        // Tests run only in the interpreter, which limits the memory of all calls.
+        if frame > MAX_FRAME && !self.test {
+            let message = format!(
+                "`{}` keeps {frame} bytes in variables, and a function at most {MAX_FRAME}",
+                decl.name
+            );
+            return Err(error(Code::TooLarge, decl.span, message));
+        }
+        Ok((function, self.uses))
+    }
+
     fn release_owners(&self, out: &mut Vec<Stmt>, returned: Option<Operand>) {
         self.release_scopes(0, out, returned);
     }
@@ -2145,6 +2265,15 @@ impl<'a> FnLower<'a> {
                 return Ok((Callee::Host(id), &export.signature));
             }
             (path, Rc::from(name), &export.signature)
+        } else if let Some((function, at)) = &self.built_in {
+            // One of them calls another for the same types.
+            let function = BuiltIn {
+                name: name.into(),
+                ..function.clone()
+            };
+            let sig = self.scope.functions[name].as_ref().ok_or(None)?;
+            let name = request(self.built_ins, function, *at);
+            (self.scope.path, name, sig)
         } else if let Some((name, sig)) = self.scope.functions.get_key_value(name) {
             self.uses.push(Use {
                 name: name.to_string(),
@@ -2364,12 +2493,12 @@ impl<'a> FnLower<'a> {
 
     /// Evaluates arguments in the order written and returns them in
     /// parameter order.
-    fn arguments(
+    fn arguments<'e>(
         &mut self,
         callee: &ast::Callee,
         params: &[(String, Ty)],
         modes: &[Mode],
-        args: &[Arg],
+        args: impl IntoIterator<Item = &'e Arg>,
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<Vec<Argument>> {
@@ -2377,11 +2506,12 @@ impl<'a> FnLower<'a> {
         let fields = self.scope.types.constructor(callee);
         let start = self.reservations.len();
         let mut slots = vec![None; params.len()];
+        let args: Vec<&Arg> = args.into_iter().collect();
         let last_write = args
             .iter()
             .rposition(|arg| arg.value.may_write)
             .unwrap_or(0);
-        for (position, arg) in args.iter().enumerate() {
+        for (position, &arg) in args.iter().enumerate() {
             let index = match &arg.name {
                 None if fields => {
                     return Err(error(
@@ -2622,7 +2752,7 @@ impl<'a> FnLower<'a> {
     ) -> LResult<(Rvalue, Ty)> {
         let name = callee.name.as_str();
         let mode = match name {
-            "len" | "has" | "get" | "getOr" => Mode::Read,
+            "len" | "has" | "get" | "getOr" | "keys" => Mode::Read,
             "remove" => Mode::Mut,
             _ => {
                 return Err(error(
@@ -2656,6 +2786,20 @@ impl<'a> FnLower<'a> {
                     types.value
                 ),
             ));
+        }
+        if name == "keys" {
+            let function = BuiltIn {
+                name: "keys".into(),
+                types: vec![("K", types.key.clone()), ("V", types.value.clone())],
+                key: String::new(),
+                only: Some(span),
+            };
+            let params = [("map".to_string(), ty.clone())];
+            let ret = Ty::Array(types.key.clone().into());
+            let args: Vec<_> = args.iter().collect();
+            let call = (&params[..], &[Mode::Read][..], Some(ret));
+            let call = self.call_built_in(callee, function, call, &args, span, out)?;
+            return Ok(call.expect("it gives an array"));
         }
         let mut params = vec![("map".into(), ty.clone())];
         if name != "len" {
@@ -2719,8 +2863,9 @@ impl<'a> FnLower<'a> {
     ) -> LResult<Option<(Rvalue, Ty)>> {
         let name = callee.name.as_str();
         let mode = match name {
-            "len" | "copy" => Mode::Read,
-            "push" | "remove" => Mode::Mut,
+            "len" | "copy" | "sum" | "min" | "max" | "contains" | "find" => Mode::Read,
+            "push" | "remove" | "sort" | "sortBy" | "reverse" => Mode::Mut,
+            "swap" if self.built_in.is_some() => Mode::Mut,
             _ => {
                 return Err(error(
                     Code::UnknownFunction,
@@ -2755,20 +2900,45 @@ impl<'a> FnLower<'a> {
                 format!("cannot copy {ty} because each {item} has a single owner"),
             ));
         }
+        if matches!(
+            name,
+            "sum" | "min" | "max" | "contains" | "find" | "sort" | "sortBy" | "reverse"
+        ) {
+            return self.list_call(callee, item, mode, args, span, out);
+        }
         let mut params = vec![("array".into(), ty.clone())];
-        if name == "push" {
+        if name == "swap" {
+            params.push(("a".into(), Ty::Int));
+            params.push(("b".into(), Ty::Int));
+        } else if name == "push" {
             params.push(("value".into(), (**item).clone()));
         } else if name == "remove" {
             params.push(("index".into(), Ty::Int));
         }
         let mut args = self
-            .arguments(callee, &params, &[mode, Mode::Value], args, span, out)?
+            .arguments(
+                callee,
+                &params,
+                &[mode, Mode::Value, Mode::Value][..params.len()],
+                args,
+                span,
+                out,
+            )?
             .into_iter();
         let Some(Argument::Borrow { place, .. }) = args.next() else {
             unreachable!()
         };
         let span = Offset::between(self.origin, span);
         Ok(match name {
+            "swap" => {
+                out.push(Stmt::Swap {
+                    place,
+                    a: args.next().unwrap().value(),
+                    b: args.next().unwrap().value(),
+                    span,
+                });
+                None
+            }
             "len" => Some((Rvalue::Len(place), Ty::Int)),
             "copy" => Some((Rvalue::CopyArray { place, span }, ty)),
             "push" => {
@@ -2787,6 +2957,131 @@ impl<'a> FnLower<'a> {
                 },
                 (**item).clone(),
             )),
+        })
+    }
+
+    /// Calls a function of `lists.sg`, which this module gets for these types.
+    fn list_call(
+        &mut self,
+        callee: &ast::Callee,
+        item: &Ty,
+        mode: Mode,
+        args: &[Arg],
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<Option<(Rvalue, Ty)>> {
+        let name = callee.name.as_str();
+        let ordered = |ty: &Ty| matches!(ty, Ty::Int | Ty::Float | Ty::String);
+        let equal = |ty: &Ty| ordered(ty) || *ty == Ty::Bool || ty.plain_enum();
+        let (fits, wanted) = match name {
+            "sum" => (matches!(item, Ty::Int | Ty::Float), "Int or Float"),
+            "min" | "max" | "sort" => (ordered(item), "Int, Float or String"),
+            "contains" | "find" => (equal(item), "elements that `==` compares"),
+            "sortBy" => (
+                matches!(item, Ty::Named(def) if !def.members.fields().is_empty()),
+                "structs",
+            ),
+            _ => (true, ""),
+        };
+        if !fits {
+            let hint = match item {
+                Ty::Named(_) if name == "sort" => {
+                    ". Name the field to sort by, as in `Array#sortBy(&mut rows, by: .age)`"
+                }
+                _ => "",
+            };
+            let message = format!("`Array#{name}` takes {wanted}, found {item}{hint}");
+            return Err(error(Code::TypeMismatch, span, message));
+        }
+        let (args, key) = if name == "sortBy" {
+            self.sort_key(item, args, span)?
+        } else {
+            (args.iter().collect(), String::new())
+        };
+        let mut params = vec![("array".to_string(), Ty::Array(item.clone().into()))];
+        if matches!(name, "contains" | "find") {
+            params.push(("value".into(), item.clone()));
+        }
+        let ret = match name {
+            "sum" => Some(item.clone()),
+            "min" | "max" => Some(Ty::Variant(Variants::option(item.clone()).into())),
+            "contains" => Some(Ty::Bool),
+            "find" => Some(Ty::Variant(Variants::option(Ty::Int).into())),
+            _ => None,
+        };
+        let function = BuiltIn {
+            name: name.into(),
+            types: vec![("T", item.clone())],
+            key,
+            only: (name == "sum").then_some(span),
+        };
+        let modes = &[mode, Mode::Value][..params.len()];
+        self.call_built_in(callee, function, (&params, modes, ret), &args, span, out)
+    }
+
+    /// Takes the argument `by` out of the others and gives the field it names.
+    fn sort_key<'e>(
+        &self,
+        item: &Ty,
+        args: &'e [Arg],
+        span: Span,
+    ) -> LResult<(Vec<&'e Arg>, String)> {
+        let by = args.iter().position(|arg| match &arg.name {
+            Some((name, _)) => name == "by",
+            None => matches!(arg.value.kind, ExprKind::Selector(_)),
+        });
+        let Some(by) = by else {
+            let message = "name the field to sort by, as in `by: .age`";
+            return Err(error(Code::MissingArgument, span, message));
+        };
+        let ExprKind::Selector(fields) = &args[by].value.kind else {
+            let message = "`by` takes a field of each element, such as `.age`";
+            return Err(error(Code::TypeMismatch, args[by].value.span, message));
+        };
+        let mut ty = item.clone();
+        for (name, at) in fields {
+            ty = field(&ty, name, *at)?.1;
+        }
+        if !matches!(ty, Ty::Int | Ty::Float | Ty::String) {
+            let message = format!("rows are sorted by an Int, a Float or a String, found {ty}");
+            return Err(error(Code::TypeMismatch, args[by].value.span, message));
+        }
+        let names: Vec<_> = fields.iter().map(|(name, _)| name.as_str()).collect();
+        let others = args.iter().enumerate().filter(|(i, _)| *i != by);
+        Ok((others.map(|(_, arg)| arg).collect(), names.join(".")))
+    }
+
+    fn call_built_in(
+        &mut self,
+        callee: &ast::Callee,
+        function: BuiltIn,
+        (params, modes, ret): (&[(String, Ty)], &[Mode], Option<Ty>),
+        args: &[&Arg],
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<Option<(Rvalue, Ty)>> {
+        let args = self.arguments(callee, params, modes, args.iter().copied(), span, out)?;
+        let name = request(self.built_ins, function, span);
+        let index = self.callees.len();
+        self.callees.push(Symbol {
+            module: self.scope.path.clone(),
+            name,
+        });
+        let (callee, span) = (Callee::Fn(index), Offset::between(self.origin, span));
+        Ok(match ret {
+            Some(ty) => Some((
+                Rvalue::Call {
+                    callee,
+                    args,
+                    span,
+                    reassign: false,
+                },
+                ty,
+            )),
+            None => {
+                out.push(Stmt::Call { callee, args, span });
+                None
+            }
         })
     }
 
@@ -2903,6 +3198,10 @@ impl<'a> FnLower<'a> {
     ) -> LResult<(Rvalue, Ty)> {
         let span = expr.span;
         Ok(match &expr.kind {
+            ExprKind::Selector(_) => {
+                let message = "`.field` only stands for a field of each element, as in `by: .age`";
+                return Err(error(Code::TypeMismatch, expr.span, message));
+            }
             ExprKind::Case { ty, case, value } => {
                 return self.construct_case(ty, case, value.as_deref(), out);
             }
@@ -3186,12 +3485,15 @@ impl<'a> FnLower<'a> {
             ast::BinOp::And | ast::BinOp::Or => unreachable!("lowered by short_circuit"),
         };
         let equality = matches!(op, BinOp::Eq | BinOp::Ne);
-        if lhs_ty == Ty::String && rhs_ty == Ty::String && (equality || op == BinOp::Add) {
-            let op = if equality {
-                TextOp::Equal(lhs, rhs, op == BinOp::Eq)
-            } else {
-                TextOp::Concat(lhs, rhs)
-            };
+        let text = lhs_ty == Ty::String && rhs_ty == Ty::String;
+        let op_on_text = match op {
+            BinOp::Eq | BinOp::Ne => Some(TextOp::Equal(lhs, rhs, op == BinOp::Eq)),
+            BinOp::Add => Some(TextOp::Concat(lhs, rhs)),
+            BinOp::Lt | BinOp::Ge => Some(TextOp::Less(lhs, rhs, op == BinOp::Lt)),
+            BinOp::Gt | BinOp::Le => Some(TextOp::Less(rhs, lhs, op == BinOp::Gt)),
+            _ => None,
+        };
+        if let Some(op) = op_on_text.filter(|_| text) {
             let ty = op.result();
             return Ok((Rvalue::Text(op, Offset::between(self.origin, span)), ty));
         }

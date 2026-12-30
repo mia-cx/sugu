@@ -21,7 +21,7 @@ use std::rc::Rc;
 
 #[cfg(unix)]
 pub use disk::Folder;
-use files::{Expected, Provided};
+use files::{Expected, ExpectedCall, Provided};
 pub use files::{FileError, LARGEST_FILE, WriteError, WriteMode};
 pub use held::Held;
 pub use input::{Input, ReadError, text as valid_text};
@@ -30,7 +30,7 @@ use map::Map;
 pub use processes::{
     Programs, find as find_program, lies_in, remember_endings, runs as is_program,
 };
-pub use programs::{LARGEST_OUTPUT, Ran, RunError};
+pub use programs::{LARGEST_OUTPUT, MOST_ARGUMENTS, Ran, RunError};
 use text::Text;
 pub use text::longest_text;
 
@@ -751,7 +751,7 @@ impl<'a> Interp<'a, '_> {
                             unreachable!("validated list")
                         };
                         Ok(Expected {
-                            calls: list.items.iter().map(call_parts).collect(),
+                            calls: list.items.iter().map(expected_call).collect(),
                             started: 0,
                             span: span.at(origin),
                         })
@@ -779,6 +779,22 @@ impl<'a> Interp<'a, '_> {
                     let a = locals.project(a, origin)?;
                     let b = locals.project(b, origin)?;
                     compare(a, b, ty, field, &mut self.env, span.at(origin))?;
+                }
+                Stmt::Swap { place, a, b, span } => {
+                    let index = |operand| match read(locals, operand) {
+                        Value::Int(index) => index as usize,
+                        _ => unreachable!("validated index"),
+                    };
+                    let (a, b) = (index(*a), index(*b));
+                    let path = locals.indices(place, origin)?;
+                    let root = slot_mut(&mut self.locals, base + place.root);
+                    let Value::Array(array) = root.project_mut(&path) else {
+                        unreachable!()
+                    };
+                    if a.max(b) >= array.items.len() {
+                        return Err(panic(PANIC_INDEX, span.at(origin)));
+                    }
+                    array.items.swap(a, b);
                 }
                 Stmt::Push { place, value, span } => {
                     copying(locals, [value], &mut self.env.fuel)?;
@@ -1187,20 +1203,25 @@ impl<'a> Interp<'a, '_> {
         }
         let mut provided = self.provided.iter_mut().rev();
         if let Some(expected) = provided.find_map(|p| p.calls.as_mut()) {
-            let given = shown(
-                &Value::Str(name.clone()),
-                args.iter().cloned().map(Value::Str),
-            );
-            let Some((wanted, result)) = expected.calls.get(expected.started) else {
+            let Some(call) = expected.calls.get(expected.started) else {
+                let given = shown(name, args);
                 let message = format!("no more programs were expected, got {given}");
                 return Err(unexpected(message, span));
             };
-            if *wanted != given {
+            if (&call.name, &call.args[..]) != (name, args) {
+                let (wanted, given) = (shown(&call.name, &call.args), shown(name, args));
                 let message = format!("expected the program {wanted}, got {given}");
                 return Err(unexpected(message, span));
             }
             expected.started += 1;
-            return Ok(result.clone());
+            return Ok(match &call.result {
+                Ok((status, [stdout, stderr])) => Ok(Ran {
+                    status: *status,
+                    stdout: stdout.to_string(),
+                    stderr: stderr.to_string(),
+                }),
+                Err(error) => Err(*error),
+            });
         }
         // Whoever watches sees what was printed before the program does anything.
         self.env.out.flush().map_err(Trap::Output)?;
@@ -1353,18 +1374,19 @@ fn spend(fuel: &mut Option<u64>, cost: u64) -> Result<(), Trap> {
 }
 
 /// A call as a test would write it.
-fn shown(name: &Value, args: impl Iterator<Item = Value>) -> String {
-    let args: Vec<String> = args.map(|arg| crate::testing::written(&arg)).collect();
-    format!("{} [{}]", crate::testing::written(name), args.join(", "))
+fn shown(name: &Text, args: &[Text]) -> String {
+    let written = |text: &Text| crate::testing::written(&Value::Str(text.clone()));
+    let args: Vec<String> = args.iter().map(written).collect();
+    format!("{} [{}]", written(name), args.join(", "))
 }
 
 /// What a `process::Call` expects, and what it gives. The library declares its fields.
-fn call_parts(call: &Value) -> (String, Result<Ran, RunError>) {
+fn expected_call(call: &Value) -> ExpectedCall {
     let Value::Struct(fields) = call else {
         unreachable!("validated call")
     };
     let [
-        name,
+        Value::Str(name),
         Value::Array(args),
         Value::Variant { value: result, .. },
     ] = &**fields
@@ -1376,11 +1398,7 @@ fn call_parts(call: &Value) -> (String, Result<Ran, RunError>) {
             let [Value::Int(status), Value::Str(stdout), Value::Str(stderr)] = &**output else {
                 unreachable!("declared in `std::process`")
             };
-            Ok(Ran {
-                status: *status,
-                stdout: stdout.to_string(),
-                stderr: stderr.to_string(),
-            })
+            Ok((*status, [stdout.clone(), stderr.clone()]))
         }
         Some(Value::Variant { tag, .. }) => Err(match tag {
             0 => RunError::NotAllowed,
@@ -1390,7 +1408,15 @@ fn call_parts(call: &Value) -> (String, Result<Ran, RunError>) {
         }),
         _ => unreachable!("declared in `std::process`"),
     };
-    (shown(name, args.items.iter().cloned()), result)
+    let args = args.items.iter().map(|arg| match arg {
+        Value::Str(text) => text.clone(),
+        _ => unreachable!("declared in `std::process`"),
+    });
+    ExpectedCall {
+        name: name.clone(),
+        args: args.collect(),
+        result,
+    }
 }
 
 /// Fails a test like an `expect` does.
@@ -1408,7 +1434,8 @@ fn unexpected(message: String, span: Span) -> Trap {
 fn all_started(provided: &[Provided], left: usize) -> Result<(), Trap> {
     let ending = provided.iter().rev().take_while(|p| p.blocks > left);
     for expected in ending.filter_map(|p| p.calls.as_ref()) {
-        if let Some((wanted, _)) = expected.calls.get(expected.started) {
+        if let Some(call) = expected.calls.get(expected.started) {
+            let wanted = shown(&call.name, &call.args);
             let message = format!("the program {wanted} never started");
             return Err(unexpected(message, expected.span));
         }

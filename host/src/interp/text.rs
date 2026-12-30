@@ -151,6 +151,11 @@ pub(super) fn evaluate(
             }
             return Ok(Value::Bool((a == b) == equal));
         }
+        TextOp::Less(a, b, less) => {
+            let (a, b) = (string(a), string(b));
+            charge(fuel, a.len().min(b.len()))?;
+            return Ok(Value::Bool((a.as_bytes() < b.as_bytes()) == less));
+        }
         TextOp::Slice(s, start, end) => {
             let (s, a, b) = (string(s), number(start) as usize, number(end) as usize);
             if a > b || b > s.len() {

@@ -139,6 +139,8 @@ pub(crate) fn unit(
         c.push_str(PROCESS_HEADERS);
         let most = crate::interp::LARGEST_OUTPUT;
         let _ = writeln!(c, "#define SUGU_LARGEST_OUTPUT {most}");
+        let most = crate::interp::MOST_ARGUMENTS;
+        let _ = writeln!(c, "#define SUGU_MOST_ARGUMENTS {most}");
         c.push_str(include_str!("process.c"));
     }
     if reads {
@@ -824,6 +826,12 @@ static inline bool sugu_equal(sugu_str a, sugu_str b) {{
     return a.len == b.len && (!a.len || __builtin_memcmp(a.ptr, b.ptr, a.len) == 0);
 }}
 
+static inline bool sugu_less(sugu_str a, sugu_str b) {{
+    uint32_t shared = a.len < b.len ? a.len : b.len;
+    int order = shared ? __builtin_memcmp(a.ptr, b.ptr, shared) : 0;
+    return order ? order < 0 : a.len < b.len;
+}}
+
 static inline int32_t sugu_add(int32_t a, int32_t b, int line, int col) {{
     int32_t r;
     if (__builtin_add_overflow(a, b, &r)) sugu_panic({overflow}, line, col);
@@ -1152,6 +1160,31 @@ impl Emitter<'_> {
                     ),
                 );
             }
+            Stmt::Swap { place, a, b, span } => {
+                let (slot, ty) = self.project(place);
+                let Ty::Array(item) = &ty else {
+                    unreachable!("validated array")
+                };
+                let (a, b, item) = (self.operand(*a), self.operand(*b), c_type(item));
+                let at = span.at(self.function.origin);
+                let lines = [
+                    "{".into(),
+                    format!("    uint32_t a = (uint32_t){a}, b = (uint32_t){b};"),
+                    format!(
+                        "    if ((a > b ? a : b) >= (uint32_t){slot}.len) sugu_panic(\"{}\", {}, {});",
+                        crate::ir::PANIC_INDEX,
+                        at.line,
+                        at.col
+                    ),
+                    format!("    {item} held = {slot}.data[a];"),
+                    format!("    {slot}.data[a] = {slot}.data[b];"),
+                    format!("    {slot}.data[b] = held;"),
+                    "}".into(),
+                ];
+                for line in lines {
+                    self.line(depth, &line);
+                }
+            }
             Stmt::Push { place, value, span } => {
                 let (slot, ty) = self.project(place);
                 let at = span.at(self.function.origin);
@@ -1342,6 +1375,12 @@ impl Emitter<'_> {
                     TextOp::Equal(a, b, eq) => format!(
                         "{}sugu_equal({}, {})",
                         if eq { "" } else { "!" },
+                        v(a),
+                        v(b)
+                    ),
+                    TextOp::Less(a, b, less) => format!(
+                        "{}sugu_less({}, {})",
+                        if less { "" } else { "!" },
                         v(a),
                         v(b)
                     ),

@@ -2,6 +2,8 @@
 //! folder.
 use super::input;
 
+use super::text::Text;
+
 /// A file may have this many bytes.
 pub const LARGEST_FILE: usize = 64 << 20;
 
@@ -50,13 +52,20 @@ pub enum WriteMode {
 
 /// The programs that a test expects to start, from its list of `process::Call`.
 pub(super) struct Expected {
-    /// Each as a test would write it, and what it gives. An own copy, because an early way
-    /// out of the block releases the list first.
-    pub calls: Vec<(String, Result<super::Ran, super::RunError>)>,
+    /// An own copy, because an early way out of the block releases the list first. It shares
+    /// the texts.
+    pub calls: Vec<ExpectedCall>,
     /// How many of them have started.
     pub started: usize,
     /// Where the block stands, for those that never did.
     pub span: super::Span,
+}
+
+pub(super) struct ExpectedCall {
+    pub name: Text,
+    pub args: Vec<Text>,
+    /// The status and both outputs.
+    pub result: Result<(i32, [Text; 2]), super::RunError>,
 }
 
 /// What a `provide` block gives a test, up to the end of the block.
