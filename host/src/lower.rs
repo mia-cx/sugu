@@ -1415,7 +1415,15 @@ impl<'a> FnLower<'a> {
             ast::Over::Array(array) => {
                 let writes = array.mode == Mode::Mut;
                 let start = self.reservations.len();
-                let (place, ty, lent) = self.borrow_place(array, start, out)?;
+                let (mut place, ty, lent) = self.borrow_place(array, start, out)?;
+                // Every use of the element names the same one, also in `rows[0]`.
+                for step in &mut place.path {
+                    if let Step::Index(at @ Operand::Int(_), _) = step {
+                        let (dst, value) = (self.temp(Ty::Int), Rvalue::Use(*at));
+                        out.push(Stmt::Assign { dst, value });
+                        *at = Operand::Local(dst);
+                    }
+                }
                 if let Ty::Map(types) = ty {
                     if writes {
                         return Err(error(
