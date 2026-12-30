@@ -141,9 +141,6 @@ The 23 lines of `insert` preserve the `#!` line and line endings and check for t
 exact comment. Python's `partition` gives the whole input as the first part when there is
 no newline. Sugu's `text#splitOnce` gives `None`, so we handled that case separately.
 
-A read error names the file but
-loses the reason, so invalid UTF-8 produces only `cannot read bad.sg`.
-
 ## `compare` and `links`
 
 `compare` gives the same report as Python for made-up logs and for two real ones. `links` agrees
@@ -212,5 +209,5 @@ skip it.
 
 `print` and strings [show the name of an enum case](../alpha.md#showing-a-case) since these scripts
 were written. All eleven places that read, write, list or start something now give the reason, as in
-`cannot read notes.md: Missing`. It takes 5 tokens more in each place, 55 in all. This is the one
+`cannot read notes.md: Missing`. It takes 55 tokens more in all, 5 per place on average. This is the one
 change that makes the scripts longer. The Python scripts end with a traceback there.
