@@ -10,6 +10,11 @@ const page = (await read('index.html')).toString()
 const lake = page.match(/<textarea[^>]*>([^]*?)<\/textarea>/)[1]
 const sugu = await loadSugu(new WebAssembly.Module(await read('sugu.wasm')))
 
+test('agents get the same guide as in the repository', async () => {
+  const guide = await readFile(new URL('../../docs/for-agents.md', import.meta.url), 'utf8')
+  assert.equal((await read('llms.txt')).toString(), guide)
+})
+
 const each = (count, ...args) => Array.from({ length: count }, (_, n) => [n, ...args])
 const nobody = [99999, 99999]
 

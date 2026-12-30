@@ -1,5 +1,6 @@
 /target
 /apps/web/public/sugu.wasm
+/apps/web/public/llms.txt
 /apps/web/.wrangler
 node_modules/
 __pycache__/

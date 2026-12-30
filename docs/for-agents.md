@@ -1,8 +1,12 @@
 # Writing Sugu
 
-Each code block is a complete `.sg` file. With the compiler on your path, run
-`sugu check app.sg`, `sugu test app.sg` and `sugu app.sg`. From a source checkout,
-use `cargo run --` in place of `sugu`. See the [alpha contract](alpha.md) for exact rules.
+`cargo install --git https://github.com/mia-cx/sugu sugu` installs the compiler. It
+takes Rust 1.97 or newer.
+`sugu guide` prints this guide for the installed version.
+
+Each code block is a complete `.sg` file. Run `sugu check app.sg`, `sugu test app.sg`
+and `sugu app.sg`. From a source checkout, use `cargo run --` in place of `sugu`. See the
+[alpha contract](https://github.com/mia-cx/sugu/blob/main/docs/alpha.md) for exact rules.
 
 ## Look up a call
 
