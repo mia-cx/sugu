@@ -4,4 +4,3 @@ before
 --- stderr
 panic: digits out of range
   at {program}:6:11
-before

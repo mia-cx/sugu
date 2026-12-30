@@ -4,4 +4,3 @@ before
 --- stderr
 panic: float overflow
   at {program}:6:17
-before

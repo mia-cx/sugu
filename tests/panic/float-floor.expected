@@ -4,4 +4,3 @@ before
 --- stderr
 panic: integer overflow
   at {program}:6:11
-before

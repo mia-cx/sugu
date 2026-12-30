@@ -230,7 +230,10 @@ fn a_decimal_number_says_how_to_write_it() {
             "print(\"a\" + x)",
             "use `String#fromFloat` to turn the Float into a String",
         ),
-        ("x = 2", "cannot assign Int to `x`, which is Float. Write `2.0`"),
+        (
+            "x = 2",
+            "cannot assign Int to `x`, which is Float. Write `2.0`",
+        ),
         (
             "let y: Float = n",
             "is declared as Float, but its value is Int. Turn the Int",
@@ -250,7 +253,10 @@ fn a_decimal_number_says_how_to_write_it() {
         ("print(Float#abs(x))", "no float function named `abs`"),
         ("print(-true)", "unary `-` expects Int or Float, found Bool"),
         ("for i in 0.0..3.0 { }", "a range expects Int, found Float"),
-        ("print(Floats#read(\"1\"))", "unknown"),
+        (
+            "print(Floats#read(\"1\"))",
+            "no import names a module `Floats`",
+        ),
     ] {
         let source =
             format!("fn take(a: Float) {{}}\nfn main() {{\nlet x = 1.5\nlet n = 1\n{body}\n}}");
