@@ -24,6 +24,13 @@ pub fn parse_interface(tokens: Vec<Token>) -> PResult<File> {
     Parser::new(tokens).file(true)
 }
 
+/// Parses a program or a published interface, for tools that only care about the text.
+/// A mistake is described as one in a program.
+pub fn parse_either(source: &str) -> PResult<File> {
+    let tokens = || crate::lexer::lex(source);
+    parse(tokens()).or_else(|error| parse_interface(tokens()).map_err(|_| error))
+}
+
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,
@@ -92,7 +99,7 @@ impl Parser {
             };
             match self.peek() {
                 Tok::Struct | Tok::Enum | Tok::Move => {
-                    types.push(self.type_decl(docs, export)?);
+                    types.push(self.type_decl(docs, export, interface)?);
                     self.end_of("type declaration")?;
                 }
                 Tok::Fn => {
@@ -150,7 +157,12 @@ impl Parser {
         })
     }
 
-    fn type_decl(&mut self, docs: Option<String>, export: Option<Span>) -> PResult<TypeDecl> {
+    fn type_decl(
+        &mut self,
+        docs: Option<String>,
+        export: Option<Span>,
+        interface: bool,
+    ) -> PResult<TypeDecl> {
         let move_only = self.eat(&Tok::Move);
         let keyword_byte = self.tokens[self.pos].byte;
         let is_enum = self.eat(&Tok::Enum);
@@ -158,9 +170,13 @@ impl Parser {
             self.expect(Tok::Struct, "`struct` or `enum`")?;
         }
         let (name, span) = self.new_name("a type name")?;
-        self.expect(Tok::LBrace, "`{`")?;
+        let ends = matches!(self.peek(), Tok::Newline | Tok::Eof);
+        let has_body = !(interface && move_only && !is_enum && ends);
+        if has_body {
+            self.expect(Tok::LBrace, "`{`")?;
+        }
         let mut members = Vec::new();
-        while !self.eat(&Tok::RBrace) {
+        while has_body && !self.eat(&Tok::RBrace) {
             let (name, span) = self.ident(if is_enum {
                 "a case name"
             } else {
@@ -190,6 +206,7 @@ impl Parser {
             export,
             docs,
             is_enum,
+            has_body,
             members,
         })
     }

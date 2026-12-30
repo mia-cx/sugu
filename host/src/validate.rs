@@ -525,12 +525,7 @@ impl Checker<'_> {
                     .hosts
                     .get(*id)
                     .ok_or("call to an unknown host function index")?;
-                let params = host
-                    .params
-                    .iter()
-                    .map(|ty| (ty.clone(), Mode::Value))
-                    .collect();
-                (&host.name, params, host.ret.clone())
+                (&host.name, host.params.clone(), host.ret.clone())
             }
         };
         if args.len() != params.len() {

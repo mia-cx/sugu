@@ -131,6 +131,25 @@ fn results_keep_nested_type_arguments_together_and_patterns_parseable() {
 }
 
 #[test]
+fn the_interface_of_a_host_module_can_be_formatted() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("fmt-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("image.sg");
+    std::fs::write(
+        &file,
+        "/// Kept.\nmove   struct Image\nfn width( image:&Image )->Int",
+    )
+    .unwrap();
+    let laid_out = "/// Kept.\nmove struct Image\n\nfn width(image: &Image) -> Int\n";
+    assert!(fmt(&[], &file).status.success());
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), laid_out);
+    // A mistake is still described as one in a program.
+    std::fs::write(&file, "fn width(image: &Image) -> Int {").unwrap();
+    assert!(!fmt(&[], &file).status.success());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn the_examples_are_formatted() {
     let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples");
     let check = fmt(&["--check"], &examples);

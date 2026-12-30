@@ -117,8 +117,8 @@ owned data, is under way.
   with `Result` and `try`, values that may be missing with `Option`, a program's own enums, and
   maps that look up values by key. Decimals don't exist yet. The
   [alpha contract](docs/alpha.md) says exactly what works.
-- **Library.** Modules under `std::` ship inside the compiler: `std::input`, `std::math` and
-  `std::text`.
+- **Library.** Modules under `std::` ship inside the compiler: `std::files`, `std::input`,
+  `std::math` and `std::text`.
 - **Scripts.** A program takes arguments, reads its input line by line and chooses its exit
   status, so [one](examples/errors.sg) can count the errors of a build in a pipe. Functions
   say that they read with `needs {Input}`. A script reads files only in one folder that
@@ -129,10 +129,15 @@ owned data, is under way.
 - **Running.** An interpreter is the reference. Release builds go through C. Both must
   agree, and a [fuzzer](fuzz/README.md) compares them with a separate model of the rules.
   Modules that only calculate run without the C library.
-- **Embedding.** Rust programs can run Sugu functions with limits on work and memory. It
+- **Embedding.** Rust programs can run Sugu functions with limits on work and memory, and
+  give them modules with types of their own. [One](examples/photo) lets a script decide how
+  the Ditherette engine dithers a photo. It
   is a [prototype](docs/embedding.md) and not a sandbox.
-- **Not started:** Sugu's own code generator, JIT, writing files, starting programs, plugins, web, Windows, and
-  Sugu written in Sugu.
+- **Sugu's own code generator** is an [experiment](bench/README.md#direct-development-builds)
+  that has to be switched on. It runs functions with numbers, booleans, text and simple
+  structs on amd64 and Apple silicon, without a C compiler.
+- **Not started:** JIT, writing files, starting programs, plugins, web, Windows, and Sugu
+  written in Sugu.
 
 ## Immediate priority
 

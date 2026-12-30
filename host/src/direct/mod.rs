@@ -19,8 +19,8 @@ use sugu::Span;
 use sugu::interp::Trap;
 use sugu::ir::{
     Argument, BinOp, Callee, Function, Mode, Offset, Operand, PANIC_CALL_DEPTH,
-    PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, PANIC_STATUS, Place, Program, Rvalue, Step, Stmt, Symbol,
-    TextOp, Ty,
+    PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_STATUS, Place, Program,
+    Rvalue, Step, Stmt, Symbol, TextOp, Ty,
 };
 
 // Leave space for the saved frame pointer and return address in 4 KiB.
@@ -104,9 +104,11 @@ pub(super) fn run(
     }
     let mut generator = Generator::default();
     let mut targets = BTreeMap::new();
+    let mut runtime = Runtime::new(output);
     for (module, file) in &program.modules {
+        let literals = runtime.literals(&file.strings);
         for (name, function) in &file.functions {
-            let start = generator.function(module, function)?;
+            let start = generator.function(module, function, literals)?;
             if generator.code.0.len() > MAX_CODE {
                 return Err("direct generator code limit exceeded".into());
             }
@@ -119,7 +121,6 @@ pub(super) fn run(
             .patch_to(at, targets[&(&symbol.module, &symbol.name)]);
     }
     let start = targets[&(&entry.module, &entry.name)];
-    let mut runtime = Runtime::new(output);
     let mut result = 0;
     // SAFETY: all calls target complete procedures. Main takes only the
     // three hidden arguments. At MAX_CALL_DEPTH, 10,000 calls of at most
@@ -133,6 +134,9 @@ pub(super) fn run(
         Err((entry.module.clone(), Trap::Output(error)))
     } else if let Some(id) = status.checked_sub(1) {
         let (module, span, message) = generator.traps[id].clone();
+        // A slice can fail on its bounds or a character boundary before
+        // reaching the allocation checked at this same source position.
+        let message = runtime.slice_error.unwrap_or(message);
         Err((module, Trap::Panic { message, span }))
     } else {
         u8::try_from(result as i32).map_err(|_| {
@@ -153,8 +157,10 @@ pub(super) fn run(
 }
 
 impl<'p> Generator<'p> {
-    fn function(&mut self, module: &Rc<str>, f: &'p Function) -> Result<usize> {
-        if !matches!(f.ret, None | Some(Ty::Int | Ty::Bool)) || f.param_modes.len() > MAX_PARAMS {
+    fn function(&mut self, module: &Rc<str>, f: &'p Function, literals: usize) -> Result<usize> {
+        if !matches!(f.ret, None | Some(Ty::Int | Ty::Bool | Ty::String))
+            || f.param_modes.len() > MAX_PARAMS
+        {
             return Err(UNSUPPORTED);
         }
         let mut locals = Vec::new();
@@ -165,7 +171,7 @@ impl<'p> Generator<'p> {
             let mode = f.param_modes.get(id);
             match (&local.ty, mode) {
                 (Ty::Int | Ty::Bool, None | Some(Mode::Value)) => {}
-                (Ty::String, None) => owned.push(next),
+                (Ty::String, None | Some(Mode::Value)) => owned.push(next),
                 (Ty::Named(def), None | Some(Mode::Read | Mode::Mut)) => {
                     let fields = def.members.fields();
                     // A borrowed row takes one word. Its field offsets still
@@ -211,8 +217,15 @@ impl<'p> Generator<'p> {
                 self.code.store(A, SP, slot);
             }
         }
+        // Save every incoming register before calling helpers. Each text
+        // argument owns a reference even when two refer to the same buffer.
+        let params = owned.partition_point(|&slot| slot < FIRST_LOCAL + f.param_modes.len());
+        for &slot in &owned[..params] {
+            self.code.load(ARGS[1], SP, slot);
+            self.code.helper(runtime::retain as *const () as usize);
+        }
         self.code.constant(0);
-        for &slot in &owned {
+        for &slot in &owned[params..] {
             self.code.store(A, SP, slot);
         }
         let mut body = Body {
@@ -222,6 +235,7 @@ impl<'p> Generator<'p> {
             traps: &mut self.traps,
             exits: Vec::new(),
             module,
+            literals,
             f,
             locals,
         };
@@ -260,6 +274,7 @@ struct Body<'a, 'p> {
     traps: &'a mut Vec<Site>,
     exits: Vec<usize>,
     module: &'a Rc<str>,
+    literals: usize,
     f: &'p Function,
     locals: Vec<usize>,
 }
@@ -278,6 +293,9 @@ impl Body<'_, '_> {
         match value {
             Operand::Int(n) => self.code.constant(n as u32),
             Operand::Bool(b) => self.code.constant(b.into()),
+            Operand::Str(id) => self
+                .code
+                .constant((self.literals + id).try_into().map_err(|_| UNSUPPORTED)?),
             Operand::Local(id) if !matches!(self.f.locals[id].ty, Ty::Named(_)) => {
                 self.code.load(A, SP, self.locals[id]);
             }
@@ -333,11 +351,7 @@ impl Body<'_, '_> {
                 }
                 return Ok(());
             }
-            Rvalue::Text(TextOp::FromInt(op), _) => {
-                self.operand(*op)?;
-                self.code.argument(1);
-                self.code.helper(runtime::from_int as *const () as usize);
-            }
+            Rvalue::Text(op, span) => return self.text(dst, op, *span),
             Rvalue::Call {
                 callee: Callee::Fn(id),
                 args,
@@ -386,6 +400,36 @@ impl Body<'_, '_> {
                 }
             }
             _ => return Err(UNSUPPORTED),
+        }
+        self.store(dst, None)
+    }
+
+    fn text(&mut self, dst: usize, op: &TextOp, span: Offset) -> Result<()> {
+        let (helper, args): (*const (), &[_]) = match *op {
+            TextOp::FromInt(n) => (runtime::from_int as _, &[n]),
+            TextOp::Len(s) => (runtime::len as _, &[s]),
+            TextOp::Equal(a, b, _) => (runtime::equal as _, &[a, b]),
+            TextOp::Concat(a, b) => (runtime::concat as _, &[a, b]),
+            TextOp::Slice(s, start, end) => (runtime::slice as _, &[s, start, end]),
+            TextOp::ByteAt(s, index) => {
+                self.code.address(ARGS[3], SP, self.locals[dst]);
+                (runtime::byte_at as _, &[s, index])
+            }
+            TextOp::Join(..) => return Err(UNSUPPORTED),
+        };
+        for (i, &arg) in args.iter().enumerate() {
+            self.operand(arg)?;
+            self.code.argument(i + 1);
+        }
+        self.code.helper(helper as usize);
+        match op {
+            TextOp::ByteAt(..) => {
+                self.require(Branch::Nonzero, span, PANIC_INDEX);
+                return Ok(());
+            }
+            TextOp::Equal(_, _, false) => self.code.invert_bool(),
+            TextOp::Equal(..) | TextOp::Len(_) => {}
+            _ => self.require(Branch::Nonzero, span, PANIC_MEMORY),
         }
         self.store(dst, None)
     }
@@ -507,8 +551,16 @@ impl Body<'_, '_> {
                 Stmt::Return(value) => {
                     if let Some(value) = value {
                         self.operand(*value)?;
-                        self.code.load(B, SP, RESULT);
-                        self.code.store(A, B, 0);
+                        if self.f.ret == Some(Ty::String) {
+                            // Retain the answer in the caller before releasing
+                            // this frame, including a returned parameter.
+                            self.code.argument(2);
+                            self.code.load(ARGS[1], SP, RESULT);
+                            self.code.helper(runtime::assign as *const () as usize);
+                        } else {
+                            self.code.load(B, SP, RESULT);
+                            self.code.store(A, B, 0);
+                        }
                     }
                     self.code.constant(0);
                     self.exits.push(self.code.branch(Branch::Always));

@@ -1,13 +1,19 @@
 //! Embedding API: compile Sugu source in memory, register host functions,
 //! and call Sugu functions from Rust. `docs/embedding.md` is the guide.
 
+use std::any::TypeId;
+use std::collections::HashMap;
 use std::fmt;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::diag::{Diagnostic, Span};
 use crate::interp::{self, Env, FileError, Trap};
 use crate::ir::{HostSig, Mode, Services, Ty};
 use crate::lexer::is_identifier;
+
+mod module;
+pub use module::{Arguments, Binds, Crosses, HostKind, HostType, Module, Receives, Returns, Stop};
 
 /// Fuel for each call unless the host sets a budget.
 const DEFAULT_FUEL: u64 = 1_000_000;
@@ -46,6 +52,7 @@ impl Value {
             | interp::Value::Variant { .. }
             | interp::Value::Array(_)
             | interp::Value::Map(_)
+            | interp::Value::Held(_)
             | interp::Value::Ref(_) => {
                 unreachable!("the embedding boundary accepts only scalars")
             }
@@ -92,6 +99,9 @@ pub struct Runtime {
     id: u64,
     /// Append-only, so a compiled script's host indices stay valid.
     hosts: Vec<Host>,
+    modules: crate::lower::Interfaces,
+    /// The module in which a Rust type has its name.
+    types: HashMap<TypeId, Rc<str>>,
     output: Vec<u8>,
     errors: Vec<u8>,
     input: Option<interp::Input>,
@@ -119,6 +129,8 @@ impl Default for Runtime {
         Runtime {
             id: NEXT_RUNTIME.fetch_add(1, Ordering::Relaxed),
             hosts: Vec::new(),
+            modules: Default::default(),
+            types: HashMap::new(),
             output: Vec::new(),
             errors: Vec::new(),
             input: None,
@@ -204,7 +216,7 @@ impl Runtime {
         self.hosts.push(Host {
             sig: HostSig {
                 name: name.into(),
-                params,
+                params: params.into_iter().map(|ty| (ty, Mode::Value)).collect(),
                 ret,
             },
             callback: Box::new(move |args| {
@@ -219,10 +231,10 @@ impl Runtime {
     }
 
     /// Checks `source` as a library: a list of functions, with no `main`
-    /// required. It may call the host functions registered so far.
+    /// required. It may call the host functions and import the modules registered so far.
     pub fn compile(&self, source: &str) -> Result<Script, CompileError> {
         let hosts: Vec<HostSig> = self.hosts.iter().map(|host| host.sig.clone()).collect();
-        let program = crate::compile(source, &hosts, false)?;
+        let program = crate::compile_embedded(source, &hosts, &self.modules)?;
         Ok(Script {
             runtime: self.id,
             program: interp::Executable::link(program),
@@ -238,17 +250,12 @@ impl Runtime {
         name: &str,
         args: &[Value],
     ) -> Result<Option<Value>, CallError> {
-        if script.runtime != self.id {
-            return Err(CallError::ForeignScript);
-        }
-        let program = &script.program;
-        let Some(func) = program.function("", name) else {
-            return Err(CallError::UnknownFunction(name.into()));
-        };
+        let func = self.find(script, name)?;
         let aggregate = match &func.code.ret {
             Some(Ty::Array(_)) => Some("an array"),
             Some(Ty::Map(_)) => Some("a map"),
             Some(Ty::Named(def)) if !def.members.cases().is_empty() => Some("an enum"),
+            Some(Ty::Named(def)) if def.is_foreign() => Some("a type of the host"),
             Some(Ty::Named(_)) => Some("a struct"),
             Some(Ty::Variant(types)) if types.error.is_some() => Some("a Result"),
             Some(Ty::Variant(_)) => Some("an Option"),
@@ -256,7 +263,7 @@ impl Runtime {
         };
         if let Some(kind) = aggregate {
             return Err(CallError::Arguments(format!(
-                "`{name}` returns {kind}, but the host accepts only scalar results"
+                "`{name}` returns {kind}, but `call` accepts only scalar results"
             )));
         }
         if func
@@ -278,12 +285,6 @@ impl Runtime {
             )));
         }
         for (arg, param) in args.iter().zip(params) {
-            if matches!(arg, Value::String(s) if s.len() > i32::MAX as usize) {
-                return Err(CallError::Arguments(format!(
-                    "argument `{}` of `{name}` exceeds 2147483647 bytes",
-                    param.name
-                )));
-            }
             if arg.ty() != param.ty {
                 return Err(CallError::Arguments(format!(
                     "argument `{}` of `{name}` expects {}, found {}",
@@ -294,6 +295,84 @@ impl Runtime {
             }
         }
 
+        let args = args.iter().cloned().map(Value::into_interp).collect();
+        let result = self.run(script, func, name, args)?;
+        Ok(result.map(Value::from_interp))
+    }
+
+    /// Like [`Runtime::call`], with Rust types on both sides. They can include a
+    /// [`HostType`], an `Option` or a `Result`, and `()` stands for no result. A type that doesn't match the script's
+    /// function gives [`CallError::Arguments`], and nothing runs.
+    pub fn call_as<R: Receives>(
+        &mut self,
+        script: &Script,
+        name: &str,
+        args: impl Arguments,
+    ) -> Result<R, CallError> {
+        let func = self.find(script, name)?;
+        self.compare(func, name, args.shapes(), R::shape())?;
+        let result = self.run(script, func, name, args.into_values())?;
+        Ok(R::receive(result))
+    }
+
+    fn find<'s>(
+        &self,
+        script: &'s Script,
+        name: &str,
+    ) -> Result<&'s interp::LinkedFunction, CallError> {
+        if script.runtime != self.id {
+            return Err(CallError::ForeignScript);
+        }
+        let found = script.program.function("", name);
+        found.ok_or_else(|| CallError::UnknownFunction(name.into()))
+    }
+
+    fn compare(
+        &self,
+        func: &interp::LinkedFunction,
+        name: &str,
+        args: Vec<module::Shape>,
+        result: Option<module::Shape>,
+    ) -> Result<(), CallError> {
+        let modes = &func.code.param_modes;
+        let params = func.code.locals.iter().zip(modes);
+        let same = args.len() == modes.len()
+            && params.zip(&args).all(|((param, mode), arg)| {
+                *mode == Mode::Value && self.stands_for(arg, &param.ty)
+            });
+        let returns = match (&func.code.ret, &result) {
+            (None, None) => true,
+            (Some(ty), Some(shape)) => self.stands_for(shape, ty),
+            _ => false,
+        };
+        if same && returns {
+            return Ok(());
+        }
+        let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+        let result = result.map_or(String::new(), |result| format!(" -> {result}"));
+        Err(CallError::Arguments(format!(
+            "the script's `{name}` isn't a `{name}({}){result}`",
+            args.join(", ")
+        )))
+    }
+
+    /// Runs a function whose arguments and result were compared.
+    fn run(
+        &mut self,
+        script: &Script,
+        func: &interp::LinkedFunction,
+        name: &str,
+        args: Vec<interp::Value>,
+    ) -> Result<Option<interp::Value>, CallError> {
+        for (arg, param) in args.iter().zip(&func.code.locals) {
+            if interp::longest_text(arg) > i32::MAX as usize {
+                return Err(CallError::Arguments(format!(
+                    "argument `{}` of `{name}` exceeds 2147483647 bytes",
+                    param.name
+                )));
+            }
+        }
+        let program = &script.program;
         let mut missing = func.code.needs;
         if self.input.is_some() {
             missing = missing.without(Services::INPUT);
@@ -308,7 +387,6 @@ impl Runtime {
             });
         }
 
-        let args = args.iter().cloned().map(Value::into_interp).collect();
         let hosts = &mut self.hosts;
         let mut host = |id: usize, args| (hosts[id].callback)(args);
         let env = Env {
@@ -321,7 +399,7 @@ impl Runtime {
             heap_limit: self.heap_limit,
         };
         let (module, trap) = match interp::call(program, func, args, env) {
-            Ok(value) => return Ok(value.map(Value::from_interp)),
+            Ok(value) => return Ok(value),
             Err(trap) => trap,
         };
         Err(match trap {
@@ -528,7 +606,7 @@ pub enum CallError {
     },
 }
 
-/// A host function name that [`Runtime::register`] refused.
+/// A name or module that [`Runtime::register`] or [`Module::register`] refused.
 #[derive(Debug, PartialEq, Eq)]
 pub enum RegisterError {
     /// Scripts cannot call this name: it is not an identifier, or it is a
@@ -536,6 +614,12 @@ pub enum RegisterError {
     InvalidName(String),
     /// `print` or an already registered host function has this name.
     Taken(String),
+    /// The interface of a host module has mistakes, or what was bound doesn't match it.
+    /// Each problem names the function or type.
+    Module {
+        module: String,
+        problems: Vec<String>,
+    },
 }
 
 impl fmt::Display for CompileError {
@@ -593,7 +677,13 @@ impl fmt::Display for RegisterError {
             RegisterError::InvalidName(name) => {
                 write!(f, "`{name}` is not a name scripts can call")
             }
-            RegisterError::Taken(name) => write!(f, "a function named `{name}` already exists"),
+            RegisterError::Taken(name) => write!(f, "`{name}` already exists"),
+            RegisterError::Module { module, problems } => {
+                write!(f, "`{module}` can't be registered")?;
+                problems
+                    .iter()
+                    .try_for_each(|problem| write!(f, "\n  {problem}"))
+            }
         }
     }
 }

@@ -143,6 +143,37 @@ fn an_unsupported_operation_refuses_the_program_before_any_output() {
 
 #[cfg(feature = "direct")]
 #[test]
+fn doubling_text_panics_at_the_first_buffer_that_does_not_fit() {
+    let path =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("double-{}.sg", std::process::id()));
+    let source = r#"fn double(text: String) -> String {
+    return text + text
+}
+fn main() {
+    let text = "a"
+    for i in 0..26 {
+        if i == 25 { print(String#len(text)) }
+        text = double(text)
+    }
+}"#;
+    fs::write(&path, source).unwrap();
+    for command in ["run", "direct"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .args([command, path.to_str().unwrap()])
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(101), "{command}: {output:?}");
+        assert_eq!(output.stdout, b"33554432\n");
+        assert_eq!(
+            String::from_utf8_lossy(&output.stderr),
+            format!("panic: out of memory\n  at {}:2:17\n", path.display())
+        );
+    }
+    fs::remove_file(path).unwrap();
+}
+
+#[cfg(feature = "direct")]
+#[test]
 fn scalar_results_preserve_the_first_panic_and_the_program_status() {
     let root =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("return-{}", std::process::id()));

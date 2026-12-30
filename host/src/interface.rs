@@ -251,6 +251,9 @@ impl Definition {
         } else {
             "enum"
         };
+        if self.is_foreign() {
+            return writeln!(f, "{kind} {}", self.name);
+        }
         writeln!(f, "{kind} {} {{", self.name)?;
         for (name, ty) in self.members.fields() {
             writeln!(f, "    {name}: {}", name_of(ty))?;
