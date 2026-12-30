@@ -1180,6 +1180,9 @@ impl<'a> Interp<'a, '_> {
         if args.iter().any(|arg| arg.contains('\0')) {
             return Ok(Err(RunError::BadArgument));
         }
+        if name.contains('\0') {
+            return Ok(Err(RunError::NotAllowed));
+        }
         let mut provided = self.provided.iter_mut().rev();
         if let Some(expected) = provided.find_map(|p| p.calls.as_mut()) {
             let given = shown(

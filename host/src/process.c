@@ -130,8 +130,14 @@ static int sugu_run_program(sugu_str name, const sugu_str *args, int32_t count, 
     pid_t waited;
     do waited = waitpid(child, &ended, 0);
     while (waited < 0 && errno == EINTR);
-    if (failed) return failed;
-    if (waited < 0) return 4;
+    if (!failed && waited < 0) failed = 4;
+    if (failed) {
+        for (int i = 0; i < 2; ++i) {
+            free(sugu_wrote[i].bytes);
+            sugu_wrote[i] = (struct sugu_wrote){0};
+        }
+        return failed;
+    }
     *status = WIFEXITED(ended) ? WEXITSTATUS(ended) : -WTERMSIG(ended);
     return 0;
 }

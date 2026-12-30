@@ -1168,7 +1168,7 @@ fn a_host_decides_what_a_program_is() {
     let refused = go(&mut runtime, "a", "").unwrap_err();
     assert!(matches!(&refused, CallError::MissingService { service, .. } if service == "Programs"));
     runtime.set_programs(|name, args| match name {
-        "echo" => Ok(sugu::Ran {
+        name if name.starts_with("echo") => Ok(sugu::Ran {
             status: -9,
             stdout: args.join("|"),
             stderr: "!".into(),
@@ -1182,6 +1182,7 @@ fn a_host_decides_what_a_program_is() {
         ("sh", "", Err(1)),
         // The host never sees a NUL.
         ("echo", "a\0b", Err(2)),
+        ("echo\0", "", Err(1)),
     ] {
         assert_eq!(
             go(&mut runtime, name, arg).unwrap(),

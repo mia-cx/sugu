@@ -127,13 +127,15 @@ pub extern "C" fn run_program(
     }
     let args = rt.arrays[list - 1].items.iter();
     let args: Vec<&str> = args.map(|arg| rt.pool.get(arg.get())).collect();
-    let done = match args.iter().any(|arg| arg.contains('\0')) {
-        true => Err(RunError::BadArgument),
-        false => {
-            let programs = rt.world.programs.as_mut();
-            let programs = programs.expect("the caller checked what the program needs");
-            programs(rt.pool.get(name), &args)
-        }
+    let name = rt.pool.get(name);
+    let done = if args.iter().any(|arg| arg.contains('\0')) {
+        Err(RunError::BadArgument)
+    } else if name.contains('\0') {
+        Err(RunError::NotAllowed)
+    } else {
+        let programs = rt.world.programs.as_mut();
+        let programs = programs.expect("the caller checked what the program needs");
+        programs(name, &args)
     };
     to.tag.write(done.is_err().into());
     match done {

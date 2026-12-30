@@ -215,7 +215,7 @@ impl Runtime {
     }
 
     /// Lets later calls start programs with `process#run`. `run` gets a name and the
-    /// arguments, none of which contains a NUL character, and decides itself what they mean.
+    /// arguments, and decides itself what they mean. None of them contains a NUL character.
     /// **A real program can do everything that your app can**, so offer one only to scripts
     /// that you trust as much as the app itself.
     ///
