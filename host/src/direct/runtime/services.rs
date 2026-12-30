@@ -43,7 +43,7 @@ pub struct Status {
 impl Runtime<'_> {
     /// The list for `main`, or zero if it is too long. Its texts are free, like literals.
     pub fn arguments(&mut self) -> usize {
-        let first = self.literals(self.world.arguments);
+        let first = self.literals(self.world.arguments.iter().cloned());
         let list = array::empty(self, Kind::Text as usize);
         for text in first..first + self.world.arguments.len() {
             let slot = array::push(self, list);
