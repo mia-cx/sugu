@@ -60,16 +60,16 @@ class Sugu:
 
     def finished(self):
         """Runs the program that was built last. One that ends normally but leaves memory
-        in use gets the status 1, and says so."""
+        in use, or changes what it freed, gets the status 1 and says so."""
         counter, live = self.folder / "live.so", self.folder / "live"
         if not counter.exists():
             compiler = self.env.get("CC", "cc")
             subprocess.run([compiler, "-shared", "-fPIC", "-O1", REPO / "fuzz/live.c", "-o", counter],
                            env=self.env, check=True)
-        ran = self.start(["./program"], extra={"LD_PRELOAD": str(counter), "SUGU_LIVE": str(live)})
-        if ran and ran.returncode == 0 and (left := live.read_text()) != "0":
+        ran = self.start(["./program"], extra={"LD_PRELOAD": str(counter)})
+        if ran and ran.returncode == 0 and (wrong := live.read_text()):
             ran.returncode = 1
-            ran.stderr += f"{left} allocations are still in use\n".encode()
+            ran.stderr += f"{wrong}\n".encode()
         return ran
 
     def oversized(self, path):
