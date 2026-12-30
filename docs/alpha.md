@@ -1017,6 +1017,116 @@ far.
 - Under `--no-alloc`, `input#line()` and a `main` with arguments are refused, because the
   line and the array need storage.
 
+### Files (planned)
+
+The compiler still rejects `std::files`, the service `FileRead` and the option `--read`.
+
+A program can read files in one folder that it was allowed to use. This one lists the
+errors that are in the second log and not in the first.
+
+```sugu
+import std::files
+import std::text
+
+fn main(args: Array<String>) -> Int {
+    match compare(args[0], args[1]) {
+        Ok(new) => return new
+        Err(reason) => match reason {
+            Missing => printError("there is no such file")
+            Disallowed => printError("that file is outside the folder")
+            else => printError("cannot read it")
+        }
+    }
+    return 2
+}
+
+/// Prints every new error once. Gives 1 if there is one.
+fn compare(before: String, after: String) -> Result<Int, files::ReadError> {
+    let known: Map<String, Bool> = Map()
+    let old = text#lines(try files#read(before))
+    for line in &old {
+        known[line] = true
+    }
+    let found = 0
+    let new = text#lines(try files#read(after))
+    for line in &new {
+        if text#contains(line, part: "error") and not Map#has(&known, line) {
+            print(line)
+            known[line] = true
+            found = 1
+        }
+    }
+    return Ok(found)
+}
+
+test "only new errors count" {
+    let files: Map<String, String> = Map()
+    files["old"] = "error a\n"
+    files["new"] = "error a\nerror b\n"
+    provide {FileRead = &files} {
+        expect(compare("old", "new"), Ok(1))
+        expect(compare("old", "old"), Ok(0))
+        expect(compare("old", "none"), Err(files::ReadError#Missing))
+    }
+}
+```
+
+```sh
+sugu --read logs compare.sg monday.log tuesday.log
+```
+
+#### Reading a file
+
+`files#read(name)` gives the whole file as text. It is declared as
+`fn read(name: String) -> Result<String, ReadError> needs {FileRead}`.
+
+| `ReadError` | When |
+| --- | --- |
+| `Disallowed` | the name breaks a rule below, or leads through a symbolic link |
+| `Missing` | there is nothing with this name |
+| `NotAFile` | it is a folder, or something else that isn't a regular file |
+| `TooLarge` | it has more than 67,108,864 bytes |
+| `NotText` | it isn't valid UTF-8 |
+| `Failed` | anything else, such as a file that this user can't open |
+
+- A name is relative to the allowed folder and has one or more parts between `/`. A part
+  that is empty, `.` or `..` is disallowed, and so is a zero byte. So `/etc/hosts`, `a//b`,
+  `a/` and `../a` all give `Disallowed`, before anything is looked up.
+- The text has exactly the bytes of the file, with its line ends and zero bytes.
+- Every call reads again. A file that changes at the same time can give parts of both
+  versions. Bytes are counted as they arrive, so one that grows can still give `TooLarge`.
+- Text counts toward the [memory limit](embedding.md#execution-limits). When a file fits in
+  the limit for files but not in that one, the program panics with `out of memory`.
+
+#### Staying inside the folder
+
+- The folder is opened once, before the program starts. The way to it may lead through
+  links, because whoever starts the program chose it.
+- Each part of a name is opened from the folder that the part before it opened. A symbolic
+  link is never followed, not even one that stays inside. So neither a link nor a rename
+  while the program runs leads from the allowed folder to another one.
+- A folder that was reached this way stays readable for that call, also when someone moves
+  it elsewhere in the meantime. Hard links and mounted folders inside count as part of the
+  allowed folder.
+- A named pipe or a device is refused without waiting for it.
+
+#### Who allows it
+
+- `sugu --read FOLDER PATH` and `sugu run --read FOLDER PATH` allow one folder. The option
+  comes before `PATH` and stands at most once. A folder that can't be opened stops the
+  program before it starts, with status 2.
+- Without the option, a program whose `main` needs `FileRead` doesn't start. The message on
+  stderr has the command that allows it, and the status is 2.
+- A native program reads from the folder it was started in. All its arguments are its own,
+  also `--read`. The rules above hold for `files#read`, but they don't confine a native
+  program. Run one only if you trust it.
+- A [host](embedding.md) offers files or doesn't, as for input. It gets a name only after
+  the rules for names, and what it returns has the same size limit.
+- In a test, `provide {FileRead = &files} { … }` gives a `Map<String, String>` from names to
+  texts. The same rules for names and size hold, and a name that isn't in the map is
+  `Missing`. Nothing can change the map inside the block. `provide {Input = text, FileRead =
+  &files} { … }` gives both, and each service stands at most once.
+
 ### Declarations and names
 
 - The entry file needs `fn main()`. It can take the arguments and return the
