@@ -283,6 +283,8 @@ class Writer:
         if self.returns not in self.cases or self.returns[0] == "E" or self.nested > 2:
             return None
         optional = self.returns.startswith("Option<")
+        if self.random.random() < 0.4 and (turned := self.turned(scope, ty, optional)):
+            return turned
         wanted = f"Option<{ty}>" if optional else f"Result<{ty}, {self.cases[self.returns][1][1]}>"
         fits = lambda has: optional and has in self.maps and self.maps[has][1] == ty
         if not self.single(ty) and (some := self.pick(scope, fits)):
@@ -294,6 +296,28 @@ class Writer:
             return f"(try {call})"
         place = None if self.single(wanted) or wanted not in self.cases else self.pick(scope, lambda has: has == wanted)
         return f"(try {place[0]})" if place else None
+
+    def turned(self, scope, ty, optional):
+        """`try` on a call that fails in any way, and what this function returns then."""
+        kinds = [has for has in self.cases if has == f"Option<{ty}>" or has.startswith(f"Result<{ty}, ")]
+        kind = self.random.choice(kinds) if kinds else None
+        self.nested += 1
+        try:
+            if not kind or not (call := self.result(scope, kind)):
+                return None
+            name, error = "", self.cases[self.returns][1][1]
+            if kind.startswith("Result<") and self.random.random() < 0.6:
+                self.names += 1
+                name = f"r{self.names}"
+            if optional:
+                instead = "None"
+            elif name and self.cases[kind][1][1] == error:
+                instead = f"Err({'move ' * self.single(error)}{name})"
+            else:
+                instead = f"Err({self.fresh(scope, error)})"
+            return f"(try {call} else {f'{name} => ' * bool(name)}{instead})"
+        finally:
+            self.nested -= 1
 
     def new(self, scope, ty):
         self.names += 1
@@ -463,6 +487,8 @@ class Writer:
         place = self.pick(scope, some, writes=True)
         if random.random() < 0.15 and (lines := self.looked(scope)):
             return lines
+        if random.random() < 0.4 and (lines := self.attempt(scope)):
+            return lines
         rows = lambda ty: ty.startswith("Array<") and self.sortable(ty[6:-1])
         if random.random() < 0.15 and (some := self.pick(scope, rows, writes=True)):
             return [self.order(some[0], some[1][6:-1])]
@@ -489,6 +515,17 @@ class Writer:
             old = f"replace(&mut {text}, {self.fresh(self.reading(scope, text), ty)})"
             return [self.unused(scope, old, ty)]
         return self.assign(scope, text, ty)
+
+    def attempt(self, scope):
+        """A call that can fail, in a function that then returns something else."""
+        if self.returns not in self.cases or self.returns[0] == "E":
+            return None
+        fails = [gives for _, gives in self.results if gives.startswith(("Result<", "Option<"))]
+        if not fails:
+            return None
+        ty = self.cases[self.random.choice(fails)][0][1]
+        call = self.turned(scope, ty, self.returns.startswith("Option<")) if ty else None
+        return [f"let {self.new(scope, ty)}: {ty} = {call[1:-1]}"] if call else None
 
     def looked(self, scope):
         """What a list says about its elements, which is an option."""
@@ -790,14 +827,14 @@ class Writer:
         return [f"while Array#len(&{text}) > 9 {{", self.unused({}, f"Array#remove(&mut {text}, 0)", ty[6:-1]), "}",
                 *([f"for {name} in &mut {text} {{", *inner, "}"] if inner else [])]
 
-    def with_result(self):
+    def with_result(self, fails=False):
         random = self.random
-        kinds = self.kinds(random.randint(0, 7))
-        if random.random() < 0.4:
+        kinds = random.choices(KINDS, k=random.randint(0, 2)) if fails else self.kinds(random.randint(0, 7))
+        if not fails and random.random() < 0.4:
             kinds.insert(random.randint(0, len(kinds)), "&mut Row")
         # Only a function that gives an option or a result can use `try`.
         passing = [ty for ty in self.cases if ty[0] != "E"]
-        gives = random.choice(passing if passing and random.random() < 0.5 else KINDS + self.types)
+        gives = random.choice(passing if passing and (fails or random.random() < 0.5) else KINDS + self.types)
         parameters = {f"q{n}": kind for n, kind in enumerate(kinds)}
         self.returns = gives
         header = ", ".join(f"{name}: {ty}" for name, ty in parameters.items())
@@ -833,6 +870,10 @@ class Writer:
             lines += [f"fn m{n}() -> {ty} {{", f"let m: {ty} = Map()", *entries, "return move m", "}"]
         for _ in range(random.randint(0, 3)):
             lines += self.with_result()
+        # Functions that call each other and fail in different ways.
+        if random.random() < 0.35:
+            for _ in range(4):
+                lines += self.with_result(fails=True)
         self.functions = [self.parameters() for _ in range(random.randint(1, 4))]
         for n in range(len(self.functions)):
             lines += self.function(n)
