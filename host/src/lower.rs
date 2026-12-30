@@ -1753,7 +1753,8 @@ impl<'a> FnLower<'a> {
     ) -> LResult<Vec<Stmt>> {
         let mut out = Vec::new();
         let moved = self.moved.clone();
-        let waiting = std::mem::take(&mut self.temps);
+        // They stay in view, so a `try` in here releases them as well if it fails.
+        let waiting = self.temps.clone();
         self.scopes.push(Vec::new());
         if let Some((name, span)) = &instead.reason {
             self.unused(name, *span)?;
@@ -1764,9 +1765,6 @@ impl<'a> FnLower<'a> {
             out.push(Stmt::Drop(id));
         }
         self.give_back(span, Some(&instead.value), &mut out)?;
-        let leave = out.pop().expect("a return");
-        out.extend(waiting.iter().rev().map(|&id| Stmt::Drop(id)));
-        out.push(leave);
         self.scopes.pop();
         self.temps = waiting;
         self.moved = moved;
