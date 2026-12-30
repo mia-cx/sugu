@@ -904,8 +904,8 @@ fn main() {
 The compiler still rejects `needs`, `provide`, `printError` and a `main` with a parameter or
 a result. These rules describe the addition that follows enums.
 
-This script counts the words that start each line of its input. It fails when there is a
-line that starts with `error`.
+This script counts what stands before the first space of each input line. Blank and
+indented lines count under `""`. It fails when a line starts with the word `error`.
 
 ```sugu
 import std::input
@@ -1004,7 +1004,8 @@ far.
   block. What isn't read is dropped at the end, and an inner `provide` replaces an outer one
   until its own end. `provide` can only stand in a test.
 - A test that uses input outside `provide` is an error, so no test waits for a terminal.
-- Under `--no-alloc`, `input#line()` is refused, because its result needs storage.
+- Under `--no-alloc`, `input#line()` and a `main` with arguments are refused, because the
+  line and the array need storage.
 
 ### Declarations and names
 
