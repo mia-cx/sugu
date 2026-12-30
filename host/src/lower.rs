@@ -328,10 +328,16 @@ fn settle_needs(
         let uses = &uses[test_name(&test.name).as_str()];
         let open = |used: &&Use| !used.services(functions).is_empty();
         if let Some(used) = uses.iter().find(open) {
-            let example = match used.services(functions).has(Services::INPUT) {
-                true => "Input = \"a line\\n\"",
-                false => "FileRead = &files",
-            };
+            let needed = used.services(functions);
+            let examples = [
+                (Services::INPUT, "Input = \"a line\\n\""),
+                (Services::FILE_READ, "FileRead = &files"),
+            ];
+            let examples = examples.iter().filter(|(service, _)| needed.has(*service));
+            let example = examples
+                .map(|(_, given)| *given)
+                .collect::<Vec<_>>()
+                .join(", ");
             let message = format!(
                 "`{}` needs {}, and a test has to provide it, as in `provide {{{example}}} {{ ... }}`",
                 used.name,

@@ -17,7 +17,7 @@ export enum ReadError {
 }
 
 /// The text of a file in the allowed folder. The name has parts between `/`, none of them
-/// empty, `.` or `..`.
+/// empty, `.`, `..` or longer than 255 bytes.
 export fn read(name: String) -> Result<String, ReadError> needs {FileRead} {
     if not allowed(name) {
         return Err(ReadError#Disallowed)
@@ -37,7 +37,7 @@ fn allowed(name: String) -> Bool {
     }
     let parts = text#split(name, "/")
     for part in &parts {
-        if part == "" or part == "." or part == ".." {
+        if part == "" or part == "." or part == ".." or String#len(part) > 255 {
             return false
         }
     }

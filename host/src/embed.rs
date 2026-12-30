@@ -157,7 +157,7 @@ impl Runtime {
     }
 
     /// Offers files to later calls, which read them with `files#read(name)`. `read` gets
-    /// names with parts between `/`, none of them empty, `.` or `..`. `Folder::read` is
+    /// names with parts between `/`, none of them empty, `.`, `..` or longer than 255 bytes. `Folder::read` is
     /// one for a folder on disk that it never leaves:
     ///
     /// ```no_run

@@ -46,8 +46,9 @@ mod flag {
     pub const LOOP: i32 = 40;
 }
 const NOTHING: i32 = 2; // ENOENT
-/// What opening a socket gives: ENXIO, or EOPNOTSUPP on macOS.
-const A_SOCKET: i32 = if cfg!(target_os = "macos") { 102 } else { 6 };
+// Opening a socket gives one of these, depending on the system.
+const NO_SUCH_DEVICE: i32 = 6; // ENXIO
+const NOT_SUPPORTED: i32 = if cfg!(target_os = "macos") { 102 } else { 95 }; // EOPNOTSUPP
 const NOT_A_FOLDER: i32 = 20; // ENOTDIR
 const NAME_TOO_LONG: i32 = if cfg!(target_os = "macos") { 63 } else { 36 };
 
@@ -73,12 +74,8 @@ impl Folder {
         let mut folder: Option<OwnedFd> = None;
         while let Some(part) = parts.next() {
             // `std::files` has checked the name. This is the last place that could notice.
-            if matches!(part, "" | "." | "..") {
+            if matches!(part, "" | "." | "..") || part.len() > 255 {
                 return Err(FileError::Disallowed);
-            }
-            // No name on disk is longer, and `folder.c` has room for this much.
-            if part.len() > 255 {
-                return Err(FileError::Missing);
             }
             let part = CString::new(part).map_err(|_| FileError::Disallowed)?;
             let from = folder.as_ref().unwrap_or(&self.0);
@@ -90,7 +87,7 @@ impl Folder {
                 match error.raw_os_error() {
                     Some(flag::LOOP) => FileError::Disallowed,
                     Some(NOTHING | NAME_TOO_LONG) => FileError::Missing,
-                    Some(A_SOCKET) => FileError::NotAFile,
+                    Some(NO_SUCH_DEVICE | NOT_SUPPORTED) => FileError::NotAFile,
                     _ => FileError::Failed,
                 }
             })?);

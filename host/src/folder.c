@@ -13,8 +13,8 @@ static int sugu_open_file(sugu_str name, int *file) {
         bool last = at + size == name.len;
         int failed = 0;
         /* std::files has checked the name. This is the last place that could notice. */
-        if (!size || (name.ptr[at] == '.' && (size == 1 || (size == 2 && name.ptr[at + 1] == '.')))) failed = 1;
-        else if (size >= sizeof part) failed = 2;
+        if (!size || size >= sizeof part
+            || (name.ptr[at] == '.' && (size == 1 || (size == 2 && name.ptr[at + 1] == '.')))) failed = 1;
         int next = -1;
         if (!failed) {
             __builtin_memcpy(part, name.ptr + at, size);
@@ -26,8 +26,8 @@ static int sugu_open_file(sugu_str name, int *file) {
                 int error = errno;
                 char target;
                 failed = error == ELOOP ? 1
-                    : error == ENOENT ? 2
-                    /* A socket. macOS has its own word for it. */
+                    : error == ENOENT || error == ENAMETOOLONG ? 2
+                    /* Opening a socket gives one of these, depending on the system. */
                     : (error == ENXIO || error == EOPNOTSUPP) && last ? 3
                     /* Linux says this about a link as well. */
                     : error == ENOTDIR && !last ? (readlinkat(folder, part, &target, 1) >= 0 ? 1 : 2)
@@ -77,7 +77,8 @@ static int sugu_read_open(int file, sugu_str *text, int line, int col) {
         }
         if (!got) break;
         if (len == room) {
-            unsigned char *more = realloc(bytes, room *= 2);
+            room = room > SUGU_LARGEST_FILE / 2 ? SUGU_LARGEST_FILE + 1 : room * 2;
+            unsigned char *more = realloc(bytes, room);
             if (!more) free(bytes);
             bytes = more;
         }

@@ -1096,7 +1096,7 @@ sugu --read logs compare.sg monday.log tuesday.log
 | `Failed` | anything else, such as a file that this user can't open |
 
 - A name is relative to the allowed folder and has one or more parts between `/`. A part
-  that is empty, `.` or `..` is disallowed, and so is a zero byte. So `/etc/hosts`, `a//b`,
+  that is empty, `.`, `..` or longer than 255 bytes is disallowed, and so is a zero byte. So `/etc/hosts`, `a//b`,
   `a/` and `../a` all give `Disallowed`, before anything is looked up.
 - The text has exactly the bytes of the file, with its line ends and zero bytes.
 - Every call reads again. A file that changes at the same time can give parts of both

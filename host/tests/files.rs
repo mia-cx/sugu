@@ -142,14 +142,15 @@ fn a_name_never_leads_out_of_the_folder() {
     );
     let long = "x".repeat(300);
     let deep = format!("{long}/file");
+    assert_eq!(program.read(&[&long, &deep]), "Disallowed\n".repeat(2));
+    let longest = "x".repeat(255);
     let missing = [
         "none",
         "none/file",
         "file/below",
         "..file",
         "FILE ",
-        &long,
-        &deep,
+        &longest,
     ];
     assert_eq!(program.read(&missing), "Missing\n".repeat(missing.len()));
 }
