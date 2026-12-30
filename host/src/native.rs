@@ -208,8 +208,16 @@ impl Compiler {
             command.spawn().ok()
         };
         // The text of every header with all macros, including those that tell
-        // the compiler's version and target.
-        let headers = ask(&[FLAGS, &["-E", "-dD", "-x", "c", "-"]].concat());
+        // the compiler's version and target. Generated C uses them in both ways.
+        let ask_for_headers = |mode: &str| {
+            let mut child = ask(&[FLAGS, &["-E", "-dD", "-x", "c", "-"]].concat())?;
+            let text = [mode, &emit_c::headers()].concat();
+            // Short enough to fit in the pipe while nothing reads the output yet.
+            let mut stdin = child.stdin.take().expect("stdin is piped");
+            stdin.write_all(text.as_bytes()).ok()?;
+            Some(child)
+        };
+        let headers = ["", emit_c::EXTENDED].map(ask_for_headers);
         // The exact commands behind a compilation, with the options that come from
         // configuration files and the environment. `-pipe` keeps GCC from naming
         // a temporary file, which would differ every time. The output has a name that
@@ -221,33 +229,28 @@ impl Compiler {
         // their own. Clang answers with a name when the program is built in.
         let parts = ["-print-prog-name=cc1", "-print-prog-name=as"].map(|part| ask(&[part]));
 
-        let mut headers = headers?;
-        // Short enough to fit in the pipe while nothing reads the output yet.
-        let sent = headers
-            .stdin
-            .take()
-            .expect("stdin is piped")
-            .write_all(emit_c::headers().as_bytes());
-        let headers = headers.wait_with_output().ok()?;
         let commands = commands?.wait_with_output().ok()?;
         let parts = parts.map(|child| {
             let name = String::from_utf8(child?.wait_with_output().ok()?.stdout).ok()?;
             file_facts(&resolve(OsStr::new(name.trim_end()))?)
         });
-        sent.ok()?;
-        if !headers.status.success() || !commands.status.success() {
+        let [strict, extended] = headers.map(|child| {
+            let output = child?.wait_with_output().ok()?;
+            output.status.success().then(|| sha256(&[&output.stdout]))
+        });
+        if !commands.status.success() {
             return None;
         }
 
         let named = named_files(&String::from_utf8_lossy(&commands.stderr));
         let files = format!("{:?} {parts:?} {named:?}", file_facts(program)?);
         // Hashed one by one, so nothing can move from one fact to the next.
-        let [files, commands, headers] =
-            [files.as_bytes(), &commands.stderr, &headers.stdout].map(|fact| sha256(&[fact]));
+        let [files, commands] = [files.as_bytes(), &commands.stderr].map(|fact| sha256(&[fact]));
         Some(sha256(&[
             &files,
             &commands,
-            &headers,
+            &strict?,
+            &extended?,
             self.text_mode.as_bytes(),
         ]))
     }

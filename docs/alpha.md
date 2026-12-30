@@ -100,7 +100,8 @@ writable by others or a group. Folders like `/tmp`, where only the owner of some
 replace it, are fine, and so is everything below a folder that is closed to others. Without
 a safe cache, Sugu works as with `--no-cache` and doesn't say so. The usual reason is a
 `~/.cache` that a group can write to, in a home that others can enter. `chmod g-w ~/.cache`
-helps.
+helps. On macOS, Sugu doesn't look at access lists, so give no other user access to your
+caches with one.
 
 The unfinished parts of a build lie in the cache as well, also with `--no-cache`, or in the
 temporary folder if the cache can't be used. A build that was stopped can leave some, and a

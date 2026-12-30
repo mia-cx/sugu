@@ -85,8 +85,7 @@ pub(crate) fn unit(
     let files = used.has(Services::FILE_READ.with(Services::FILE_WRITE));
     let programs = used.has(Services::PROGRAMS);
     if files || programs || main.is_some_and(|main| opens_folder(&module.functions[&main.name])) {
-        // C11 alone hides what opens a file below a folder.
-        c.push_str("#define _GNU_SOURCE\n#define _DARWIN_C_SOURCE\n");
+        c.push_str(EXTENDED);
     }
     c.push_str(HEADERS);
     let counted = counted
@@ -277,7 +276,11 @@ static inline {written} sugu_write_file(sugu_str name, sugu_str text, bool overw
     c
 }
 
-/// Every header that generated C can include. An object depends on what they say.
+/// C11 alone hides what opens a file below a folder. Before the first header.
+pub const EXTENDED: &str = "#define _GNU_SOURCE\n#define _DARWIN_C_SOURCE\n";
+
+/// Every header that generated C can include. An object depends on what they say, which
+/// `EXTENDED` changes.
 pub fn headers() -> String {
     let more = "#include <locale.h>\n";
     [HEADERS, HOST_HEADERS, FILE_HEADERS, PROCESS_HEADERS, more].concat()

@@ -331,7 +331,8 @@ fn another_compiler_header_or_option_compiles_everything_again() {
     let with_headers = |command: &mut Command| {
         command.env("HIDDEN_OPTION", format!("-isystem{}", headers.display()));
     };
-    for version in ["1", "2"] {
+    // The last one only changes what C11 alone hides.
+    for version in ["1", "2", "2\n#ifdef _GNU_SOURCE\n#define MORE 1\n#endif"] {
         let text = format!("#include_next <stdlib.h>\n#define VERSION {version}\n");
         fs::write(headers.join("stdlib.h"), text).unwrap();
         assert_eq!(project.build(with_headers), all, "header {version}");
