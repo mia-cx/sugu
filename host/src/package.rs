@@ -1,6 +1,7 @@
 //! A directory is a package. Discover files, publish their interfaces, then
 //! check bodies in any order. No import needs another module's implementation.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
@@ -10,9 +11,9 @@ use std::rc::Rc;
 
 use crate::cache::{Digest, sha256};
 use crate::emit_c;
-use crate::incremental::{self, Checks};
+use crate::incremental::{self, Checks, Entry, Kind};
 use crate::interface::{Interface, public_imports};
-use crate::ir::{Program, Symbol};
+use crate::ir::{Module, Program, Services, Symbol};
 use crate::native::{Inputs, Unit};
 use crate::{
     Code, CompileError, Diagnostic, Span, ast, fmt, lexer, library, lower, parser, validate,
@@ -157,6 +158,168 @@ pub fn compile(path: &Path) -> Result<Program, Error> {
         Ok(package(path, Purpose::Run, None)?.program)
     } else {
         compile_file(path)
+    }
+}
+
+/// A checked program. Whoever runs it asks for its modules one by one, and only for those
+/// that it has no result for yet.
+pub struct Plan {
+    main: Symbol,
+    entry: Entry,
+    program: Program,
+    /// Modules that passed an earlier check and are only lowered if someone asks.
+    unchanged: BTreeMap<Rc<str>, (Hit, OnceCell<Module>)>,
+    interfaces: lower::Interfaces,
+    identities: BTreeMap<Rc<str>, Digest>,
+}
+
+/// Checks a single file or the modules reachable from a package's main.sg. With `reuse`,
+/// what passed before isn't parsed again, and each module of a package gets an identity.
+/// A file on its own is compiled faster than its results are found.
+pub fn plan(path: &Path, reuse: bool) -> Result<Plan, Error> {
+    let reuse = reuse && path.is_dir();
+    plan_with(path, reuse.then(Checks::open).flatten().as_ref(), reuse)
+}
+
+fn plan_with(path: &Path, checks: Option<&Checks>, reuse: bool) -> Result<Plan, Error> {
+    if !path.is_dir() {
+        let program = compile_file(path)?;
+        let main = program.main.clone().expect("a program has `main`");
+        return Ok(Plan {
+            entry: Entry::new(&program.modules[&main.module].functions[&main.name]),
+            main,
+            program,
+            unchanged: BTreeMap::new(),
+            interfaces: lower::Interfaces::new(),
+            identities: BTreeMap::new(),
+        });
+    }
+    let Compiled {
+        program,
+        interfaces,
+        sources,
+        unchanged,
+        ..
+    } = package(path, Purpose::Run, checks)?;
+    let mut identities = BTreeMap::new();
+    if let Some(compiler) = reuse.then(|| incremental::compiler("run-v1")).flatten() {
+        let mut identify = |name: &Rc<str>, used: &[Digest]| {
+            let identity = incremental::identity(&compiler, name, &sources[name], used);
+            identities.insert(name.clone(), identity);
+        };
+        for (name, module) in &program.modules {
+            let used: Vec<_> = incremental::used(name, module, &interfaces)
+                .into_iter()
+                .collect();
+            identify(name, &used);
+        }
+        for hit in &unchanged {
+            identify(&hit.name, &hit.record.used);
+        }
+    }
+    let entry = match program.modules.get("main") {
+        Some(module) => Entry::new(&module.functions["main"]),
+        None => {
+            let main = unchanged.iter().find(|hit| hit.name.as_ref() == "main");
+            main.and_then(|hit| hit.record.entry)
+                .expect("a program has `main`")
+        }
+    };
+    let unchanged = unchanged
+        .into_iter()
+        .map(|hit| (hit.name.clone(), (hit, OnceCell::new())));
+    Ok(Plan {
+        main: Symbol {
+            module: "main".into(),
+            name: "main".into(),
+        },
+        entry,
+        program,
+        unchanged: unchanged.collect(),
+        interfaces,
+        identities,
+    })
+}
+
+impl Plan {
+    pub fn main(&self) -> &Symbol {
+        &self.main
+    }
+
+    /// Where `main` stands.
+    pub fn origin(&self) -> Span {
+        self.entry.origin
+    }
+
+    pub fn takes_arguments(&self) -> bool {
+        self.entry.takes_arguments
+    }
+
+    pub fn needs(&self) -> Services {
+        self.entry.needs
+    }
+
+    /// Stands for the compiler, the name and source of a module, and the declarations that it
+    /// uses from others. Results with the same identity are the same. `None` if results of
+    /// this module must not be kept.
+    pub fn identity(&self, module: &str) -> Option<&Digest> {
+        self.identities.get(module)
+    }
+
+    /// The IR of one module, from the very source that was checked. An error is a mistake
+    /// of the compiler or a damaged cache.
+    pub fn module(&self, name: &str) -> Result<&Module, Error> {
+        if let Some(module) = self.program.modules.get(name) {
+            return Ok(module);
+        }
+        let (hit, lowered) = &self.unchanged[name];
+        if let Some(module) = lowered.get() {
+            return Ok(module);
+        }
+        let module = self.lower(hit)?;
+        Ok(lowered.get_or_init(|| module))
+    }
+
+    fn lower(&self, hit: &Hit) -> Result<Module, Error> {
+        let name = &hit.name;
+        let wrong = || Error::Internal(format!("cannot compile the checked module `{name}`"));
+        let file = parser::parse(lexer::lex(&hit.source)).map_err(|_| wrong())?;
+        let mut interfaces = lower::Interfaces::new();
+        let imports = file.imports.iter().map(|import| import.path.join("::"));
+        for name in imports.map(Rc::from).chain([name.clone()]) {
+            let interface = match (self.interfaces.get(&name), self.unchanged.get(&name)) {
+                (Some(Some(interface)), _) => interface.clone(),
+                (_, Some((hit, _))) => {
+                    Interface::parse(&name, &hit.record.interface).map_err(|_| wrong())?
+                }
+                _ => return Err(wrong()),
+            };
+            interfaces.insert(name, Some(interface));
+        }
+        let main = *name == self.main.module;
+        let module =
+            lower::module(name, &file, &interfaces, &[], main, false).map_err(|_| wrong())?;
+        let mut program = Program {
+            main: None,
+            modules: BTreeMap::from([(name.clone(), module)]),
+            hosts: Vec::new(),
+        };
+        validate::partial(&program, &interfaces)
+            .map_err(|error| Error::Internal(format!("invalid IR {error}")))?;
+        Ok(program.modules.remove(name).expect("just inserted"))
+    }
+
+    /// All of it, for the interpreter.
+    pub fn program(mut self) -> Result<Program, Error> {
+        for name in self.unchanged.keys() {
+            self.module(name)?;
+        }
+        for (name, (_, lowered)) in self.unchanged {
+            let module = lowered.into_inner().expect("lowered above");
+            self.program.modules.insert(name, module);
+        }
+        self.program.main = Some(self.main);
+        Ok(self.program)
     }
 }
 
@@ -352,7 +515,11 @@ struct Loaded {
     files: BTreeMap<Rc<str>, ast::File>,
     interfaces: lower::Interfaces,
     keys: BTreeMap<Rc<str>, Digest>,
+    /// What each source hashes to.
+    sources: BTreeMap<Rc<str>, Digest>,
     units: BTreeMap<Rc<str>, Unit>,
+    /// What passed before, for a run, which may not need its IR.
+    unchanged: Vec<Hit>,
     problems: Vec<Problem>,
 }
 
@@ -371,11 +538,10 @@ struct Input {
 
 /// Reading and hashing the whole package costs most of a warm check. Use a
 /// few workers for independent lookups, leaving small batches on this thread.
-fn lookup(checks: &Checks, inputs: &mut [Input], tests: bool) {
+fn lookup(checks: &Checks, inputs: &mut [Input], kind: Kind) {
     let fill = |chunk: &mut [Input]| {
         for input in chunk {
-            let tests = tests && !library::owns(&input.name);
-            let key = checks.key(&input.path, &input.name, &input.source, tests);
+            let key = checks.key(&input.path, &input.name, &input.source, kind);
             input.checked = Some((key, checks.load(&key)));
         }
     };
@@ -399,7 +565,10 @@ fn lookup(checks: &Checks, inputs: &mut [Input], tests: bool) {
 #[derive(Clone, Copy)]
 enum Scope<'a> {
     All,
+    /// What `main` reaches, to build it.
     Main,
+    /// The same, to run it.
+    Run,
     /// Just the named module and imports used in public declarations.
     Interface(&'a str),
 }
@@ -464,13 +633,24 @@ fn load(root: &Path, scope: Scope, checks: Option<&Checks>) -> Result<Loaded, Er
             }
         }
         if let Some(checks) = checks {
-            lookup(checks, &mut inputs, all);
+            let kind = match scope {
+                Scope::All => Kind::Check,
+                Scope::Run => Kind::Run,
+                Scope::Main | Scope::Interface(_) => Kind::Build,
+            };
+            lookup(checks, &mut inputs, kind);
         }
         for input in inputs {
             let name: Rc<str> = input.name.into();
+            if matches!(scope, Scope::Run) {
+                let digest = sha256(&[input.source.as_bytes()]);
+                loaded.sources.insert(name.clone(), digest);
+            }
             if let Some((key, record)) = input.checked {
                 loaded.keys.insert(name.clone(), key);
-                if let Some(record) = record.filter(|record| all || record.c_digest.is_some()) {
+                if let Some(record) = record
+                    .filter(|record| !matches!(scope, Scope::Main) || record.c_digest.is_some())
+                {
                     let imports = record.imports.iter().cloned();
                     pending.extend(imports.filter(|name| !all || library::owns(name)));
                     // Reserve its name until we know who needs the interface.
@@ -506,7 +686,7 @@ fn load(root: &Path, scope: Scope, checks: Option<&Checks>) -> Result<Loaded, Er
         pending.retain(|name| !loaded.interfaces.contains_key(name.as_str()));
     }
     if publish(root, &mut loaded, &cached).is_none()
-        || (!cached.is_empty() && reuse(&mut loaded, cached, !all).is_none())
+        || (!cached.is_empty() && reuse(&mut loaded, cached, scope).is_none())
     {
         // An unreadable cached interface is a miss, never a source error.
         return load(root, scope, None);
@@ -588,7 +768,7 @@ fn publish(root: &Path, loaded: &mut Loaded, cached: &[Hit]) -> Option<()> {
 
 /// Compare dependencies once the whole graph is known. Only direct imports
 /// and public type references need their cached interface text.
-fn reuse(loaded: &mut Loaded, cached: Vec<Hit>, build: bool) -> Option<()> {
+fn reuse(loaded: &mut Loaded, cached: Vec<Hit>, scope: Scope) -> Option<()> {
     let mut available: BTreeSet<_> = loaded
         .interfaces
         .values()
@@ -615,7 +795,7 @@ fn reuse(loaded: &mut Loaded, cached: Vec<Hit>, build: bool) -> Option<()> {
         .collect();
     for hit in cached {
         let stale = loaded.files.contains_key(&hit.name);
-        if build && !stale {
+        if matches!(scope, Scope::Main) && !stale {
             loaded.cached_text |= hit.record.computes_text;
             loaded
                 .units
@@ -623,7 +803,10 @@ fn reuse(loaded: &mut Loaded, cached: Vec<Hit>, build: bool) -> Option<()> {
         }
         if (stale || needed.contains(hit.name.as_ref())) && loaded.interfaces[&hit.name].is_none() {
             let interface = Interface::parse(&hit.name, &hit.record.interface).ok()?;
-            loaded.interfaces.insert(hit.name, Some(interface));
+            loaded.interfaces.insert(hit.name.clone(), Some(interface));
+        }
+        if matches!(scope, Scope::Run) && !stale {
+            loaded.unchanged.push(hit);
         }
     }
     Some(())
@@ -633,7 +816,9 @@ struct Compiled {
     counted: bool,
     program: Program,
     interfaces: lower::Interfaces,
+    sources: BTreeMap<Rc<str>, Digest>,
     units: BTreeMap<Rc<str>, Unit>,
+    unchanged: Vec<Hit>,
 }
 
 impl Compiled {
@@ -665,12 +850,18 @@ enum Purpose {
 fn package(root: &Path, purpose: Purpose, checks: Option<&Checks>) -> Result<Compiled, Error> {
     // Tests are checked with everything else, and left out of what runs.
     let tests = matches!(purpose, Purpose::Check | Purpose::Test);
-    let scope = if tests { Scope::All } else { Scope::Main };
+    let scope = match purpose {
+        Purpose::Check | Purpose::Test => Scope::All,
+        Purpose::Run => Scope::Run,
+        Purpose::Build => Scope::Main,
+    };
     let Loaded {
         cached_text,
         files,
         interfaces,
         keys,
+        sources,
+        unchanged,
         mut units,
         mut problems,
     } = load(root, scope, checks)?;
@@ -759,6 +950,8 @@ fn package(root: &Path, purpose: Purpose, checks: Option<&Checks>) -> Result<Com
         counted,
         program,
         interfaces,
+        sources,
+        unchanged,
         units,
     })
 }
@@ -1062,6 +1255,108 @@ mod tests {
                 .collect::<Vec<&str>>(),
             ["main"]
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_identity_changes_exactly_when_the_result_can() {
+        let root = std::env::temp_dir().join(format!("sugu-plan-{}", std::process::id()));
+        let identities = |folder: &str, lib: &str| {
+            let root = root.join(folder);
+            fs::create_dir_all(&root).unwrap();
+            let main = "import lib\nimport std::math\nfn main(args: Array<String>) {\n\
+                 print(lib#used(math#abs(-1)))\n}\n";
+            fs::write(root.join("main.sg"), main).unwrap();
+            fs::write(root.join("lib.sg"), lib).unwrap();
+            let plan = plan(&root, true).unwrap();
+            assert!(plan.takes_arguments());
+            assert_eq!(plan.origin().line, 3);
+            ["main", "lib", "std::math"].map(|name| *plan.identity(name).unwrap())
+        };
+        let lib = "export fn used(n: Int) -> Int { return n }\n\
+                   export fn other(n: Int) -> Int { return n }\n";
+        let before = identities("a", lib);
+        assert_eq!(identities("a", lib), before);
+        assert_eq!(identities("b", lib), before, "the place on disk");
+        for (what, lib, main_too) in [
+            ("a body", lib.replacen("return n", "return n + 1", 1), false),
+            ("a comment", format!("// new\n{lib}"), false),
+            (
+                "an export that nobody uses",
+                lib.replace("other(n: Int)", "other()")
+                    .replace("other() -> Int { return n }", "other() -> Int { return 1 }"),
+                false,
+            ),
+            (
+                "the name of a parameter",
+                lib.replacen(
+                    "n: Int) -> Int { return n }",
+                    "m: Int) -> Int { return m }",
+                    1,
+                ),
+                true,
+            ),
+        ] {
+            let after = identities("a", &lib);
+            assert_eq!(after[0] != before[0], main_too, "{what}");
+            assert_ne!(after[1], before[1], "{what}");
+            assert_eq!(after[2], before[2], "{what}");
+        }
+        assert!(
+            plan(&root.join("a"), false)
+                .unwrap()
+                .identity("main")
+                .is_none()
+        );
+        // Nothing of a file on its own is kept.
+        let file = root.join("one.sg");
+        fs::write(&file, "import std::math\nfn main() { print(math#abs(-1)) }").unwrap();
+        let one = plan(&file, true).unwrap();
+        assert!(one.identity("").is_none() && one.identity("std::math").is_none());
+        assert!(!one.takes_arguments());
+        assert_eq!(one.origin().line, 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_plan_only_lowers_what_changed_or_is_asked_for() {
+        let root = std::env::temp_dir().join(format!("sugu-lazy-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        let cache = crate::cache::Cache::at(root.join(".checks"), 1 << 20).unwrap();
+        let checks = Checks::new(cache).unwrap();
+        let write = |name: &str, text: &str| fs::write(root.join(name), text).unwrap();
+        write(
+            "main.sg",
+            "import lib\nimport std::math\nfn main(args: Array<String>) {\n\
+             print(lib#f(math#abs(Array#len(&args))))\n}\n",
+        );
+        write("lib.sg", "export fn f(n: Int) -> Int { return n }\n");
+        let prepare = || plan_with(&root, Some(&checks), true).unwrap();
+        let lowered = |plan: &Plan| -> Vec<String> {
+            let names = plan.program.modules.keys();
+            names.map(|name| name.to_string()).collect()
+        };
+        let first = prepare();
+        assert_eq!(lowered(&first), ["lib", "main", "std::math"]);
+        let warm = prepare();
+        assert!(lowered(&warm).is_empty());
+        assert_eq!(warm.identities, first.identities);
+        assert_eq!(warm.entry, first.entry);
+        for name in ["main", "lib", "std::math"] {
+            let [again, before] = [&warm, &first].map(|plan| plan.module(name).unwrap());
+            assert_eq!(format!("{again:?}"), format!("{before:?}"), "{name}");
+        }
+        assert_eq!(warm.program().unwrap().modules.len(), 3);
+        write("lib.sg", "export fn f(n: Int) -> Int { return n + 1 }\n");
+        assert_eq!(lowered(&prepare()), ["lib"]);
+        // Its caller goes along when the signature changes.
+        write("lib.sg", "export fn f(m: Int) -> Int { return m }\n");
+        assert_eq!(lowered(&prepare()), ["lib", "main"]);
+        // A build keeps results of its own.
+        let build = || package(&root, Purpose::Build, Some(&checks)).unwrap();
+        assert_eq!(build().program.modules.len(), 3);
+        assert!(build().program.modules.is_empty());
+        assert!(lowered(&prepare()).is_empty());
         fs::remove_dir_all(root).unwrap();
     }
 }

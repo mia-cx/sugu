@@ -26,7 +26,7 @@ pub(super) struct Runtime<'a> {
     arrays: Vec<array::Array>,
     free_arrays: Vec<usize>,
     pub layouts: Vec<super::layout::Layout>,
-    pub stack: super::stack::Stack<'a>,
+    pub stack: super::stack::Stack,
     remaining: Rc<Cell<usize>>,
     #[cfg(test)]
     lines: usize,

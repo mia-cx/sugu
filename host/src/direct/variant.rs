@@ -3,7 +3,7 @@
 use super::{A, ARGS, B, BinOp, Body, Branch, Loop, Operand, Place, Result, Ty, UNSUPPORTED};
 use sugu::ir::{MatchArm, MatchMode};
 
-impl<'p> Body<'_, 'p> {
+impl Body<'_, '_> {
     pub(super) fn variant(&mut self, dst: usize, tag: usize, value: Option<Operand>) -> Result<()> {
         let ty = &self.f.locals[dst].ty;
         let layout = self.layouts.get(ty);
@@ -44,7 +44,7 @@ impl<'p> Body<'_, 'p> {
         &mut self,
         source: &Place,
         mode: MatchMode,
-        arms: &'p [MatchArm],
+        arms: &[MatchArm],
         mut enclosing: Option<&mut Loop>,
     ) -> Result<()> {
         // Even a single arm must evaluate subscripts and check bounds.
