@@ -9,6 +9,7 @@ mod arch;
 mod arch;
 mod float;
 mod layout;
+mod link;
 mod memory;
 mod runtime;
 mod services;
@@ -18,15 +19,15 @@ mod variant;
 use crate::world::{Outcome, Refused, World};
 use arch::{A, ARGS, B, FP, SP};
 use layout::{Kind, Layout, Layouts};
+use link::{Call, Object, Reference};
 use runtime::Runtime;
-use std::collections::BTreeMap;
 use std::rc::Rc;
 use sugu::Span;
 use sugu::interp::Trap;
 use sugu::ir::{
     Argument, BinOp, Callee, Function, MapOp, Mode, Offset, Operand, PANIC_CALL_DEPTH,
     PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_KEY, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_STACK,
-    PANIC_STATUS, Place, Program, Rvalue, Step, Stmt, Symbol, TextOp, Ty,
+    PANIC_STATUS, Place, Program, Rvalue, Step, Stmt, TextOp, Ty,
 };
 
 // Leave space for the saved frame pointer and return address in 4 KiB.
@@ -79,11 +80,14 @@ enum Branch {
 }
 
 #[derive(Default)]
-struct Code(Vec<u8>);
+struct Code {
+    bytes: Vec<u8>,
+    references: Vec<(usize, Reference)>,
+}
 
 impl Code {
     fn patch(&mut self, at: usize) {
-        self.patch_to(at, self.0.len());
+        self.patch_to(at, self.bytes.len());
     }
 
     fn argument(&mut self, index: usize) {
@@ -135,14 +139,6 @@ impl Code {
     }
 }
 
-#[derive(Default)]
-struct Generator<'a> {
-    code: Code,
-    stack: stack::Stack<'a>,
-    calls: Vec<(usize, &'a Symbol)>,
-    traps: Vec<Site>,
-}
-
 /// Accepts the validated program from package::compile. Check every
 /// reachable function before mapping any executable memory. `world` has
 /// what `main` needs, and arguments only if it takes them. An error means that
@@ -153,32 +149,8 @@ pub(super) fn run<'a>(
 ) -> std::result::Result<Outcome, Refused> {
     let entry = program.main.as_ref().unwrap();
     let main = &program.modules[&entry.module].functions[&entry.name];
-    let mut generator = Generator::default();
-    let mut targets = BTreeMap::new();
     let mut runtime = Runtime::new(world);
-    let mut literals = BTreeMap::new();
-    let mut layouts = Layouts::new();
-    for symbol in generator.stack.plan(program, entry) {
-        let key = (&symbol.module, &symbol.name);
-        let file = &program.modules[&symbol.module];
-        let first = literals
-            .entry(&symbol.module)
-            .or_insert_with(|| runtime.literals(&file.strings));
-        let function = &file.functions[&symbol.name];
-        let start = generator.function(&symbol.module, function, *first, &mut layouts)?;
-        if generator.code.0.len() > MAX_CODE {
-            return Err("direct generator code limit exceeded".into());
-        }
-        targets.insert(key, start);
-    }
-    runtime.stack = generator.stack;
-    runtime.layouts = layouts.entries;
-    for (at, symbol) in generator.calls {
-        generator
-            .code
-            .patch_to(at, targets[&(&symbol.module, &symbol.name)]);
-    }
-    let start = targets[&(&entry.module, &entry.name)];
+    let image = link::build(program, entry, &mut runtime)?;
     let argument = match main.param_modes.is_empty() {
         true => 0,
         false => runtime.arguments(),
@@ -198,8 +170,8 @@ pub(super) fn run<'a>(
     // 4 KiB use less than 40 MiB of the CLI worker's 512 MiB stack.
     let status = unsafe {
         memory::execute(
-            &generator.code.0,
-            start,
+            &image.bytes,
+            image.start,
             &mut runtime,
             &mut result,
             argument,
@@ -210,7 +182,7 @@ pub(super) fn run<'a>(
     let result = if let Some(error) = runtime.error {
         Err((entry.module.clone(), Trap::Output(error)))
     } else if let Some(id) = status.checked_sub(1) {
-        let (module, span, message) = generator.traps[id].clone();
+        let (module, span, message) = image.traps[id].clone();
         // A helper can report a more specific error than the allocation at this site.
         let message = runtime.message.unwrap_or(message);
         Err((module, Trap::Panic { message, span }))
@@ -233,14 +205,8 @@ pub(super) fn run<'a>(
     })
 }
 
-impl<'p> Generator<'p> {
-    fn function(
-        &mut self,
-        module: &Rc<str>,
-        f: &'p Function,
-        literals: usize,
-        layouts: &mut Layouts,
-    ) -> Result<usize> {
+impl<'p> Object<'p> {
+    fn function(&mut self, f: &'p Function, layouts: &mut Layouts) -> Result<usize> {
         if let Some(ty) = &f.ret {
             layouts.check(ty)?;
         }
@@ -284,7 +250,7 @@ impl<'p> Generator<'p> {
             }
         }
 
-        let start = self.code.0.len();
+        let start = self.code.bytes.len();
         let frame = (next * WORD).next_multiple_of(ALIGNMENT);
         self.code.enter(frame as u32);
         // Touch the new frame immediately so calls cannot skip a guard page.
@@ -342,14 +308,11 @@ impl<'p> Generator<'p> {
         }
         let mut body = Body {
             layouts,
-            stack: &mut self.stack,
+            check_stack: self.check_stack,
             start,
             code: &mut self.code,
             calls: &mut self.calls,
-            traps: &mut self.traps,
             exits: Vec::new(),
-            module,
-            literals,
             f,
             locals,
         };
@@ -367,7 +330,7 @@ impl<'p> Generator<'p> {
         }
         self.code.load(A, SP, STATUS);
         self.code.leave();
-        if self.code.0.len() - start > MAX_FUNCTION {
+        if self.code.bytes.len() - start > MAX_FUNCTION {
             return Err("direct generator function limit exceeded");
         }
         Ok(start)
@@ -381,14 +344,11 @@ struct Loop {
 
 struct Body<'a, 'p> {
     layouts: &'a Layouts,
-    stack: &'a mut stack::Stack<'p>,
+    check_stack: bool,
     start: usize,
     code: &'a mut Code,
-    calls: &'a mut Vec<(usize, &'p Symbol)>,
-    traps: &'a mut Vec<Site>,
+    calls: &'a mut Vec<Call<'p>>,
     exits: Vec<usize>,
-    module: &'a Rc<str>,
-    literals: usize,
     f: &'p Function,
     locals: Vec<usize>,
 }
@@ -396,9 +356,8 @@ struct Body<'a, 'p> {
 impl<'p> Body<'_, 'p> {
     fn require(&mut self, ok: Branch, span: Offset, message: &'static str) {
         let next = self.code.branch(ok);
-        self.traps
-            .push((self.module.clone(), span.at(self.f.origin), message));
-        self.code.constant(self.traps.len() as u32);
+        self.code
+            .reference(Reference::Trap(span.at(self.f.origin), message));
         self.exits.push(self.code.branch(Branch::Always));
         self.code.patch(next);
     }
@@ -420,9 +379,7 @@ impl<'p> Body<'_, 'p> {
             Operand::Int(n) => self.code.constant(n as u32),
             Operand::Float(bits) => self.code.float_bits(bits),
             Operand::Bool(b) => self.code.constant(b.into()),
-            Operand::Str(id) => self
-                .code
-                .constant((self.literals + id).try_into().map_err(|_| UNSUPPORTED)?),
+            Operand::Str(id) => self.code.reference(Reference::Literal(id)),
             Operand::Local(id) if self.layouts.get(&self.f.locals[id].ty).words.len() == 1 => {
                 self.code.load(A, SP, self.locals[id]);
                 if self.borrowed(id) {
@@ -531,14 +488,17 @@ impl<'p> Body<'_, 'p> {
                 self.code.load(A, ARGS[1], 0);
             }
             Rvalue::EmptyArray(item, _) => {
-                self.code.constant(self.layouts.id(item) as u32);
+                self.code
+                    .reference(Reference::Layout(self.layouts.id(item)));
                 self.code.argument(1);
                 self.code.helper(runtime::empty as *const () as usize);
             }
             Rvalue::EmptyMap(types, _) => {
-                self.code.constant(self.layouts.id(&types.key) as u32);
+                self.code
+                    .reference(Reference::Layout(self.layouts.id(&types.key)));
                 self.code.argument(1);
-                self.code.constant(self.layouts.id(&types.value) as u32);
+                self.code
+                    .reference(Reference::Layout(self.layouts.id(&types.value)));
                 self.code.argument(2);
                 self.code.helper(runtime::empty_map as *const () as usize);
             }
@@ -781,9 +741,11 @@ impl<'p> Body<'_, 'p> {
         self.code.load(A, SP, DEPTH);
         self.code.add();
         self.require(Branch::Nonzero, span, PANIC_CALL_DEPTH);
-        if let Some(site) = self.stack.site(&self.f.callees[id], args) {
+        let mut check = None;
+        if self.check_stack {
             self.code.argument(2);
-            self.code.constant(site);
+            check = Some((self.code.bytes.len(), args));
+            self.code.constant(0);
             self.code.argument(1);
             self.code.helper(stack::enter as *const () as usize);
             self.require(Branch::Nonzero, span, PANIC_STACK);
@@ -810,8 +772,11 @@ impl<'p> Body<'_, 'p> {
             self.code.address(ARGS[2], SP, STATUS);
         }
         self.code.load(ARGS[0], SP, CONTEXT);
-        self.calls
-            .push((self.code.branch(Branch::Call), &self.f.callees[id]));
+        self.calls.push(Call {
+            at: self.code.branch(Branch::Call),
+            target: &self.f.callees[id],
+            check,
+        });
         self.exits.push(self.code.branch(Branch::Nonzero));
         Ok(())
     }
@@ -847,7 +812,7 @@ impl<'p> Body<'_, 'p> {
 
     fn statements(&mut self, body: &'p [Stmt], mut enclosing: Option<&mut Loop>) -> Result<()> {
         for stmt in body {
-            if self.code.0.len() - self.start > MAX_FUNCTION {
+            if self.code.bytes.len() - self.start > MAX_FUNCTION {
                 return Err("direct generator function limit exceeded");
             }
             #[cfg(debug_assertions)]
@@ -942,7 +907,7 @@ impl<'p> Body<'_, 'p> {
                 }
                 Stmt::Loop(body) => {
                     let mut current = Loop {
-                        start: self.code.0.len(),
+                        start: self.code.bytes.len(),
                         breaks: Vec::new(),
                     };
                     self.statements(body, Some(&mut current))?;

@@ -120,14 +120,19 @@ enum Cli {
 }
 
 fn main() -> ExitCode {
+    // A mistake in Sugu itself prints its message and then ends everything, on any thread.
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        report(panic);
+        std::process::exit(INTERNAL_ERROR.into());
+    }));
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     let worker = thread::Builder::new()
         .name("sugu".into())
         .stack_size(STACK_BYTES)
         .spawn(move || execute(&args))
         .expect("spawn the compiler thread");
-    // A host panic has already printed its message.
-    worker.join().unwrap_or(ExitCode::from(INTERNAL_ERROR))
+    worker.join().expect("a crash has ended the process")
 }
 
 fn execute(args: &[OsString]) -> ExitCode {

@@ -745,6 +745,64 @@ sugu build examples/undo.sg -o undo
 ./undo
 ```
 
+#### Sorting, adding up and searching (planned)
+
+The compiler doesn't know these functions or a `.field` as an argument yet.
+
+```sugu
+struct Person {
+    name: String
+    age: Int
+}
+
+test "sort people by age, then add them up" {
+    let people = [Person(name: "Bo", age: 41), Person(name: "Al", age: 7)]
+    Array#sortBy(&mut people, by: .age)
+    expect(people[0].name, "Al")
+
+    let ages: Array<Int> = []
+    for person in &people {
+        Array#push(&mut ages, person.age)
+    }
+    expect(Array#sum(&ages), 48)
+    expect(Array#max(&ages), Some(41))
+    expect(Array#find(&ages, 41), Some(1))
+}
+
+test "print the keys of a map in order" {
+    let stock: Map<String, Int> = Map()
+    stock["pear"] = 2
+    stock["apple"] = 5
+    let names = Map#keys(&stock)
+    Array#sort(&mut names)
+    expect(names, ["apple", "pear"])
+}
+```
+
+| Function | What it does | Elements |
+| --- | --- | --- |
+| `Array#sort(&mut xs)` | Puts the elements in order, smallest first | `Int`, `Float`, `String` |
+| `Array#sortBy(&mut rows, by: .field)` | Puts structs in order by one field | structs, also `move struct` |
+| `Array#reverse(&mut xs)` | Turns the order around | any |
+| `Array#sum(&xs)` | Adds them up from the left, starting with 0 | `Int`, `Float` |
+| `Array#min(&xs)`, `Array#max(&xs)` | `Some` with the smallest or largest, or `None` for an empty array | `Int`, `Float`, `String` |
+| `Array#contains(&xs, value)` | Whether an element equals the value, as a `Bool` | whatever `==` compares |
+| `Array#find(&xs, value)` | `Some` with the index of the first such element, or `None` | whatever `==` compares |
+| `Map#keys(&map)` | A new array with the keys, in the order of the map | |
+
+- **Order.** Numbers go by value. Text goes by its bytes, so `"Z"` comes before `"a"`, and
+  `"10"` before `"9"`. `min` and `max` use the same order.
+- **Equal elements keep their order** in `sortBy`. To sort by two fields, sort by the less
+  important one first. To get the largest first, call `Array#reverse` afterwards. That also turns
+  around the order of equal elements.
+- **`by:` takes a field** of the struct, or one inside it, such as `.person.age`. The dot
+  stands for each element. The field must be an `Int`, `Float` or `String` that this module
+  may read. The path can't lead through an array, a map or a payload. It is no value, so it
+  can't be stored or given to a function of your own.
+- `sum` checks each step. It panics with `integer overflow` or `float overflow`, even if later elements would bring it back.
+- Sorting and reversing happen in place. They move elements and copy none, need no
+  allocator and can't run out of memory. Only `Map#keys` makes storage.
+
 ### Maps
 
 A `Map<K, V>` holds one value per key. This word count prints each word once,

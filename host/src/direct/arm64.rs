@@ -11,7 +11,7 @@ pub(super) const ARGS: &[u8] = &[0, 1, 2, 3, 4, 5, 6, 7];
 
 impl Code {
     fn emit(&mut self, word: u32) {
-        self.0.extend(word.to_le_bytes());
+        self.bytes.extend(word.to_le_bytes());
     }
 
     pub fn enter(&mut self, frame: u32) {
@@ -145,7 +145,7 @@ impl Code {
     }
 
     pub fn branch(&mut self, when: Branch) -> usize {
-        let at = self.0.len();
+        let at = self.bytes.len();
         self.emit(match when {
             Branch::Call => BL,
             Branch::Always => 0x5400000e,     // b.al
@@ -161,7 +161,7 @@ impl Code {
 
     pub fn patch_to(&mut self, at: usize, target: usize) {
         let words = ((target as i32 - at as i32) / 4) as u32;
-        let instruction = &mut self.0[at..at + 4];
+        let instruction = &mut self.bytes[at..at + 4];
         let word = u32::from_le_bytes(instruction.try_into().unwrap());
         // BL has a signed 26-bit displacement, the other forms use 19 bits.
         let offset = if word == BL {
@@ -172,7 +172,7 @@ impl Code {
         instruction.copy_from_slice(&(word | offset).to_le_bytes());
     }
 
-    pub fn host(&mut self, address: usize) {
+    pub fn call_host(&mut self, address: usize) {
         for shift in 0..4 {
             let half = ((address >> (shift * 16)) & 0xffff) as u32;
             let opcode = if shift == 0 { 0xd2800000 } else { 0xf2800000 };
