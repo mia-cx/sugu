@@ -1,6 +1,6 @@
 //! A module has its own numbering until it joins the program. Only calls
 //! between Sugu functions need to wait for the last module.
-use super::{Code, Layout, Layouts, MAX_CODE, Result, Runtime, Site, UNSUPPORTED};
+use super::{Code, Helper, Layout, Layouts, MAX_CODE, Result, Runtime, Site, UNSUPPORTED};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use sugu::Span;
@@ -10,7 +10,7 @@ pub(super) enum Reference {
     Literal(usize),
     Layout(usize),
     Trap(Span, &'static str),
-    Host(usize),
+    Host(Helper),
 }
 
 impl Code {
@@ -24,8 +24,8 @@ impl Code {
         }
     }
 
-    pub(super) fn host(&mut self, address: usize) {
-        self.reference(Reference::Host(address));
+    pub(super) fn host(&mut self, helper: Helper) {
+        self.reference(Reference::Host(helper));
     }
 
     // Both encoders use a fixed width for each kind of instruction.
@@ -108,7 +108,7 @@ pub(super) fn build<'p>(
         }
         for (at, reference) in object.code.references {
             match reference {
-                Reference::Host(address) => patch.call_host(address),
+                Reference::Host(helper) => patch.call_host(helper.address()),
                 Reference::Literal(id) => {
                     patch.constant((first + id).try_into().map_err(|_| UNSUPPORTED)?)
                 }
