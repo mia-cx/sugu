@@ -32,10 +32,12 @@ sugu --version                  print the version (also -V)
 Pass `--no-alloc` to `check` or `build` for a target without an allocator.
 Both inspect function bodies again, including private functions in imported
 modules. `check` includes unused modules and still type-checks tests, which
-may use arrays even when the target has no allocator. `build` checks only
+may allocate even when the target has no allocator. `build` checks only
 the modules it compiles and leaves tests out. An array literal, a push or an
 owner that must free its storage needs an allocator. Reading a borrowed
-array does not. This checks Sugu operations, not the C library or the OS.
+array does not. For text, only `+`, `String#slice`, `String#join` and
+`String#fromInt` require an allocator, even when the result would be empty.
+This checks Sugu operations, not the C library or the OS.
 
 For a package, `check` reads each file and reuses a successful check when
 the source text is unchanged, its imports still exist and the declarations
@@ -177,13 +179,50 @@ Consequences:
 | --- | --- |
 | `Int` | signed 32-bit integers, -2147483648 to 2147483647 |
 | `Bool` | `true`, `false` |
-| `String` | immutable UTF-8 text from string literals |
+| [`String`](#strings) | immutable UTF-8 text |
 | [`Array<T>`](#arrays) | an ordered, growable list of values of one type |
 | [Named struct](#structs) | one or more fields of any of these types, including structs |
 
 There are no implicit conversions. A function without `-> Type` returns no value;
 calls to it may only be used as statements. Other type names, including `I64`,
 `U8`, `Unit`, `Option`, and `Result`, are rejected.
+
+### Strings
+
+```sugu
+let name = "café"
+let label = String#slice(name, 3, 5) + String#fromInt(2)
+let parts = [name, label]
+print(String#join(&parts, " / ")) // café / é2
+```
+
+A `String` is copyable. Assigning, passing or returning it shares its bytes.
+Replacing one copy leaves the others unchanged. A literal lives for the
+whole program. Computed text is freed with its last copy, including copies
+in structs and arrays. Each string holds at most 2,147,483,647 bytes.
+
+These functions need no import. An import named `String` needs another
+name, as in `import String as labels`. Arguments can be named as shown.
+
+| Call | Result |
+| --- | --- |
+| `String#len(text: String)` | Number of UTF-8 bytes as an `Int`. |
+| `String#byteAt(text: String, index: Int)` | Byte at the zero-based index as an `Int` from 0 to 255. |
+| `String#slice(text: String, start: Int, end: Int)` | New `String` containing the bytes from `start` up to but excluding `end`. |
+| `String#join(parts: &Array<String>, separator: String)` | One `String` with the separator between successive parts. No parts gives `""`. |
+| `String#fromInt(value: Int)` | Decimal `String`, with a minus sign only for negative values and no leading zeros. |
+
+`String#len("é")` is 2. Its bytes are 195 and 169. Use `String#byteAt`
+to read either byte. Brackets like `name[0]` work only on arrays.
+
+A slice first checks `0 <= start <= end <= length`, then that both ends
+fall between UTF-8 characters. Even an empty slice must start at a boundary.
+A slice owns just the bytes it selects, so a short label can outlive a long
+line without keeping the rest of the line.
+
+`+` concatenates two strings. Each addition copies both sides. For many parts,
+use `String#join`, which allocates the result once. `==` and `!=` compare
+the exact bytes, without case folding or Unicode normalization.
 
 ### Structs
 
@@ -565,13 +604,12 @@ fn main() {
 | Operators | Operands | Result |
 | --- | --- | --- |
 | `+ - * / %` | `Int`, `Int` | `Int` |
+| `+` | `String`, `String` | `String` |
 | unary `-` | `Int` | `Int` |
 | `< <= > >=` | `Int`, `Int` | `Bool` |
-| `== !=` | two `Int` or two `Bool` | `Bool` |
+| `== !=` | two `Int`, two `Bool` or two `String` | `Bool` |
 | `and or` | `Bool`, `Bool` | `Bool` |
 | `not` | `Bool` | `Bool` |
-
-Strings support no operators; they can be bound, passed, returned, and printed.
 
 Arithmetic is checked. `+`, `-`, `*`, and unary `-` panic with `integer overflow`
 when the true result does not fit in `Int`. `/` and `%` truncate toward zero; a
@@ -657,10 +695,12 @@ the panic is written to stdout first.
 | --- | --- |
 | `integer overflow` | `+ - *`, unary `-`, or `/` produced a result outside `Int` |
 | `division by zero` | `/` or `%` with a zero divisor |
-| `index out of range` | an index was negative or at least the length of the array |
+| `index out of range` | an array index or byte index was negative or at least the length |
+| `slice out of range` | the start was negative, the end was past the byte length or the start exceeded the end |
+| `slice splits a character` | either end of a slice fell inside a UTF-8 character |
 | `call depth limit exceeded` | a call would make more than 10000 calls active at once, counting `main` |
 | `out of stack space` | active calls with large variables would use more memory than there is for calls |
-| `out of memory` | an array could not grow within the element or memory limit |
+| `out of memory` | an array or string exceeded its length or storage limit |
 
 Arithmetic and index errors happen at the same point in both backends.
 The call depth limit agrees unless the stack is smaller than usual.
@@ -672,7 +712,7 @@ Memory limits depend on how each backend stores values.
   Functions with larger variables share the rest, and can call others only if the stack is
   at least 256 KB.
 - The interpreter keeps calls on the heap, and all active calls may take 64 MB together.
-  Live array storage has a separate 64 MiB limit, which a host can change with
+  Live array storage and computed text share a separate 64 MiB limit, which a host can change with
   [`set_heap_limit`](embedding.md#execution-limits).
 
 A struct takes at most 4,096 bytes, and the variables, intermediate values and passed
