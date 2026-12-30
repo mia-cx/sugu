@@ -1,0 +1,11 @@
+fn attempt() -> Result<Int, String> {
+    return Ok(1)
+}
+
+fn failure() {
+    if let Ok(n) = attempt() {
+        print(n)
+    }
+}
+
+fn main() {}

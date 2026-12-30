@@ -402,6 +402,32 @@ fn main() {
   Use [`match &x`](#copying-moving-and-borrowing) to keep it. An expression
   statement may discard an option.
 
+`if let` runs a block only if there is a value.
+
+```sugu
+fn label(name: Option<String>) -> String {
+    let text = "nobody"
+    if let Some(found) = name {
+        text = "for " + found
+    }
+    return text
+}
+
+test "names who it is for" {
+    expect(label(Some("Mia")), "for Mia")
+    expect(label(None), "nobody")
+}
+```
+
+- `if let Some(found) = name { ... } else { ... }` is a `match` on `name` with a
+  `Some(found)` arm and a `None` arm. Without `else`, the `None` arm is empty. `found` is
+  visible only in the first block.
+- Everything else follows `match`: it evaluates the option once, `move name` consumes it, and
+  `&name` lends it, as in `if let Some(found) = &row.label`.
+- `else if let` and `else if` can follow, as after any `if`.
+- It takes options only. The missing half of a result is a failure, which `match` or
+  [`try` with `else`](#another-error-for-try) handles.
+
 ### Enums
 
 An enum lists the cases a value can have. Here a word carries its spelling
@@ -1020,7 +1046,8 @@ arm       = ( IDENT [ "(" IDENT ")" ] | "None" | "else" ) "=>" ( stmt | block ) 
 let       = "let" IDENT [ ":" type ] "=" expr ;
 assign    = IDENT { selector } ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) expr ;
 selector  = "." IDENT | "[" expr "]" ;
-if        = "if" expr block [ "else" ( block | if ) ] ;
+if        = "if" ( expr | some ) block [ "else" ( block | if ) ] ;
+some      = "let" "Some" "(" IDENT ")" "=" [ "&" ] expr ;
 while     = "while" expr block ;
 for       = "for" IDENT "in" ( expr ".." expr | mode expr ) block ;
 return    = "return" [ expr ] ;

@@ -265,7 +265,9 @@ fn possible(
         if let Some(now) = instead(tok, after_operand) {
             plant(piece, piece, &now);
         }
-        if matches!(tok, Tok::If | Tok::While) {
+        // The name in `if let Some(x)` is needed in the block, so there is no fault to plant.
+        let named = code.get(at + 1).is_some_and(|(next, _)| **next == Tok::Let);
+        if matches!(tok, Tok::If | Tok::While) && !named {
             // No expression has braces, so the first one opens the block.
             let block = (at..code.len()).find(|at| *code[*at].0 == Tok::LBrace);
             let block = block.expect("a condition has a block");

@@ -1,0 +1,3 @@
+status 1
+--- stderr
+{program}:6:12: error: `if let` looks for the value of an option, as in `if let Some(x) = y`. For a result, use `match`, or `try` with `else`

@@ -230,13 +230,18 @@ impl Reader {
             Tok::LBrace => '{',
             _ => '(',
         };
-        let last = before
+        let mut before = before
             .iter()
             .rev()
-            .find(|node| !matches!(node, Node::Comment { .. }));
+            .filter(|node| !matches!(node, Node::Comment { .. }));
+        let last = before.next();
         let list = match open {
             '[' => !last.is_some_and(ends_operand),
-            '(' => matches!(last, Some(Node::Tok(Tok::Ident(_), _))),
+            // `if let Some(x)` names one payload, like an arm of `match` below.
+            '(' => {
+                matches!(last, Some(Node::Tok(Tok::Ident(_), _)))
+                    && !matches!(before.next(), Some(Node::Tok(Tok::Let, _)))
+            }
             _ => false,
         };
         let mut items: Vec<Item> = Vec::new();
@@ -441,9 +446,14 @@ fn lay_out(nodes: &[Node], place: Place) -> String {
         }
         return out;
     }
-    let last = nodes
-        .iter()
-        .rposition(|node| matches!(node, Node::Brackets(b) if !b.items.is_empty()));
+    // A line isn't broken inside `Some(x)` where that names a payload.
+    let last = (0..nodes.len()).rfind(|&at| match &nodes[at] {
+        Node::Brackets(b) if !b.items.is_empty() => {
+            let named = at > 0 && matches!(nodes[at - 1], Node::Tok(Tok::Ident(_), _));
+            b.open != '(' || b.list || !named
+        }
+        _ => false,
+    });
     let mut out = String::new();
     for (at, node) in nodes.iter().enumerate() {
         if space_before(nodes, at) {
