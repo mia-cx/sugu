@@ -33,6 +33,7 @@ Usage:
   sugu fmt [--check] PATH     lay out a file or package, or list what isn't
   sugu interface PATH         print what a file or package exports
   sugu interface std          print what the standard library offers
+  sugu interface TYPE         list calls on Array, Map, String or Float
   sugu emit c PATH            print the generated C to stdout
   sugu build PATH -o OUTPUT   compile a program to a native executable
   sugu guide                  print a short guide to the language, with examples
@@ -200,10 +201,18 @@ fn execute(args: &[OsString]) -> ExitCode {
             Ok((changed, problems)) => format_result(&changed, problems, write),
             Err(error) => report(error),
         },
-        Cli::Interface { source, docs } => match package::interfaces(&source) {
-            Ok(interfaces) => write_stdout(interface_text(interfaces, docs).as_bytes()),
-            Err(error) => report(error),
-        },
+        Cli::Interface { source, docs } => {
+            if let Some(name) = source.to_str()
+                && let Some(text) = sugu::builtins::interface(name, docs)
+                && !source.exists()
+            {
+                return write_stdout(text.as_bytes());
+            }
+            match package::interfaces(&source) {
+                Ok(interfaces) => write_stdout(interface_text(interfaces, docs).as_bytes()),
+                Err(error) => report(error),
+            }
+        }
         Cli::EmitC(path) => match package::compile(&path) {
             Ok(program) => write_stdout(units(&program, &path).join("\n").as_bytes()),
             Err(error) => report(error),

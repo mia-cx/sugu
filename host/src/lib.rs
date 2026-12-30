@@ -6,6 +6,8 @@
 
 mod ast;
 #[doc(hidden)]
+pub mod builtins;
+#[doc(hidden)]
 pub mod cache;
 #[doc(hidden)]
 #[cfg_attr(not(generator), path = "no_direct.rs")]

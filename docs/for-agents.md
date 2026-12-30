@@ -14,7 +14,10 @@ and `sugu app.sg`. From a source checkout, use `cargo run --` in place of `sugu`
   `input`, `files`, `path`, `json`, `process` or `math`. `sugu interface std` shows all seven.
 - `import std::text` brings in the module. Call `text#split(line, " ")`.
   Use `::` for paths and types, `#` for calls through a module or type, `.` for fields.
-  There are no methods. Built-ins like `Array#len` need no import.
+  There are no methods.
+- `sugu interface Array` lists built-in calls like `Array#len(&xs)`. Try `Map`,
+  `String` and `Float` too. These types need no import. Add `--no-docs` after
+  `interface` for signatures alone.
 - `sugu interface PATH` shows a project's exports. Pass the package directory to
   `check`, `test` and `run` when files import each other. `sugu fmt PATH` formats in place.
   Add `--json` before the path to `check` or `test` for structured diagnostics.

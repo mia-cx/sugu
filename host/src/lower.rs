@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::ast::{self, Arg, Expr, ExprKind, FnDecl, TypeName};
+use crate::builtins::{Array, Float, Map, String as Text};
 use crate::diag::{Code, Diagnostic, Span};
 use crate::interface::{Interface, Signature};
 use crate::ir::{
@@ -2205,7 +2206,7 @@ impl<'a> FnLower<'a> {
             return Err(error(Code::TypeMismatch, span, crate::diag::JSON_TARGET));
         }
         if is_string_call(callee) || is_map_call(callee) {
-            if is_map_call(callee) && callee.name == "sortBy" {
+            if is_map_call(callee) && matches!(Map::lookup(&callee.name), Some(Map::SortBy)) {
                 return self.sort_map(callee, args, span, out);
             }
             let (value, ty) = if is_map_call(callee) {
@@ -3177,17 +3178,24 @@ impl<'a> FnLower<'a> {
         if matches!(&callee.qualifier, Some((name, _)) if name == "Float") {
             return self.float_call(callee, args, span, out);
         }
-        let params = match name {
-            "len" => vec![text],
-            "byteAt" => vec![text, ("index".into(), Ty::Int)],
-            "slice" => vec![text, ("start".into(), Ty::Int), ("end".into(), Ty::Int)],
-            "join" => vec![
+        let function = match Text::lookup(name) {
+            Some(function) => function,
+            None if name == "encode" && self.built_in.is_some() => Text::Encode,
+            None => {
+                let message = format!("no string function named `{name}`");
+                return Err(error(Code::UnknownFunction, span, message));
+            }
+        };
+        let params = match function {
+            Text::Len => vec![text],
+            Text::ByteAt => vec![text, ("index".into(), Ty::Int)],
+            Text::Slice => vec![text, ("start".into(), Ty::Int), ("end".into(), Ty::Int)],
+            Text::Join => vec![
                 ("parts".into(), Ty::Array(Ty::String.into())),
                 ("separator".into(), Ty::String),
             ],
-            "fromInt" => vec![("value".into(), Ty::Int)],
-            "encode" if self.built_in.is_some() => vec![("value".into(), Ty::Int)],
-            "fromCodePoint" => {
+            Text::FromInt | Text::Encode => vec![("value".into(), Ty::Int)],
+            Text::FromCodePoint => {
                 let function = BuiltIn {
                     name: name.into(),
                     types: Vec::new(),
@@ -3201,31 +3209,24 @@ impl<'a> FnLower<'a> {
                 let call = self.call_built_in(callee, function, call, &args, span, out)?;
                 return Ok(call.expect("it gives an option"));
             }
-            "fromFloat" => vec![("value".into(), Ty::Float)],
-            "fixed" => vec![("value".into(), Ty::Float), ("digits".into(), Ty::Int)],
-            _ => {
-                return Err(error(
-                    Code::UnknownFunction,
-                    span,
-                    format!("no string function named `{name}`"),
-                ));
-            }
+            Text::FromFloat => vec![("value".into(), Ty::Float)],
+            Text::Fixed => vec![("value".into(), Ty::Float), ("digits".into(), Ty::Int)],
         };
         let mut modes = [Mode::Value; 3];
-        if name == "join" {
+        if function == Text::Join {
             modes[0] = Mode::Read;
         }
         let args = self.arguments(callee, &params, &modes, args, span, out)?;
         use Argument::{Borrow, Value};
-        let op = match (name, args.as_slice()) {
-            ("len", [Value(s)]) => TextOp::Len(*s),
-            ("byteAt", [Value(s), Value(i)]) => TextOp::ByteAt(*s, *i),
-            ("slice", [Value(s), Value(a), Value(b)]) => TextOp::Slice(*s, *a, *b),
-            ("join", [Borrow { place, .. }, Value(sep)]) => TextOp::Join(place.clone(), *sep),
-            ("fromInt", [Value(n)]) => TextOp::FromInt(*n),
-            ("encode", [Value(n)]) => TextOp::Encode(*n),
-            ("fromFloat", [Value(n)]) => TextOp::FromFloat(*n),
-            ("fixed", [Value(n), Value(digits)]) => TextOp::Fixed(*n, *digits),
+        let op = match (function, args.as_slice()) {
+            (Text::Len, [Value(s)]) => TextOp::Len(*s),
+            (Text::ByteAt, [Value(s), Value(i)]) => TextOp::ByteAt(*s, *i),
+            (Text::Slice, [Value(s), Value(a), Value(b)]) => TextOp::Slice(*s, *a, *b),
+            (Text::Join, [Borrow { place, .. }, Value(sep)]) => TextOp::Join(place.clone(), *sep),
+            (Text::FromInt, [Value(n)]) => TextOp::FromInt(*n),
+            (Text::Encode, [Value(n)]) => TextOp::Encode(*n),
+            (Text::FromFloat, [Value(n)]) => TextOp::FromFloat(*n),
+            (Text::Fixed, [Value(n), Value(digits)]) => TextOp::Fixed(*n, *digits),
             _ => unreachable!("checked string arguments"),
         };
         let ty = op.result();
@@ -3239,13 +3240,14 @@ impl<'a> FnLower<'a> {
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<(Rvalue, Ty)> {
-        let op = match callee.name.as_str() {
-            "fromInt" => FloatOp::FromInt,
-            "round" => FloatOp::Round,
-            "floor" => FloatOp::Floor,
-            "ceil" => FloatOp::Ceil,
-            "sqrt" => FloatOp::Sqrt,
-            name => {
+        let name = callee.name.as_str();
+        let op = match Float::lookup(name) {
+            Some(Float::FromInt) => FloatOp::FromInt,
+            Some(Float::Round) => FloatOp::Round,
+            Some(Float::Floor) => FloatOp::Floor,
+            Some(Float::Ceil) => FloatOp::Ceil,
+            Some(Float::Sqrt) => FloatOp::Sqrt,
+            None => {
                 let message = format!("no float function named `{name}`");
                 return Err(error(Code::UnknownFunction, span, message));
             }
@@ -3289,24 +3291,21 @@ impl<'a> FnLower<'a> {
         out: &mut Vec<Stmt>,
     ) -> LResult<(Rvalue, Ty)> {
         let name = callee.name.as_str();
-        let mode = match name {
-            "len" | "has" | "get" | "getOr" | "keys" => Mode::Read,
-            "remove" => Mode::Mut,
-            "sortBy" => {
+        let Some(function) = Map::lookup(name) else {
+            let message = format!("no map function named `{name}`");
+            return Err(error(Code::UnknownFunction, span, message));
+        };
+        let mode = match function {
+            Map::Len | Map::Has | Map::Get | Map::GetOr | Map::Keys => Mode::Read,
+            Map::Remove => Mode::Mut,
+            Map::SortBy => {
                 let message = "`Map#sortBy` returns no value";
                 return Err(error(Code::NoValue, span, message));
-            }
-            _ => {
-                return Err(error(
-                    Code::UnknownFunction,
-                    span,
-                    format!("no map function named `{name}`"),
-                ));
             }
         };
         let types = self.map_argument(args, mode, span, out)?;
         let ty = Ty::Map(types.clone());
-        if matches!(name, "get" | "getOr") && types.value.move_only() {
+        if matches!(function, Map::Get | Map::GetOr) && types.value.move_only() {
             return Err(error(
                 Code::InvalidMove,
                 span,
@@ -3316,9 +3315,9 @@ impl<'a> FnLower<'a> {
                 ),
             ));
         }
-        if name == "keys" {
+        if function == Map::Keys {
             let function = BuiltIn {
-                name: "keys".into(),
+                name: name.into(),
                 types: vec![("K", types.key.clone()), ("V", types.value.clone())],
                 key: String::new(),
                 at: span,
@@ -3331,10 +3330,10 @@ impl<'a> FnLower<'a> {
             return Ok(call.expect("it gives an array"));
         }
         let mut params = vec![("map".into(), ty.clone())];
-        if name != "len" {
+        if function != Map::Len {
             params.push(("key".into(), types.key.clone()));
         }
-        if name == "getOr" {
+        if function == Map::GetOr {
             params.push(("fallback".into(), types.value.clone()));
         }
         let mut args = self
@@ -3350,18 +3349,18 @@ impl<'a> FnLower<'a> {
         let Some(Argument::Borrow { place, .. }) = args.next() else {
             unreachable!()
         };
-        if name == "len" {
+        if function == Map::Len {
             return Ok((Rvalue::Len(place), Ty::Int));
         }
         let key = args.next().unwrap().value();
-        let (op, ty) = match name {
-            "has" => (MapOp::Has(key), Ty::Bool),
-            "getOr" => (
+        let (op, ty) = match function {
+            Map::Has => (MapOp::Has(key), Ty::Bool),
+            Map::GetOr => (
                 MapOp::GetOr(key, args.next().unwrap().value()),
                 types.value.clone(),
             ),
             _ => {
-                let op = if name == "get" {
+                let op = if function == Map::Get {
                     MapOp::Get(key)
                 } else {
                     MapOp::Remove(key)
@@ -3391,17 +3390,18 @@ impl<'a> FnLower<'a> {
         out: &mut Vec<Stmt>,
     ) -> LResult<Option<(Rvalue, Ty)>> {
         let name = callee.name.as_str();
-        let mode = match name {
-            "len" | "copy" | "sum" | "min" | "max" | "contains" | "find" => Mode::Read,
-            "push" | "remove" | "sort" | "sortBy" | "reverse" => Mode::Mut,
-            "swap" if self.built_in.is_some() => Mode::Mut,
-            _ => {
-                return Err(error(
-                    Code::UnknownFunction,
-                    span,
-                    format!("no array function named `{name}`"),
-                ));
+        use Array::*;
+        let function = match Array::lookup(name) {
+            Some(function) => function,
+            None if name == "swap" && self.built_in.is_some() => Swap,
+            None => {
+                let message = format!("no array function named `{name}`");
+                return Err(error(Code::UnknownFunction, span, message));
             }
+        };
+        let mode = match function {
+            Len | Copy | Sum | Min | Max | Contains | Find => Mode::Read,
+            Push | Remove | Sort | SortBy | Reverse | Swap => Mode::Mut,
         };
         let Some((_, arg)) = args.iter().enumerate().find(|(i, a)| match &a.name {
             Some((name, _)) => name == "array",
@@ -3422,7 +3422,7 @@ impl<'a> FnLower<'a> {
                 format!("expected an array, found {ty}"),
             ));
         };
-        if name == "copy" && item.move_only() {
+        if function == Copy && item.move_only() {
             return Err(error(
                 Code::InvalidMove,
                 span,
@@ -3430,18 +3430,18 @@ impl<'a> FnLower<'a> {
             ));
         }
         if matches!(
-            name,
-            "sum" | "min" | "max" | "contains" | "find" | "sort" | "sortBy" | "reverse"
+            function,
+            Sum | Min | Max | Contains | Find | Sort | SortBy | Reverse
         ) {
             return self.list_call(callee, item, mode, args, span, out);
         }
         let mut params = vec![("array".into(), ty.clone())];
-        if name == "swap" {
+        if function == Swap {
             params.push(("a".into(), Ty::Int));
             params.push(("b".into(), Ty::Int));
-        } else if name == "push" {
+        } else if function == Push {
             params.push(("value".into(), (**item).clone()));
-        } else if name == "remove" {
+        } else if function == Remove {
             params.push(("index".into(), Ty::Int));
         }
         let mut args = self
@@ -3458,8 +3458,8 @@ impl<'a> FnLower<'a> {
             unreachable!()
         };
         let span = Offset::between(self.origin, span);
-        Ok(match name {
-            "swap" => {
+        Ok(match function {
+            Swap => {
                 out.push(Stmt::Swap {
                     place,
                     a: args.next().unwrap().value(),
@@ -3468,9 +3468,9 @@ impl<'a> FnLower<'a> {
                 });
                 None
             }
-            "len" => Some((Rvalue::Len(place), Ty::Int)),
-            "copy" => Some((Rvalue::CopyArray { place, span }, ty)),
-            "push" => {
+            Len => Some((Rvalue::Len(place), Ty::Int)),
+            Copy => Some((Rvalue::CopyArray { place, span }, ty)),
+            Push => {
                 out.push(Stmt::Push {
                     place,
                     value: args.next().unwrap().value(),
