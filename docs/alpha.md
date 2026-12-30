@@ -935,6 +935,9 @@ fn brighten(tiles: &mut Array<Tile>) -> Int {
 
 - The array can be a variable, a field or an element, as in any borrow. Its indices and
   its length are evaluated once, before the first round. An empty array runs zero times.
+- With `&`, it can also be a value without a name, as in `for word in &text#split(line, " ")`,
+  `for x in &(try f())` or `for n in &[1, 2, 3]`. It is evaluated once and belongs to the loop,
+  which releases it at the end, also after `break` or `return`. A map works in the same way.
 - In the body, `x` is another name for the current element. With `&`, it can only be read,
   like a `&` parameter. With `&mut`, the body may assign to it, change its fields, lend it
   with `&mut x` and replace it. Used as a value, a copyable `x` gives a copy. It can't be
@@ -1826,7 +1829,7 @@ use it at your keyboard.
 | `+ - * / %` | two `Int` or two `Float` | the same type |
 | `+` | `String`, `String` | `String` |
 | unary `-` | `Int` or `Float` | the same type |
-| `< <= > >=` | two `Int` or two `Float` | `Bool` |
+| `< <= > >=` | two `Int`, two `Float` or two `String` | `Bool` |
 | `== !=` | two `Int`, two `Float`, two `Bool`, two `String` or two values of the same copyable [enum](#enums) without payloads | `Bool` |
 | `and or` | `Bool`, `Bool` | `Bool` |
 | `not` | `Bool` | `Bool` |

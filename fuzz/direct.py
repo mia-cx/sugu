@@ -610,6 +610,8 @@ class Writer:
     def each(self, scope, depth):
         """A loop over a list, which can be a part of something."""
         random = self.random
+        if random.random() < 0.3 and (lines := self.visit(scope, depth)):
+            return lines
         writes = random.random() < 0.5
         place = self.pick(scope, lambda ty: ty.startswith("Array<"), writes)
         if not place:
@@ -627,6 +629,21 @@ class Writer:
             body[:0] = self.assign(inner, name, item)
         self.loops -= 1
         return [f"for {name} in &{'mut ' * writes}{text} {{", *body, "}"]
+
+    def visit(self, scope, depth):
+        """A loop over a list that has no name, which belongs to the loop."""
+        ty = self.random.choice([ty for ty in self.types if ty.startswith("Array<")])
+        value = self.fresh(scope, ty)
+        # Nothing else says what an empty list could hold.
+        if "[]" in value or value.startswith("[") and ty[6:-1] not in KINDS:
+            return []
+        self.names += 1
+        name, item = f"e{self.names}", ty[6:-1]
+        self.origins[name] = name
+        self.loops += 1
+        body = self.block({**scope, name: f"&{item}"}, depth - 1)
+        self.loops -= 1
+        return [f"for {name} in &({value}) {{", *body, "}"]
 
     def lookup(self, scope, depth):
         """A loop over the keys of a map, or a block for a key that is there."""

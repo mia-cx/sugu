@@ -1024,6 +1024,11 @@ impl<'a> FnLower<'a> {
             self.reached &= !always_returns(std::slice::from_ref(stmt));
         }
         self.reached = reached;
+        self.leave_scope(&mut out);
+        Ok(out)
+    }
+
+    fn leave_scope(&mut self, out: &mut Vec<Stmt>) {
         for (_, named) in self.scopes.pop().unwrap().into_iter().rev() {
             let id = named.place.root;
             if !named.lent.is_empty() {
@@ -1034,7 +1039,37 @@ impl<'a> FnLower<'a> {
                 out.push(Stmt::Drop(id));
             }
         }
-        Ok(out)
+    }
+
+    /// `for x in &f()`. A variable that no source can name owns the result until the loop
+    /// ends.
+    fn visit_result(
+        &mut self,
+        name: &str,
+        span: Span,
+        value: &Expr,
+        body: &[ast::Stmt],
+        out: &mut Vec<Stmt>,
+    ) -> LResult<()> {
+        self.scopes.push(Vec::new());
+        let owner = format!("0each{}x{}", span.line, span.col);
+        let (result, ty) = self.rvalue(value, None, out)?;
+        let dst = self.declare(&owner, ty);
+        out.push(Stmt::Assign { dst, value: result });
+        self.finish_temps(out, None);
+        let over = ast::Over::Array(Arg {
+            mode: Mode::Read,
+            name: None,
+            value: Expr {
+                kind: ExprKind::Var(owner, 0),
+                span: value.span,
+                height: 0,
+                may_write: false,
+            },
+        });
+        self.count(name, span, &over, body, out)?;
+        self.leave_scope(out);
+        Ok(())
     }
 
     fn assign(
@@ -1209,7 +1244,18 @@ impl<'a> FnLower<'a> {
                 span,
                 over,
                 body,
-            } => self.count(name, *span, over, body, out)?,
+            } => match over {
+                ast::Over::Array(Arg { value, mode, .. })
+                    if !matches!(value.projection().0.kind, ExprKind::Var(..)) =>
+                {
+                    if *mode == Mode::Mut {
+                        let message = "nobody could see changes to this array after the loop. Loop over it with `&`, or give it a name first";
+                        return Err(error(Code::InvalidBorrow, value.span, message));
+                    }
+                    self.visit_result(name, *span, value, body, out)?;
+                }
+                _ => self.count(name, *span, over, body, out)?,
+            },
             ast::Stmt::Break(span) | ast::Stmt::Continue(span) => {
                 let leaves = matches!(stmt, ast::Stmt::Break(_));
                 let word = if leaves { "break" } else { "continue" };
