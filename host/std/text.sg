@@ -25,17 +25,18 @@ test "endsWith" {
 
 /// Whether `part` occurs anywhere in `text`. Every text contains `""`.
 export fn contains(text: String, part: String) -> Bool {
-    for at in 0..String#len(text) - String#len(part) + 1 {
+    for at in 0..String#len(text) - String#len(part) {
         if matches(text, part: part, at: at) {
             return true
         }
     }
-    return false
+    return endsWith(text, suffix: part)
 }
 
 test "contains" {
     expect(contains("a café here", part: "fé"), true)
     expect(contains("aab", part: "ab"), true)
+    expect(contains("abc", part: "ab"), true)
     expect(contains("a", part: "aa"), false)
     expect(contains("abc", part: "ac"), false)
     expect(contains("", part: ""), true)
@@ -75,13 +76,15 @@ test "split" {
 export fn lines(text: String) -> Array<String> {
     let found = split(text, separator: "\n")
     let last = Array#len(&found) - 1
+    // No `\n` follows the last one, so a `\r` there ends nothing.
+    for i in 0..last {
+        let line = found[i]
+        if endsWith(line, suffix: "\r") {
+            found[i] = String#slice(line, start: 0, end: String#len(line) - 1)
+        }
+    }
     if found[last] == "" {
         Array#remove(&mut found, last)
-    }
-    for line in &mut found {
-        if endsWith(line, suffix: "\r") {
-            line = String#slice(line, start: 0, end: String#len(line) - 1)
-        }
     }
     return move found
 }
@@ -90,6 +93,7 @@ test "lines" {
     expect(lines("a\nb"), ["a", "b"])
     expect(lines("a\r\n\r\nb\n"), ["a", "", "b"])
     expect(lines("\n"), [""])
+    expect(lines("a\r\nb\r"), ["a", "b\r"])
     expect(lines(""), [])
 }
 
