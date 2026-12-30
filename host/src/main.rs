@@ -24,6 +24,7 @@ Usage:
   sugu run PATH [ARGUMENT]... check, then interpret a program
   sugu PATH [ARGUMENT]...     the same, when PATH ends in .sg or has a slash
   sugu --read FOLDER PATH ... the same, and let it read the files in FOLDER
+  sugu --write FOLDER PATH ... the same, and let it write files there
   sugu test [--json] PATH     run the tests in a file or package
   sugu test --faults PATH     plant faults and list those that no test notices
   sugu fmt [--check] PATH     lay out a file or package, or list what isn't
@@ -54,6 +55,13 @@ const CLOSED_PIPE: u8 = 141;
 /// nesting limit bounds. The interpreter keeps Sugu calls on the heap.
 const STACK_BYTES: usize = 512 << 20;
 
+/// The folders that a script may use.
+#[derive(Default)]
+struct Grants {
+    read: Option<PathBuf>,
+    write: Option<PathBuf>,
+}
+
 enum Cli {
     #[cfg(feature = "direct")]
     Direct(PathBuf),
@@ -65,8 +73,7 @@ enum Cli {
     },
     Run {
         source: PathBuf,
-        /// The folder whose files it may read.
-        read: Option<PathBuf>,
+        grants: Grants,
         /// Everything after the path belongs to the program.
         arguments: Vec<OsString>,
     },
@@ -142,10 +149,10 @@ fn execute(args: &[OsString]) -> ExitCode {
         },
         Cli::Run {
             source,
-            read,
+            grants,
             arguments,
         } => match package::compile(&source) {
-            Ok(program) => run(program, arguments, &source, read.as_deref()),
+            Ok(program) => run(program, arguments, &source, &grants),
             Err(error) => report(error),
         },
         Cli::Test {
@@ -221,7 +228,7 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
             })
         }
         Some("run") => parse_run(&rest),
-        Some("--read") => parse_run(&args.iter().collect::<Vec<_>>()),
+        Some("--read" | "--write") => parse_run(&args.iter().collect::<Vec<_>>()),
         Some("test") => {
             let (faults, args): (Vec<_>, Vec<_>) =
                 rest.into_iter().partition(|arg| *arg == "--faults");
@@ -261,27 +268,35 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
         // slash, whatever its extension.
         _ if is_program(command) => Ok(Cli::Run {
             source: command.into(),
-            read: None,
+            grants: Grants::default(),
             arguments: rest.into_iter().cloned().collect(),
         }),
         _ => Err(format!("unknown command `{}`", command.to_string_lossy())),
     }
 }
 
-/// Accepts `[--read FOLDER] PATH [ARGUMENT]...`.
-fn parse_run(rest: &[&OsString]) -> Result<Cli, String> {
-    let (read, rest) = match rest {
-        [option, folder, rest @ ..] if *option == "--read" => (Some(PathBuf::from(folder)), rest),
-        [option] if *option == "--read" => return Err("`--read` needs a FOLDER".into()),
-        rest => (None, rest),
-    };
-    if read.is_some() && rest.first().is_some_and(|next| *next == "--read") {
-        return Err("`--read` is given more than once".into());
+/// Accepts `[--read FOLDER] [--write FOLDER] PATH [ARGUMENT]...`, with the options in any
+/// order.
+fn parse_run(mut rest: &[&OsString]) -> Result<Cli, String> {
+    let mut grants = Grants::default();
+    while let [option, after @ ..] = rest {
+        let (name, folder) = match option.to_str() {
+            Some("--read") => ("--read", &mut grants.read),
+            Some("--write") => ("--write", &mut grants.write),
+            _ => break,
+        };
+        let [given, after @ ..] = after else {
+            return Err(format!("`{name}` needs a FOLDER"));
+        };
+        if folder.replace(PathBuf::from(given)).is_some() {
+            return Err(format!("`{name}` is given more than once"));
+        }
+        rest = after;
     }
     let (path, arguments) = rest.split_at(rest.len().min(1));
     Ok(Cli::Run {
         source: single_path("run", path)?,
-        read,
+        grants,
         arguments: arguments.iter().copied().cloned().collect(),
     })
 }
@@ -588,28 +603,39 @@ fn format_result(changed: &[PathBuf], problems: Vec<Problem>, write: bool) -> Ex
     }
 }
 
-fn run(
-    program: ir::Program,
-    arguments: Vec<OsString>,
-    path: &Path,
-    read: Option<&Path>,
-) -> ExitCode {
+fn run(program: ir::Program, arguments: Vec<OsString>, path: &Path, grants: &Grants) -> ExitCode {
     let main = program.main.as_ref().expect("a program has `main`");
     let main = &program.modules[&main.module].functions[&main.name];
-    let folder = match read.map(|folder| (folder, interp::Folder::open(folder))) {
-        None => None,
-        Some((_, Ok(folder))) => Some(folder),
-        Some((folder, Err(error))) => {
-            complain(&format!("cannot read in `{}`: {error}", folder.display()));
+    let open = |folder: &Option<PathBuf>, verb: &str| {
+        let folder = folder.as_ref()?;
+        Some(interp::Folder::open(folder).map_err(|error| {
+            complain(&format!("cannot {verb} in `{}`: {error}", folder.display()));
+            ExitCode::from(USAGE_ERROR)
+        }))
+    };
+    let read = open(&grants.read, "read").transpose();
+    let write = open(&grants.write, "write").transpose();
+    let (read, write) = match (read, write) {
+        (Ok(read), Ok(write)) => (read, write),
+        (Err(status), _) | (_, Err(status)) => return status,
+    };
+    let path_text = path.display();
+    for (service, folder, message) in [
+        (
+            ir::Services::FILE_READ,
+            &read,
+            "reads files. To allow it the files in one folder, put `--read FOLDER`",
+        ),
+        (
+            ir::Services::FILE_WRITE,
+            &write,
+            "writes files. To let it write in one folder, put `--write FOLDER`",
+        ),
+    ] {
+        if main.needs.has(service) && folder.is_none() {
+            complain(&format!("{path_text} {message} before its path"));
             return ExitCode::from(USAGE_ERROR);
         }
-    };
-    if main.needs.has(ir::Services::FILE_READ) && folder.is_none() {
-        let path = path.display();
-        complain(&format!(
-            "{path} reads files. To allow it the files in one folder, put `--read FOLDER` before its path"
-        ));
-        return ExitCode::from(USAGE_ERROR);
     }
     if main.param_modes.is_empty() && !arguments.is_empty() {
         complain("this program takes no arguments");
@@ -620,12 +646,15 @@ fn run(
     let mut out = BufWriter::new(io::stdout().lock());
     let mut err = io::LineWriter::new(io::stderr().lock());
     let mut input = interp::Input::new(io::stdin());
-    let mut files = folder.map(|folder| move |name: &str| folder.read(name));
+    let mut files = read.map(|folder| move |name: &str| folder.read(name));
+    let mut writer =
+        write.map(|folder| move |name: &str, text: &str, mode| folder.write(name, text, mode));
     let result = interp::run(
         program,
         arguments.collect(),
         &mut input,
         files.as_mut().map(|files| files as _),
+        writer.as_mut().map(|writer| writer as _),
         &mut out,
         &mut err,
     );

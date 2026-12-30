@@ -1,0 +1,44 @@
+// Fields of an element stay apart when the loop's array has a written index.
+move struct Tile {
+    dots: Array<Int>
+    shade: Int
+}
+
+move struct Board {
+    rows: Array<Array<Tile>>
+    named: Map<String, Array<Tile>>
+}
+
+fn tile(shade: Int) -> Tile {
+    return Tile(dots: [shade, 2], shade: shade)
+}
+
+fn add(rows: &mut Array<Array<Tile>>) {
+    for tile in &mut rows[1] {
+        for dot in &mut tile.dots {
+            tile.shade = tile.shade + dot
+            dot = tile.shade
+        }
+    }
+}
+
+fn main() {
+    let board = Board(rows: [[tile(1)], [tile(10), tile(20)]], named: Map())
+    add(&mut board.rows)
+    board.named["a"] = [tile(5)]
+    for tile in &mut board.named["a"] {
+        for dot in &tile.dots {
+            tile.shade = tile.shade * dot
+        }
+        // The other list has the same index.
+        for other in &mut board.rows[0] {
+            other.shade = other.shade + tile.shade
+        }
+    }
+    for row in &board.rows {
+        for tile in &row {
+            print(tile.shade, tile.dots[0], tile.dots[1])
+        }
+    }
+    print(board.named["a"][0].shade)
+}

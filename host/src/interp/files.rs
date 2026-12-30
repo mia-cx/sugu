@@ -1,4 +1,5 @@
-//! What reading a file can give, on every target. `disk.rs` reads in a real folder.
+//! What reading and writing a file can give, on every target. `disk.rs` does it in a real
+//! folder.
 use super::input;
 
 /// A file may have this many bytes.
@@ -21,11 +22,38 @@ pub enum FileError {
     Failed = 6,
 }
 
+/// Why a file couldn't be written. `std::files` knows these numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteError {
+    /// The name isn't allowed, or leads through a symbolic link.
+    Disallowed = 1,
+    /// A folder in the name doesn't exist.
+    Missing = 2,
+    /// It is a folder, or something else that isn't a regular file.
+    NotAFile = 3,
+    /// The text has more than 67,108,864 bytes.
+    TooLarge = 4,
+    /// Anything else, such as a full disk or a file that this user can't change.
+    Failed = 6,
+    /// Something has this name.
+    AlreadyExists = 7,
+}
+
+/// What to do with a file that is there already.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteMode {
+    /// Leave it alone and give [`WriteError::AlreadyExists`].
+    Create,
+    /// Put the new text in its place.
+    Overwrite,
+}
+
 /// What a `provide` block gives a test, up to the end of the block.
 pub(super) struct Provided {
     /// How many blocks were open when it began.
     pub blocks: usize,
     pub input: Option<input::Provided>,
-    /// The map of files, from the start of all locals.
+    /// The maps of files to read and to write, from the start of all locals.
     pub files: Option<super::Place>,
+    pub written: Option<super::Place>,
 }

@@ -1021,3 +1021,82 @@ fn a_host_gives_files_after_the_rules_for_names() {
     let error = runtime.call(&script, "go", &["a/b".into()]).unwrap_err();
     assert!(error.to_string().contains("out of memory"), "{error}");
 }
+
+#[test]
+fn a_host_writes_files_after_the_rules_for_names() {
+    use std::{cell::RefCell, rc::Rc};
+    use sugu::WriteError;
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            "import std::files\nfn go(name: String) -> Result<Nothing, Int> {\n\
+             match files#create(name, \"new\") {\nOk => {}\nErr(reason) => match reason {\n\
+             AlreadyExists => return Err(1)\nDisallowed => return Err(2)\nelse => return Err(3)\n}\n}\n\
+             match files#overwrite(\"log\", name) {\nOk => return Ok()\nErr(reason) => return Err(4)\n}\n}",
+        )
+        .unwrap();
+    let go = |runtime: &mut Runtime, name: &str| -> Result<Result<(), i32>, CallError> {
+        runtime.call_as(&script, "go", (name.to_string(),))
+    };
+    runtime.set_files(|_| Err(FileError::Missing));
+    let refused = go(&mut runtime, "a").unwrap_err();
+    assert!(
+        matches!(&refused, CallError::MissingService { service, .. } if service == "FileWrite")
+    );
+
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = asked.clone();
+    runtime.set_writer(move |name, text, mode| {
+        log.borrow_mut().push(format!("{mode:?} {name} {text}"));
+        match name {
+            "taken" => Err(WriteError::AlreadyExists),
+            "broken" => Err(WriteError::Failed),
+            _ => Ok(()),
+        }
+    });
+    for (name, wanted) in [
+        ("a/b", Ok(())),
+        ("taken", Err(1)),
+        ("../a", Err(2)),
+        ("a\0", Err(2)),
+        ("broken", Err(3)),
+    ] {
+        assert_eq!(go(&mut runtime, name).unwrap(), wanted, "{name:?}");
+    }
+    let asked = asked.take();
+    assert_eq!(
+        asked,
+        [
+            "Create a/b new",
+            "Overwrite log a/b",
+            "Create taken new",
+            "Create broken new"
+        ]
+    );
+}
+
+#[test]
+fn a_folder_on_disk_can_be_the_writer() {
+    let folder = std::env::temp_dir().join(format!("sugu-writer-{}", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    let mut runtime = Runtime::new();
+    let disk = sugu::Folder::open(&folder).unwrap();
+    runtime.set_writer(move |name, text, mode| disk.write(name, text, mode));
+    let script = runtime
+        .compile("import std::files\nfn go() -> Bool {\nmatch files#create(\"a\", \"text\") {\nOk => return true\nErr(e) => return false\n}\n}")
+        .unwrap();
+    let done: Vec<bool> = [(); 2]
+        .map(|()| runtime.call_as(&script, "go", ()).unwrap())
+        .into();
+    assert_eq!(done, [true, false]);
+    assert_eq!(std::fs::read_to_string(folder.join("a")).unwrap(), "text");
+
+    // Names that the hidden files could have themselves.
+    let disk = sugu::Folder::open(&folder).unwrap();
+    for n in 0..20 {
+        let name = format!(".sugu-{}-{n}", std::process::id());
+        assert_eq!(disk.write(&name, "text", sugu::WriteMode::Create), Ok(()));
+        assert_eq!(std::fs::read_to_string(folder.join(name)).unwrap(), "text");
+    }
+    std::fs::remove_dir_all(folder).unwrap();
+}

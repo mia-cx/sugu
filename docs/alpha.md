@@ -15,6 +15,7 @@ sugu check [--json] PATH        check a program; print nothing on success
 sugu run PATH [ARGUMENT]...     check, then interpret the program
 sugu PATH [ARGUMENT]...         the same, when PATH ends in .sg or has a slash
 sugu --read FOLDER PATH ...     the same, and let it read the files in FOLDER
+sugu --write FOLDER PATH ...    the same, and let it write files there
                                 (also after `run`)
 sugu test [--json] PATH         run the tests in a file or package
 sugu test --faults [--json] PATH
@@ -456,6 +457,89 @@ fn main() {
   mutably borrow the matched place or anything overlapping it. Other fields
   of the same struct are free. Elements of one array or map overlap even
   at different indices or keys. `match &mut` is reserved for later.
+
+### Decimal numbers (planned)
+
+The compiler doesn't know `Float`, its literals or its functions yet.
+
+```sugu
+fn average(xs: &Array<Float>) -> Option<Float> {
+    if Array#len(&xs) == 0 {
+        return None
+    }
+    let total = 0.0
+    for x in &xs {
+        total = total + x
+    }
+    return Some(total / Float#fromInt(Array#len(&xs)))
+}
+
+test "the average of nothing is missing" {
+    let prices = [1.5, 2.0, 4.0]
+    expect(average(&prices), Some(2.5))
+    expect(String#fixed(7.0 / 3.0, digits: 2), "2.33")
+    prices = []
+    expect(average(&prices), None)
+}
+```
+
+A `Float` is a 64-bit number as in most other languages (IEEE 754 binary64). It holds about
+16 decimal digits, so most results are rounded: `0.1 + 0.2` is `0.30000000000000004`. For
+money, count cents in an `Int`.
+
+- **Literals** have a point with digits on both sides, an exponent or both: `1.5`, `0.25`,
+  `6.02e23`, `1e-9`. The part before the point has no leading zeros. The exponent is a small
+  `e`, then perhaps a `-`, then digits without leading zeros. So `1e0` is fine, and `1E5`,
+  `1e+5` and `1e05` are errors. A literal is rounded to the closest `Float`. It is an error if
+  that is beyond the largest one, or zero although the literal isn't.
+- **`Int` and `Float` never mix.** `x * 2` is an error that suggests `2.0`, and `x * n` one
+  that suggests `Float#fromInt(n)`.
+- **Operators** are `+ - * / %`, unary `-`, `== !=` and `< <= > >=`. Each result is the
+  closest `Float` to the exact one, and the even one of two that are equally close. `a % b`
+  is what remains after cutting `a / b` to a whole number, as for `Int`. It is always exact
+  and has the sign of `a`.
+- **Every `Float` is a finite number.** There is no infinity and no "not a number". A result
+  that is still beyond the largest one, about `1.8e308`, after rounding panics with
+  `float overflow`. Adding `1.0` to the largest one gives the largest one. Dividing by zero, also
+  with `%`, panics with `division by zero`. So the first step that goes wrong is the one that
+  shows, and `x == x` always holds.
+- **There is one zero.** Nothing in a program, and no host, can see the `-0.0` of other
+  languages. It always shows as `0.0`. A result too small to differ from zero is zero, without
+  a panic.
+- A program gives the same results on every system, interpreted and native. A compiler may not
+  join two operations into one that rounds differently.
+- A `Float` can't be a map key.
+
+| Function | Result |
+| --- | --- |
+| `Float#fromInt(value: Int)` | the same number as a `Float`, always exact |
+| `Float#round(value: Float)` | the nearest `Int`. A half goes away from zero, so `2.5` gives 3 and `-2.5` gives -3 |
+| `Float#floor(value: Float)`, `Float#ceil(value: Float)` | the nearest `Int` that isn't larger, or isn't smaller |
+| `Float#sqrt(value: Float)` | the square root as a `Float`, rounded like an operator. A negative number panics with `square root of a negative number` |
+| `String#fromFloat(value: Float)` | the text that `print` shows |
+| `String#fixed(value: Float, digits: Int)` | the number with exactly this many digits after the point, from 0 to 100. Anything else panics with `digits out of range` |
+
+`round`, `floor` and `ceil` panic with `integer overflow` if the result doesn't fit in an `Int`.
+
+**Text.** `print` and `String#fromFloat` give the shortest digits that read back as the same
+number. Of several, they take the closest to it, and the one with an even last digit if two are
+equally close.
+
+- From `0.0001` up to but not including `1e16`, without looking at the sign, they are written
+  out, always with a point: `3.0`, `-2.0`, `1234567.25`. Zero is `0.0`.
+- Outside of that they have an exponent: `1e16`, `1.5e-7`. So the text is always a literal, or
+  one with a minus sign.
+- `String#fixed` rounds the exact value of the number, a half to the even digit. `2.675` gives
+  `2.67`, because the closest `Float` lies a little below it. A result that rounds to zero has
+  no minus sign.
+
+`text#parseFloat(text: String) -> Option<Float>` reads such a text, whole numbers such as `3`,
+and all that JSON allows, such as `1E+5`. It gives `None` for anything else, also with spaces
+around it, and for a number that is beyond the largest one after rounding. One too small gives `0.0`.
+
+In Rust a `Float` is an `f64`, and in C a `double`. A host that gives a script an infinity or
+"not a number" gets an error instead of a call. A host never gets a `-0.0` from a script, also not inside a
+struct or a list.
 
 ### Strings
 
@@ -946,7 +1030,8 @@ fn main() {
 - `sugu interface std` prints everything the library offers, and `sugu interface std::math`
   one module of it.
 - `std::math` has `min`, `max`, `clamp` and `abs`.
-- `std::input` has [`line`](#reading-lines), and `std::files` has [`read`](#reading-a-file).
+- `std::input` has [`line`](#reading-lines), and `std::files` has [`read`](#reading-a-file), and
+  [`create` and `overwrite`](#writing-a-file).
 - `std::text` has `startsWith`, `endsWith`, `contains`, `find`, `findFrom`, `split`,
   `lines`, `trim`, `replaceAll` and `parseInt`. They compare exact bytes, like `==`.
 - No package can have a module called `std`, or a folder of that name with `.sg` files.
@@ -1030,8 +1115,8 @@ end, every further call gives `None`.
 
 #### What a function needs
 
-A service is something outside the program that a function uses. There are two so far:
-`Input`, and `FileRead` for [files](#files).
+A service is something outside the program that a function uses. There are three so far:
+`Input`, and `FileRead` and `FileWrite` for [files](#files).
 
 - `needs {Input}` after the result says that a function uses it, also through the functions
   it calls. `input#line` is declared as `fn line() -> Option<String> needs {Input}`.
@@ -1148,10 +1233,7 @@ sugu --read logs compare.sg monday.log tuesday.log
 - Arguments are always UTF-8, so a program can't be given a file name that isn't. The `�`
   that stands for wrong bytes only finds a file that has `�` in its name.
 
-#### Writing a file (planned)
-
-The compiler doesn't know `files#create`, `files#overwrite`, the service `FileWrite` or the
-option `--write` yet.
+#### Writing a file
 
 This script keeps the errors of a build in a new report.
 
@@ -1220,18 +1302,20 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
 | `Missing` | a folder in the name doesn't exist. No folder is made |
 | `AlreadyExists` | only for `create`: something has this name, also a folder or a link |
 | `NotAFile` | only for `overwrite`: it is a folder, or something else that isn't a regular file |
-| `TooLarge` | the text has more than 67,108,864 bytes |
+| `TooLarge` | the text has more than 67,108,864 bytes. A script runs out of memory before that, so only an app with a higher limit sees this |
 | `Failed` | anything else, such as a full disk or a file that this user can't change |
 
 - Anyone who opens the file sees all of the old text or all of the new one, also when the
   write fails or the program is stopped. The new text first goes into a hidden file beside
   it, which then takes the name in one step.
 - This is no promise about a power failure. The system may write to the disk later.
-- A program that is stopped by force can leave the hidden file behind. Its name starts with
-  `.sugu-`. A write that fails removes it.
-- `overwrite` keeps the permissions of the old file. A file that is read-only gives `Failed`
-  and stays, even if the folder would allow replacing it. Other hard links to the old file
-  keep the old text.
+- A program that is stopped in the middle, also with Ctrl-C, can leave the hidden file
+  behind. Its name starts with `.sugu-`. A write that fails removes it.
+- `overwrite` keeps the owner, group, permissions and access list of the old file. If it
+  can't, such as for a file of another user, it gives `Failed` and the file stays. The
+  same goes for a file with special bits, such as those of `sudo` that let it run as its
+  owner. A file that is read-only stays too, even if the folder would allow replacing it. Other hard links
+  to the old file keep the old text.
 - If two programs overwrite a file at the same time, the last one wins.
 - A disk without hard links, such as many USB sticks, gives `Failed` for `create`.
 - Nothing can delete, rename or append yet.
@@ -1239,13 +1323,16 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
 #### Staying inside the folder
 
 - The folder is opened once, before the program starts. The way to it may lead through
-  links, because whoever starts the program chose it.
+  links, because whoever starts the program chose it. This user must be allowed to list it,
+  and the folders inside, also for writing.
 - Each part of a name is opened from the folder that the part before it opened. A symbolic
   link is never followed, not even one that stays inside.
-- A folder that was reached this way stays readable for that call, also when someone moves
-  it elsewhere in the meantime. Hard links and mounted folders inside count as part of the
+- A folder that was reached this way stays readable and writable for that call, also when
+  someone moves it elsewhere in the meantime. The file is then where the folder went. Hard
+  links and mounted folders inside count as part of the
   allowed folder.
-- A named pipe or a device is refused without waiting for it.
+- A named pipe or a device is refused without waiting for it. It is opened for a moment to
+  see what it is, which a program at the other end of a pipe can notice.
 
 #### Who allows it
 
@@ -1266,7 +1353,7 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
   texts. The same rules for names and size hold, and a name that isn't in the map is
   `Missing`. With `FileRead` alone, nothing can change the map inside the block. `provide {Input = text, FileRead =
   &files} { … }` gives both, and each service stands at most once.
-- Writing (planned) works the same way with `--write FOLDER` and the service `FileWrite`. It is a
+- Writing works the same way with `--write FOLDER` and the service `FileWrite`. It is a
   permission of its own. `--write` doesn't allow reading, both can name the same folder or
   two different ones, and each stands at most once, in any order.
 - A folder is a real limit only if nothing in it is trusted by others. A script that may
@@ -1277,7 +1364,8 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
 - In a test, `provide {FileWrite = &mut files} { … }` writes into the map, and the test can
   look at it after the block. Inside the block, the test itself can't use the map. If
   `FileRead = &files` in the same `provide` names the same variable, the block reads what it
-  wrote. Two different maps stand for two folders.
+  wrote. Two different maps stand for two folders. A map has no
+  folders of its own, so `a/b` needs no `a`.
 
 ### Declarations and names
 
