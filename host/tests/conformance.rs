@@ -289,6 +289,44 @@ fn every_program_gives_its_expected_result_in_every_lane() {
     });
 }
 
+/// A leak changes nothing that a program prints, so the lanes above can't see one.
+#[cfg(target_os = "linux")]
+#[test]
+fn native_programs_release_everything_they_own() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("leaks-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let compiler = dir.join("cc");
+    let script = "#!/bin/sh\nexec ${CHECKED_CC:-cc} \"$@\" -fsanitize=address\n";
+    fs::write(&compiler, script).unwrap();
+    fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut finished = cases();
+    // A panic ends the program without cleaning up.
+    finished.retain(|case| case.expected.status == Some(0));
+    check_all(&finished, |case| {
+        let executable = dir.join(case.program.replace('/', "-"));
+        let mut build = Command::new(env!("CARGO_BIN_EXE_sugu"));
+        build
+            .current_dir(tests_directory())
+            .args(["build", "--no-cache", &case.program, "-o"])
+            .arg(&executable)
+            .env("CC", &compiler);
+        if let Some(chosen) = std::env::var_os("CC") {
+            build.env("CHECKED_CC", chosen);
+        }
+        let build = outcome(build.output().unwrap());
+        if build.status != Some(0) {
+            return Err(format!("{}: {build}", case.program));
+        }
+        let actual = outcome(Command::new(&executable).output().unwrap());
+        if actual.status == Some(0) {
+            return Ok(());
+        }
+        Err(format!("{}: {actual}", case.program))
+    });
+    fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn check_reports_compile_errors_and_nothing_else() {
     // Proves `sugu check` answers for a program without running it.

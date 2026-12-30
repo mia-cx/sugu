@@ -316,8 +316,11 @@ test "says what is wrong" {
   own, by the same rules as in an arm of `match`. Without a name, the error is released.
   A failed `Option` has nothing to name.
 - It isn't a value to go on with, so `else 0` is an error. Use `match` for that.
-- `else` stands on the line where the `try` ends. Inside a larger expression, put both in
-  parentheses, as in `1 + (try f() else None)`. An argument doesn't need them.
+- `else` stands on the line where the `try` ends, except inside parentheses, where line
+  breaks don't count. Inside a larger expression, put both in parentheses, as in
+  `1 + (try f() else None)`. An argument doesn't need them.
+- The value after `else` can fail as well, as in `Err(try reason())`. The function then
+  returns that failure.
 - What moves after `else` is only gone if the `try` failed, and then the function has ended.
 
 ### Success without a value
