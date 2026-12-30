@@ -1367,6 +1367,118 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
   wrote. Two different maps stand for two folders. A map has no
   folders of its own, so `a/b` needs no `a`.
 
+### Starting programs (planned)
+
+The compiler doesn't know `std::process`, the service `Programs` or the option `--run` yet.
+
+This script says how many files changed since the last commit.
+
+```sugu
+import std::process
+import std::text
+
+fn main() -> Int {
+    match changed() {
+        Ok(count) => print(count, "changed")
+        Err(reason) => {
+            printError(reason)
+            return 1
+        }
+    }
+    return 0
+}
+
+fn changed() -> Result<Int, String> {
+    match process#run("git", ["status", "--short"]) {
+        Ok(result) => {
+            if result.status != 0 {
+                return Err(result.stderr)
+            }
+            let lines = text#lines(result.stdout)
+            return Ok(Array#len(&lines))
+        }
+        Err(reason) => return Err("cannot start git")
+    }
+}
+
+test "counts the lines that git prints" {
+    let clean = process::Output(status: 0, stdout: "", stderr: "")
+    let two = process::Output(status: 0, stdout: " M a.sg\n?? b.sg\n", stderr: "")
+    let calls = [
+        process::Call(name: "git", args: ["status", "--short"], result: Ok(clean)),
+        process::Call(name: "git", args: ["status", "--short"], result: Ok(two)),
+    ]
+    provide {Programs = &calls} {
+        expect(changed(), Ok(0))
+        expect(changed(), Ok(2))
+    }
+}
+```
+
+```sh
+sugu --run git changed.sg
+```
+
+`process#run(name: String, args: Array<String>) -> Result<Output, RunError> needs {Programs}`
+starts a program, waits until it has ended and gives an `Output`:
+
+| Field | Value |
+| --- | --- |
+| `status: Int` | 0 to 255 as the program chose it, mostly 0 for success. If a signal ended it, the signal's number with a minus, such as -9 |
+| `stdout: String`, `stderr: String` | everything that it wrote to each. Bytes that aren't UTF-8 become `�`, as in [lines of input](#reading-lines) |
+
+A status other than 0 is no `RunError`, because the program did run. These are:
+
+| `RunError` | When |
+| --- | --- |
+| `NotAllowed` | the script wasn't started with this name |
+| `BadArgument` | an argument contains a NUL character, which no program can receive |
+| `TooLarge` | both outputs together went past 16,777,216 bytes. The program was killed |
+| `Failed` | the system couldn't start it |
+
+- **There is no shell.** Each text in `args` arrives as one argument, exactly as it is, also with
+  spaces, quotes or `*`, and also when it is empty. So a file name never becomes a command.
+- The program gets the folder that the script was started in, the whole environment of whoever
+  started it, and an empty input. The environment can include secrets, such as access tokens.
+  The script can't ask for it directly, but it sees whatever a program prints, and programs
+  such as `env` print all of it.
+- What the script printed before is written out before the program starts. The outputs of the
+  program go only to the script.
+- `run` waits until the program has ended and both its outputs are closed. If it leaves
+  something in the background that still holds them, `run` waits for that too. There is no
+  time limit. Ctrl-C reaches both the script and the program.
+- Too much output is the exception. Then `run` stops reading, kills the program and gives
+  `TooLarge` as soon as the program itself has ended. What it started may go on, and nothing
+  waits for that. The limit counts the bytes as the program wrote them.
+- Text that is within the limit but doesn't fit into the memory of the script panics with
+  `out of memory`, as for a line of input.
+
+#### What the permission gives away
+
+**A program that you allow can do everything that you can.** `--read` and `--write` limit only
+the script. `sugu --run git --read docs script.sg` can still reach any file through `git`, and
+the network too, because the script chooses the arguments. Many programs start others, so one
+name can stand for all of them. Allow a program only if you would also let the script's author
+use it at your keyboard.
+
+- `--run NAME` looks the program up in the folders of your `PATH`, once, before the script starts.
+  Folders in it that don't begin with `/` are ignored. `--run NAME=/PATH/TO/PROGRAM` names one
+  directly, by its full path. From then on the script knows only the name.
+- The option stands once for each program, before the path of the script. A program that isn't
+  there or can't be run is a mistake in the command, with status 2.
+- If the program lies in the folder of `--write`, also through a link, the script doesn't start.
+  It could replace the program with another one.
+- A script whose `main` needs `Programs` doesn't start without the option, and says so.
+- A native program has no such options. It looks a name without `/` up in the `PATH` of its own
+  environment, at each call, and anything else is `NotAllowed`. It can do everything that its user can anyway.
+- An app offers programs with a function, as for [files](#who-allows-it), and decides itself what a
+  name means. Without one, calls that need them are refused. The editor on the website has none.
+- **In a test, no program ever starts.** `provide {Programs = &calls} { … }` gives an
+  `Array<process::Call>`. A `Call` is a `move struct` with the fields `name`, `args` and
+  `result`, as in the example. Each `run` must match the next call in name and every argument, and
+  gets its `result`. Another call, one more than expected, or one that is left at the end of the block
+  fails the test and is named in the message.
+
 ### Declarations and names
 
 - The entry file needs `fn main()`. It can take the arguments and return the
