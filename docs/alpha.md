@@ -1213,8 +1213,7 @@ fn titles(doc: &json::Document) -> Option<Array<String>> {
     let rows = try json#items(&doc, doc.root)
     let found: Array<String> = []
     for row in &rows {
-        let title = try json#field(&doc, row, "title")
-        Array#push(&mut found, try json#string(title))
+        Array#push(&mut found, try json#stringField(&doc, row, "title"))
     }
     return Some(move found)
 }
@@ -1247,6 +1246,9 @@ whose value is `null` gives `Some(json::Value#Null)`.
 | Call | Result inside `Some` |
 | --- | --- |
 | `json#field(&doc, v, "title")` | the field as a `Value`. The last occurrence of a key wins. |
+| `json#stringField(&doc, v, "title")` | the decoded `String` in the field |
+| `json#intField(&doc, v, "count")` | the field as an `Int`, with the same rules as `int` |
+| `json#arrayField(&doc, v, "labels")` | an independent `Array<Value>` of the field's elements in order |
 | `json#keys(&doc, v)` | an `Array<String>` of distinct keys in order of first appearance |
 | `json#at(&doc, v, 0)` | the first element as a `Value` |
 | `json#items(&doc, v)` | an independent `Array<Value>` of the elements in order |
