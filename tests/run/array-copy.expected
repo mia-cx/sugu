@@ -1,0 +1,4 @@
+status 0
+--- stdout
+blue true red false
+0 blue

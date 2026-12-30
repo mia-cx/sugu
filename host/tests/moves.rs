@@ -29,10 +29,15 @@ fn array_owners_cannot_be_copied_or_left_with_a_hole() {
     use Code::*;
     for (body, code) in [
         ("let copy = xs", MoveRequired),
+        ("Array#copy(&xs)", InvalidMove),
+        ("let empty: Array<T> = []\nArray#copy(&empty)", InvalidMove),
         ("let row = xs[0]", InvalidMove),
         ("let row = move xs[0]", InvalidMove),
-        ("Array#len(&xs[0])", InvalidBorrow),
-        ("replace(&mut xs[0], [])", InvalidBorrow),
+        ("Array#len(&[1])", InvalidBorrow),
+        (
+            "replace(&mut xs[0], Array#remove(&mut xs, 0))",
+            BorrowConflict,
+        ),
         ("xs[false] = []", TypeMismatch),
         ("xs[0] = (move xs)[0]", InvalidMove),
         ("let empty = []", TypeMismatch),
@@ -48,6 +53,24 @@ fn array_owners_cannot_be_copied_or_left_with_a_hole() {
             "{body}: {errors:?}"
         );
     }
+}
+
+#[test]
+fn any_two_indices_of_one_array_overlap_but_distinct_array_fields_do_not() {
+    let program = |args: &str| {
+        format!(
+            "move struct Pair {{ a: Array<Int>\nb: Array<Int> }}\n\
+        fn swap(a: &mut Int, b: &mut Int) {{}}\nfn main() {{\n\
+        let p = Pair(a: [1, 2], b: [3])\nswap({args})\n}}"
+        )
+    };
+    assert!(sugu::compile(&program("&mut p.a[0], &mut p.b[0]"), &[], true).is_ok());
+    let Err(CompileError::Source(errors)) =
+        sugu::compile(&program("&mut p.a[0], &mut p.a[1]"), &[], true)
+    else {
+        panic!("accepted two writers to one array");
+    };
+    assert_eq!(errors[0].code, Code::BorrowConflict);
 }
 
 #[test]

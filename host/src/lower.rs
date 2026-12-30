@@ -383,14 +383,15 @@ fn field(ty: &Ty, name: &str, span: Span) -> LResult<(usize, Ty)> {
     ))
 }
 
-fn project(root: LocalId, mut ty: Ty, fields: &[(&str, Span)]) -> LResult<(Place, Ty)> {
-    let mut path = Vec::with_capacity(fields.len());
-    for &(name, span) in fields {
-        let (index, next) = field(&ty, name, span)?;
-        path.push(Step::Field(index));
-        ty = next;
+fn indexed(ty: Ty, span: Span) -> LResult<Ty> {
+    match ty {
+        Ty::Array(item) => Ok((*item).clone()),
+        _ => Err(error(
+            Code::TypeMismatch,
+            span,
+            format!("cannot index {ty}"),
+        )),
     }
-    Ok((Place { root, path }, ty))
 }
 
 fn lower_function(
@@ -863,7 +864,7 @@ impl<'a> FnLower<'a> {
             ));
         };
         Self::check_mode(slot, Mode::Mut, "slot")?;
-        let (_, ty) = self.borrowed_place(&slot.value)?;
+        let ty = self.borrowed_type(&slot.value)?;
         let params = [("slot".into(), ty.clone()), ("next".into(), ty.clone())];
         let mut args =
             self.arguments(callee, &params, &[Mode::Mut, Mode::Value], args, span, out)?;
@@ -1195,24 +1196,45 @@ impl<'a> FnLower<'a> {
         ))
     }
 
-    fn borrowed_place(&self, expr: &Expr) -> LResult<(Place, Ty)> {
-        let (base, fields) = expr.projection();
+    fn borrow_root(&self, base: &Expr) -> LResult<LocalId> {
         let ExprKind::Var(name, _) = &base.kind else {
             return Err(error(
                 Code::InvalidBorrow,
                 base.span,
-                "borrow a variable or one of its fields",
+                "borrow a variable, field or array element",
             ));
         };
-        let root = self.variable(name, base.span)?;
-        project(root, self.locals[root].ty.clone(), &fields)
+        self.variable(name, base.span)
     }
 
-    fn borrow(&mut self, arg: &Arg, start: usize) -> LResult<(Argument, Ty)> {
-        let (place, ty) = self.borrowed_place(&arg.value)?;
-        let root = place.root;
+    // Built-ins infer their signature before lowering arguments in source
+    // order. In particular, do not evaluate an index for type inference.
+    fn borrowed_type(&self, expr: &Expr) -> LResult<Ty> {
+        let (base, selectors) = expr.projection();
+        let mut ty = self.locals[self.borrow_root(base)?].ty.clone();
+        for selector in selectors {
+            ty = match &selector.kind {
+                ExprKind::Field(_, name) => field(&ty, name, selector.span)?.1,
+                ExprKind::Index(..) => indexed(ty, selector.span)?,
+                _ => unreachable!(),
+            };
+        }
+        Ok(ty)
+    }
+
+    fn borrow(&mut self, arg: &Arg, start: usize, out: &mut Vec<Stmt>) -> LResult<(Argument, Ty)> {
+        let (base, selectors) = arg.value.projection();
+        let root = self.borrow_root(base)?;
+        let (place, ty) = self.select(root, self.locals[root].ty.clone(), selectors, out)?;
+        if place
+            .path
+            .iter()
+            .any(|step| matches!(step, Step::Index(..)))
+        {
+            out.push(Stmt::CheckBorrow(place.clone()));
+        }
         let name = &self.locals[root].name;
-        let span = arg.value.projection().0.span;
+        let span = base.span;
         let mutable = arg.mode == Mode::Mut;
         // A nested call finishes before this call starts. It may read a
         // reservation but must leave the entire root unchanged.
@@ -1307,7 +1329,7 @@ impl<'a> FnLower<'a> {
                     self.value_before(&arg.value, position < last_write, Some(param_ty), out)?;
                 (Argument::Value(value), ty)
             } else {
-                self.borrow(arg, start)?
+                self.borrow(arg, start, out)?
             };
             if ty != *param_ty {
                 let message = format!(
@@ -1417,7 +1439,7 @@ impl<'a> FnLower<'a> {
     ) -> LResult<Option<(Rvalue, Ty)>> {
         let name = callee.name.as_str();
         let mode = match name {
-            "len" => Mode::Read,
+            "len" | "copy" => Mode::Read,
             "push" | "remove" => Mode::Mut,
             _ => {
                 return Err(error(
@@ -1438,7 +1460,7 @@ impl<'a> FnLower<'a> {
             ));
         };
         Self::check_mode(arg, mode, "array")?;
-        let (_, ty) = self.borrowed_place(&arg.value)?;
+        let ty = self.borrowed_type(&arg.value)?;
         let Ty::Array(item) = &ty else {
             return Err(error(
                 Code::TypeMismatch,
@@ -1446,6 +1468,13 @@ impl<'a> FnLower<'a> {
                 format!("expected an array, found {ty}"),
             ));
         };
+        if name == "copy" && item.move_only() {
+            return Err(error(
+                Code::InvalidMove,
+                span,
+                format!("cannot copy {ty} because each {item} has a single owner"),
+            ));
+        }
         let mut params = vec![("array".into(), ty.clone())];
         if name == "push" {
             params.push(("value".into(), (**item).clone()));
@@ -1461,6 +1490,7 @@ impl<'a> FnLower<'a> {
         let span = Offset::between(self.origin, span);
         Ok(match name {
             "len" => Some((Rvalue::Len(place), Ty::Int)),
+            "copy" => Some((Rvalue::CopyArray { place, span }, ty)),
             "push" => {
                 out.push(Stmt::Push {
                     place,
@@ -1742,19 +1772,14 @@ impl<'a> FnLower<'a> {
 
     /// Reading a field does not consume any of the values containing it.
     fn projection(&mut self, expr: &Expr, out: &mut Vec<Stmt>) -> LResult<(Place, Ty)> {
-        let mut base = expr;
-        let mut selectors = Vec::new();
-        while let ExprKind::Field(inner, _) | ExprKind::Index(inner, _) = &base.kind {
-            selectors.push(base);
-            base = inner;
-        }
-        let (root, mut ty) = if let ExprKind::Var(name, _) = &base.kind {
+        let (base, selectors) = expr.projection();
+        let (root, ty) = if let ExprKind::Var(name, _) = &base.kind {
             let id = self.variable(name, base.span)?;
             (id, self.locals[id].ty.clone())
         } else {
             let (operand, ty) = self.operand(base, out)?;
             let (Operand::Local(root) | Operand::Take(root)) = operand else {
-                let first = selectors.last().unwrap();
+                let first = selectors[0];
                 if let ExprKind::Field(_, name) = &first.kind {
                     return Err(error(
                         Code::UnknownField,
@@ -1770,8 +1795,18 @@ impl<'a> FnLower<'a> {
             };
             (root, ty)
         };
+        self.select(root, ty, selectors, out)
+    }
+
+    fn select(
+        &mut self,
+        root: LocalId,
+        mut ty: Ty,
+        selectors: Vec<&Expr>,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<(Place, Ty)> {
         let mut path = Vec::with_capacity(selectors.len());
-        for selector in selectors.into_iter().rev() {
+        for selector in selectors {
             match &selector.kind {
                 ExprKind::Field(_, name) => {
                     let (index, next) = field(&ty, name, selector.span)?;
@@ -1779,13 +1814,7 @@ impl<'a> FnLower<'a> {
                     ty = next;
                 }
                 ExprKind::Index(_, index) => {
-                    let Ty::Array(item) = ty else {
-                        return Err(error(
-                            Code::TypeMismatch,
-                            selector.span,
-                            format!("cannot index {ty}"),
-                        ));
-                    };
+                    ty = indexed(ty, selector.span)?;
                     let (operand, got) = self.value_before(index, true, None, out)?;
                     if got != Ty::Int {
                         return Err(error(
@@ -1799,7 +1828,6 @@ impl<'a> FnLower<'a> {
                         operand,
                         Offset::between(self.origin, selector.span),
                     ));
-                    ty = (*item).clone();
                 }
                 _ => unreachable!(),
             }
