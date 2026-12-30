@@ -834,7 +834,7 @@ fn finish_run(
             let status = panic_at(path, &module, span, message);
             if message == ir::PANIC_MEMORY {
                 complain(&format!(
-                    "  This script may take {memory_mib} MiB. To allow more, put `--memory MIB` before its path"
+                    "  The limit is {memory_mib} MiB. `--memory MIB` before the path sets another"
                 ));
             }
             status

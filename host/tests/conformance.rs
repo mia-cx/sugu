@@ -121,8 +121,11 @@ fn sugu(args: &[&str]) -> Outcome {
             .unwrap(),
     );
     // Only a script has this limit, so a native program doesn't name it.
-    if let Some(at) = run.stderr.find("  This script may take ") {
-        run.stderr.truncate(at);
+    if let Some((rest, last)) = run.stderr.trim_end().rsplit_once('\n')
+        && last.starts_with("  The limit is ")
+        && rest.contains("panic: out of memory\n")
+    {
+        run.stderr = format!("{rest}\n");
     }
     run
 }

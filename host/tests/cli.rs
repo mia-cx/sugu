@@ -709,8 +709,7 @@ fn a_script_gets_512_mib_or_what_the_command_line_allows() {
         let (status, out, err) = run(&[lane, &["--memory", "2", "a.sg", "1"]].concat());
         assert_eq!((status, out.as_str()), (Some(101), ""), "{err}");
         assert!(err.starts_with("panic: out of memory\n  at a.sg:"), "{err}");
-        let hint =
-            "  This script may take 2 MiB. To allow more, put `--memory MIB` before its path\n";
+        let hint = "  The limit is 2 MiB. `--memory MIB` before the path sets another\n";
         assert!(err.ends_with(hint), "{err}");
         assert_eq!(
             run(&[lane, &["--memory", "16", "a.sg", "1"]].concat()),

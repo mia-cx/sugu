@@ -8,8 +8,7 @@ use std::process::Command;
 
 /// The budget that these programs are made for.
 const MEMORY: [&str; 2] = ["--memory", "64"];
-const MORE: &str =
-    "  This script may take 64 MiB. To allow more, put `--memory MIB` before its path\n";
+const MORE: &str = "  The limit is 64 MiB. `--memory MIB` before the path sets another\n";
 
 #[test]
 fn cached_modules_follow_edits_to_their_callers_and_recover_from_damage() {
