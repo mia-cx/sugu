@@ -579,7 +579,7 @@ class Writer:
         return value
 
     def choose(self, scope, depth):
-        """A `match` that looks at a value, copies it, takes it or gets it from a call."""
+        """A `match` or `if let` on a borrowed, copied, moved or returned value."""
         random, lines, first = self.random, [], []
         inner, given = dict(scope), ""
         wanted = random.choice(list(self.cases))
@@ -611,7 +611,8 @@ class Writer:
                 given, text = "&", f"&{text}"
         else:
             return []
-        cases = random.sample(self.cases[ty], len(self.cases[ty]))
+        if_let = ty.startswith("Option<") and random.random() < 0.5
+        cases = self.cases[ty] if if_let else random.sample(self.cases[ty], len(self.cases[ty]))
         named = random.randint(1, len(cases) - 1) if ty[0] == "E" and len(cases) > 1 and random.random() < 0.3 else len(cases)
         for at, (name, kind) in enumerate(cases[:named + 1]):
             known = dict(inner)
@@ -629,8 +630,17 @@ class Writer:
                 self.moved.append(first[0])
                 again = [f"{first[0]} = {self.fresh(known, first[1])}"]
                 self.moved.pop()
-            lines += [f"{header} => {{", *again, *self.block(known, depth - 1), "}"]
-        return [f"match {text} {{", *lines, "}"]
+            if if_let:
+                # Both branches must restore an owner needed outside the block.
+                if at and not first and random.random() < 0.5:
+                    break
+                start = f"if let {header} = {text} {{" if not at else "} else {"
+            else:
+                start = f"{header} => {{"
+            lines += [start, *again, *self.block(known, depth - 1)]
+            if not if_let:
+                lines.append("}")
+        return [*lines, "}"] if if_let else [f"match {text} {{", *lines, "}"]
 
     def assign(self, scope, text, ty):
         # A part can only be stored while the whole is there.
