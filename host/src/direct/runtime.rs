@@ -15,6 +15,7 @@ pub(super) struct Runtime<'a> {
     arrays: Vec<array::Array>,
     free_arrays: Vec<usize>,
     pub layouts: Vec<super::layout::Layout>,
+    pub stack: super::stack::Stack<'a>,
     remaining: usize,
     #[cfg(test)]
     lines: usize,
@@ -57,6 +58,7 @@ impl<'a> Runtime<'a> {
             arrays: Vec::new(),
             free_arrays: Vec::new(),
             layouts: Vec::new(),
+            stack: Default::default(),
             remaining: DEFAULT_HEAP_LIMIT,
             #[cfg(test)]
             lines: 0,

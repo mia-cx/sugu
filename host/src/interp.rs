@@ -198,7 +198,7 @@ pub(crate) struct LinkedFunction {
 
 /// The memory that active calls may take together, so that deep calls with large
 /// structs end in a panic as they do natively, and not in a full machine.
-const STACK: usize = 64 << 20;
+pub const STACK: usize = 64 << 20;
 
 /// The memory a value takes here, which is much more than its native layout.
 pub fn memory(ty: &Ty) -> usize {
@@ -223,7 +223,7 @@ pub fn memory(ty: &Ty) -> usize {
 }
 
 /// The memory one call of a function takes.
-fn call_memory(code: &Function) -> usize {
+pub fn call_memory(code: &Function) -> usize {
     let modes = code.param_modes.iter().map(Some);
     let locals = code.locals.iter().zip(modes.chain(std::iter::repeat(None)));
     let locals = locals.map(|(local, mode)| match mode {

@@ -86,6 +86,42 @@ fn main() {
 
 #[cfg(feature = "direct")]
 #[test]
+fn large_calls_run_out_of_stack_at_the_same_reborrow() {
+    let path =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("stack-{}.sg", std::process::id()));
+    // Print the call count so a missing charge for the forwarded
+    // element borrow changes the answer even at the same panic site.
+    let mut source = String::from("fn count(n: &mut Int) {\n");
+    for i in 0..360 {
+        source.push_str(&format!("let v{i} = {i}\n"));
+    }
+    source.push_str(
+        "n = n + 1\nprint(n)\ncount(&mut n)\n}\nfn main() {\nlet a = [[0]]\ncount(&mut a[0][0])\n}\n",
+    );
+    fs::write(&path, source).unwrap();
+    let run = |command| {
+        Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .arg(command)
+            .arg(&path)
+            .output()
+            .unwrap()
+    };
+    let expected = run("run");
+    let direct = run("direct");
+    fs::remove_file(path).unwrap();
+    let message = String::from_utf8_lossy(&expected.stderr);
+    assert!(
+        message.starts_with("panic: out of stack space\n"),
+        "{message}"
+    );
+    assert_eq!(direct.status.code(), Some(101));
+    assert_eq!(String::from_utf8_lossy(&direct.stderr), message);
+    assert_eq!(direct.stdout.len(), expected.stdout.len());
+    assert_eq!(direct.stdout, expected.stdout);
+}
+
+#[cfg(feature = "direct")]
+#[test]
 fn a_full_frame_runs_and_one_more_word_refuses_the_whole_program() {
     let path =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("frame-{}.sg", std::process::id()));

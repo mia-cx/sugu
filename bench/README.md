@@ -56,8 +56,9 @@ Start with a parameterless `main` that can return an integer exit status.
 Functions can pass and return `Int`, `Bool`, `String`, structs and lists.
 Structs and lists can contain one another. Try
 `cargo run --features direct -- direct tests/run/for-array-fields.sg` to
-edit one field of a tile while reading another. The same 10,000-call
-limit applies as in the interpreter. Each procedure gets a stack frame sized
+edit one field of a tile while reading another. Active calls share the
+interpreter's limits of 10,000 calls and 64 MiB, including the paths of
+borrowed fields and elements. Each procedure gets a stack frame sized
 for its arguments, locals and temporaries. The generator refuses a program
 before it starts if any frame needs more than 4,080 bytes. Generated code
 is limited to 512 KiB per function and 128 MiB for the whole program.

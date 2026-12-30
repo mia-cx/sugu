@@ -10,6 +10,7 @@ mod arch;
 mod layout;
 mod memory;
 mod runtime;
+mod stack;
 
 use arch::{A, ARGS, B, FP, SP};
 use layout::{Kind, Layout, Layouts};
@@ -21,8 +22,8 @@ use sugu::Span;
 use sugu::interp::Trap;
 use sugu::ir::{
     Argument, BinOp, Callee, Function, Mode, Offset, Operand, PANIC_CALL_DEPTH,
-    PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_STATUS, Place, Program,
-    Rvalue, Step, Stmt, Symbol, TextOp, Ty,
+    PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_STACK, PANIC_STATUS,
+    Place, Program, Rvalue, Step, Stmt, Symbol, TextOp, Ty,
 };
 
 // Leave space for the saved frame pointer and return address in 4 KiB.
@@ -43,6 +44,13 @@ const CONTEXT: usize = RESULT + 1;
 const DEPTH: usize = CONTEXT + 1;
 const STATUS: usize = DEPTH + 1;
 const FIRST_LOCAL: usize = STATUS + 1;
+// Transfers use two scratch words. Removing an element and replacing a
+// field keep their operands across a transfer in separate outgoing slots.
+const TRANSFER_DST: usize = 0;
+const TRANSFER_SRC: usize = STATUS;
+const REMOVE_LIST: usize = 1;
+const REMOVE_INDEX: usize = 2;
+const REPLACE_SLOT: usize = 3;
 // Only calls cross function boundaries. On ARM64, BL has a signed
 // 26-bit word displacement and conditional branches have 19 bits.
 const MAX_FUNCTION: usize = 512 * 1024;
@@ -101,10 +109,10 @@ impl Code {
     // ARGS[1] points to the destination and ARGS[2] to the source.
     // Helpers can clobber both, so keep them in the idle outgoing area.
     fn transfer(&mut self, layout: &Layout, take: bool) {
-        self.store(ARGS[1], SP, 0);
-        self.store(ARGS[2], SP, STATUS);
+        self.store(ARGS[1], SP, TRANSFER_DST);
+        self.store(ARGS[2], SP, TRANSFER_SRC);
         for (i, &kind) in layout.words.iter().enumerate() {
-            self.load(B, SP, STATUS);
+            self.load(B, SP, TRANSFER_SRC);
             self.load(A, B, i);
             if take && kind != Kind::Word {
                 self.copy(ARGS[2], A);
@@ -112,7 +120,7 @@ impl Code {
                 self.store(A, B, i);
                 self.copy(A, ARGS[2]);
             }
-            self.load(B, SP, 0);
+            self.load(B, SP, TRANSFER_DST);
             self.put(B, i, kind, take);
         }
     }
@@ -121,6 +129,7 @@ impl Code {
 #[derive(Default)]
 struct Generator<'a> {
     code: Code,
+    stack: stack::Stack<'a>,
     calls: Vec<(usize, &'a Symbol)>,
     traps: Vec<Site>,
 }
@@ -147,12 +156,8 @@ pub(super) fn run(
     let mut runtime = Runtime::new(output);
     let mut literals = BTreeMap::new();
     let mut layouts = Layouts::new();
-    let mut pending = vec![entry];
-    while let Some(symbol) = pending.pop() {
+    for symbol in generator.stack.plan(program, entry) {
         let key = (&symbol.module, &symbol.name);
-        if targets.contains_key(&key) {
-            continue;
-        }
         let file = &program.modules[&symbol.module];
         let first = literals
             .entry(&symbol.module)
@@ -163,8 +168,8 @@ pub(super) fn run(
             return Err("direct generator code limit exceeded".into());
         }
         targets.insert(key, start);
-        pending.extend(&function.callees);
     }
+    runtime.stack = generator.stack;
     runtime.layouts = layouts.entries;
     for (at, symbol) in generator.calls {
         generator
@@ -302,6 +307,7 @@ impl<'p> Generator<'p> {
         }
         let mut body = Body {
             layouts,
+            stack: &mut self.stack,
             start,
             code: &mut self.code,
             calls: &mut self.calls,
@@ -340,6 +346,7 @@ struct Loop {
 
 struct Body<'a, 'p> {
     layouts: &'a Layouts,
+    stack: &'a mut stack::Stack<'p>,
     start: usize,
     code: &'a mut Code,
     calls: &'a mut Vec<(usize, &'p Symbol)>,
@@ -351,7 +358,7 @@ struct Body<'a, 'p> {
     locals: Vec<usize>,
 }
 
-impl Body<'_, '_> {
+impl<'p> Body<'_, 'p> {
     fn require(&mut self, ok: Branch, span: Offset, message: &'static str) {
         let next = self.code.branch(ok);
         self.traps
@@ -455,7 +462,7 @@ impl Body<'_, '_> {
         }
     }
 
-    fn assign(&mut self, dst: usize, value: &Rvalue) -> Result<()> {
+    fn assign(&mut self, dst: usize, value: &'p Rvalue) -> Result<()> {
         let ty = &self.f.locals[dst].ty;
         match value {
             Rvalue::Use(op) if matches!(ty, Ty::Named(_)) => {
@@ -491,15 +498,15 @@ impl Body<'_, '_> {
                 self.list(place)?;
                 self.operand(*index)?;
                 self.code.argument(2);
-                self.code.store(ARGS[1], SP, 1);
-                self.code.store(ARGS[2], SP, 2);
+                self.code.store(ARGS[1], SP, REMOVE_LIST);
+                self.code.store(ARGS[2], SP, REMOVE_INDEX);
                 self.code.helper(runtime::element as *const () as usize);
                 self.require(Branch::Address, *span, PANIC_INDEX);
                 self.code.argument(2);
                 self.pointer(ARGS[1], dst);
                 self.code.transfer(self.layouts.get(ty), true);
-                self.code.load(ARGS[1], SP, 1);
-                self.code.load(ARGS[2], SP, 2);
+                self.code.load(ARGS[1], SP, REMOVE_LIST);
+                self.code.load(ARGS[2], SP, REMOVE_INDEX);
                 self.code.helper(runtime::erase as *const () as usize);
                 return Ok(());
             }
@@ -605,7 +612,7 @@ impl Body<'_, '_> {
     fn call(
         &mut self,
         id: usize,
-        args: &[Argument],
+        args: &'p [Argument],
         span: Offset,
         result: Option<usize>,
     ) -> Result<()> {
@@ -631,6 +638,13 @@ impl Body<'_, '_> {
         self.code.load(A, SP, DEPTH);
         self.code.add();
         self.require(Branch::Nonzero, span, PANIC_CALL_DEPTH);
+        if let Some(site) = self.stack.site(&self.f.callees[id], args) {
+            self.code.argument(2);
+            self.code.constant(site);
+            self.code.argument(1);
+            self.code.helper(stack::enter as *const () as usize);
+            self.require(Branch::Nonzero, span, PANIC_STACK);
+        }
         self.code.argument(1);
         for (i, arg) in args.iter().enumerate() {
             match arg {
@@ -659,7 +673,7 @@ impl Body<'_, '_> {
         Ok(())
     }
 
-    fn statements(&mut self, body: &[Stmt], mut enclosing: Option<&mut Loop>) -> Result<()> {
+    fn statements(&mut self, body: &'p [Stmt], mut enclosing: Option<&mut Loop>) -> Result<()> {
         for stmt in body {
             if self.code.0.len() - self.start > MAX_FUNCTION {
                 return Err("direct generator function limit exceeded");
@@ -682,10 +696,10 @@ impl Body<'_, '_> {
                     // Materialize the replacement before changing the old
                     // slot. The two values can share text, or be identical.
                     self.address(place)?;
-                    self.code.store(ARGS[1], SP, 3);
+                    self.code.store(ARGS[1], SP, REPLACE_SLOT);
                     self.pointer(ARGS[1], *dst);
                     self.write(*next)?;
-                    self.code.load(ARGS[1], SP, 3);
+                    self.code.load(ARGS[1], SP, REPLACE_SLOT);
                     let width = self.layouts.get(&self.f.locals[*dst].ty).words.len();
                     for i in 0..width {
                         let slot = self.locals[*dst] + i;
