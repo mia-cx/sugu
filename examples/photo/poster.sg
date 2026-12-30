@@ -1,0 +1,15 @@
+import host::image
+
+/// Turns a photo into a poster. A large one gets smaller first, and a wide one gets a
+/// lighter pattern.
+fn poster(name: String) -> Result<image::Image, image::OpenError> {
+    let photo = try image#open(name)
+    image#shrink(&mut photo, width: 640)
+    let strength = 10
+    if image#width(&photo) > image#height(&photo) {
+        strength = 7
+    }
+    image#dither(&mut photo, strength)
+    print("made", image#width(&photo), "x", image#height(&photo), "with strength", strength)
+    return Ok(move photo)
+}

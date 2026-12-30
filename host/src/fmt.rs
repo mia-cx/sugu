@@ -29,7 +29,7 @@ pub fn format(source: &str) -> Option<String> {
     }
     // A comma in brackets that hold no list would look the same to `meaning`,
     // but doesn't parse.
-    let parses = parser::parse(lexer::lex(&out)).is_ok();
+    let parses = parser::parse_either(&out).is_ok();
     (parses && meaning(source) == meaning(&out)).then_some(out)
 }
 

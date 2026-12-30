@@ -225,6 +225,13 @@ let name = "cat.png".to_string();
 let photo: Result<Photo, OpenError> = runtime.call_as(&script, "poster", (name,))?;
 ```
 
+[`examples/photo`](../examples/photo) is this app with the real Ditherette engine:
+
+```sh
+cd examples/photo
+cargo run --release -- photo.jpg poster.png
+```
+
 ### The interface
 
 - The name is `host::` and one more name. A script imports it like any module, with `as` if

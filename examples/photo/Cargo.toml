@@ -1,0 +1,14 @@
+[package]
+name = "photo"
+version = "0.0.0"
+edition = "2024"
+description = "A small app that lets a Sugu script decide how a photo is dithered"
+publish = false
+
+[dependencies]
+sugu = { path = "../../host" }
+ditherette-wasm = { git = "https://github.com/mia-cx/ditherette", rev = "bccea9729e2070c570d4a6716bcd6ee73f8ffedf" }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+
+# Its dependencies are its own, so building Sugu doesn't need them.
+[workspace]

@@ -24,6 +24,13 @@ pub fn parse_interface(tokens: Vec<Token>) -> PResult<File> {
     Parser::new(tokens).file(true)
 }
 
+/// Parses a program or a published interface, for tools that only care about the text.
+/// A mistake is described as one in a program.
+pub fn parse_either(source: &str) -> PResult<File> {
+    let tokens = || crate::lexer::lex(source);
+    parse(tokens()).or_else(|error| parse_interface(tokens()).map_err(|_| error))
+}
+
 struct Parser {
     tokens: Vec<Token>,
     pos: usize,

@@ -213,7 +213,7 @@ pub fn format(path: &Path, write: bool) -> Result<(Vec<PathBuf>, Vec<Problem>), 
                 continue;
             }
         };
-        if let Err(error) = parser::parse(lexer::lex(&source)) {
+        if let Err(error) = parser::parse_either(&source) {
             problems.push(Problem::Source(file, vec![*error]));
             continue;
         }
