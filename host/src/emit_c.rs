@@ -129,7 +129,7 @@ pub(crate) fn unit(
     if files {
         let _ = writeln!(
             c,
-            "#include <errno.h>\n#include <fcntl.h>\n#include <sys/stat.h>\n#ifdef __APPLE__\n#include <sys/acl.h>\n#else\n#include <sys/xattr.h>\n#endif\n#define SUGU_LARGEST_FILE {}",
+            "#include <errno.h>\n#include <fcntl.h>\n#include <strings.h>\n#include <sys/stat.h>\n#ifdef __APPLE__\n#include <sys/acl.h>\n#else\n#include <sys/xattr.h>\n#endif\n#define SUGU_LARGEST_FILE {}",
             crate::interp::LARGEST_FILE
         );
         c.push_str(include_str!("folder.c"));

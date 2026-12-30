@@ -119,7 +119,7 @@ impl Folder {
             WriteMode::Overwrite => replaceable(folder, &last)?,
         };
         let (hidden, mut file) =
-            Hidden::new(folder, old.as_ref()).map_err(|_| WriteError::Failed)?;
+            Hidden::new(folder, &last, old.as_ref()).map_err(|_| WriteError::Failed)?;
         let written = file.write_all(text.as_bytes());
         // Some disks notice only now that they are full.
         // SAFETY: the file has just given up this descriptor, so nobody else closes it.
@@ -301,7 +301,7 @@ struct Hidden<'f> {
 }
 
 impl<'f> Hidden<'f> {
-    fn new(folder: &'f OwnedFd, old: Option<&File>) -> io::Result<(Self, File)> {
+    fn new(folder: &'f OwnedFd, wanted: &CString, old: Option<&File>) -> io::Result<(Self, File)> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         // Nobody else can read it before it has the permissions of the old file.
         let first: u32 = if old.is_some() { 0o600 } else { 0o666 };
@@ -310,6 +310,10 @@ impl<'f> Hidden<'f> {
             let next = NEXT.fetch_add(1, Ordering::Relaxed);
             let name = format!(".sugu-{}-{next}", std::process::id());
             let name = CString::new(name).expect("no zero byte");
+            // Some disks don't tell capital letters apart.
+            if name.as_bytes().eq_ignore_ascii_case(wanted.as_bytes()) {
+                continue;
+            }
             // SAFETY: the name ends with a zero byte and lives through the call.
             let opened = unsafe { openat(folder.as_raw_fd(), name.as_ptr(), flags, first) };
             if opened < 0 {

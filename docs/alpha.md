@@ -1239,7 +1239,8 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
 #### Staying inside the folder
 
 - The folder is opened once, before the program starts. The way to it may lead through
-  links, because whoever starts the program chose it.
+  links, because whoever starts the program chose it. This user must be allowed to list it,
+  and the folders inside, also for writing.
 - Each part of a name is opened from the folder that the part before it opened. A symbolic
   link is never followed, not even one that stays inside.
 - A folder that was reached this way stays readable and writable for that call, also when

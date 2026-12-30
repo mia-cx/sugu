@@ -173,7 +173,9 @@ static int sugu_write_new(int folder, const char *part, sugu_str text, bool over
     char hidden[64];
     int file;
     do {
-        snprintf(hidden, sizeof hidden, ".sugu-%ld-%u", (long)getpid(), next++);
+        /* Some disks don't tell capital letters apart. */
+        do snprintf(hidden, sizeof hidden, ".sugu-%ld-%u", (long)getpid(), next++);
+        while (!strcasecmp(hidden, part));
         /* Nobody else can read it before it has the permissions of the old file. */
         file = sugu_open_at(folder, hidden, O_WRONLY | O_CREAT | O_EXCL, old < 0 ? 0666 : 0600);
         /* Left behind by a program that was stopped by force. */

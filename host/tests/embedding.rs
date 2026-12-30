@@ -1090,5 +1090,13 @@ fn a_folder_on_disk_can_be_the_writer() {
         .into();
     assert_eq!(done, [true, false]);
     assert_eq!(std::fs::read_to_string(folder.join("a")).unwrap(), "text");
+
+    // Names that the hidden files could have themselves.
+    let disk = sugu::Folder::open(&folder).unwrap();
+    for n in 0..20 {
+        let name = format!(".sugu-{}-{n}", std::process::id());
+        assert_eq!(disk.write(&name, "text", sugu::WriteMode::Create), Ok(()));
+        assert_eq!(std::fs::read_to_string(folder.join(name)).unwrap(), "text");
+    }
     std::fs::remove_dir_all(folder).unwrap();
 }
