@@ -185,6 +185,10 @@ fn keep(old: &File, new: &File) -> io::Result<()> {
     if (was.uid(), was.gid()) != (is.uid(), is.gid()) {
         fchown(new, Some(was.uid()), Some(was.gid()))?;
     }
+    // New text must not run as somebody else.
+    if was.mode() & 0o7000 != 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
     access::copy(old, new)?;
     new.set_permissions(std::fs::Permissions::from_mode(was.mode() & 0o777))
 }

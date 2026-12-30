@@ -1229,8 +1229,9 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
 - A program that is stopped in the middle, also with Ctrl-C, can leave the hidden file
   behind. Its name starts with `.sugu-`. A write that fails removes it.
 - `overwrite` keeps the owner, group, permissions and access list of the old file. If it
-  can't, such as for a file of another user, it gives `Failed` and the file stays. A file
-  that is read-only stays too, even if the folder would allow replacing it. Other hard links
+  can't, such as for a file of another user, it gives `Failed` and the file stays. The
+  same goes for a file with special bits, such as those of `sudo` that let it run as its
+  owner. A file that is read-only stays too, even if the folder would allow replacing it. Other hard links
   to the old file keep the old text.
 - If two programs overwrite a file at the same time, the last one wins.
 - A disk without hard links, such as many USB sticks, gives `Failed` for `create`.

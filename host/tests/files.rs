@@ -529,6 +529,12 @@ fn a_write_that_fails_changes_nothing_and_leaves_nothing() {
     let names = ["old", "pipe", "s", "sub"];
     assert_eq!(program.listed(), names);
 
+    fs::set_permissions(&old, fs::Permissions::from_mode(0o1640)).unwrap();
+    if fs::metadata(&old).unwrap().mode() & 0o1000 != 0 {
+        assert_eq!(program.write(&[("+old", "x")], || ()), ["Failed"]);
+        assert_eq!(fs::read_to_string(&old).unwrap(), "old");
+    }
+
     // The administrator may write everywhere.
     fs::set_permissions(&old, fs::Permissions::from_mode(0o444)).unwrap();
     if File::options().write(true).open(&old).is_err() {

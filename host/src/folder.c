@@ -161,7 +161,8 @@ static bool sugu_keep_list(int old, int file) {
    can't be kept, the write fails, because somebody else might be able to read the text. */
 static bool sugu_keep(int old, int file) {
     struct stat was, is;
-    if (fstat(old, &was) || fstat(file, &is)) return false;
+    /* New text must not run as somebody else. */
+    if (fstat(old, &was) || fstat(file, &is) || was.st_mode & 07000) return false;
     if ((was.st_uid != is.st_uid || was.st_gid != is.st_gid) && fchown(file, was.st_uid, was.st_gid)) return false;
     return sugu_keep_list(old, file) && !fchmod(file, was.st_mode & 0777);
 }
