@@ -1,5 +1,7 @@
 //! Handle zero marks an empty slot. Literal handles precede the reusable
 //! slots for computed strings and live as long as the program.
+mod array;
+pub(super) use array::*;
 use std::io::{self, Write};
 use sugu::interp::{DEFAULT_HEAP_LIMIT, TEXT_BUFFER_OVERHEAD};
 use sugu::ir::{PANIC_BOUNDARY, PANIC_SLICE};
@@ -10,6 +12,8 @@ pub(super) struct Runtime<'a> {
     pub slice_error: Option<&'static str>,
     pool: Pool<'a>,
     free: Vec<usize>,
+    arrays: Vec<array::Array>,
+    free_arrays: Vec<usize>,
     remaining: usize,
     #[cfg(test)]
     lines: usize,
@@ -49,6 +53,8 @@ impl<'a> Runtime<'a> {
             slice_error: None,
             pool: Pool::default(),
             free: Vec::new(),
+            arrays: Vec::new(),
+            free_arrays: Vec::new(),
             remaining: DEFAULT_HEAP_LIMIT,
             #[cfg(test)]
             lines: 0,
@@ -58,7 +64,9 @@ impl<'a> Runtime<'a> {
     }
 
     pub fn all_released(&self) -> bool {
-        self.pool.strings.len() == self.free.len() && self.remaining == DEFAULT_HEAP_LIMIT
+        self.pool.strings.len() == self.free.len()
+            && self.arrays.len() == self.free_arrays.len()
+            && self.remaining == DEFAULT_HEAP_LIMIT
     }
 
     pub fn literals(&mut self, strings: &'a [std::rc::Rc<str>]) -> usize {
@@ -111,7 +119,10 @@ pub(super) extern "C" fn retain(rt: &mut Runtime, handle: usize) {
 /// because the new value may also be the old one.
 pub(super) extern "C" fn assign(rt: &mut Runtime, slot: &mut usize, next: usize) {
     retain(rt, next);
-    let old = std::mem::replace(slot, next);
+    release(rt, std::mem::replace(slot, next));
+}
+
+fn release(rt: &mut Runtime, old: usize) {
     if let Some(index) = rt.pool.index(old) {
         let text = &mut rt.pool.strings[index];
         text.references -= 1;

@@ -35,6 +35,8 @@ const MAX_PARAMS: usize = 16;
 const HIDDEN: usize = 3;
 const RESULT: usize = 15;
 const _: () = assert!(MAX_PARAMS + HIDDEN <= ARGS.len() + RESULT);
+// Projected arguments can use the outgoing words plus STATUS.
+const _: () = assert!(MAX_PARAMS <= RESULT + 1);
 const CONTEXT: usize = RESULT + 1;
 const DEPTH: usize = CONTEXT + 1;
 const STATUS: usize = DEPTH + 1;
@@ -52,8 +54,27 @@ enum Branch {
     Always,
     Zero,
     Nonzero,
+    Address,
     NoOverflow,
     Equal,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Word,
+    Text,
+    List,
+}
+
+impl Kind {
+    fn of(ty: &Ty) -> Result<Self> {
+        match ty {
+            Ty::Int | Ty::Bool => Ok(Self::Word),
+            Ty::String => Ok(Self::Text),
+            Ty::Array(item) if matches!(**item, Ty::Int | Ty::Bool | Ty::String) => Ok(Self::List),
+            _ => Err(UNSUPPORTED),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -75,6 +96,20 @@ impl Code {
     fn helper(&mut self, address: usize) {
         self.load(ARGS[0], SP, CONTEXT);
         self.host(address);
+    }
+
+    fn put(&mut self, base: u8, slot: usize, kind: Kind) {
+        if kind == Kind::Word {
+            self.store(A, base, slot);
+            return;
+        }
+        self.argument(2);
+        self.address(ARGS[1], base, slot);
+        self.helper(if kind == Kind::List {
+            runtime::move_list as *const () as usize
+        } else {
+            runtime::assign as *const () as usize
+        });
     }
 }
 
@@ -128,7 +163,7 @@ pub(super) fn run(
     let status = unsafe { memory::execute(&generator.code.0, start, &mut runtime, &mut result) }
         .map_err(|error| format!("cannot run generated code: {error}"))?;
     if !runtime.all_released() {
-        return Err("direct generator left owned text alive".into());
+        return Err("direct generator left owned storage alive".into());
     }
     let result = if let Some(error) = runtime.error {
         Err((entry.module.clone(), Trap::Output(error)))
@@ -158,9 +193,10 @@ pub(super) fn run(
 
 impl<'p> Generator<'p> {
     fn function(&mut self, module: &Rc<str>, f: &'p Function, literals: usize) -> Result<usize> {
-        if !matches!(f.ret, None | Some(Ty::Int | Ty::Bool | Ty::String))
-            || f.param_modes.len() > MAX_PARAMS
-        {
+        if let Some(ty) = &f.ret {
+            Kind::of(ty)?;
+        }
+        if f.param_modes.len() > MAX_PARAMS {
             return Err(UNSUPPORTED);
         }
         let mut locals = Vec::new();
@@ -170,8 +206,6 @@ impl<'p> Generator<'p> {
             locals.push(next);
             let mode = f.param_modes.get(id);
             match (&local.ty, mode) {
-                (Ty::Int | Ty::Bool, None | Some(Mode::Value)) => {}
-                (Ty::String, None | Some(Mode::Value)) => owned.push(next),
                 (Ty::Named(def), None | Some(Mode::Read | Mode::Mut)) => {
                     let fields = def.members.fields();
                     // A borrowed row takes one word. Its field offsets still
@@ -181,7 +215,7 @@ impl<'p> Generator<'p> {
                     }
                     for (index, (_, ty)) in fields.iter().enumerate() {
                         match ty {
-                            Ty::String if mode.is_none() => owned.push(next + index),
+                            Ty::String if mode.is_none() => owned.push((next + index, Kind::Text)),
                             Ty::Int | Ty::Bool | Ty::String => {}
                             _ => return Err(UNSUPPORTED),
                         }
@@ -190,7 +224,12 @@ impl<'p> Generator<'p> {
                         next += fields.len() - 1;
                     }
                 }
-                _ => return Err(UNSUPPORTED),
+                (ty, _) => {
+                    let kind = Kind::of(ty)?;
+                    if kind != Kind::Word && matches!(mode, None | Some(Mode::Value)) {
+                        owned.push((next, kind));
+                    }
+                }
             }
             next += 1;
             if next > MAX_FRAME / WORD {
@@ -219,13 +258,15 @@ impl<'p> Generator<'p> {
         }
         // Save every incoming register before calling helpers. Each text
         // argument owns a reference even when two refer to the same buffer.
-        let params = owned.partition_point(|&slot| slot < FIRST_LOCAL + f.param_modes.len());
-        for &slot in &owned[..params] {
-            self.code.load(ARGS[1], SP, slot);
-            self.code.helper(runtime::retain as *const () as usize);
+        let params = owned.partition_point(|&(slot, _)| slot < FIRST_LOCAL + f.param_modes.len());
+        for &(slot, kind) in &owned[..params] {
+            if kind == Kind::Text {
+                self.code.load(ARGS[1], SP, slot);
+                self.code.helper(runtime::retain as *const () as usize);
+            }
         }
         self.code.constant(0);
-        for &slot in &owned[params..] {
+        for &(slot, _) in &owned[params..] {
             self.code.store(A, SP, slot);
         }
         let mut body = Body {
@@ -245,13 +286,11 @@ impl<'p> Generator<'p> {
             body.code.patch(at);
         }
         // A panic may skip any number of explicit IR drops. An empty
-        // text slot is always safe to release, even before initialization.
+        // slot is always safe to release, even before initialization.
         self.code.store(A, SP, STATUS);
-        for slot in owned {
+        for (slot, kind) in owned {
             self.code.constant(0);
-            self.code.address(ARGS[1], SP, slot);
-            self.code.argument(2);
-            self.code.helper(runtime::assign as *const () as usize);
+            self.code.put(SP, slot, kind);
         }
         self.code.load(A, SP, STATUS);
         self.code.leave();
@@ -289,6 +328,18 @@ impl Body<'_, '_> {
         self.code.patch(next);
     }
 
+    fn borrowed(&self, id: usize) -> bool {
+        matches!(self.f.param_modes.get(id), Some(Mode::Read | Mode::Mut))
+    }
+
+    fn pointer(&mut self, reg: u8, id: usize) {
+        if self.borrowed(id) {
+            self.code.load(reg, SP, self.locals[id]);
+        } else {
+            self.code.address(reg, SP, self.locals[id]);
+        }
+    }
+
     fn operand(&mut self, value: Operand) -> Result<()> {
         match value {
             Operand::Int(n) => self.code.constant(n as u32),
@@ -298,39 +349,59 @@ impl Body<'_, '_> {
                 .constant((self.literals + id).try_into().map_err(|_| UNSUPPORTED)?),
             Operand::Local(id) if !matches!(self.f.locals[id].ty, Ty::Named(_)) => {
                 self.code.load(A, SP, self.locals[id]);
+                if self.borrowed(id) {
+                    self.code.load(A, A, 0);
+                }
+            }
+            Operand::Take(id) if matches!(self.f.locals[id].ty, Ty::Array(_)) => {
+                self.code.load(B, SP, self.locals[id]);
+                self.code.constant(0);
+                self.code.store(A, SP, self.locals[id]);
+                self.code.copy(A, B);
             }
             _ => return Err(UNSUPPORTED),
         }
         Ok(())
     }
 
-    // The address is either in this frame or relative to a borrowed struct.
-    fn address(&mut self, root: usize, field: Option<usize>) -> Result<(u8, usize, bool)> {
-        let local = self.locals[root];
-        match (&self.f.locals[root].ty, field) {
-            (Ty::Named(def), Some(i)) => {
-                let text = def.members.fields()[i].1 == Ty::String;
-                if root < self.f.param_modes.len() {
-                    self.code.load(B, SP, local);
-                    Ok((B, i, text))
-                } else {
-                    Ok((SP, local + i, text))
-                }
+    fn list(&mut self, place: &Place) -> Result<()> {
+        if !place.path.is_empty() {
+            return Err(UNSUPPORTED);
+        }
+        self.operand(Operand::Local(place.root))?;
+        self.code.argument(1);
+        Ok(())
+    }
+
+    // Resolve a place only when it is used. A store's right hand side
+    // may have grown or shortened the list since the index was saved.
+    fn address(&mut self, root: usize, path: &[Step]) -> Result<(u8, usize, Kind)> {
+        let (index, kind) = match (&self.f.locals[root].ty, path) {
+            (Ty::Named(def), [Step::Field(i)]) => (*i, Kind::of(&def.members.fields()[*i].1)?),
+            (Ty::Array(item), &[Step::Index(index, span)]) => {
+                self.operand(Operand::Local(root))?;
+                self.code.argument(1);
+                self.operand(index)?;
+                self.code.argument(2);
+                self.code.helper(runtime::element as *const () as usize);
+                self.require(Branch::Address, span, PANIC_INDEX);
+                self.code.copy(B, A);
+                return Ok((B, 0, Kind::of(item)?));
             }
-            (Ty::Named(_), _) | (_, Some(_)) => Err(UNSUPPORTED),
-            (ty, None) => Ok((SP, local, ty == &Ty::String)),
+            (ty, []) => (0, Kind::of(ty)?),
+            _ => return Err(UNSUPPORTED),
+        };
+        if self.borrowed(root) {
+            self.code.load(B, SP, self.locals[root]);
+            Ok((B, index, kind))
+        } else {
+            Ok((SP, self.locals[root] + index, kind))
         }
     }
 
-    fn store(&mut self, root: usize, field: Option<usize>) -> Result<()> {
-        let (base, index, text) = self.address(root, field)?;
-        if text {
-            self.code.argument(2);
-            self.code.address(ARGS[1], base, index);
-            self.code.helper(runtime::assign as *const () as usize);
-        } else {
-            self.code.store(A, base, index);
-        }
+    fn store(&mut self, root: usize, path: &[Step]) -> Result<()> {
+        let (base, index, kind) = self.address(root, path)?;
+        self.code.put(base, index, kind);
         Ok(())
     }
 
@@ -338,16 +409,36 @@ impl Body<'_, '_> {
         match value {
             Rvalue::Use(op) => self.operand(*op)?,
             Rvalue::Field(Place { root, path }) => {
-                let [Step::Field(i)] = path.as_slice() else {
-                    return Err(UNSUPPORTED);
-                };
-                let (base, index, _) = self.address(*root, Some(*i))?;
+                let (base, index, _) = self.address(*root, path)?;
                 self.code.load(A, base, index);
+            }
+            Rvalue::EmptyArray(item, _) => {
+                self.code.constant((item == &Ty::String).into());
+                self.code.argument(1);
+                self.code.helper(runtime::empty as *const () as usize);
+            }
+            Rvalue::Len(place) => {
+                self.list(place)?;
+                self.code.helper(runtime::length as *const () as usize);
+            }
+            Rvalue::CopyArray { place, span } => {
+                self.list(place)?;
+                self.code.helper(runtime::copy_list as *const () as usize);
+                self.require(Branch::Nonzero, *span, PANIC_MEMORY);
+            }
+            Rvalue::Remove { place, index, span } => {
+                self.list(place)?;
+                self.operand(*index)?;
+                self.code.argument(2);
+                self.code.address(ARGS[3], SP, STATUS);
+                self.code.helper(runtime::remove as *const () as usize);
+                self.require(Branch::Nonzero, *span, PANIC_INDEX);
+                self.code.load(A, SP, STATUS);
             }
             Rvalue::Struct { fields, .. } => {
                 for (i, &op) in fields.iter().enumerate() {
                     self.operand(op)?;
-                    self.store(dst, Some(i))?;
+                    self.store(dst, &[Step::Field(i)])?;
                 }
                 return Ok(());
             }
@@ -358,7 +449,7 @@ impl Body<'_, '_> {
                 span,
                 ..
             } => {
-                return self.call(*id, args, *span, self.locals[dst]);
+                return self.call(*id, args, *span, Some(dst));
             }
             Rvalue::Neg { operand, span } => {
                 self.operand(*operand)?;
@@ -401,7 +492,7 @@ impl Body<'_, '_> {
             }
             _ => return Err(UNSUPPORTED),
         }
-        self.store(dst, None)
+        self.store(dst, &[])
     }
 
     fn text(&mut self, dst: usize, op: &TextOp, span: Offset) -> Result<()> {
@@ -412,10 +503,15 @@ impl Body<'_, '_> {
             TextOp::Concat(a, b) => (runtime::concat as _, &[a, b]),
             TextOp::Slice(s, start, end) => (runtime::slice as _, &[s, start, end]),
             TextOp::ByteAt(s, index) => {
-                self.code.address(ARGS[3], SP, self.locals[dst]);
+                self.pointer(ARGS[3], dst);
                 (runtime::byte_at as _, &[s, index])
             }
-            TextOp::Join(..) => return Err(UNSUPPORTED),
+            TextOp::Join(ref place, sep) => {
+                self.list(place)?;
+                self.operand(sep)?;
+                self.code.argument(2);
+                (runtime::join as _, &[])
+            }
         };
         for (i, &arg) in args.iter().enumerate() {
             self.operand(arg)?;
@@ -431,31 +527,32 @@ impl Body<'_, '_> {
             TextOp::Equal(..) | TextOp::Len(_) => {}
             _ => self.require(Branch::Nonzero, span, PANIC_MEMORY),
         }
-        self.store(dst, None)
+        self.store(dst, &[])
     }
 
-    fn call(&mut self, id: usize, args: &[Argument], span: Offset, result: usize) -> Result<()> {
+    fn call(
+        &mut self,
+        id: usize,
+        args: &[Argument],
+        span: Offset,
+        result: Option<usize>,
+    ) -> Result<()> {
         if args.len() > MAX_PARAMS {
             return Err(UNSUPPORTED);
         }
-        // Load the lowest registers last. The result register doubles as
-        // the first argument on ARM64.
-        for (i, arg) in args.iter().enumerate().rev() {
-            match arg {
-                Argument::Value(op) => self.operand(*op)?,
-                Argument::Borrow { place, .. } if place.path.is_empty() => {
-                    let slot = self.locals[place.root];
-                    if place.root < self.f.param_modes.len() {
-                        self.code.load(A, SP, slot);
-                    } else {
-                        self.code.address(A, SP, slot);
-                    }
-                }
-                _ => return Err(UNSUPPORTED),
+        // Element lookup calls a helper. Save projected addresses before
+        // filling registers or moving any owner. Stack arguments go to
+        // lower slots than their saved addresses, so load in order.
+        let saved = |i| if i == RESULT { STATUS } else { i };
+        for (i, arg) in args.iter().enumerate() {
+            if let Argument::Borrow { place, .. } = arg
+                && !place.path.is_empty()
+            {
+                let (base, offset, _) = self.address(place.root, &place.path)?;
+                self.code.address(A, base, offset);
+                self.code.store(A, SP, saved(i));
             }
-            self.code.argument(i + HIDDEN);
         }
-        self.code.address(ARGS[2], SP, result);
         // The current frame counts towards the limit. No global counter
         // needs restoring on early returns or panics.
         self.code.constant(u32::MAX);
@@ -464,6 +561,21 @@ impl Body<'_, '_> {
         self.code.add();
         self.require(Branch::Nonzero, span, PANIC_CALL_DEPTH);
         self.code.argument(1);
+        for (i, arg) in args.iter().enumerate() {
+            match arg {
+                Argument::Value(op) => self.operand(*op)?,
+                Argument::Borrow { place, .. } if place.path.is_empty() => {
+                    self.pointer(A, place.root)
+                }
+                Argument::Borrow { .. } => self.code.load(A, SP, saved(i)),
+            }
+            self.code.argument(i + HIDDEN);
+        }
+        if let Some(dst) = result {
+            self.pointer(ARGS[2], dst);
+        } else {
+            self.code.address(ARGS[2], SP, STATUS);
+        }
         self.code.load(ARGS[0], SP, CONTEXT);
         self.calls
             .push((self.code.branch(Branch::Call), &self.f.callees[id]));
@@ -478,24 +590,45 @@ impl Body<'_, '_> {
             }
             match stmt {
                 Stmt::Assign { dst, value } => self.assign(*dst, value)?,
-                Stmt::SetField { place, value } => {
-                    let [Step::Field(i)] = place.path.as_slice() else {
-                        return Err(UNSUPPORTED);
-                    };
+                Stmt::CheckBorrow(place) => {
+                    self.address(place.root, &place.path)?;
+                }
+                Stmt::Push { place, value, span } => {
+                    self.list(place)?;
                     self.operand(*value)?;
-                    self.store(place.root, Some(*i))?;
+                    self.code.argument(2);
+                    self.code.helper(runtime::push as *const () as usize);
+                    self.require(Branch::Nonzero, *span, PANIC_MEMORY);
+                }
+                Stmt::SetField { place, value } => {
+                    let (base, offset, kind) = self.address(place.root, &place.path)?;
+                    self.operand(*value)?;
+                    self.code.put(base, offset, kind);
+                }
+                Stmt::Replace { dst, place, next } => {
+                    let (base, offset, kind) = self.address(place.root, &place.path)?;
+                    self.code.address(ARGS[1], base, offset);
+                    self.operand(*next)?;
+                    // The old owner goes straight into a fresh temporary.
+                    self.code.load(B, ARGS[1], 0);
+                    self.code.store(B, SP, self.locals[*dst]);
+                    self.code.store(A, ARGS[1], 0);
+                    if kind == Kind::Text {
+                        self.code.argument(1);
+                        self.code.helper(runtime::retain as *const () as usize);
+                    }
                 }
                 Stmt::Drop(id) => {
                     if let Ty::Named(def) = &self.f.locals[*id].ty {
                         for (i, (_, ty)) in def.members.fields().iter().enumerate() {
                             if ty == &Ty::String {
                                 self.code.constant(0);
-                                self.store(*id, Some(i))?;
+                                self.store(*id, &[Step::Field(i)])?;
                             }
                         }
-                    } else if self.f.locals[*id].ty == Ty::String {
+                    } else if self.f.locals[*id].ty.needs_drop() {
                         self.code.constant(0);
-                        self.store(*id, None)?;
+                        self.store(*id, &[])?;
                     }
                 }
                 // Discarded scalar results may use the status slot. Its
@@ -504,7 +637,7 @@ impl Body<'_, '_> {
                     callee: Callee::Fn(id),
                     args,
                     span,
-                } => self.call(*id, args, *span, STATUS)?,
+                } => self.call(*id, args, *span, None)?,
                 Stmt::If {
                     cond,
                     then_body,
@@ -551,16 +684,8 @@ impl Body<'_, '_> {
                 Stmt::Return(value) => {
                     if let Some(value) = value {
                         self.operand(*value)?;
-                        if self.f.ret == Some(Ty::String) {
-                            // Retain the answer in the caller before releasing
-                            // this frame, including a returned parameter.
-                            self.code.argument(2);
-                            self.code.load(ARGS[1], SP, RESULT);
-                            self.code.helper(runtime::assign as *const () as usize);
-                        } else {
-                            self.code.load(B, SP, RESULT);
-                            self.code.store(A, B, 0);
-                        }
+                        self.code.load(B, SP, RESULT);
+                        self.code.put(B, 0, Kind::of(self.f.ret.as_ref().unwrap())?);
                     }
                     self.code.constant(0);
                     self.exits.push(self.code.branch(Branch::Always));
