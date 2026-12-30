@@ -487,20 +487,24 @@ A `Float` is a 64-bit number as in most other languages (IEEE 754 binary64). It 
 money, count cents in an `Int`.
 
 - **Literals** have a point with digits on both sides, an exponent or both: `1.5`, `0.25`,
-  `6.02e23`, `1e-9`. The part before the point has no leading zeros, and the exponent has
-  none and no `+`. A literal that is too large is an error, and so is one that isn't zero but
-  too small to differ from it.
+  `6.02e23`, `1e-9`. The part before the point has no leading zeros. The exponent is a small
+  `e`, then perhaps a `-`, then digits without leading zeros. So `1e0` is fine, and `1E5`,
+  `1e+5` and `1e05` are errors. A literal is rounded to the closest `Float`. It is an error if
+  that is beyond the largest one, or zero although the literal isn't.
 - **`Int` and `Float` never mix.** `x * 2` is an error that suggests `2.0`, and `x * n` one
   that suggests `Float#fromInt(n)`.
 - **Operators** are `+ - * / %`, unary `-`, `== !=` and `< <= > >=`. Each result is the
-  closest `Float` to the exact one, and the even one of two that are equally close. `%` is
-  exact and has the sign of its left side.
+  closest `Float` to the exact one, and the even one of two that are equally close. `a % b`
+  is what remains after cutting `a / b` to a whole number, as for `Int`. It is always exact
+  and has the sign of `a`.
 - **Every `Float` is a finite number.** There is no infinity and no "not a number". A result
-  beyond the largest one, about `1.8e308`, panics with `float overflow`. Dividing by zero, also
+  that is still beyond the largest one, about `1.8e308`, after rounding panics with
+  `float overflow`. Adding `1.0` to the largest one gives the largest one. Dividing by zero, also
   with `%`, panics with `division by zero`. So the first step that goes wrong is the one that
   shows, and `x == x` always holds.
-- **There is one zero.** Where other languages give `-0.0`, the result is `0.0`. A result too
-  small to differ from zero is zero, without a panic.
+- **There is one zero.** Nothing in a program, and no host, can see the `-0.0` of other
+  languages. It always shows as `0.0`. A result too small to differ from zero is zero, without
+  a panic.
 - A program gives the same results on every system, interpreted and native. A compiler may not
   join two operations into one that rounds differently.
 - A `Float` can't be a map key.
@@ -514,14 +518,14 @@ money, count cents in an `Int`.
 | `String#fromFloat(value: Float)` | the text that `print` shows |
 | `String#fixed(value: Float, digits: Int)` | the number with exactly this many digits after the point, from 0 to 100. Anything else panics with `digits out of range` |
 
-The first three that give an `Int` panic with `integer overflow` if it doesn't fit.
+`round`, `floor` and `ceil` panic with `integer overflow` if the result doesn't fit in an `Int`.
 
 **Text.** `print` and `String#fromFloat` give the shortest digits that read back as the same
 number. Of several, they take the closest to it, and the one with an even last digit if two are
 equally close.
 
-- From `0.0001` up to but not including `1e16` they are written out, always with a point:
-  `3.0`, `0.1`, `1234567.25`. Zero is `0.0`.
+- From `0.0001` up to but not including `1e16`, without looking at the sign, they are written
+  out, always with a point: `3.0`, `-2.0`, `1234567.25`. Zero is `0.0`.
 - Outside of that they have an exponent: `1e16`, `1.5e-7`. So the text is always a literal, or
   one with a minus sign.
 - `String#fixed` rounds the exact value of the number, a half to the even digit. `2.675` gives
@@ -530,10 +534,11 @@ equally close.
 
 `text#parseFloat(text: String) -> Option<Float>` reads such a text, whole numbers such as `3`,
 and all that JSON allows, such as `1E+5`. It gives `None` for anything else, also with spaces
-around it, and for a number beyond the largest one. One too small gives `0.0`.
+around it, and for a number that is beyond the largest one after rounding. One too small gives `0.0`.
 
 In Rust a `Float` is an `f64`, and in C a `double`. A host that gives a script an infinity or
-"not a number" gets an error instead of a call, and a `-0.0` arrives as `0.0`.
+"not a number" gets an error instead of a call. A host never gets a `-0.0` from a script, also not inside a
+struct or a list.
 
 ### Strings
 
