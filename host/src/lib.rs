@@ -41,6 +41,7 @@ pub use diag::{Code, Diagnostic, Fix, Span};
 pub use embed::{
     CallError, CompileError, HostFn, HostReturn, RegisterError, Runtime, Script, ScriptType, Value,
 };
+pub use interp::{FileError, Folder};
 
 /// Checks and lowers source text. `hosts` are the host functions it may call;
 /// `require_main` applies the CLI's program contract.

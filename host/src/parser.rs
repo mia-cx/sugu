@@ -351,21 +351,30 @@ impl Parser {
         Ok(services)
     }
 
-    /// Reads `provide {Input = text} { ... }`.
+    /// Reads `provide {Input = text, FileRead = &files} { ... }`.
     fn provide_stmt(&mut self) -> PResult<Stmt> {
         self.bump();
         self.bump();
-        let service = self.ident("a service, such as `Input`")?;
-        self.expect(Tok::Assign, "`=`")?;
-        let value = self.expr()?;
+        let mut services = Vec::new();
+        loop {
+            let service = self.ident("a service, such as `Input`")?;
+            self.expect(Tok::Assign, "`=`")?;
+            let mode = self.mode();
+            let value = self.expr()?;
+            let given = Arg {
+                mode,
+                name: None,
+                value,
+            };
+            services.push((service, given));
+            if !self.eat(&Tok::Comma) || *self.peek() == Tok::RBrace {
+                break;
+            }
+        }
         self.eat(&Tok::Newline);
-        self.expect(Tok::RBrace, "`}` after the value")?;
+        self.expect(Tok::RBrace, "`,` or `}`")?;
         let body = self.block()?;
-        Ok(Stmt::Provide {
-            service,
-            value,
-            body,
-        })
+        Ok(Stmt::Provide { services, body })
     }
 
     fn mode(&mut self) -> Mode {

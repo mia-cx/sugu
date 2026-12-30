@@ -4,6 +4,7 @@
 //! call and block nesting never consumes the host thread's stack. Each call
 //! into the interpreter starts with fresh stacks, fuel, and call depth.
 
+mod folder;
 mod input;
 mod map;
 mod text;
@@ -12,7 +13,8 @@ use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::rc::Rc;
 
-use input::Provided;
+use folder::Provided;
+pub use folder::{FileError, Folder, LARGEST_FILE};
 pub use input::{Input, ReadError, text as valid_text};
 use map::Map;
 use text::Text;
@@ -128,6 +130,9 @@ impl Array {
     }
 }
 
+/// Gives the text of a file by its name.
+pub type ReadFile<'f> = dyn FnMut(&str) -> Result<String, FileError> + 'f;
+
 /// Runs a host function. Arguments match its signature; the result must too.
 pub type HostCall<'h> = dyn FnMut(HostId, Vec<Value>) -> Result<Option<Value>, String> + 'h;
 
@@ -139,6 +144,8 @@ pub struct Env<'e> {
     pub err: Option<&'e mut dyn Write>,
     /// What `input#line()` reads. Whoever starts a function that needs input has it.
     pub input: Option<&'e mut Input>,
+    /// What `files#read()` asks for the text of a file, after it has checked the name.
+    pub files: Option<&'e mut ReadFile<'e>>,
     pub host: &'e mut HostCall<'e>,
     /// Work budget for statements, loops, text, array copies and shifts
     /// during removal. `None` is unlimited.
@@ -311,6 +318,7 @@ pub fn run(
     mut program: Program,
     arguments: Vec<String>,
     input: &mut Input,
+    folder: Option<&Folder>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> Result<u8, (Rc<str>, Trap)> {
@@ -322,11 +330,16 @@ pub fn run(
     let entry = program
         .function(&main.module, &main.name)
         .expect("validated main");
+    let mut files = |name: &str| folder.expect("only used with one").read(name);
     let mut no_hosts = |_, _| unreachable!("the CLI registers no host functions");
     let env = Env {
         out,
         err: Some(err),
         input: Some(input),
+        files: match folder {
+            Some(_) => Some(&mut files),
+            None => None,
+        },
         host: &mut no_hosts,
         fuel: None,
         heap_limit: DEFAULT_HEAP_LIMIT,
@@ -622,10 +635,17 @@ impl<'a> Interp<'a, '_> {
                     }
                 }
                 Stmt::Drop(id) => self.locals[base + id] = Value::Moved,
-                Stmt::Provide { text, body } => {
-                    let Value::Str(text) = read(locals, *text) else {
-                        unreachable!("validated text")
-                    };
+                Stmt::Provide { text, files, body } => {
+                    let input = text.map(|text| {
+                        let Value::Str(text) = read(locals, text) else {
+                            unreachable!("validated text")
+                        };
+                        input::Provided { text, at: 0 }
+                    });
+                    let files = files
+                        .as_ref()
+                        .map(|files| locals.absolute(files, origin))
+                        .transpose()?;
                     self.control.push(Block {
                         stmts: body,
                         next: 0,
@@ -633,8 +653,8 @@ impl<'a> Interp<'a, '_> {
                     });
                     self.provided.push(Provided {
                         blocks: self.control.len(),
-                        text,
-                        at: 0,
+                        input,
+                        files,
                     });
                 }
                 Stmt::CompareOwned {
@@ -691,6 +711,19 @@ impl<'a> Interp<'a, '_> {
                             &mut self.env.fuel,
                             &self.remaining,
                         )?,
+                        Rvalue::ReadFile(name, span) => {
+                            let Value::Str(name) = read(locals, *name) else {
+                                unreachable!("validated text")
+                            };
+                            let (tag, value) = match self.read_file(&name, span.at(origin))? {
+                                Ok(text) => (0, Value::Str(text)),
+                                Err(error) => (1, Value::Int(error as i32)),
+                            };
+                            Value::Variant {
+                                tag,
+                                value: Some(Box::new(value)),
+                            }
+                        }
                         Rvalue::ReadLine(span) => {
                             let line = self.read_line(span.at(origin))?;
                             Value::Variant {
@@ -911,7 +944,8 @@ impl<'a> Interp<'a, '_> {
     }
 
     fn read_line(&mut self, span: Span) -> Result<Option<Text>, Trap> {
-        let line = if let Some(provided) = self.provided.last_mut() {
+        let mut provided = self.provided.iter_mut().rev();
+        let line = if let Some(provided) = provided.find_map(|p| p.input.as_mut()) {
             provided.line()
         } else {
             let input = self.env.input.as_mut();
@@ -926,6 +960,33 @@ impl<'a> Interp<'a, '_> {
         };
         line.map(|line| text::received(line, span, &mut self.env.fuel, &self.remaining))
             .transpose()
+    }
+
+    fn read_file(&mut self, name: &Text, span: Span) -> Result<Result<Text, FileError>, Trap> {
+        let provided = self.provided.iter().rev();
+        if let Some(files) = provided.filter_map(|p| p.files.as_ref()).next() {
+            let Value::Map(map) = self.locals[files.root].project(&files.path) else {
+                unreachable!("validated map")
+            };
+            let key = Value::Str(name.clone());
+            let Some(at) = map.find(&key, &mut self.env.fuel)? else {
+                return Ok(Err(FileError::Missing));
+            };
+            let Value::Str(text) = map.value(at) else {
+                unreachable!("validated map")
+            };
+            return Ok(match text.len() > LARGEST_FILE {
+                true => Err(FileError::TooLarge),
+                false => Ok(text.clone()),
+            });
+        }
+        let files = self.env.files.as_mut();
+        let files = files.expect("the caller checked what the function needs");
+        match files(name) {
+            Ok(text) if text.len() > LARGEST_FILE => Ok(Err(FileError::TooLarge)),
+            Ok(text) => text::received(text, span, &mut self.env.fuel, &self.remaining).map(Ok),
+            Err(error) => Ok(Err(error)),
+        }
     }
 
     fn invoke(
@@ -984,14 +1045,7 @@ impl<'a> Interp<'a, '_> {
                             consume(&mut self.locals, caller_base, strings, *value)
                         }
                         Argument::Borrow { place, .. } => {
-                            let slot = caller_base + place.root;
-                            let (root, prefix) = match &caller.locals[slot] {
-                                Value::Ref(owner) => (owner.root, owner.path.as_slice()),
-                                _ => (slot, &[][..]),
-                            };
-                            let indices = caller.indices(place, caller_origin)?;
-                            let path = [prefix, indices.as_ref()].concat();
-                            Value::Ref(Place { root, path })
+                            Value::Ref(caller.absolute(place, caller_origin)?)
                         }
                     };
                 }
@@ -1086,6 +1140,7 @@ fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
         }
         Rvalue::Text(..)
         | Rvalue::ReadLine(_)
+        | Rvalue::ReadFile(..)
         | Rvalue::EmptyArray(..)
         | Rvalue::EmptyMap(..)
         | Rvalue::Map { .. }
@@ -1216,6 +1271,18 @@ impl Slots<'_> {
             }
         }
         Ok(path)
+    }
+
+    /// The same place, starting from its owner among the locals of all calls.
+    fn absolute(&self, place: &Place, origin: Span) -> Result<Place, Trap> {
+        let slot = self.base + place.root;
+        let (root, prefix) = match &self.locals[slot] {
+            Value::Ref(owner) => (owner.root, owner.path.as_slice()),
+            _ => (slot, &[][..]),
+        };
+        let indices = self.indices(place, origin)?;
+        let path = [prefix, indices.as_ref()].concat();
+        Ok(Place { root, path })
     }
 
     fn get(&self, id: LocalId) -> &Value {
