@@ -285,6 +285,133 @@ fn main() {
   Use `match move x` or `try move x` for a stored move-only option.
   An expression statement may discard an option.
 
+### Enums (planned)
+
+The compiler still rejects `enum` and `match &`. These rules describe the next
+addition to the alpha.
+
+An enum lists the cases a value can have. Here a word carries its spelling
+and the end of input has no spelling. An empty word is still a word.
+
+```sugu
+enum Token {
+    Word(String)
+    End
+}
+
+fn main() {
+    let token = Token#Word("red")
+    match token {
+        Word(text) => {
+            token = Token#End
+            print(text)
+        }
+        End => print("done")
+    }
+}
+```
+
+- Declare at least one case, one per line. Each case has a unique name
+  within its enum and carries either one value or none. Use a struct for
+  several fields. Any value type can be a payload.
+- Always name the type when constructing a value. Write `Token#End` without
+  parentheses or `Token#Word("red")` with one positional argument. The
+  constructor determines the type even without an annotation.
+- `export enum` publishes every case. Its payload types must be public.
+  The same naming and import rules apply as for [structs](#structs).
+  After `import scanner as scan`, write `scan::Token` for the type and
+  `scan::Token#End` for a value. Two enums can both have an `End` case.
+  Even identical declarations in different modules define distinct types.
+- An enum can be a field, array element, map value, result or option payload,
+  parameter or return type. It counts as one of the 32 nesting levels.
+  The tag, largest payload and padding must fit in 4,096 bytes. An enum
+  cannot contain itself, even indirectly through an array or another type.
+  The diagnostic suggests storing nodes in an array and referring to
+  children by index.
+- Use `==` and `!=` on two values of the same copyable enum only when
+  **every** case has no payload. Equal values have the same case.
+  Enums cannot be map keys. Only results and options support `try`.
+  In a test, `expect` compares the case first,
+  then any payload by the usual rules.
+
+#### Matching cases
+
+`match` is a statement. It evaluates its input once and runs one arm. The
+input type determines the case names, so arms always use `Word(text)` and
+`End`, even for an imported type. A payload needs a fresh local name, even
+when unused. The checker rejects both `Word` and `Word(_)` here. The name is visible only
+in that arm. Its body is one statement or a block.
+
+List each case once in any order. If a case is added later, the checker names
+the missing cases in each incomplete match. To handle all remaining cases
+the same way, write a final `else` arm. It needs at least one named arm
+before it and at least one case left to handle. It binds nothing and covers
+future cases too. A result or option still needs both named arms.
+
+```sugu
+enum Level {
+    Info
+    Warning
+    Error
+}
+
+fn urgent(level: Level) -> Bool {
+    match level {
+        Error => return true
+        else => return false
+    }
+}
+```
+
+#### Copying, moving and borrowing
+
+An ordinary enum is copyable. In the first example, `match token` copies
+the value. The arm can change `token` and still print `red`.
+
+Declare a single owner with `move enum`, or `export move enum` to publish it.
+This is required if any payload is move-only. Even a case without a payload
+then has one owner. As with a [move-only struct](#move-only-structs), a
+stored owner needs `move` and a fresh value from a call or constructor does
+not.
+
+```sugu
+move enum Batch {
+    Items(Array<Int>)
+    Done
+}
+
+fn main() {
+    let batch = Batch#Items([2, 4])
+    match &batch {
+        Items(xs) => print(Array#len(&xs))
+        Done => print("empty")
+    }
+    match move batch {
+        Items(xs) => {
+            Array#push(&mut xs, 6)
+            print(Array#len(&xs))
+        }
+        Done => print("empty")
+    }
+}
+```
+
+- `match move batch` consumes the whole value. The selected arm owns its
+  payload. An `else` arm discards it. After the match, using `batch` requires
+  a new value on every path that reaches that use.
+- `match &batch` borrows an enum, result or option for reading. The payload
+  name refers to the value in place, like a read-only parameter. A copyable
+  payload can be copied. An owner cannot be moved out. The borrow ends when
+  the arm exits, including on an early return, `break` or `continue`.
+- Borrow a variable, field or indexed element. In `match &xs[i]` or
+  `match &m[key]`, evaluate the indices or keys once from left to right
+  and check the whole path before choosing an arm. An out-of-bounds index
+  or missing key panics before any arm runs.
+- Throughout the arm, even in `else`, nothing may change, replace, move or
+  mutably borrow the matched place or anything overlapping it. Other fields
+  of the same struct are free. Elements of one array or map overlap even
+  at different indices or keys. `match &mut` is reserved for later.
+
 ### Strings
 
 ```sugu
