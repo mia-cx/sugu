@@ -1,10 +1,13 @@
 //! Native helpers for owned text and print. Handle zero marks an empty slot.
-use std::fmt::Write;
+use std::io::{self, Write};
 
-#[derive(Default)]
-pub(super) struct Runtime {
-    pub output: String,
+pub(super) struct Runtime<'a> {
+    output: &'a mut dyn Write,
+    pub error: Option<io::Error>,
     strings: Vec<Text>,
+    free: Vec<usize>,
+    #[cfg(test)]
+    lines: usize,
     #[cfg(test)]
     pub releases: Vec<(String, usize)>,
 }
@@ -14,18 +17,36 @@ struct Text {
     references: usize,
 }
 
-impl Runtime {
+impl<'a> Runtime<'a> {
+    pub fn new(output: &'a mut dyn Write) -> Self {
+        Self {
+            output,
+            error: None,
+            strings: Vec::new(),
+            free: Vec::new(),
+            #[cfg(test)]
+            lines: 0,
+            #[cfg(test)]
+            releases: Vec::new(),
+        }
+    }
+
     pub fn all_released(&self) -> bool {
-        self.strings.iter().all(|text| text.references == 0)
+        self.strings.len() == self.free.len()
     }
 }
 
 /// The next instruction sequence installs the first owning reference.
 pub(super) extern "C" fn from_int(rt: &mut Runtime, value: usize) -> usize {
-    rt.strings.push(Text {
+    let text = Text {
         value: (value as i32).to_string(),
         references: 0,
-    });
+    };
+    if let Some(handle) = rt.free.pop() {
+        rt.strings[handle - 1] = text;
+        return handle;
+    }
+    rt.strings.push(text);
     rt.strings.len()
 }
 
@@ -41,17 +62,33 @@ pub(super) extern "C" fn assign(rt: &mut Runtime, slot: &mut usize, next: usize)
         text.references -= 1;
         if text.references == 0 {
             #[cfg(test)]
-            rt.releases.push((text.value.clone(), rt.output.len()));
+            rt.releases.push((text.value.clone(), rt.lines));
             text.value = String::new();
+            rt.free.push(old);
         }
     }
 }
 
-pub(super) extern "C" fn print(rt: &mut Runtime, value: usize, string: usize, last: usize) {
-    if string == 0 {
-        write!(rt.output, "{}", value as i32).unwrap();
+/// A failed write uses the same cleanup path as a panic.
+pub(super) extern "C" fn print(
+    rt: &mut Runtime,
+    value: usize,
+    string: usize,
+    last: usize,
+) -> usize {
+    let result = if string == 0 {
+        write!(rt.output, "{}", value as i32)
     } else {
-        rt.output.push_str(&rt.strings[value - 1].value);
+        rt.output.write_all(rt.strings[value - 1].value.as_bytes())
+    };
+    let separator = if last == 0 { b' ' } else { b'\n' };
+    if let Err(error) = result.and_then(|()| rt.output.write_all(&[separator])) {
+        rt.error = Some(error);
+        return 1;
     }
-    rt.output.push(if last == 0 { ' ' } else { '\n' });
+    #[cfg(test)]
+    {
+        rt.lines += last;
+    }
+    0
 }
