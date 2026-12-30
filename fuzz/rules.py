@@ -1,4 +1,4 @@
-"""Random programs with structs, arrays, borrows and moves, against a model of docs/alpha.md.
+"""Random programs with text, structs, arrays, borrows and moves, against a model of docs/alpha.md.
 
 The model was written from that document alone. It decides which programs break a rule
 and what the others print. Nothing here may be copied from the compiler, or both could
@@ -7,10 +7,13 @@ share a mistake.
 An expression is a tuple that starts with its kind:
 
     ("int", n)                       a number
+    ("text", characters)             a string literal
     ("place", (name, *fields))       a variable or a field inside it
     ("field", expression, fields)    a field of a returned struct
     ("struct", type, [(field, expression)])
     ("math", left, right, operator)
+    ("plus", left, right)            two strings joined
+    ("minus", expression, n)
     ("call", function, [(parameter, mode, expression or place)], named)
     ("move", name)
     ("list", type, [expression])
@@ -20,7 +23,8 @@ An expression is a tuple that starts with its kind:
 A place is a name with steps that lead inside: a field, or `("at", expression)` for an
 element, which only a borrow may use. Reading an element is "index" instead.
 
-A mode is "", "&" or "&mut ". `replace` and the `Array#` functions are calls like others.
+A mode is "", "&" or "&mut ". `replace` and the functions of `Array#` and `String#` are
+calls like others.
 """
 
 from itertools import takewhile
@@ -31,10 +35,18 @@ STRUCTS = {
     "Tile": [("n", "Int"), ("spot", "Point")],
     "Board": [("tile", "Tile"), ("n", "Int"), ("line", "Line"), ("spare", "Tile")],
     "Bag": [("numbers", "Array<Int>"), ("n", "Int")],
+    "Label": [("text", "String"), ("n", "Int")],
+    # Large enough that a copy too many shows on the stack.
+    "Wide": [("one", "Label"), ("line", "Line"), ("two", "Label"), ("three", "Label")],
+    "Page": [("title", "String"), ("lines", "Array<String>"), ("label", "Label")],
 }
-ARRAYS = ["Array<Int>", "Array<Point>", "Array<Tile>", "Array<Bag>", "Array<Array<Int>>"]
-MOVE_ONLY = {"Tile", "Board", "Bag", *ARRAYS}
-TYPES = ["Int", "Int", *STRUCTS, "Tile", *ARRAYS]
+ARRAYS = ["Array<Wide>", "Array<String>", "Array<Label>", "Array<Page>", "Array<Int>", "Array<Point>", "Array<Tile>", "Array<Bag>", "Array<Array<Int>>"]
+MOVE_ONLY = {"Tile", "Board", "Bag", "Page", *ARRAYS}
+TYPES = ["Int", "Int", "String", "String", "String", *STRUCTS, "Tile", *ARRAYS]
+# Characters of one to four bytes.
+CHARACTERS = ["a", "b", " ", "é", "€", "😀"]
+# Longer strings would meet the memory limit, which isn't part of the model.
+LONGEST = 100_000
 
 
 def element(array):
@@ -147,6 +159,45 @@ class Writer:
             self.random.shuffle(arguments)
         return "call", "replace", arguments, named
 
+    def literal(self):
+        return "text", "".join(self.random.choices(CHARACTERS, k=self.random.choice([0, 1, 1, 2, 3, 5])))
+
+    def built_in(self, name, *arguments):
+        arguments, named = list(arguments), self.random.random() < 0.3
+        if named:
+            self.random.shuffle(arguments)
+        return "call", name, arguments, named
+
+    def text(self, scope, depth):
+        """An operation that makes a string."""
+        random, chance = self.random, self.random.random()
+        if chance < 0.35:
+            right = "Int" if random.random() < 0.01 else "String"
+            return "plus", self.expression(scope, "String", depth - 1), self.expression(scope, right, depth - 1)
+        if chance < 0.5:
+            return self.built_in("String#fromInt", ("value", "", self.expression(scope, "Int", depth - 1)))
+        if chance < 0.7 and (parts := self.borrowed(scope, "Array<String>")):
+            outside, self.held = self.held, self.held | {parts[0]}
+            separator = self.expression(scope, "String", 0)
+            self.held = outside
+            return self.built_in("String#join", ("parts", "&", parts), ("separator", "", separator))
+        whole, start, end = self.span(scope)
+        return self.built_in("String#slice", ("text", "", whole), ("start", "", start), ("end", "", end))
+
+    def span(self, scope):
+        """A string and two positions in it, which are mostly right."""
+        random = self.random
+        place = self.place(scope, "String")
+        if place and random.random() < 0.5:
+            length = "call", "String#len", [("text", "", ("place", place))], False
+            start = "int", random.choice([0, 0, 0, 0, 1, 2])
+            return ("place", place), start, length if random.random() < 0.8 else ("minus", length, 1)
+        whole = self.literal()
+        # Positions between characters, and now and then any other.
+        good = [len(whole[1][:at].encode()) for at in range(len(whole[1]) + 1)]
+        pair = sorted(random.choices(good, k=2)) if random.random() < 0.8 else random.choices(range(-1, good[-1] + 2), k=2)
+        return whole, *(("int", n) for n in pair)
+
     def expression(self, scope, ty, depth):
         random, chance = self.random, self.random.random()
         fitting = [name for name, function in self.functions.items() if function["returns"] == ty]
@@ -154,16 +205,22 @@ class Writer:
             if call := self.call(scope, random.choice(fitting), depth):
                 return call
         others = [name for name, function in self.functions.items() if function["returns"] in STRUCTS]
-        if depth > 0 and ty == "Int" and others and chance < 0.45:
+        if depth > 0 and ty in ("Int", "String") and others and chance < 0.45:
             name = random.choice(others)
-            if call := self.call(scope, name, depth):
-                paths = [path for path, found in inside(self.functions[name]["returns"]) if found == "Int"]
+            paths = [path for path, found in inside(self.functions[name]["returns"]) if found == ty]
+            if paths and (call := self.call(scope, name, depth)):
                 return "field", call, random.choice(paths)
         if depth > 0 and chance < 0.52:
             if call := self.replaced(scope, ty, depth):
                 return call
         if ty == "Int" and chance > 0.93 and (array := self.borrowed(scope, random.choice(ARRAYS))):
             return "call", "Array#len", [("array", "&", array)], False
+        if ty == "Int" and random.random() < 0.08:
+            whole, start, end = self.span(scope)
+            if random.random() < 0.4:
+                return self.built_in("String#len", ("text", "", whole))
+            index = start if random.random() < 0.7 else ("minus", end, 1)
+            return self.built_in("String#byteAt", ("text", "", whole), ("index", "", index))
         if random.random() < 0.2 and (found := self.from_array(scope, ty, depth)):
             return found
         place = self.place(scope, ty)
@@ -179,9 +236,13 @@ class Writer:
         if ty in ARRAYS:
             count = random.choice([0, 1, 2, 3, 4]) if depth > -2 else 1
             return "list", ty, [self.expression(scope, element(ty), depth - 1) for _ in range(count)]
+        if ty != "Int" and place and random.random() < 0.004 and len(place) == 1:
+            return "move", place[0]
+        if ty == "String":
+            if depth > 0 and random.random() < 0.6:
+                return self.text(scope, depth)
+            return ("place", place) if place and chance < 0.8 else self.literal()
         if ty != "Int":
-            if place and random.random() < 0.004 and len(place) == 1:
-                return "move", place[0]
             if place and (chance < 0.8 or depth < -1):
                 return "place", place
             fields = [(field, self.expression(scope, inner, depth - 1)) for field, inner in STRUCTS[ty]]
@@ -228,8 +289,13 @@ class Writer:
 
     def condition(self, scope):
         """Two tests, of which the second may be skipped."""
-        tests = [("less", self.expression(scope, "Int", 1), random_limit) for random_limit in
-                 (self.random.choice([20, 50, 200]) for _ in range(2))]
+        def test():
+            if self.random.random() < 0.3:
+                sides = [self.expression(scope, "String", 1) for _ in range(2)]
+                return "same", *sides, self.random.choice(["==", "!="])
+            return "less", self.expression(scope, "Int", 1), self.random.choice([20, 50, 200])
+
+        tests = [test(), test()]
         return self.random.choice(["and", "or"]), *tests
 
     def block(self, scope, returns, depth):
@@ -338,7 +404,7 @@ class Writer:
         if chance >= 0.8 and self.functions:
             if call := self.call(scope, random.choice(list(self.functions)), 2):
                 return "call", call
-        return "print", [self.expression(scope, "Int", 2) for _ in range(random.randint(1, 3))]
+        return "print", [self.expression(scope, random.choice(["Int", "Int", "String"]), 2) for _ in range(random.randint(1, 3))]
 
     def function(self):
         random = self.random
@@ -351,21 +417,46 @@ class Writer:
         self.functions[f"f{len(self.functions)}"] = {
             "parameters": parameters, "returns": returns, "body": body, "result": result}
 
+    def slim(self):
+        """A function without variables of its own, which works on what it borrows. Its
+        callers don't look at the stack, so it must not need much for its copies."""
+        random = self.random
+        parameters = {"p0": ("Wide", "&mut "), "p1": ("Wide", "&"), "p2": ("Array<Wide>", "&mut ")}
+        read = lambda *path: ("place", ("p1", *path))
+        labels = ["one", "two", "three"]
+        choices = [
+            ("assign", ("p0",), read()),
+            ("assign", ("p0", random.choice(labels)), read(random.choice(labels))),
+            ("assign", ("p0",), ("struct", "Wide", [
+                *((label, read(random.choice(labels))) for label in labels), ("line", read("line"))])),
+            ("call", ("call", "Array#push", [("array", "&mut ", ("p2",)), ("value", "", read())], False)),
+            ("store", ("p2",), ("last", ("p2",)), (), read()),
+        ]
+        body = random.choices(choices, k=random.randint(1, 3))
+        others = [name for name, function in self.functions.items() if function["parameters"] == parameters]
+        borrowed = [(name, mode, (name,)) for name, (_, mode) in parameters.items()]
+        # A call makes it one of those that the limit is about.
+        result = ("call", random.choice(others), borrowed, False) if others else read("two", "n")
+        self.functions[f"f{len(self.functions)}"] = {
+            "parameters": parameters, "returns": "Int", "body": body, "result": result}
+
     def fresh(self, ty):
         if ty == "Int":
             return "int", self.random.randrange(50)
+        if ty == "String":
+            return self.literal()
         if ty in ARRAYS:
             return "list", ty, [self.fresh(element(ty)) for _ in range(self.random.randint(2, 4))]
         return "struct", ty, [(field, self.fresh(inner)) for field, inner in STRUCTS[ty]]
 
     def main(self):
         self.gone = set()
-        scope = {f"m{n}": (ty, "") for n, ty in enumerate(["Int", *STRUCTS, *ARRAYS])}
+        scope = {f"m{n}": (ty, "") for n, ty in enumerate(["Int", "String", *STRUCTS, *ARRAYS])}
         body = [("let", name, self.fresh(ty), ty) for name, (ty, _) in scope.items()]
         start = list(scope.items())
         body += [self.statement(scope) for _ in range(self.random.randint(2, 7))]
         ends = [("place", (name, *path)) for name, (ty, _) in start if name not in self.gone
-                for path, found in inside(ty) if found == "Int"]
+                for path, found in inside(ty) if found in ("Int", "String")]
         if ends:
             body.append(("print", ends))
         # Everything that is left in the arrays.
@@ -378,6 +469,14 @@ def written(e):
     match e:
         case "int", n:
             return str(n)
+        case "text", characters:
+            return f'"{characters}"'
+        case "plus", left, right:
+            return f"({written(left)} + {written(right)})"
+        case "minus", value, n:
+            return f"{written(value)} - {n}"
+        case "same", left, right, operator:
+            return f"{written(left)} {operator} {written(right)}"
         case "place", place:
             return ".".join(place)
         case "field", value, path:
@@ -416,7 +515,7 @@ def line(statement):
             return f"{written(('index', array, index, path))} = {written(value)}"
         case "show", array, ty:
             lines = [f"for item in &{text_of(array)} {{"]
-            values = [".".join(["item", *path]) for path, found in inside(element(ty)) if found == "Int"]
+            values = [".".join(["item", *path]) for path, found in inside(element(ty)) if found in ("Int", "String")]
             if values:
                 lines.append(f"print({', '.join(values)})")
             for path, found in inside(element(ty)):
@@ -522,6 +621,17 @@ class Rules:
         match e:
             case "int", _:
                 return "Int"
+            case "text", _:
+                return "String"
+            case "plus", left, right:
+                self.need(self.value(left, reserved) == "String")
+                self.need(self.value(right, reserved) == "String")
+                return "String"
+            case "minus", value, _:
+                return self.value(value, reserved)
+            case "same", left, right, _:
+                self.value(left, reserved)
+                self.value(right, reserved)
             case "place", place:
                 self.need(place[0] not in self.moved)
                 ty = self.type_of(place)
@@ -583,8 +693,10 @@ class Rules:
                 match name:
                     case "replace":
                         return ty
-                    case "Array#len":
+                    case "Array#len" | "String#len" | "String#byteAt":
                         return "Int"
+                    case "String#slice" | "String#join" | "String#fromInt":
+                        return "String"
                     case "Array#push":
                         return None
                     case "Array#remove":
@@ -693,6 +805,10 @@ class Panic(Exception):
     """The program stops with this message."""
 
 
+class TooLong(Exception):
+    """A string grew beyond what the model compares."""
+
+
 class Machine:
     """Runs a program. A variable is a container and a key, so a borrow is the same pair
     in another scope. A struct is a dictionary that is copied when read as a value, and
@@ -716,6 +832,20 @@ class Machine:
             raise Panic("index out of range")
         return index
 
+    def slice(self, text, start, end):
+        text = text.encode()
+        if not 0 <= start <= end <= len(text):
+            raise Panic("slice out of range")
+        # A byte of the form 10xxxxxx continues a character.
+        if any(at < len(text) and text[at] & 0xC0 == 0x80 for at in (start, end)):
+            raise Panic("slice splits a character")
+        return text[start:end].decode()
+
+    def short(self, text):
+        if len(text) > LONGEST:
+            raise TooLong
+        return text
+
     def copy(self, value):
         if isinstance(value, list):
             return [self.copy(inner) for inner in value]
@@ -723,8 +853,14 @@ class Machine:
 
     def value(self, e, scope):
         match e:
-            case "int", n:
-                return n
+            case ("int" | "text"), literal:
+                return literal
+            case "plus", left, right:
+                return self.short(self.value(left, scope) + self.value(right, scope))
+            case "minus", value, n:
+                return self.value(value, scope) - n
+            case "same", left, right, operator:
+                return (self.value(left, scope) == self.value(right, scope)) == (operator == "==")
             case "place", place:
                 container, key = self.find(scope, place)
                 return self.copy(container[key])
@@ -763,6 +899,20 @@ class Machine:
             case "call", name, arguments, _:
                 inner = {parameter: self.find(scope, value) if mode else ([self.value(value, scope)], 0)
                          for parameter, mode, value in arguments}
+                if name.startswith("String#"):
+                    given = {parameter: container[key] for parameter, (container, key) in inner.items()}
+                    match name:
+                        case "String#len":
+                            return len(given["text"].encode())
+                        case "String#byteAt":
+                            text = given["text"].encode()
+                            return text[self.at(text, given["index"])]
+                        case "String#slice":
+                            return self.slice(**given)
+                        case "String#join":
+                            return self.short(given["separator"].join(given["parts"]))
+                        case "String#fromInt":
+                            return str(given["value"])
                 if name.startswith("Array#"):
                     container, key = inner["array"]
                     array = container[key]
@@ -807,7 +957,7 @@ class Machine:
                             inner = value
                             for field in path:
                                 inner = inner[field]
-                            if found == "Int":
+                            if found in ("Int", "String"):
                                 numbers.append(str(inner))
                             elif found in ARRAYS:
                                 lists += map(str, [len(inner), *inner])
@@ -850,6 +1000,8 @@ def attack(random, sugu, failure):
         writer = Writer(random)
         for _ in range(random.randint(1, 4)):
             writer.function()
+        for _ in range(random.choice([0, 0, 2, 3])):
+            writer.slim()
         main = writer.main()
         text = program(writer.functions, main)
         (sugu.folder / "a.sg").write_text(text)
@@ -866,6 +1018,8 @@ def attack(random, sugu, failure):
             machine.run(main, {})
         except Panic as panic:
             end = f"panic: {panic}\n".encode()
+        except TooLong:
+            continue
         expected = "".join(f"{printed}\n" for printed in machine.printed).encode()
 
         def differs(status, output, errors):
@@ -881,4 +1035,6 @@ def attack(random, sugu, failure):
             native = built and built.returncode == 0 and sugu.finished()
             if not native or differs(native.returncode, native.stdout, native.stderr):
                 raise failure(f"the model prints:\n{(expected + end).decode()}\nbuilt: {built}\nnative: {native}\n{text}")
+            if oversized := sugu.oversized("a.sg"):
+                raise failure(f"more stack than callers assume: {oversized}\n{text}")
         yield counts

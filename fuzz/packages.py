@@ -3,9 +3,11 @@ one says, and a program built from the cache must print what the interpreter pri
 
 FILES = ["main", "a", "b", "deep/c", "d"]
 VALUES = {"Int": "1", "String": '"s"', "Bool": "true"}
-# Each works with arrays in its own way. Some only free, some only grow and some do
-# neither, so a module with just one of them needs just the right helpers.
-ARRAYS = {
+# Each works with arrays or text in its own way. Some only free, some only grow and some
+# do neither, so a module with just one of them needs just the right helpers. `label` is
+# the only one that makes text, and only after some edits. The whole program then has to
+# count its copies, also in files that nobody touched.
+SHARED = {
     "list": "() -> Array<Int> { return [NUMBER, 2] }",
     "rows": "() -> Array<Array<Int>> { return [[1], [2, NUMBER]] }",
     "refill": "(dst: &mut Array<Int>, rows: &mut Array<Array<Int>>) { dst = Array#remove(&mut rows, 0) }",
@@ -14,8 +16,11 @@ ARRAYS = {
     "own": "(xs: Array<Int>) -> Int { return xs[0] }",
     "pop": "(xs: &mut Array<Int>) -> Int { return Array#remove(&mut xs, 0) }",
     "swap": "(a: &mut Array<Int>, b: Array<Int>) -> Array<Int> { return replace(&mut a, move b) }",
+    "label": '() -> String { return "n"TEXT }',
+    "echo": "(s: String) -> String { return s }",
+    "append": "(xs: &mut Array<String>, s: String) { Array#push(&mut xs, s) }",
 }
-ARRAY_CALLS = {
+SHARED_CALLS = {
     "list": "let xs = Q#list()\nprint(xs[0], Array#len(&xs))",
     "rows": "let rows = Q#rows()\nprint(rows[1][1])",
     "refill": "let xs = [5]\nlet rows = [[6, 7], [8]]\nQ#refill(&mut xs, &mut rows)\nprint(xs[1], Array#len(&rows))",
@@ -24,6 +29,9 @@ ARRAY_CALLS = {
     "own": "let xs = [5, 6]\nprint(Q#own(move xs))",
     "pop": "let xs = [5, 6]\nprint(Q#pop(&mut xs), Array#len(&xs))",
     "swap": "let xs = [5]\nlet old = Q#swap(&mut xs, [6, 7])\nprint(old[0], xs[1])",
+    "label": "let s = Q#label()\nlet xs = [s, s]\ns = xs[1]\nprint(s, s == xs[0])",
+    "echo": 'let s = Q#echo("e")\nprint(s, Q#echo(s))',
+    "append": 'let xs = ["a"]\nQ#append(&mut xs, xs[0])\nprint(xs[1])',
 }
 
 
@@ -51,7 +59,10 @@ class Module:
         self.public = random.random() < 0.95
         self.docs = random.randrange(4)
         self.held_first = random.random() < 0.5
-        self.arrays = random.sample(list(ARRAYS), random.choice([0, 0, 1, 1, 2, 4]))
+        self.shared = set(random.sample(list(SHARED), random.choice([0, 0, 1, 1, 2, 4])))
+        if random.random() < 0.4:
+            self.shared.add("label")
+        self.shared = sorted(self.shared)
         self.kept_in_array = random.random() < 0.3
 
     def value(self, prefix=""):
@@ -73,7 +84,7 @@ class Module:
                 f"let v: {other.gives} = {q}#f({argument})\nprint(v)",
                 f"let h = {q}#hold()\n{q}#touch(&mut h)\nprint(h.n)",
             ]
-            choices += [ARRAY_CALLS[name].replace("Q", q) for name in other.arrays]
+            choices += [SHARED_CALLS[name].replace("Q", q) for name in other.shared]
             if other.public and other.kept_in_array:
                 choices.append(f"let ps = {q}#several()\nprint(ps[0].{field}, Array#len(&ps))")
             if other.public:
@@ -86,6 +97,8 @@ class Module:
                 far = random.choice(modules[other.returned].fields)[0]
                 choices += [f"print({q}#pass().{far})", f"let v = {q}#pass()\nprint({q}#take(&v))"]
             self.calls += random.sample(choices, random.randint(0, 3))
+            if "label" in other.shared and random.random() < 0.5:
+                self.calls.append(SHARED_CALLS["label"].replace("Q", q))
         public = [file for file in self.imports if modules[file].public]
         pick = lambda chance: random.choice(public) if public and random.random() < chance else None
         self.returned, self.held, self.parameter, self.kept = pick(0.6), pick(0.6), pick(0.5), pick(0.3)
@@ -120,7 +133,9 @@ class Module:
             f"export fn hold() -> H {{ return H({', '.join(value)}) }}",
             "export fn touch(h: &mut H) { h.n = h.n + 1 }",
         ]
-        parts += [f"export fn {name}{ARRAYS[name].replace('NUMBER', str(number))}" for name in self.arrays]
+        text = f" + String#fromInt({number})" if number % 3 == 0 else ""
+        parts += [f"export fn {name}{SHARED[name].replace('NUMBER', str(number)).replace('TEXT', text)}"
+                  for name in self.shared]
         if self.public and self.kept_in_array:
             parts.append("export fn several() -> Array<P> { return [make(), make()] }")
         if self.returned in self.imports:
