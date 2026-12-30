@@ -1,19 +1,20 @@
-//! A list has one owner. Its buffer stays put during an element borrow,
-//! even when the table of list handles grows in another call.
+//! Lists and map values use the same flat buffer. It stays put during
+//! an element borrow, even if another call grows the handle table.
 use super::super::layout::{Kind, Layout};
-use super::{Runtime, release, retain};
+use super::{Runtime, map::Index, release, retain};
 use std::cell::Cell;
 
 #[derive(Default)]
 pub(super) struct Array {
-    items: Vec<Cell<usize>>,
-    layout: usize,
+    pub(super) items: Vec<Cell<usize>>,
+    pub(super) layout: usize,
+    pub(super) index: Option<Box<Index>>,
 }
 
 impl Array {
     // Both push and copy reserve only when the buffer is full.
-    fn grow(&mut self, layout: &Layout, remaining: &mut usize, additional: usize) -> bool {
-        if additional > *remaining / layout.bytes
+    fn grow(&mut self, layout: &Layout, remaining: &Cell<usize>, additional: usize) -> bool {
+        if additional > remaining.get() / layout.bytes
             || self
                 .items
                 .try_reserve_exact(additional * layout.words.len())
@@ -21,13 +22,13 @@ impl Array {
         {
             return false;
         }
-        *remaining -= additional * layout.bytes;
+        remaining.set(remaining.get() - additional * layout.bytes);
         true
     }
 }
 
 impl Runtime<'_> {
-    fn list(&mut self, array: Array) -> usize {
+    pub(super) fn buffer(&mut self, array: Array) -> usize {
         if let Some(handle) = self.free_arrays.pop() {
             self.arrays[handle - 1] = array;
             handle
@@ -39,24 +40,30 @@ impl Runtime<'_> {
 }
 
 pub extern "C" fn empty(rt: &mut Runtime, layout: usize) -> usize {
-    rt.list(Array {
-        items: Vec::new(),
+    rt.buffer(Array {
         layout,
+        ..Array::default()
     })
 }
 
-pub extern "C" fn move_list(rt: &mut Runtime, slot: &mut usize, next: usize) {
-    drop_list(rt, std::mem::replace(slot, next));
+pub extern "C" fn move_buffer(rt: &mut Runtime, slot: &mut usize, next: usize) {
+    drop_buffer(rt, std::mem::replace(slot, next));
 }
 
-fn drop_list(rt: &mut Runtime, old: usize) {
+fn drop_buffer(rt: &mut Runtime, old: usize) {
     if old == 0 {
         return;
     }
     let array = std::mem::take(&mut rt.arrays[old - 1]);
     let layout = &rt.layouts[array.layout];
     let width = layout.words.len();
-    rt.remaining += array.items.capacity() / width * layout.bytes;
+    if let Some(index) = array.index {
+        // The tree returns the charge for both keys and values.
+        index.release_keys(rt);
+    } else {
+        rt.remaining
+            .set(rt.remaining.get() + array.items.capacity() / width * layout.bytes);
+    }
     for i in 0..width {
         let kind = rt.layouts[array.layout].words[i];
         if kind == Kind::Word {
@@ -66,7 +73,7 @@ fn drop_list(rt: &mut Runtime, old: usize) {
             if kind == Kind::Text {
                 release(rt, item.get());
             } else {
-                drop_list(rt, item.get());
+                drop_buffer(rt, item.get());
             }
         }
     }
@@ -75,6 +82,9 @@ fn drop_list(rt: &mut Runtime, old: usize) {
 
 pub extern "C" fn length(rt: &Runtime, handle: usize) -> usize {
     let array = &rt.arrays[handle - 1];
+    if let Some(index) = &array.index {
+        return index.slots.len();
+    }
     array.items.len() / rt.layouts[array.layout].words.len()
 }
 
@@ -85,8 +95,7 @@ pub extern "C" fn push(rt: &mut Runtime, handle: usize) -> *mut usize {
     let layout = &rt.layouts[array.layout];
     let width = layout.words.len();
     let start = array.items.len();
-    if start == array.items.capacity()
-        && !array.grow(layout, &mut rt.remaining, (start / width).max(1))
+    if start == array.items.capacity() && !array.grow(layout, &rt.remaining, (start / width).max(1))
     {
         return std::ptr::null_mut();
     }
@@ -99,10 +108,10 @@ pub extern "C" fn copy_list(rt: &mut Runtime, handle: usize) -> usize {
     let layout = &rt.layouts[array.layout];
     let width = layout.words.len();
     let mut copy = Array {
-        items: Vec::new(),
         layout: array.layout,
+        ..Array::default()
     };
-    if !copy.grow(layout, &mut rt.remaining, array.items.len() / width) {
+    if !copy.grow(layout, &rt.remaining, array.items.len() / width) {
         return 0;
     }
     copy.items.extend_from_slice(&array.items);
@@ -113,7 +122,7 @@ pub extern "C" fn copy_list(rt: &mut Runtime, handle: usize) -> usize {
             }
         }
     }
-    rt.list(copy)
+    rt.buffer(copy)
 }
 
 pub extern "C" fn element(rt: &Runtime, handle: usize, index: usize) -> *mut usize {

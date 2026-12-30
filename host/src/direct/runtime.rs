@@ -1,8 +1,12 @@
 //! Handle zero marks an empty slot. Literal handles precede the reusable
 //! slots for computed strings and live as long as the program.
 mod array;
+mod map;
 pub(super) use array::*;
+pub(super) use map::*;
+use std::cell::Cell;
 use std::io::{self, Write};
+use std::rc::Rc;
 use sugu::interp::{DEFAULT_HEAP_LIMIT, TEXT_BUFFER_OVERHEAD};
 use sugu::ir::{PANIC_BOUNDARY, PANIC_SLICE};
 
@@ -16,7 +20,7 @@ pub(super) struct Runtime<'a> {
     free_arrays: Vec<usize>,
     pub layouts: Vec<super::layout::Layout>,
     pub stack: super::stack::Stack<'a>,
-    remaining: usize,
+    remaining: Rc<Cell<usize>>,
     #[cfg(test)]
     lines: usize,
     #[cfg(test)]
@@ -59,7 +63,7 @@ impl<'a> Runtime<'a> {
             free_arrays: Vec::new(),
             layouts: Vec::new(),
             stack: Default::default(),
-            remaining: DEFAULT_HEAP_LIMIT,
+            remaining: Rc::new(Cell::new(DEFAULT_HEAP_LIMIT)),
             #[cfg(test)]
             lines: 0,
             #[cfg(test)]
@@ -70,7 +74,7 @@ impl<'a> Runtime<'a> {
     pub fn all_released(&self) -> bool {
         self.pool.strings.len() == self.free.len()
             && self.arrays.len() == self.free_arrays.len()
-            && self.remaining == DEFAULT_HEAP_LIMIT
+            && self.remaining.get() == DEFAULT_HEAP_LIMIT
     }
 
     pub fn literals(&mut self, strings: &'a [std::rc::Rc<str>]) -> usize {
@@ -81,7 +85,7 @@ impl<'a> Runtime<'a> {
 
     // Check the budget before copying, while the old destination is still live.
     fn allocate(&self, len: usize) -> Option<String> {
-        self.remaining.checked_sub(cost(len))?;
+        self.remaining.get().checked_sub(cost(len))?;
         let mut value = String::new();
         value.try_reserve_exact(len).ok()?;
         Some(value)
@@ -89,7 +93,7 @@ impl<'a> Runtime<'a> {
 
     // The next instruction sequence installs the first owning reference.
     fn install(&mut self, value: String) -> usize {
-        self.remaining -= cost(value.len());
+        self.remaining.set(self.remaining.get() - cost(value.len()));
         let text = Text {
             value,
             references: 0,
@@ -137,7 +141,8 @@ fn release(rt: &mut Runtime, old: usize) {
         if text.references == 0 {
             #[cfg(test)]
             rt.releases.push((text.value.clone(), rt.lines));
-            rt.remaining += cost(text.value.len());
+            rt.remaining
+                .set(rt.remaining.get() + cost(text.value.len()));
             text.value = String::new();
             rt.free.push(index);
         }
@@ -146,7 +151,7 @@ fn release(rt: &mut Runtime, old: usize) {
 
 pub(super) extern "C" fn from_int(rt: &mut Runtime, n: usize) -> usize {
     let value = (n as i32).to_string();
-    if cost(value.len()) > rt.remaining {
+    if cost(value.len()) > rt.remaining.get() {
         return 0;
     }
     rt.install(value)

@@ -34,6 +34,10 @@ use crate::ir::{
     Program, Rvalue, Step, Stmt, Ty,
 };
 
+/// The direct backend stores values in a separate buffer indexed by tree slot.
+#[cfg(feature = "direct")]
+pub type MapSlots = Map<usize, ()>;
+
 /// Why a run stopped early.
 pub enum Trap {
     Panic {

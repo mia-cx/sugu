@@ -1,0 +1,6 @@
+status 0
+--- stdout
+ab replaced 3
+ba second 2
+missing 0
+replaced 3

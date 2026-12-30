@@ -3,12 +3,14 @@
 use super::{FRAME_TOO_LARGE, MAX_FRAME, Result, Ty, UNSUPPORTED, WORD};
 use std::collections::BTreeMap;
 use sugu::interface::Fingerprint;
+use sugu::ir::MapTypes;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
     Word,
     Text,
     List,
+    Map,
 }
 
 pub(super) struct Layout {
@@ -32,6 +34,16 @@ impl Layouts {
             (Ty::Int, Kind::Word),
             (Ty::String, Kind::Text),
             (Ty::Array(Ty::Int.into()), Kind::List),
+            (
+                Ty::Map(
+                    MapTypes {
+                        key: Ty::Int,
+                        value: Ty::Int,
+                    }
+                    .into(),
+                ),
+                Kind::Map,
+            ),
         ] {
             layouts.entries.push(Layout {
                 words: vec![kind],
@@ -46,6 +58,7 @@ impl Layouts {
         match ty {
             Ty::Int | Ty::Bool | Ty::String => Ok(()),
             Ty::Array(item) => self.check(item),
+            Ty::Map(types) => self.check(&types.value),
             Ty::Named(def) if !def.is_foreign() => {
                 if self.named.contains_key(&def.fingerprint) {
                     return Ok(());
@@ -124,7 +137,8 @@ impl Layouts {
             Ty::Int | Ty::Bool => Kind::Word as usize,
             Ty::String => Kind::Text as usize,
             Ty::Array(_) => Kind::List as usize,
-            Ty::Named(def) => self.named[&def.fingerprint],
+            Ty::Map(_) => Kind::Map as usize,
+            Ty::Named(def) if !def.is_foreign() => self.named[&def.fingerprint],
             Ty::Variant(_) => self.variants[&self.variant_key(ty)],
             _ => unreachable!("checked layout"),
         }
