@@ -2,7 +2,7 @@
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::fs::{File, Metadata, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -272,7 +272,8 @@ fn list_open(folder: OwnedFd) -> Result<Vec<Entry>, ListError> {
     }
     let listing = Listing(listing);
     // From here on, it belongs to the listing.
-    let folder = folder.into_raw_fd();
+    // SAFETY: it stays open until the listing goes, which is after its last use.
+    let folder = unsafe { BorrowedFd::borrow_raw(folder.into_raw_fd()) };
     let mut entries = Vec::new();
     loop {
         // SAFETY: each thread has its own number, and the listing is open. An entry stays
@@ -292,31 +293,66 @@ fn list_open(folder: OwnedFd) -> Result<Vec<Entry>, ListError> {
         if matches!(name.to_bytes(), b"." | b"..") {
             continue;
         }
-        let name = name.to_str().ok().filter(|name| name.len() <= 255);
-        let name = name.ok_or(ListError::BadName)?.to_string();
+        let text = name.to_str().ok().filter(|name| name.len() <= 255);
+        let text = text.ok_or(ListError::BadName)?.to_string();
         let kind = match kind {
             DIRECTORY => EntryKind::Folder,
             REGULAR => EntryKind::File,
             LINK => EntryKind::Link,
-            UNKNOWN => ask(folder, &name)?,
+            UNKNOWN => ask(folder, &name.into())?,
             _ => EntryKind::Other,
         };
-        entries.push(Entry { name, kind });
+        entries.push(Entry { name: text, kind });
     }
 }
 
-/// Some disks on Linux don't tell the kind while listing.
-fn ask(folder: c_int, name: &str) -> Result<EntryKind, ListError> {
-    let about = Path::new("/proc/self/fd")
-        .join(folder.to_string())
-        .join(name);
-    let about = about.symlink_metadata().map_err(|_| ListError::Failed)?;
-    Ok(match about.file_type() {
-        kind if kind.is_dir() => EntryKind::Folder,
-        kind if kind.is_file() => EntryKind::File,
-        kind if kind.is_symlink() => EntryKind::Link,
+/// Some disks don't tell the kind while listing. Asks without opening the file, which it
+/// might not allow.
+#[cfg(not(target_os = "macos"))]
+fn ask(folder: BorrowedFd, name: &CString) -> Result<EntryKind, ListError> {
+    const ONLY_THE_PLACE: c_int = 0o10_000_000; // O_PATH
+    let place = open(&folder, name, ONLY_THE_PLACE).map_err(|_| ListError::Failed)?;
+    let about = File::from(place).metadata();
+    Ok(kind_of(about.map_err(|_| ListError::Failed)?.mode()))
+}
+
+#[cfg(target_os = "macos")]
+fn ask(folder: BorrowedFd, name: &CString) -> Result<EntryKind, ListError> {
+    unsafe extern "C" {
+        #[cfg_attr(target_arch = "x86_64", link_name = "fstatat$INODE64")]
+        fn fstatat(
+            folder: c_int,
+            name: *const c_char,
+            about: *mut [u16; 128],
+            flags: c_int,
+        ) -> c_int;
+    }
+    const NOT_THROUGH_LINKS: c_int = 0x20; // AT_SYMLINK_NOFOLLOW
+    // The system fills 144 bytes. The mode follows a number of four bytes.
+    let mut about = [0; 128];
+    // SAFETY: the name ends with a zero byte, and there is more room than needed.
+    let failed = unsafe {
+        fstatat(
+            folder.as_raw_fd(),
+            name.as_ptr(),
+            &raw mut about,
+            NOT_THROUGH_LINKS,
+        )
+    };
+    match failed {
+        0 => Ok(kind_of(about[2].into())),
+        _ => Err(ListError::Failed),
+    }
+}
+
+/// By the bits of a mode that say what something is, the same on Linux and macOS.
+fn kind_of(mode: u32) -> EntryKind {
+    match mode & 0o170_000 {
+        0o100_000 => EntryKind::File,
+        0o040_000 => EntryKind::Folder,
+        0o120_000 => EntryKind::Link,
         _ => EntryKind::Other,
-    })
+    }
 }
 
 /// Whether anything has this name, also a link that leads nowhere.
@@ -545,7 +581,7 @@ impl Drop for Hidden<'_> {
 }
 
 /// Opens without following a link in the last place.
-fn open(folder: &OwnedFd, name: &CString, flags: c_int) -> io::Result<OwnedFd> {
+fn open(folder: &impl AsRawFd, name: &CString, flags: c_int) -> io::Result<OwnedFd> {
     let flags = flags | flag::NOFOLLOW | flag::CLOEXEC;
     loop {
         // SAFETY: the name ends with a zero byte and lives through the call.
@@ -599,4 +635,29 @@ fn read_file(file: OwnedFd) -> Result<String, FileError> {
         return Err(FileError::TooLarge);
     }
     String::from_utf8(bytes).map_err(|_| FileError::NotText)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asking_gives_the_same_kind_as_the_list() {
+        let dir = std::env::temp_dir().join(format!("sugu-kinds-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("folder")).unwrap();
+        // Nobody may open this one, but its kind is no secret.
+        std::fs::write(dir.join("file"), "").unwrap();
+        std::fs::set_permissions(dir.join("file"), PermissionsExt::from_mode(0o000)).unwrap();
+        std::os::unix::fs::symlink("nowhere", dir.join("link")).unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(dir.join("socket")).unwrap();
+        let folder = Folder::open(&dir).unwrap();
+        let entries = folder.list(".").unwrap();
+        assert_eq!(entries.len(), 4);
+        for Entry { name, kind } in entries {
+            let name = CString::new(name).unwrap();
+            let folder = std::os::fd::AsFd::as_fd(&folder.folder);
+            assert_eq!(ask(folder, &name), Ok(kind), "{name:?}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

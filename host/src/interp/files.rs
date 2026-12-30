@@ -24,6 +24,11 @@ pub enum FileError {
     Failed = 6,
 }
 
+/// Whether a file with this name and text is too large. A list of a folder has no such limit.
+pub fn too_large(name: &str, text: &str) -> bool {
+    text.len() > LARGEST_FILE && !name.ends_with('/')
+}
+
 /// Why a folder couldn't be listed. `std::files` knows these numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ListError {
