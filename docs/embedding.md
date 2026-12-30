@@ -6,8 +6,9 @@
 
 The `sugu` crate in `host/` is a library as well as the CLI. A Rust
 application compiles Sugu source in memory, registers host functions that
-scripts may call, and calls script functions by name. Execution uses the
-interpreter, so no C compiler is involved. The language is the one
+scripts may call, and calls script functions by name. The interpreter runs them,
+or [machine code](#machine-code) if the application asks for it. No C compiler is
+involved. The language is the one
 [the alpha contract](alpha.md) describes.
 
 ```rust
@@ -40,7 +41,7 @@ successful call afterwards. Run it from `host/` with
 | `runtime.set_input(reader)` | Offers input to later calls, which go on where the last one stopped reading. |
 | `runtime.register(name, f)` | Lets scripts compiled afterwards call `f` as `name`. |
 | `runtime.compile(source)` | Checks source into a `Script`, or returns `CompileError`. |
-| `runtime.compile_entry(source, name)` | The same, and makes machine code for calls of that function where it can. `script.generated()` says whether it did. For scripts that you trust, see the [trust model](#trust-model). |
+| `runtime.compile_entry(source, name)` | The same, and makes [machine code](#machine-code) for calls of that function where it can. `script.generated()` says whether it did. For scripts that you trust. |
 | `runtime.call(&script, name, &args)` | Calls a script function; returns `Option<Value>` or `CallError`. |
 | `runtime.call_as::<R>(&script, name, args)` | The same with Rust types, including `Vec<i32>` for `Array<Int>`. The arguments form a tuple and `R` gives the result type. `()` stands for no result. |
 | `runtime.module(path, interface)` | Starts a [module of the host](#host-modules). `bind` adds a function, and `register` checks everything and adds the module. |
@@ -87,6 +88,41 @@ budget before it allocates its own slots for the incoming list. The Rust vectors
 belong to the host and use its memory. This works only for whole arguments and
 results of `call_as`. Host callbacks and values inside an `Option` or `Result`
 still use the types described below.
+
+### Machine code
+
+`compile_entry` makes a function that works on whole rows of numbers much faster. It makes the
+code while it compiles, before the first call, and never changes it later.
+
+```rust
+let script = runtime.compile_entry("fn half(row: Array<Int>) -> Array<Int> {
+    for x in &mut row { x /= 2 }
+    return move row
+}", "half")?;
+let row: Vec<i32> = runtime.call_as(&script, "half", (vec![8, 6],))?;
+```
+
+The function gets machine code if all of this holds:
+
+- It takes up to four parameters, each an `Int` or an `Array<Int>`, and returns an
+  `Array<Int>`. None of them is a borrow.
+- Every function that it calls is in the same source, takes up to eight parameters that are
+  not borrows, and works with the same rules. Calls go at most 16 functions deep, the first
+  one included, with no recursion.
+- They use only `Int`, `Bool` and `Array<Int>`, with arithmetic, comparisons, `if`, loops, and
+  lists that they make, read, change, append to and measure. Copying a list or removing an
+  item from one isn't included yet.
+- They use no text, input, files or programs, and no functions or types of the host.
+- The app builds the crate with its feature `direct`, which is on by default and covers Linux on x86-64 and macOS on Apple silicon, and
+  the system allows new executable memory.
+
+Functions that it never calls don't matter. In every other case, also if no function has that
+name, the script compiles as usual and the interpreter runs it. Results, fuel, limits and
+errors are the same both ways. The generated functions use at most 64 KiB of the calling
+thread's stack, plus what the runtime's own helpers need.
+
+`compile` never makes executable memory, also in a build that has the generator. The
+[trust model](#trust-model) says when to prefer it.
 
 ### Host functions
 
@@ -391,5 +427,5 @@ thread.
 
 Imports from other files, script-defined structs or arrays other than `Array<Int>`
 as arguments or results, host functions with more than four parameters,
-reentrant callbacks, async or suspended execution, hot reloading, a JIT, and
-total process memory or wall-clock time budgets.
+reentrant callbacks, async or suspended execution, hot reloading, machine code that is
+made or improved while a script runs, and total process memory or wall-clock time budgets.
