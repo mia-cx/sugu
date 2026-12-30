@@ -34,7 +34,7 @@ meaning between versions; messages can change.
 | `wrong-export-kind` | The module exports a different kind of declaration. Use `#` for functions and `::` for types. Construct an imported enum case with `module::Type#Case`. |
 | `needs-package` | In a single file, only modules of the standard library can be imported, such as `std::math`. For anything else, and for exports, make a folder with `main.sg` and pass that. |
 | `missing-main` | A program needs `fn main()`. |
-| `invalid-main` | `main` takes nothing or one `Array<String>`, and returns nothing, an Int or a `Result<Nothing, String>`. |
+| `invalid-main` | `main` takes nothing or one `Array<String>`, and returns nothing, an Int, or a `Result<Nothing, String>` or `Result<Int, String>`. |
 | `duplicate-name` | The name is already taken here. Choose another. |
 | `unknown-variable` | No variable with this name is visible here. |
 | `unknown-function` | This file has no function with this name. |
