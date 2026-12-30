@@ -1,0 +1,56 @@
+// `x += 1` works on its place once, reads it before the right side, and writes afterwards.
+struct Line {
+    n: Int
+    text: String
+}
+
+fn next(i: &mut Int) -> Int {
+    print("next", i)
+    i += 1
+    return i
+}
+
+fn take(xs: &mut Array<Int>) -> Int {
+    return Array#remove(&mut xs, 0)
+}
+
+fn main() {
+    let x = 7
+    x += 3
+    x -= 1
+    x *= 4
+    x /= 5
+    x %= 4
+    print(x)
+    let f = 1.5
+    f *= 2.0
+    print(f)
+    let s = "a"
+    s += "b" + "c"
+    print(s)
+    let xs = [10, 20, 30]
+    let i = 0
+    xs[next(&mut i)] += next(&mut i)
+    print(xs[0], xs[1], xs[2], i)
+    let line = Line(n: 1, text: "t")
+    line.n += line.n + 1
+    line.text += "!"
+    print(line.n, line.text)
+    let lines = [line]
+    lines[0].n -= 5
+    lines[0].text += lines[0].text
+    print(lines[0].n, lines[0].text)
+    for y in &mut xs {
+        y *= 2
+    }
+    print(xs[0], xs[1], xs[2])
+    let counts: Map<String, Int> = Map()
+    counts["a"] = 1
+    counts["a"] += 2
+    print(counts["a"])
+    x = 1
+    x += next(&mut x)
+    print(x)
+    xs[0] += take(&mut xs)
+    print(xs[0], xs[1])
+}

@@ -182,6 +182,10 @@ pub(super) extern "C" fn equal(rt: &Runtime, a: usize, b: usize) -> usize {
     (rt.pool.get(a) == rt.pool.get(b)).into()
 }
 
+pub(super) extern "C" fn less(rt: &Runtime, a: usize, b: usize) -> usize {
+    (rt.pool.get(a) < rt.pool.get(b)).into()
+}
+
 pub(super) extern "C" fn concat(rt: &mut Runtime, a: usize, b: usize) -> usize {
     let (a, b) = (rt.pool.get(a), rt.pool.get(b));
     let Some(mut out) = rt.allocate(a.len() + b.len()) else {

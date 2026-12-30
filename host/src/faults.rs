@@ -74,7 +74,8 @@ pub fn find(path: &Path) -> Result<Outcome, Error> {
         }
         for (function, code) in &module.functions {
             // Printing from `main` is seen by whoever runs the program.
-            if lower::test_in(function).is_none() && **function != *"main" {
+            let written = lower::test_in(function).is_none() && !lower::built_in(function);
+            if written && **function != *"main" {
                 functions.push((name.to_string(), function.to_string(), code.origin));
             }
         }
@@ -393,11 +394,9 @@ impl<'a> Bench<'a> {
         broken.extend(after);
         let file = parser::parse(lexer::lex(&broken)).ok()?;
         let path: Rc<str> = fault.module.as_str().into();
-        let mut module = lower::module(&path, &file, &self.interfaces, &[], false, false).ok()?;
+        let module = lower::module(&path, &file, &self.interfaces, &[], false, false).ok()?;
         let name: Rc<str> = fault.function.as_str().into();
-        let code = module.functions.remove(&name)?;
-
-        let original = self.program.replace(&path, &name, code, module.strings);
+        let original = self.program.replace(&path, &name, module)?;
         let tests = &self.tests[&(fault.module.clone(), fault.function.clone())];
         let noticed = tests.iter().any(|((module, test), steps)| {
             let limit = (steps * PATIENCE + 1000).min(STEPS);

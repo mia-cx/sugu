@@ -155,3 +155,17 @@ fn the_examples_are_formatted() {
     let check = fmt(&["--check"], &examples);
     assert!(check.status.success(), "{check:?}");
 }
+
+#[test]
+fn a_field_of_each_element_keeps_its_space() {
+    let dir = Folder::new("selector");
+    dir.write(
+        "a.sg",
+        "fn f(xs: &mut Array<P>) {\nArray#sortBy(&mut xs,by:.a . b)\nArray#sortBy(&mut xs,.a)\n}\n",
+    );
+    assert!(fmt(&[], &dir.0.join("a.sg")).status.success());
+    assert_eq!(
+        dir.read("a.sg"),
+        "fn f(xs: &mut Array<P>) {\n    Array#sortBy(&mut xs, by: .a.b)\n    Array#sortBy(&mut xs, .a)\n}\n"
+    );
+}

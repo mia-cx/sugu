@@ -558,6 +558,8 @@ fn space_before(nodes: &[Node], at: usize) -> bool {
         return false;
     };
     match (before, &nodes[at]) {
+        // `by: .age`, unlike the dot of `person.age`.
+        (Node::Tok(Tok::Colon | Tok::Comma, _), Node::Tok(Tok::Dot, _)) => true,
         (
             _,
             Node::Tok(

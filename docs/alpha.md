@@ -604,6 +604,7 @@ line without keeping the rest of the line.
 `+` concatenates two strings. Each addition copies both sides. For many parts,
 use `String#join`, which allocates the result once. `==` and `!=` compare
 the exact bytes, without case folding or Unicode normalization.
+`<`, `<=`, `>` and `>=` go by the bytes as well, so `"Z" < "a"` and `"10" < "9"` are true.
 
 ### Structs
 
@@ -759,9 +760,7 @@ sugu build examples/undo.sg -o undo
 ./undo
 ```
 
-#### Sorting, adding up and searching (planned)
-
-The compiler doesn't know these functions or a `.field` as an argument yet.
+#### Sorting, adding up and searching
 
 ```sugu
 struct Person {
@@ -816,6 +815,9 @@ test "print the keys of a map in order" {
 - `sum` checks each step. It panics with `integer overflow` or `float overflow`, even if later elements would bring it back.
 - Sorting and reversing happen in place. They move elements and copy none, need no
   allocator and can't run out of memory. Only `Map#keys` makes storage.
+- These functions are written in Sugu, and each call gets its own copy for its types. So
+  whatever goes wrong inside names the place of the call. A call counts as one level of the [call depth](#runtime-behavior), and
+  `sortBy` takes a few more for many rows.
 
 ### Maps
 
@@ -971,7 +973,7 @@ given     = IDENT "=" [ "&" ] expr ;
 match     = "match" [ "&" ] expr "{" arm END { arm END } "}" ;
 arm       = ( IDENT [ "(" IDENT ")" ] | "None" | "else" ) "=>" ( stmt | block ) ;
 let       = "let" IDENT [ ":" type ] "=" expr ;
-assign    = IDENT { selector } "=" expr ;
+assign    = IDENT { selector } ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) expr ;
 selector  = "." IDENT | "[" expr "]" ;
 if        = "if" expr block [ "else" ( block | if ) ] ;
 while     = "while" expr block ;
@@ -991,7 +993,7 @@ construct = [ IDENT "::" ] IDENT "#" IDENT [ "(" expr [ "," ] ")" ] ;
 array     = "[" [ expr { "," expr } [ "," ] ] "]" ;
 call      = [ IDENT ( "#" | "::" ) ] IDENT "(" [ args ] ")" ;
 args      = arg { "," arg } [ "," ] ;
-arg       = [ IDENT ":" ] [ mode ] expr ;
+arg       = [ IDENT ":" ] ( [ mode ] expr | "." IDENT { "." IDENT } ) ;
 ```
 
 Precedence runs from loosest to tightest: `or`, `and`, `not`, comparisons,
@@ -1689,6 +1691,13 @@ use it at your keyboard.
 - `let name = value` and `let name: Type = value` declare and initialize a
   variable.
 - `name = value` assigns a variable of the same type.
+- `name += value` is `name = name + value`, and the same goes for `-=`, `*=`, `/=` and `%=`.
+  The left side can also be a field, an element or a map entry, as in `counts[word] += 1`.
+  Its indices and keys are evaluated once, then the old value is read, then the right side
+  is evaluated, and the result is written like in an ordinary assignment. So the entry must
+  exist, and a missing key panics with `key not found`. If the right side changes the same
+  list or map, the write finds the place again: a list that became too short panics, and an
+  entry that was removed comes back. There is no `++`.
 - An expression statement evaluates its expression and discards the value,
   except that a [result](#recoverable-failures) must be handled.
 - `if` and `while` conditions must be `Bool`. Each `if` and `while` body is its own

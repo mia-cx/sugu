@@ -261,3 +261,36 @@ test "long" {
     assert!(text.contains("a.sg:4:47: `>` can be `>=`"), "{text}");
     assert!(!text.contains("a.sg:9:"), "{text}");
 }
+
+#[test]
+fn a_call_left_out_changes_nothing_about_the_other_list_functions() {
+    // Another operator on a line also moves what stands behind it.
+    let source = "\
+fn total(xs: &mut Array<Int>) -> Int {
+    Array#sort(&mut xs)
+    return Array#sum(&xs) + xs[0]
+}
+
+test \"adds the smallest again\" {
+    let xs = [3, 1, 2]
+    expect(total(&mut xs), 7)
+}
+
+fn less(xs: &Array<Int>) -> Bool {
+    return 6 < Array#sum(&xs) or Array#contains(&xs, 9)
+}
+
+test \"says whether it is more than six\" {
+    let xs = [3, 1, 2]
+    expect(less(&xs), false)
+    let more = [3, 4]
+    expect(less(&more), true)
+    let nine = [9, -9]
+    expect(less(&nine), true)
+}
+";
+    let dir = Folder::new("lists", &[("a.sg", source)]);
+    let (status, text) = dir.test(&["--faults", "a.sg"]);
+    assert_eq!(status, Some(0), "{text}");
+    assert!(text.ends_with(" planted, 0 not noticed\n"), "{text}");
+}

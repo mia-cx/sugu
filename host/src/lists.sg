@@ -1,0 +1,188 @@
+// The functions of `Array` and `Map` that need no code of their own in the compiler. A
+// module that calls one gets it as a hidden function, made for the types of that call. T, K
+// and V stand for those types, KEY for a field and ZERO for 0 or 0.0.
+
+fn reverse(array: &mut Array<T>) {
+    flip(&mut array, 0, Array#len(&array))
+}
+
+fn flip(array: &mut Array<T>, from: Int, end: Int) {
+    let i = from
+    let j = end - 1
+    while i < j {
+        Array#swap(&mut array, i, j)
+        i = i + 1
+        j = j - 1
+    }
+}
+
+fn sum(array: &Array<T>) -> T {
+    let total = ZERO
+    for i in 0..Array#len(&array) {
+        total = total + array[i]
+    }
+    return total
+}
+
+fn min(array: &Array<T>) -> Option<T> {
+    if Array#len(&array) == 0 {
+        return None
+    }
+    let best = 0
+    for i in 1..Array#len(&array) {
+        if array[i] < array[best] {
+            best = i
+        }
+    }
+    return Some(array[best])
+}
+
+fn max(array: &Array<T>) -> Option<T> {
+    if Array#len(&array) == 0 {
+        return None
+    }
+    let best = 0
+    for i in 1..Array#len(&array) {
+        if array[best] < array[i] {
+            best = i
+        }
+    }
+    return Some(array[best])
+}
+
+fn contains(array: &Array<T>, value: T) -> Bool {
+    for i in 0..Array#len(&array) {
+        if array[i] == value {
+            return true
+        }
+    }
+    return false
+}
+
+fn find(array: &Array<T>, value: T) -> Option<Int> {
+    for i in 0..Array#len(&array) {
+        if array[i] == value {
+            return Some(i)
+        }
+    }
+    return None
+}
+
+fn keys(map: &Map<K, V>) -> Array<K> {
+    let all: Array<K> = []
+    for key in &map {
+        Array#push(&mut all, key)
+    }
+    return move all
+}
+
+// A heap needs no storage and is never slow, whatever the order was.
+fn sort(array: &mut Array<T>) {
+    let size = Array#len(&array)
+    let start = size / 2
+    while start > 0 {
+        start = start - 1
+        sink(&mut array, start, size)
+    }
+    let end = size
+    while end > 1 {
+        end = end - 1
+        Array#swap(&mut array, 0, end)
+        sink(&mut array, 0, end)
+    }
+}
+
+fn sink(array: &mut Array<T>, from: Int, end: Int) {
+    let parent = from
+    while parent < end / 2 {
+        let child = 2 * parent + 1
+        if child + 1 < end and array[child] < array[child + 1] {
+            child = child + 1
+        }
+        if array[parent] < array[child] {
+            Array#swap(&mut array, parent, child)
+            parent = child
+        } else {
+            return
+        }
+    }
+}
+
+// Sorts short runs, then merges neighbours in place. Equal rows never pass each other.
+fn sortBy(array: &mut Array<T>) {
+    let count = Array#len(&array)
+    let size = 16
+    let from = 0
+    while from < count {
+        let end = count
+        if count - from > size {
+            end = from + size
+        }
+        insert(&mut array, from, end)
+        from = end
+    }
+    while size < count {
+        from = 0
+        while count - from > size {
+            let middle = from + size
+            let end = count
+            if count - middle > size {
+                end = middle + size
+            }
+            merge(&mut array, from, middle, end)
+            from = end
+        }
+        if size > count / 2 {
+            return
+        }
+        size = size * 2
+    }
+}
+
+fn insert(array: &mut Array<T>, from: Int, end: Int) {
+    for next in from..end {
+        let i = next
+        while i > from and array[i].KEY < array[i - 1].KEY {
+            Array#swap(&mut array, i, i - 1)
+            i = i - 1
+        }
+    }
+}
+
+// Merges the sorted rows before and from `middle`. This is SymMerge by Kim and Kutzner
+// (2004), as in Go's `sort.Stable`: it finds how much of both belongs into the first half,
+// exchanges the two pieces in between, and does the same with each half.
+fn merge(array: &mut Array<T>, from: Int, middle: Int, end: Int) {
+    if from == middle or middle == end {
+        return
+    }
+    if end - from == 2 {
+        if array[middle].KEY < array[from].KEY {
+            Array#swap(&mut array, from, middle)
+        }
+        return
+    }
+    let half = from + (end - from) / 2
+    let low = from
+    let high = middle
+    if middle > half {
+        low = half - (end - middle)
+        high = half
+    }
+    while low < high {
+        let cut = low + (high - low) / 2
+        if array[half - cut + (middle - 1)].KEY < array[cut].KEY {
+            high = cut
+        } else {
+            low = cut + 1
+        }
+    }
+    let other = half - low + middle
+    if low < middle and middle < other {
+        flip(&mut array, low, middle)
+        flip(&mut array, middle, other)
+        flip(&mut array, low, other)
+    }
+    merge(&mut array, from, low, half)
+    merge(&mut array, half, other, end)
+}

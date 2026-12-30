@@ -184,6 +184,12 @@ impl Checker<'_> {
                 }
                 Ok(())
             }
+            Stmt::Swap { place, a, b, .. } => {
+                self.writable(place.root)?;
+                self.item(place)?;
+                expect(Ty::Int, self.operand(*a)?, "swapped index")?;
+                expect(Ty::Int, self.operand(*b)?, "swapped index")
+            }
             Stmt::Push { place, value, .. } => {
                 self.writable(place.root)?;
                 expect(self.item(place)?, self.operand(*value)?, "pushed element")
@@ -346,7 +352,7 @@ impl Checker<'_> {
                         expect(Ty::String, self.item(place)?, "joined element")?;
                         string(sep)?;
                     }
-                    TextOp::Concat(a, b) | TextOp::Equal(a, b, _) => {
+                    TextOp::Concat(a, b) | TextOp::Equal(a, b, _) | TextOp::Less(a, b, _) => {
                         string(a)?;
                         string(b)?;
                     }
@@ -657,6 +663,7 @@ fn returns(stmts: &[Stmt]) -> bool {
         | Stmt::Unpack { .. }
         | Stmt::CompareOwned { .. }
         | Stmt::Push { .. }
+        | Stmt::Swap { .. }
         | Stmt::Insert { .. }
         | Stmt::Drop(_)
         | Stmt::Assign { .. }

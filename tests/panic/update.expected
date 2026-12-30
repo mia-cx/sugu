@@ -1,0 +1,6 @@
+status 101
+--- stdout
+2147483647
+--- stderr
+panic: integer overflow
+  at {program}:6:17

@@ -1,0 +1,14 @@
+status 1
+--- stderr
+{program}:8:5: error: `Array#sort` takes Int, Float or String, found Person. Name the field to sort by, as in `Array#sortBy(&mut rows, by: .age)`
+{program}:12:5: error: `Array#sortBy` takes structs, found Int
+{program}:16:5: error: name the field to sort by, as in `by: .age`
+{program}:20:36: error: Person has no field `age`
+{program}:24:35: error: rows are sorted by an Int, a Float or a String, found Bool
+{program}:29:35: error: `by` takes a field of each element, such as `.age`
+{program}:33:36: error: pass `by` by value
+{program}:37:11: error: `.field` only stands for a field of each element, as in `by: .age`
+{program}:41:12: error: `Array#sum` takes Int or Float, found String
+{program}:45:12: error: `Array#contains` takes elements that `==` compares, found Array<Int>
+{program}:49:21: error: `xs` is a read-only parameter
+{program}:53:5: error: no array function named `swap`

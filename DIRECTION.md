@@ -145,8 +145,9 @@ owned data, is under way.
 
 Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29.
 The language has what it needs for that. Two pieces come next, at the same time: running an
-edited program within 25 ms, and what scripts still need after files, decimals and starting
-programs. The standard library grows alongside.
+edited program within 25 ms, and the standard library, because most of the tokens that Sugu
+costs more than Rust come from what it lacks there. Lists can be sorted, added up and
+searched. Paths, listing a folder and JSON follow. HTTP belongs into a package.
 Measure again whether Sugu saves tokens, with changes to existing code.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.

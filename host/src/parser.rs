@@ -541,9 +541,12 @@ impl Parser {
             _ => {
                 let start = self.pos;
                 let target = self.expr()?;
-                if !self.eat(&Tok::Assign) {
-                    return Ok(Stmt::Expr(target));
-                }
+                let update = match *self.peek() {
+                    Tok::Assign => None,
+                    Tok::Update(op) => Some((op, self.span())),
+                    _ => return Ok(Stmt::Expr(target)),
+                };
+                self.bump();
                 // Parentheses disappear from the expression tree.
                 let first = &self.tokens[start];
                 let mut base = &target;
@@ -559,6 +562,7 @@ impl Parser {
                 }
                 Ok(Stmt::Assign {
                     target: Box::new(target),
+                    update,
                     value: self.expr()?,
                 })
             }
@@ -934,7 +938,10 @@ impl Parser {
                 ));
             }
             let mode = self.mode();
-            let value = self.expr()?;
+            let value = match self.peek() {
+                Tok::Dot => self.selector()?,
+                _ => self.expr()?,
+            };
             args.push(Arg { name, value, mode });
             if !self.eat(&Tok::Comma) && *self.peek() != Tok::RParen {
                 return Err(self.unexpected("`,` or `)`"));
@@ -942,6 +949,15 @@ impl Parser {
         }
         self.bump();
         self.node(ExprKind::Call { callee, args }, span)
+    }
+
+    fn selector(&mut self) -> PResult<Expr> {
+        let span = self.span();
+        let mut fields = Vec::new();
+        while self.eat(&Tok::Dot) {
+            fields.push(self.ident("a field name after `.`")?);
+        }
+        self.node(ExprKind::Selector(fields), span)
     }
 
     fn callee(&mut self) -> PResult<Callee> {
@@ -1021,6 +1037,7 @@ impl Parser {
             | ExprKind::Bool(_)
             | ExprKind::None
             | ExprKind::Str(_)
+            | ExprKind::Selector(_)
             | ExprKind::Var(..) => (0, false),
             ExprKind::Move(_) => (0, true),
             ExprKind::Case { value, .. } => value
@@ -1177,6 +1194,11 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::Hash => "#",
         Tok::Arrow => "->",
         Tok::Assign => "=",
+        Tok::Update(BinOp::Add) => "+=",
+        Tok::Update(BinOp::Sub) => "-=",
+        Tok::Update(BinOp::Mul) => "*=",
+        Tok::Update(BinOp::Div) => "/=",
+        Tok::Update(_) => "%=",
         Tok::Plus => "+",
         Tok::Minus => "-",
         Tok::Star => "*",

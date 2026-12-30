@@ -246,7 +246,7 @@ fn no_alloc_sees_private_cleanup_in_a_cached_module_and_accepts_borrowed_reads()
     project.write("main.sg", "import lib\nfn main() { let s = lib#echo(\"é\")\nprint(String#len(s), String#byteAt(s, 1), s == \"é\") }");
     project.write(
         "lib.sg",
-        "export fn echo(s: String) -> String { return s }\nfn first(xs: &Array<Int>) -> Int { return xs[0] + Array#len(&xs) }\ntest \"works\" { let xs = [1]\nexpect(first(&xs), 2) }",
+        "export fn echo(s: String) -> String { return s }\nfn first(xs: &Array<Int>) -> Int { return xs[0] + Array#len(&xs) }\nfn order(xs: &mut Array<Int>) { Array#sort(&mut xs) }\ntest \"works\" { let xs = [1]\nexpect(first(&xs), 2)\nlet m: Map<Int, Int> = Map()\nlet keys = Map#keys(&m)\nexpect(Array#len(&keys), 0) }",
     );
     for mode in ["check", "build"] {
         let result = run(&[mode, "--no-alloc"]);
@@ -401,4 +401,21 @@ fn damaged_entries_are_repaired_and_another_compiler_uses_its_own_entries() {
     assert!(copied.unwrap().success());
     assert!(project.check(&other, true).status.success());
     assert_eq!(project.entries().len(), 6);
+}
+
+#[test]
+fn a_list_function_that_allocates_is_reported_once_at_its_call() {
+    let project = Project::new("allocator-lists");
+    project.write(
+        "main.sg",
+        "fn f(m: &Map<Int, Int>) {\n    Map#keys(&m)\n}\nfn g(xs: &mut Array<Int>) { Array#sort(&mut xs) }\nfn main() {}",
+    );
+    let check = Command::new(COMPILER)
+        .args(["check", "--no-alloc"])
+        .arg(project.0.join("src"))
+        .output()
+        .unwrap();
+    let message = String::from_utf8(check.stderr).unwrap();
+    assert_eq!(message.lines().count(), 1, "{message}");
+    assert!(message.contains("main.sg:2:5: error:"), "{message}");
 }

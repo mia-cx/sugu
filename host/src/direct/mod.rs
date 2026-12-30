@@ -679,6 +679,7 @@ impl<'p> Body<'_, 'p> {
             TextOp::Fixed(n, digits) => (Helper::Fixed, &[n, digits]),
             TextOp::Len(s) => (Helper::Len, &[s]),
             TextOp::Equal(a, b, _) => (Helper::Equal, &[a, b]),
+            TextOp::Less(a, b, _) => (Helper::Less, &[a, b]),
             TextOp::Concat(a, b) => (Helper::Concat, &[a, b]),
             TextOp::Slice(s, start, end) => (Helper::Slice, &[s, start, end]),
             TextOp::ByteAt(s, index) => {
@@ -702,8 +703,8 @@ impl<'p> Body<'_, 'p> {
                 self.require(Branch::Nonzero, span, PANIC_INDEX);
                 return Ok(());
             }
-            TextOp::Equal(_, _, false) => self.code.invert_bool(),
-            TextOp::Equal(..) | TextOp::Len(_) => {}
+            TextOp::Equal(_, _, false) | TextOp::Less(_, _, false) => self.code.invert_bool(),
+            TextOp::Equal(..) | TextOp::Less(..) | TextOp::Len(_) => {}
             _ => self.require(Branch::Nonzero, span, PANIC_MEMORY),
         }
         self.store(dst);
@@ -832,6 +833,15 @@ impl<'p> Body<'_, 'p> {
                 } => self.unpack(*value, *tag, *payloads)?,
                 Stmt::CheckBorrow(place) => {
                     self.address(place)?;
+                }
+                Stmt::Swap { place, a, b, span } => {
+                    self.buffer(place)?;
+                    self.operand(*a)?;
+                    self.code.argument(2);
+                    self.operand(*b)?;
+                    self.code.argument(3);
+                    self.code.helper(Helper::Swap);
+                    self.require(Branch::Nonzero, *span, PANIC_INDEX);
                 }
                 Stmt::Push { place, value, span }
                 | Stmt::Insert {

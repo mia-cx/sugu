@@ -37,9 +37,9 @@ pub use text::longest_text;
 use crate::diag::Span;
 use crate::ir::{
     Argument, BinOp, Callee, FloatOp, Function, HostId, HostSig, LocalId, MAX_CALL_DEPTH,
-    MatchMode, Mode, Operand, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_FLOAT, PANIC_INDEX,
-    PANIC_INPUT, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_ROOT, PANIC_STACK, PANIC_STATUS, Place,
-    Program, Rvalue, Step, Stmt, Ty,
+    MatchMode, Mode, Module, Operand, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_FLOAT,
+    PANIC_INDEX, PANIC_INPUT, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_ROOT, PANIC_STACK, PANIC_STATUS,
+    Place, Program, Rvalue, Step, Stmt, Ty,
 };
 
 /// The direct backend stores values in a separate buffer indexed by tree slot.
@@ -346,38 +346,51 @@ impl Executable {
         })
     }
 
-    /// Puts other code in place of a function with the same signature. Its text
-    /// literals are its own, so the rest of its module keeps theirs.
+    /// Puts the code that a changed module has for one function in the place of the old code
+    /// with the same signature. The text literals of the new code are its own, and so are the
+    /// functions that the compiler made for its calls, which stand behind all others. `None`
+    /// if the module has no such function.
     pub fn replace(
         &mut self,
-        module: &str,
+        path: &str,
         name: &str,
-        mut code: Function,
-        strings: Vec<Rc<str>>,
-    ) -> LinkedFunction {
-        let targets = std::mem::take(&mut code.callees)
-            .into_iter()
-            .map(|symbol| self.names[&symbol.module][&symbol.name])
-            .collect();
-        let function = LinkedFunction {
-            size: call_memory(&code),
-            code,
-            path: module.into(),
-            strings: strings.into(),
-            targets,
+        mut module: Module,
+    ) -> Option<LinkedFunction> {
+        let code = module.functions.remove(name)?;
+        let made = module.functions.into_iter();
+        let made = made.filter(|(name, _)| crate::lower::built_in(name));
+        let (names, made): (Vec<_>, Vec<_>) = made.unzip();
+        let first = self.functions.len();
+        let strings: Rc<[Rc<str>]> = module.strings.into();
+        let mut link = |mut code: Function| {
+            let targets = std::mem::take(&mut code.callees).into_iter().map(|symbol| {
+                let own = names.iter().position(|name| *name == symbol.name);
+                match own.filter(|_| *symbol.module == *path) {
+                    Some(index) => first + index,
+                    None => self.names[&symbol.module][&symbol.name],
+                }
+            });
+            LinkedFunction {
+                targets: targets.collect(),
+                size: call_memory(&code),
+                code,
+                path: path.into(),
+                strings: strings.clone(),
+            }
         };
-        self.restore(module, name, function)
+        let function = link(code);
+        let made: Vec<_> = made.into_iter().map(&mut link).collect();
+        self.functions.extend(made);
+        let id = self.names[path][name];
+        Some(std::mem::replace(&mut self.functions[id], function))
     }
 
-    /// Puts back what `replace` returned. Returns what stood there.
-    pub fn restore(
-        &mut self,
-        module: &str,
-        name: &str,
-        function: LinkedFunction,
-    ) -> LinkedFunction {
+    /// Puts back what `replace` returned.
+    pub fn restore(&mut self, module: &str, name: &str, function: LinkedFunction) {
         let id = self.names[module][name];
-        std::mem::replace(&mut self.functions[id], function)
+        self.functions[id] = function;
+        let linked = self.names.values().map(BTreeMap::len).sum();
+        self.functions.truncate(linked);
     }
 
     pub fn function(&self, module: &str, name: &str) -> Option<&LinkedFunction> {
@@ -779,6 +792,22 @@ impl<'a> Interp<'a, '_> {
                     let a = locals.project(a, origin)?;
                     let b = locals.project(b, origin)?;
                     compare(a, b, ty, field, &mut self.env, span.at(origin))?;
+                }
+                Stmt::Swap { place, a, b, span } => {
+                    let index = |operand| match read(locals, operand) {
+                        Value::Int(index) => index as usize,
+                        _ => unreachable!("validated index"),
+                    };
+                    let (a, b) = (index(*a), index(*b));
+                    let path = locals.indices(place, origin)?;
+                    let root = slot_mut(&mut self.locals, base + place.root);
+                    let Value::Array(array) = root.project_mut(&path) else {
+                        unreachable!()
+                    };
+                    if a.max(b) >= array.items.len() {
+                        return Err(panic(PANIC_INDEX, span.at(origin)));
+                    }
+                    array.items.swap(a, b);
                 }
                 Stmt::Push { place, value, span } => {
                     copying(locals, [value], &mut self.env.fuel)?;

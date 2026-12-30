@@ -1,5 +1,6 @@
 //! Turns source text into tokens, inserting statement-ending newlines.
 
+use crate::ast::BinOp;
 use crate::diag::{Code, Diagnostic, Fix, Span};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,6 +53,8 @@ pub enum Tok {
     Hash,
     Arrow,
     Assign,
+    /// `+=` and its like.
+    Update(BinOp),
     Plus,
     Minus,
     Star,
@@ -236,6 +239,13 @@ impl Lexer {
         Some(text.trim_end().into())
     }
 
+    /// Whether nothing but blanks stands on this line from there on.
+    fn ends_line(&self, ahead: usize) -> bool {
+        let rest = self.chars.get(self.pos + ahead..).unwrap_or_default();
+        let mut rest = rest.iter().skip_while(|c| matches!(c, ' ' | '\t' | '\r'));
+        matches!(rest.next(), None | Some('\n'))
+    }
+
     fn punct(&mut self, c: char, span: Span) -> Tok {
         let next = self.peek(1);
         let (tok, len) = match (c, next) {
@@ -256,6 +266,25 @@ impl Lexer {
             ('}', _) => (Tok::RBrace, 1),
             (',', _) => (Tok::Comma, 1),
             (':', _) => (Tok::Colon, 1),
+            ('+', Some('+')) => {
+                return invalid(
+                    Code::UnexpectedToken,
+                    span,
+                    "write `x += 1` instead of `x++`",
+                );
+            }
+            ('-', Some('-')) if self.ends_line(2) => {
+                return invalid(
+                    Code::UnexpectedToken,
+                    span,
+                    "write `x -= 1` instead of `x--`",
+                );
+            }
+            ('+', Some('=')) => (Tok::Update(BinOp::Add), 2),
+            ('-', Some('=')) => (Tok::Update(BinOp::Sub), 2),
+            ('*', Some('=')) => (Tok::Update(BinOp::Mul), 2),
+            ('/', Some('=')) => (Tok::Update(BinOp::Div), 2),
+            ('%', Some('=')) => (Tok::Update(BinOp::Rem), 2),
             ('=', _) => (Tok::Assign, 1),
             ('+', _) => (Tok::Plus, 1),
             ('-', _) => (Tok::Minus, 1),
