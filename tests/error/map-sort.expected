@@ -1,0 +1,8 @@
+status 1
+--- stderr
+{program}:6:33: error: a map is sorted `by: .key` or `by: .value`
+{program}:10:5: error: a map is sorted by an Int, a Float or a String, found Point
+{program}:14:5: error: a map is sorted `by: .key` or `by: .value`
+{program}:18:35: error: name this argument, as in `descending: true`
+{program}:22:17: error: pass `map` with `&mut`
+{program}:26:18: error: `Map#sortBy` returns no value

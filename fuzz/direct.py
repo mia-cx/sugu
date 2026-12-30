@@ -540,6 +540,10 @@ class Writer:
         text, ty = place
         if chance < 0.5 and (some := self.pick(scope, lambda ty: ty in self.maps, writes=True)):
             text, ty = some
+            if random.random() < 0.25:
+                by = random.choice(["key", "value"] if self.maps[ty][1] in ("Int", "Float", "String") else ["key"])
+                down = random.choice(["", "", ", descending: true", ", descending: false"])
+                return [f"Map#sortBy(&mut {text}, by: .{by}{down})"]
             key, value = self.key(self.reading(scope, text), ty), self.maps[ty][1]
             if chance < 0.4:
                 return self.assign(scope, f"{text}[{key}]", value)

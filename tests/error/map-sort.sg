@@ -1,0 +1,29 @@
+struct Point {
+    x: Int
+}
+
+fn field(points: &mut Map<Int, Point>) {
+    Map#sortBy(&mut points, by: .value.x)
+}
+
+fn value(points: &mut Map<Int, Point>) {
+    Map#sortBy(&mut points, by: .value)
+}
+
+fn nothing(points: &mut Map<Int, Point>) {
+    Map#sortBy(&mut points)
+}
+
+fn unnamed(points: &mut Map<Int, Point>) {
+    Map#sortBy(&mut points, .key, true)
+}
+
+fn read(points: &Map<Int, Point>) {
+    Map#sortBy(&points, by: .key)
+}
+
+fn result(points: &mut Map<Int, Point>) {
+    let sorted = Map#sortBy(&mut points, by: .key)
+}
+
+fn main() {}

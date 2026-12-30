@@ -731,12 +731,17 @@ fn lower_built_in(
     }
     let file = crate::parser::parse(tokens).expect("`built_ins.sg` parses");
     // Nothing that the module declares or imports may get in the way of the names in here.
-    let types = Types {
+    let mut types = Types {
         local: BTreeMap::new(),
         private: None,
         imports: BTreeMap::new(),
         given: function.types.clone(),
     };
+    for (name, ty) in &function.types {
+        if let Ty::Named(def) = ty {
+            types.local.insert(name.to_string(), def.clone());
+        }
+    }
     let sigs = file.functions.iter().map(|decl| {
         // The types of one function mean nothing to another.
         let sig = signature(decl, &[], &[], &types).ok();
@@ -2199,10 +2204,13 @@ impl<'a> FnLower<'a> {
             return Err(error(Code::TypeMismatch, span, crate::diag::JSON_TARGET));
         }
         if is_string_call(callee) || is_map_call(callee) {
-            let (value, ty) = if is_map_call(callee) {
+            let result = if is_map_call(callee) {
                 self.map_call(callee, args, span, out)?
             } else {
-                self.string_call(callee, args, span, out)?
+                Some(self.string_call(callee, args, span, out)?)
+            };
+            let Some((value, ty)) = result else {
+                return Ok(());
             };
             Self::discardable(&ty, span)?;
             out.push(Stmt::Assign {
@@ -3248,17 +3256,36 @@ impl<'a> FnLower<'a> {
         Ok((Rvalue::Float(op, args[0].value(), span), gives))
     }
 
-    fn map_call(
+    /// Apart from the function that lowers every expression, whose frames nest.
+    fn collection_value(
         &mut self,
         callee: &ast::Callee,
         args: &[Arg],
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<(Rvalue, Ty)> {
+        let (kind, value) = if is_map_call(callee) {
+            ("Map", self.map_call(callee, args, span, out)?)
+        } else {
+            ("Array", self.array_call(callee, args, span, out)?)
+        };
+        value.ok_or_else(|| {
+            let message = format!("`{kind}#{}` returns no value", callee.name);
+            error(Code::NoValue, span, message)
+        })
+    }
+
+    fn map_call(
+        &mut self,
+        callee: &ast::Callee,
+        args: &[Arg],
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<Option<(Rvalue, Ty)>> {
         let name = callee.name.as_str();
         let mode = match name {
             "len" | "has" | "get" | "getOr" | "keys" => Mode::Read,
-            "remove" => Mode::Mut,
+            "remove" | "sortBy" => Mode::Mut,
             _ => {
                 return Err(error(
                     Code::UnknownFunction,
@@ -3304,7 +3331,11 @@ impl<'a> FnLower<'a> {
             let args: Vec<_> = args.iter().collect();
             let call = (&params[..], &[Mode::Read][..], Some(ret));
             let call = self.call_built_in(callee, function, call, &args, span, out)?;
-            return Ok(call.expect("it gives an array"));
+            return Ok(call);
+        }
+        if name == "sortBy" {
+            self.sort_map(callee, types, args, span, out)?;
+            return Ok(None);
         }
         let mut params = vec![("map".into(), ty.clone())];
         if name != "len" {
@@ -3327,7 +3358,7 @@ impl<'a> FnLower<'a> {
             unreachable!()
         };
         if name == "len" {
-            return Ok((Rvalue::Len(place), Ty::Int));
+            return Ok(Some((Rvalue::Len(place), Ty::Int)));
         }
         let key = args.next().unwrap().value();
         let (op, ty) = match name {
@@ -3349,14 +3380,14 @@ impl<'a> FnLower<'a> {
                 )
             }
         };
-        Ok((
+        Ok(Some((
             Rvalue::Map {
                 place,
                 op,
                 span: Offset::between(self.origin, span),
             },
             ty,
-        ))
+        )))
     }
 
     fn array_call(
@@ -3531,6 +3562,87 @@ impl<'a> FnLower<'a> {
         };
         let modes = &[mode, Mode::Value][..params.len()];
         self.call_built_in(callee, function, (&params, modes, ret), &args, span, out)
+    }
+
+    fn sort_map(
+        &mut self,
+        callee: &ast::Callee,
+        types: &Rc<crate::ir::MapTypes>,
+        args: &[Arg],
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<()> {
+        let (key, value) = (types.key.clone(), types.value.clone());
+        // An entry leaves the map for a moment, as with `Map#remove`.
+        let option = Ty::Variant(Rc::new(Variants::option(value.clone())));
+        crate::structs::container(option, span).map_err(|d| Some(Box::new(d)))?;
+        let by = args
+            .iter()
+            .position(|arg| match (&arg.name, &arg.value.kind) {
+                (Some((name, _)), _) => name == "by",
+                (None, kind) => matches!(kind, ExprKind::Selector(_)),
+            });
+        let field = by.and_then(|by| match &args[by].value.kind {
+            ExprKind::Selector(fields) if fields.len() == 1 => Some(fields[0].0.as_str()),
+            _ => None,
+        });
+        let by_key = match field {
+            Some("key") => true,
+            Some("value") if matches!(value, Ty::Int | Ty::Float | Ty::String) => false,
+            Some("value") => {
+                let message =
+                    format!("a map is sorted by an Int, a Float or a String, found {value}");
+                return Err(error(Code::TypeMismatch, span, message));
+            }
+            _ => {
+                let at = by.map_or(span, |by| args[by].value.span);
+                let message = "a map is sorted `by: .key` or `by: .value`";
+                return Err(error(Code::MissingArgument, at, message));
+            }
+        };
+        let others = args.iter().enumerate().filter(|(i, _)| Some(*i) != by);
+        let mut args: Vec<_> = others.map(|(_, arg)| arg).collect();
+        if let Some(arg) = args.iter().filter(|arg| arg.name.is_none()).nth(1) {
+            let message = "name this argument, as in `descending: true`";
+            return Err(error(Code::MissingArgument, arg.value.span, message));
+        }
+        let no = Arg {
+            name: Some(("descending".into(), span)),
+            mode: Mode::Value,
+            value: Expr {
+                kind: ExprKind::Bool(false),
+                span,
+                height: 0,
+                may_write: false,
+            },
+        };
+        let named = |arg: &&Arg| matches!(&arg.name, Some((name, _)) if name == "descending");
+        if !args.iter().any(named) {
+            args.push(&no);
+        }
+        let (name, item) = if by_key {
+            ("sortKeys", key.clone())
+        } else {
+            // What is sorted then: each value with its key.
+            let name = format!("0Entry{}{}", key.name(), value.name());
+            let fields = vec![("key".into(), key.clone()), ("value".into(), value.clone())];
+            let fields = crate::ir::Members::Fields(fields);
+            let entry = Definition::new(self.scope.path.clone(), name, fields, false);
+            ("sortValues", Ty::Named(entry.into()))
+        };
+        let function = BuiltIn {
+            name: name.into(),
+            types: vec![("K", key), ("V", value), ("T", item)],
+            key: "value".into(),
+            at: span,
+        };
+        let params = [
+            ("map".to_string(), Ty::Map(types.clone())),
+            ("descending".into(), Ty::Bool),
+        ];
+        let modes = &[Mode::Mut, Mode::Value];
+        self.call_built_in(callee, function, (&params, modes, None), &args, span, out)?;
+        Ok(())
     }
 
     /// Takes the argument `by` out of the others and gives the field it names.
@@ -3790,8 +3902,8 @@ impl<'a> FnLower<'a> {
                         ty.clone(),
                     ));
                 }
-                if is_map_call(callee) {
-                    return self.map_call(callee, args, span, out);
+                if is_map_call(callee) || is_array_call(callee) {
+                    return self.collection_value(callee, args, span, out);
                 }
                 if reads_float(callee, self.scope.path) {
                     let params = [("text".into(), Ty::String)];
@@ -3805,11 +3917,6 @@ impl<'a> FnLower<'a> {
                 }
                 if is_string_call(callee) {
                     return self.string_call(callee, args, span, out);
-                }
-                if is_array_call(callee) {
-                    return self.array_call(callee, args, span, out)?.ok_or_else(|| {
-                        error(Code::NoValue, span, "`Array#push` returns no value")
-                    });
                 }
                 if is_print(callee) {
                     return Err(error(

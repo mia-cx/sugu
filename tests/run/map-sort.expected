@@ -1,0 +1,27 @@
+status 0
+--- stdout
+pear 1
+lime 1
+fig 2
+kiwi 2
+--
+fig 2
+kiwi 2
+lime 1
+pear 1
+--
+fig 9
+lime 1
+pear 1
+apple 0
+kiwi 5
+--
+apple fig kiwi lime pear
+-1 
+2 Al
+3 Bo Cy
+1 0.5
+3 0.5
+0 0.0
+2 0.0
+0

@@ -972,7 +972,7 @@ test "print the keys of a map in order" {
   has its name.
 - **Equal elements keep their order** in `sortBy`, in both directions. To sort by two fields,
   sort by the less important one first.
-- **`by:` takes a field** of the struct, or one inside it, such as `.person.age`. The dot
+- **`by:` takes a field** of the struct in `Array#sortBy`, or one inside it, such as `.person.age`. The dot
   stands for each element. The field must be an `Int`, `Float` or `String` that this module
   may read. The path can't lead through an array, a map or a payload. It is no value, so it
   can't be stored or given to a function of your own.

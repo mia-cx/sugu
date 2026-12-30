@@ -76,6 +76,28 @@ fn keys(map: &Map<K, V>) -> Array<K> {
     return move all
 }
 
+// The order of a map is the order in which its entries came in. So each one leaves and comes
+// back, in the new order. T is the type of a key here, and of an entry below.
+fn sortKeys(map: &mut Map<K, V>, descending: Bool) {
+    let all = keys(&map)
+    sortDown(&mut all, descending)
+    for key in &all {
+        map[key] = try Map#remove(&mut map, key) else continue
+    }
+}
+
+fn sortValues(map: &mut Map<K, V>, descending: Bool) {
+    let rows: Array<T> = []
+    for key, value in &map {
+        Array#push(&mut rows, T(key: key, value: value))
+    }
+    sortByDown(&mut rows, descending)
+    for row in &rows {
+        Map#remove(&mut map, row.key)
+        map[row.key] = row.value
+    }
+}
+
 // A heap needs no storage and is never slow, whatever the order was.
 fn sort(array: &mut Array<T>) {
     let size = Array#len(&array)
