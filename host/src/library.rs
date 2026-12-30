@@ -1,6 +1,7 @@
 //! Sugu's standard library. It ships inside the compiler as Sugu source, and a
 //! program contains only the modules it imports.
 
+use crate::gather::Gather;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -77,7 +78,7 @@ pub fn publish(files: &BTreeMap<Rc<str>, ast::File>) -> Interfaces {
 /// Parses the modules for interface publication or the library's own tests.
 pub fn files(modules: &[(&str, &str)]) -> BTreeMap<Rc<str>, ast::File> {
     let parsed = |(name, source): &(&str, &str)| (Rc::from(*name), parse(source));
-    modules.iter().map(parsed).collect()
+    modules.iter().map(parsed).gather()
 }
 
 /// Every module whose name is `name` or starts with it, such as `std`.
@@ -93,7 +94,7 @@ pub fn interfaces(name: &str) -> Vec<(&'static str, Interface)> {
                 published.remove(module).flatten().expect("published above"),
             )
         })
-        .collect()
+        .gather()
 }
 
 fn parse(source: &str) -> ast::File {
