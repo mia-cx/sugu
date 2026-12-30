@@ -23,7 +23,7 @@ struct Lane {
 const LANES: &[Lane] = &[
     Lane {
         name: "interpreter",
-        run: |case, _| sugu(&["run", &case.program]),
+        run: |case, _| sugu(&["run", "--interpret", &case.program]),
     },
     Lane {
         name: "native",

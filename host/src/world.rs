@@ -4,6 +4,8 @@ use std::rc::Rc;
 use sugu::interp::{Input, ReadFile, Trap, WriteFile};
 
 /// What the command line lets a program use.
+// Nobody reads it on a system without the generator.
+#[allow(dead_code)]
 pub struct World<'a> {
     pub arguments: &'a [Rc<str>],
     pub input: &'a mut Input,
@@ -14,6 +16,7 @@ pub struct World<'a> {
 }
 
 /// Why a program didn't start. Nothing of it ran, so something else can still run it.
+#[derive(Debug)]
 pub struct Refused(pub String);
 
 impl From<&str> for Refused {

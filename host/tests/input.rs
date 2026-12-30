@@ -31,10 +31,10 @@ impl Program {
         command
     }
 
-    /// The script, the native program and, if this build has it, the direct generator.
+    /// The interpreter, the native program and, if this build has it, the direct generator.
     fn lanes(&self) -> Vec<Command> {
         let mut script = self.sugu();
-        script.arg("./a.sg");
+        script.args(["--interpret", "./a.sg"]);
         let mut lanes = vec![script, Command::new(self.0.join("a"))];
         if cfg!(feature = "direct") {
             let mut direct = self.sugu();

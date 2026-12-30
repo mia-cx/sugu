@@ -672,7 +672,7 @@ def compare(sugu, folder, seed):
     path = folder / f"{seed}.sg"
     path.write_text(source)
     ends = []
-    for command in ("run", "direct"):
+    for command in ("--interpret", "direct"):
         try:
             ran = subprocess.run([sugu, command, path.name], cwd=folder, capture_output=True, timeout=20)
         except subprocess.TimeoutExpired:
@@ -695,7 +695,7 @@ def main():
     parser.add_argument("--seconds", type=float, default=30)
     parser.add_argument("--seed", type=int, help="try only this program")
     options = parser.parse_args()
-    subprocess.run(["cargo", "build", "--quiet", "-p", "sugu", "--features", "direct"], cwd=REPO, check=True)
+    subprocess.run(["cargo", "build", "--quiet", "-p", "sugu"], cwd=REPO, check=True)
     sugu = Path(os.environ.get("CARGO_TARGET_DIR", REPO / "target")).resolve() / "debug/sugu"
 
     counts, seed = Counter(), options.seed if options.seed is not None else random.randrange(10**9)

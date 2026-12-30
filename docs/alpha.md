@@ -12,10 +12,11 @@ Anything it does not list is rejected with a diagnostic.
 ```text
 sugu check [--json] PATH        check a program; print nothing on success
                                 (--no-cache checks every module again)
-sugu run PATH [ARGUMENT]...     check, then interpret the program
+sugu run PATH [ARGUMENT]...     check, then run the program
 sugu PATH [ARGUMENT]...         the same, when PATH ends in .sg or has a slash
 sugu --read FOLDER PATH ...     the same, and let it read the files in FOLDER
 sugu --write FOLDER PATH ...    the same, and let it write files there
+sugu --interpret PATH ...       the same, without generating machine code
                                 (also after `run`)
 sugu test [--json] PATH         run the tests in a file or package
 sugu test --faults [--json] PATH
@@ -1546,7 +1547,8 @@ A program ends with the status that `main` returns, or 0. See
 
 ```text
 source → lexer → parser → checker + lowering → typed IR → IR validator
-                                                            ├── interpreter (run, embedding)
+                                                            ├── direct generator → machine code (run)
+                                                            ├── interpreter (run, test, embedding)
                                                             └── C emitter → cc (emit c, build)
 ```
 
@@ -1564,7 +1566,12 @@ API.
   [call depth limit](#runtime-behavior) counts across modules without shared
   state.
 - The interpreter is the reference lane. Within the stated host resource and
-  output limits, the C backend must match its stdout, stderr, and exit status.
+  output limits, the C backend and the direct generator must match its stdout,
+  stderr, and exit status.
+- On Linux amd64 and Apple silicon, `sugu run` generates machine code in memory. It
+  refuses a program before anything runs if it can't, such as one with a function of more
+  than 16 parameters. Then the interpreter runs it, as it does on every other system and
+  with `--interpret`. A program that has started never starts again.
 - Generated C uses `__builtin_*_overflow` for checked arithmetic and never uses
   program text as a format string. String literals and the source path are
   emitted with octal escapes for every byte outside printable ASCII and for

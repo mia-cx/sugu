@@ -99,7 +99,7 @@ impl Program {
         let mut script = Command::new(env!("CARGO_BIN_EXE_sugu"));
         script
             .current_dir(&self.dir)
-            .args([self.option, "in", "./a.sg"]);
+            .args(["--interpret", self.option, "in", "./a.sg"]);
         script
     }
 
@@ -109,7 +109,7 @@ impl Program {
         native
     }
 
-    /// The script, the native program and, if this build has it, the direct generator.
+    /// The interpreter, the native program and, if this build has it, the direct generator.
     fn lanes(&self) -> Vec<Command> {
         let mut lanes = vec![self.script(), self.native()];
         if cfg!(feature = "direct") {
