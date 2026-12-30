@@ -485,7 +485,9 @@ class Writer:
             name = payload and self.new_name(inner, payload)
             if name:
                 inner[name] = payload, mode
-            arms.append((which, name, self.block(inner, returns, depth)))
+            # Often nothing happens without a value, as after an `if let` without `else`.
+            idle = which == "None" and random.random() < 0.4
+            arms.append((which, name, [] if idle else self.block(inner, returns, depth)))
             after |= self.gone
         self.gone = after
         return arms
@@ -908,6 +910,14 @@ def written(e):
                 for parameter, mode, value in arguments) + ")"
 
 
+def otherwise(body):
+    """The end of an `if` that does this in every other case."""
+    lines = [*map(line, body)]
+    if len(body) == 1 and lines[0].startswith("if "):
+        return f"}} else {lines[0]}"
+    return "\n".join(["} else {", *lines, "}"]) if body else "}"
+
+
 def line(statement):
     match statement:
         case "print", values:
@@ -921,7 +931,12 @@ def line(statement):
         case "show", name, ty:
             return "\n".join(shown(name, ty))
         case ("match" | "look") as kind, subject, _, arms:
-            lines = [f"match {written(subject) if kind == 'match' else '&' + text_of(subject)} {{"]
+            subject = written(subject) if kind == "match" else "&" + text_of(subject)
+            # `if let` is a match on an option with these arms, so either may stand here.
+            if [which for which, _, _ in arms] == ["Some", "None"] and int(arms[0][1][1:]) % 3:
+                (_, name, yes), (_, _, no) = arms
+                return "\n".join([f"if let Some({name}) = {subject} {{", *map(line, yes), otherwise(no)])
+            lines = [f"match {subject} {{"]
             for which, name, body in arms:
                 short = len(body) == 1 and body[0][0] in ("print", "assign", "call", "return", "match", "look", "if", "break", "continue")
                 inner = "\n".join(map(line, body))
@@ -940,7 +955,7 @@ def line(statement):
         case ("break" | "continue") as word,:
             return word
         case "if", condition, yes, no:
-            return "\n".join([f"if {written(condition)} {{", *map(line, yes), "} else {", *map(line, no), "}"])
+            return "\n".join([f"if {written(condition)} {{", *map(line, yes), otherwise(no)])
         case "each", name, mode, array, body:
             return "\n".join([f"for {name} in {mode}{text_of(array)} {{", *map(line, body), "}"])
         case "for", counter, start, end, body:

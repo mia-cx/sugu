@@ -590,7 +590,7 @@ class Writer:
         return value
 
     def choose(self, scope, depth):
-        """A `match` that looks at a value, copies it, takes it or gets it from a call."""
+        """A `match` or `if let` on a borrowed, copied, moved or returned value."""
         random, lines, first = self.random, [], []
         inner, given = dict(scope), ""
         wanted = random.choice(list(self.cases))
@@ -622,7 +622,8 @@ class Writer:
                 given, text = "&", f"&{text}"
         else:
             return []
-        cases = random.sample(self.cases[ty], len(self.cases[ty]))
+        if_let = ty.startswith("Option<") and random.random() < 0.5
+        cases = self.cases[ty] if if_let else random.sample(self.cases[ty], len(self.cases[ty]))
         named = random.randint(1, len(cases) - 1) if ty[0] == "E" and len(cases) > 1 and random.random() < 0.3 else len(cases)
         for at, (name, kind) in enumerate(cases[:named + 1]):
             known = dict(inner)
@@ -640,8 +641,17 @@ class Writer:
                 self.moved.append(first[0])
                 again = [f"{first[0]} = {self.fresh(known, first[1])}"]
                 self.moved.pop()
-            lines += [f"{header} => {{", *again, *self.block(known, depth - 1), "}"]
-        return [f"match {text} {{", *lines, "}"]
+            if if_let:
+                # Both branches must restore an owner needed outside the block.
+                if at and not first and random.random() < 0.5:
+                    break
+                start = f"if let {header} = {text} {{" if not at else "} else {"
+            else:
+                start = f"{header} => {{"
+            lines += [start, *again, *self.block(known, depth - 1)]
+            if not if_let:
+                lines.append("}")
+        return [*lines, "}"] if if_let else [f"match {text} {{", *lines, "}"]
 
     def assign(self, scope, text, ty):
         # A part can only be stored while the whole is there.
@@ -814,9 +824,14 @@ class Writer:
         return lines
 
     def leave(self, scope):
-        if self.returns == "status":
+        if self.returns in ("status", "status or error"):
             # Now and then it is out of range, which is a panic.
-            return f"return {self.random.choice([0, 0, 1, 3, 101, 255, 256, -1])}"
+            status = self.random.choice([0, 0, 1, 3, 101, 255, 256, -1])
+            if self.returns == "status":
+                return f"return {status}"
+            if self.random.random() < 0.4:
+                return f"return Err({self.expression(scope, 'String')})"
+            return f"return Ok({status})"
         if not self.returns:
             return "return"
         self.moving = True
@@ -909,9 +924,10 @@ class Writer:
             lines += self.function(n)
         # Ends normally, or at the limit for active calls.
         lines += ["fn deep(n: Int) {", "if n > 0 {", "deep(n - 1)", "}", "}"]
-        self.returns = "status" if random.random() < 0.3 else None
+        self.returns = random.choice([None, None, None, "status", "status or error"])
         takes = "args: Array<String>" if self.given is not None else ""
-        lines.append(f"fn main({takes}) -> Int {{" if self.returns else f"fn main({takes}) {{")
+        returns = {None: "", "status": " -> Int", "status or error": " -> Result<Int, String>"}
+        lines.append(f"fn main({takes}){returns[self.returns]} {{")
         scope = {"r0": "Row", "r1": "Row", "calls": "none"}
         if takes:
             scope["args"] = "Array<String>"
