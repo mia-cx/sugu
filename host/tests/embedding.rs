@@ -908,7 +908,7 @@ fn a_map_sorts_every_value_that_can_leave_it() {
     let runtime = Runtime::new();
     runtime.compile(&source(511)).unwrap();
     // An option of this struct is larger than any type may be.
-    let error = runtime.compile(&source(512)).unwrap_err().to_string();
+    let error = runtime.compile(&source(512)).err().unwrap().to_string();
     assert!(error.contains("Option takes 4104 bytes here"), "{error}");
 }
 
