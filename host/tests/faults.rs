@@ -264,6 +264,7 @@ test "long" {
 
 #[test]
 fn a_call_left_out_changes_nothing_about_the_other_list_functions() {
+    // Another operator on a line also moves what stands behind it.
     let source = "\
 fn total(xs: &mut Array<Int>) -> Int {
     Array#sort(&mut xs)
@@ -273,6 +274,19 @@ fn total(xs: &mut Array<Int>) -> Int {
 test \"adds the smallest again\" {
     let xs = [3, 1, 2]
     expect(total(&mut xs), 7)
+}
+
+fn less(xs: &Array<Int>) -> Bool {
+    return 6 < Array#sum(&xs) or Array#contains(&xs, 9)
+}
+
+test \"says whether it is more than six\" {
+    let xs = [3, 1, 2]
+    expect(less(&xs), false)
+    let more = [3, 4]
+    expect(less(&more), true)
+    let nine = [9, -9]
+    expect(less(&nine), true)
 }
 ";
     let dir = Folder::new("lists", &[("a.sg", source)]);
