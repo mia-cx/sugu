@@ -3,6 +3,10 @@
 /// Both outputs together may have this many bytes.
 pub const LARGEST_OUTPUT: usize = 16 << 20;
 
+/// All arguments together may have this many bytes, with one more for each. Neither Linux nor
+/// macOS starts a program with as many, so nobody has to copy them to find out.
+pub const MOST_ARGUMENTS: usize = 8 << 20;
+
 /// Why a program didn't run to its end. `std::process` knows these numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunError {

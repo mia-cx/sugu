@@ -470,3 +470,36 @@ fn a_file_that_this_user_cannot_run_is_no_program() {
     assert_eq!(output.status.code(), Some(2));
     assert!(text(&output.stderr).contains("is not a program"));
 }
+
+#[test]
+fn more_arguments_than_any_system_takes_cost_no_memory() {
+    // Each of them is the same text, so a list of them is small.
+    let source = r#"
+import std::process
+fn main() {
+    let text = "0123456789abcdef"
+    for i in 0..16 { text = text + text }
+    let args = ["-c", "echo started"]
+    for i in 0..4000 { Array#push(&mut args, text) }
+    match process#run("sh", move args) {
+        Ok(ran) => print(ran.stdout)
+        Err(reason) => match reason {
+            Failed => print("Failed")
+            else => print("wrong")
+        }
+    }
+}
+"#;
+    let program = Program::new("many", source);
+    for command in program.lanes() {
+        // 4 GB of copies would not fit into this.
+        let mut limited = Command::new("sh");
+        limited
+            .args(["-c", "ulimit -v 2000000; exec \"$@\"", "sh"])
+            .arg(command.get_program())
+            .args(command.get_args())
+            .current_dir(&program.0);
+        let output = limited.output().unwrap();
+        assert_eq!(text(&output.stdout), "Failed\n", "{command:?} {output:?}");
+    }
+}

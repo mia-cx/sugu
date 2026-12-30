@@ -139,6 +139,8 @@ pub(crate) fn unit(
         c.push_str(PROCESS_HEADERS);
         let most = crate::interp::LARGEST_OUTPUT;
         let _ = writeln!(c, "#define SUGU_LARGEST_OUTPUT {most}");
+        let most = crate::interp::MOST_ARGUMENTS;
+        let _ = writeln!(c, "#define SUGU_MOST_ARGUMENTS {most}");
         c.push_str(include_str!("process.c"));
     }
     if reads {

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use super::input;
-use super::programs::{LARGEST_OUTPUT, Ran, RunError};
+use super::programs::{LARGEST_OUTPUT, MOST_ARGUMENTS, Ran, RunError};
 
 /// Names that a script may use, each for one program that was found before it started.
 #[derive(Default)]
@@ -39,6 +39,9 @@ impl Programs {
             return Err(RunError::BadArgument);
         }
         let path = self.0.get(name).ok_or(RunError::NotAllowed)?;
+        if args.iter().map(|arg| arg.len() + 1).sum::<usize>() > MOST_ARGUMENTS {
+            return Err(RunError::Failed);
+        }
         let mut child = Command::new(path)
             .args(args)
             .stdin(Stdio::null())
