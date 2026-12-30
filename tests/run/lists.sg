@@ -82,18 +82,18 @@ fn main() {
     // Around the size of the runs that are sorted before the first merge.
     for count in 0..70 {
         let rows = makeRows(count)
-        Array#sortBy(&mut rows, by:.inner.price)
+        Array#sortBy(&mut rows, by: .inner.price)
         if not sorted(&rows) {
             print("wrong", count)
         }
     }
     let rows = makeRows(500)
-    Array#sortBy(&mut rows, by:.id)
+    Array#sortBy(&mut rows, by: .id)
     print(rows[499].id)
-    Array#sortBy(&mut rows, by:.inner.price)
+    Array#sortBy(&mut rows, by: .inner.price)
     print(sorted(&rows), rows[0].id, rows[499].id)
     // By two fields: the less important one first.
-    Array#sortBy(&mut rows, by:.inner.name)
+    Array#sortBy(&mut rows, by: .inner.name)
     print(rows[0].inner.name, rows[0].inner.price, rows[499].inner.name, rows[499].inner.price)
 
     let groups = [[3, 1, 2], [9, 8]]
