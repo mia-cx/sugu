@@ -168,7 +168,8 @@ into the runtime, since `call` holds it mutably.
 
 Scripts can affect the world only through registered host functions, the output
 buffers, the reader given to `set_input` and the function given to `set_files`. Both are
-trusted like a callback: they run on the calling thread and may block, and fuel doesn't count the wait. A failure to
+trusted like a callback: they run on the calling thread and may block, and fuel doesn't count the wait. A read that fails
+costs hardly any fuel either, even if the reader went through a large file first. A failure to
 read is a `Panic` with `cannot read input`. The runtime does not limit total process memory or wall-clock time and gives no
 process isolation, so do not treat it as a security boundary.
 

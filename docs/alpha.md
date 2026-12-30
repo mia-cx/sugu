@@ -1104,9 +1104,12 @@ sugu --read logs compare.sg monday.log tuesday.log
 - The size comes first. A file that is too large gives `TooLarge` even if it isn't UTF-8,
   and `NotText` means that the whole file was read.
 - The text counts toward the [memory limit](embedding.md#execution-limits) like a line of
-  input, whether it comes from a folder or from a host. When a file fits in the limit for
-  files but not in that one, the program panics with `out of memory`. In a test, the text
-  is the one in the map and takes nothing extra.
+  input, whether it comes from a folder or from a host. A script has 64 MiB for everything
+  it holds at once, and panics with `out of memory` beyond that. So a script that also
+  splits a file into lines can work with a few megabytes at a time. A native program is only
+  limited by the machine. In a test, the text is the one in the map and takes nothing extra.
+- Arguments are always UTF-8, so a program can't be given a file name that isn't. The `�`
+  that stands for wrong bytes only finds a file that has `�` in its name.
 
 #### Staying inside the folder
 
@@ -1124,6 +1127,9 @@ sugu --read logs compare.sg monday.log tuesday.log
 - `sugu --read FOLDER PATH` and `sugu run --read FOLDER PATH` allow one folder. The option
   comes before `PATH` and stands at most once. A folder that can't be opened stops the
   program before it starts, with status 2.
+- Nothing in a program can choose the folder, except its first line. `#!/usr/bin/env -S sugu
+  --read /` works when the file is started by its name, like any other command there. Look
+  at that line before you start a script from somebody else that way.
 - Without the option, a program whose `main` needs `FileRead` doesn't start. The message on
   stderr says how to allow it, and the status is 2.
 - A native program reads from the folder it was started in. All its arguments are its own,

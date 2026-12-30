@@ -27,7 +27,8 @@ static int sugu_open_file(sugu_str name, int *file) {
                 char target;
                 failed = error == ELOOP ? 1
                     : error == ENOENT ? 2
-                    : error == ENXIO && last ? 3
+                    /* A socket. macOS has its own word for it. */
+                    : (error == ENXIO || error == EOPNOTSUPP) && last ? 3
                     /* Linux says this about a link as well. */
                     : error == ENOTDIR && !last ? (readlinkat(folder, part, &target, 1) >= 0 ? 1 : 2)
                     : 6;

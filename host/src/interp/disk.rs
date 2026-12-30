@@ -13,6 +13,13 @@ unsafe extern "C" {
     fn readlinkat(folder: c_int, name: *const c_char, to: *mut c_char, size: usize) -> isize;
 }
 
+// A wrong number here would follow links without a word, so only checked ones count.
+#[cfg(not(any(
+    target_os = "macos",
+    all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))
+)))]
+compile_error!("check the numbers in this file for this target, then add it here");
+
 #[cfg(target_os = "macos")]
 mod flag {
     pub const NONBLOCK: i32 = 0x4;
@@ -36,7 +43,8 @@ mod flag {
     pub const LOOP: i32 = 40;
 }
 const NOTHING: i32 = 2; // ENOENT
-const NO_SUCH_DEVICE: i32 = 6; // ENXIO, for a socket
+/// What opening a socket gives: ENXIO, or EOPNOTSUPP on macOS.
+const A_SOCKET: i32 = if cfg!(target_os = "macos") { 102 } else { 6 };
 const NOT_A_FOLDER: i32 = 20; // ENOTDIR
 const NAME_TOO_LONG: i32 = if cfg!(target_os = "macos") { 63 } else { 36 };
 
@@ -65,6 +73,10 @@ impl Folder {
             if matches!(part, "" | "." | "..") {
                 return Err(FileError::Disallowed);
             }
+            // No name on disk is longer, and `folder.c` has room for this much.
+            if part.len() > 255 {
+                return Err(FileError::Missing);
+            }
             let part = CString::new(part).map_err(|_| FileError::Disallowed)?;
             let from = folder.as_ref().unwrap_or(&self.0);
             if parts.peek().is_some() {
@@ -75,7 +87,7 @@ impl Folder {
                 match error.raw_os_error() {
                     Some(flag::LOOP) => FileError::Disallowed,
                     Some(NOTHING | NAME_TOO_LONG) => FileError::Missing,
-                    Some(NO_SUCH_DEVICE) => FileError::NotAFile,
+                    Some(A_SOCKET) => FileError::NotAFile,
                     _ => FileError::Failed,
                 }
             })?);
