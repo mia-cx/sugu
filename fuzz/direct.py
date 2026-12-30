@@ -5,7 +5,7 @@
 
 Every program stays inside what the generator accepts today: functions that call each
 other and give a number, a boolean, text, a list of these or nothing, structs, borrows, all
-operators, everything in `String` except `join`, `if`, loops, `return` and `print`. Status, output
+operators, everything in `String` and `Array`, `if`, loops, `return` and `print`. Status, output
 and the place of a panic must be the same. The generator itself reports text that is still alive at the end.
 
 Every program ends. Loops have few rounds, and a row counts the calls it went through.
@@ -33,7 +33,7 @@ TOO_LARGE = (1, b"", b"sugu: error: direct generator stack frame exceeds 4080 by
 # What a list can hold.
 KINDS = ["Int", "Bool", "String"]
 # Parameters that take, lend or change a list or a single value.
-LENT = [f"{mode}Array<{kind}>" for kind in KINDS for mode in ("", "&", "&mut ")][::2] + ["&mut Int", "&mut String", "&String"]
+LENT = [f"{mode}Array<{kind}>" for kind in KINDS for mode in ("", "&", "&mut ")] + ["&mut Int", "&mut String", "&String"]
 # Empty, short, longer than a word of memory, and with characters of several bytes.
 TEXTS = ["", "a", "b", "ab", "0", "seventeen letters", "é", "日本", "👍", 'say \\"hi\\"\\n']
 # A call beyond this many returns at once.
@@ -310,7 +310,7 @@ class Writer:
     def parameters(self):
         """Up to 15, so some travel on the stack on both processors. A row that can be
         written is the only row."""
-        kinds = [self.random.choice(["Int", "Int", "Bool", "String", "&Row", *LENT]) for _ in range(self.random.randint(0, 15))]
+        kinds = [self.random.choice(["Int", "Int", "Bool", "String", "&Row"] * 2 + LENT) for _ in range(self.random.randint(0, 15))]
         if kinds and self.random.random() < 0.6:
             kinds = ["Int" if kind == "&Row" else kind for kind in kinds]
             kinds[self.random.randrange(len(kinds))] = "&mut Row"
@@ -323,7 +323,7 @@ class Writer:
 
     def with_result(self):
         random = self.random
-        kinds = random.choices(["Int", "Int", "Bool", "String", "String", *LENT], k=random.randint(0, 9))
+        kinds = random.choices(["Int", "Int", "Bool", "String", "String"] * 2 + LENT, k=random.randint(0, 9))
         if random.random() < 0.4:
             kinds.insert(random.randint(0, len(kinds)), "&mut Row")
         parameters, gives = {f"q{n}": kind for n, kind in enumerate(kinds)}, random.choice(["Int", "Bool", "String", "String", "Array<Int>", "Array<Bool>", "Array<String>"])
