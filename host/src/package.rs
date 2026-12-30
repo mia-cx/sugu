@@ -64,13 +64,45 @@ pub fn source_path(root: &Path, module: &str) -> PathBuf {
     path
 }
 
-/// Checks even files the entry point doesn't use yet.
-pub fn check(path: &Path, reuse: bool) -> Result<(), Error> {
-    if path.is_dir() {
-        let checks = reuse.then(Checks::open).flatten();
-        package(path, Purpose::Check, checks.as_ref())?;
+/// A cached interface omits private operations and implicit releases.
+/// Inspect the complete IR when the target has no allocator.
+fn require_no_alloc(root: &Path, program: &Program) -> Result<(), Error> {
+    let mut problems = Vec::new();
+    for (name, module) in &program.modules {
+        let errors: Vec<_> = module
+            .functions
+            .iter()
+            .filter(|(name, _)| lower::test_in(name).is_none())
+            .filter_map(|(_, f)| {
+                let span = f.allocation()?;
+                Some(Diagnostic::new(
+                    Code::NeedsAllocator,
+                    span,
+                    "owning, growing or freeing an array requires an allocator",
+                ))
+            })
+            .collect();
+        if !errors.is_empty() {
+            problems.push(Problem::Source(source_path(root, name), errors));
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
     } else {
-        file_with_tests(path, true)?;
+        Err(Error::Program(problems))
+    }
+}
+
+/// Checks even files the entry point doesn't use yet.
+pub fn check(path: &Path, reuse: bool, no_alloc: bool) -> Result<(), Error> {
+    let program = if path.is_dir() {
+        let checks = (reuse && !no_alloc).then(Checks::open).flatten();
+        package(path, Purpose::Check, checks.as_ref())?.program
+    } else {
+        file_with_tests(path, true)?.program
+    };
+    if no_alloc {
+        require_no_alloc(path, &program)?;
     }
     Ok(())
 }
@@ -130,9 +162,16 @@ pub fn compile(path: &Path) -> Result<Program, Error> {
 
 /// Prepares all reachable modules in link order. A checked module still
 /// needs lowering if its object is missing for this C compiler.
-pub fn build_inputs(path: &Path, reuse: bool) -> Result<Vec<(PathBuf, Unit)>, Error> {
-    if !path.is_dir() {
-        let program = compile_file(path)?;
+pub fn build_inputs(
+    path: &Path,
+    reuse: bool,
+    no_alloc: bool,
+) -> Result<Vec<(PathBuf, Unit)>, Error> {
+    if no_alloc || !path.is_dir() {
+        let program = compile(path)?;
+        if no_alloc {
+            require_no_alloc(path, &program)?;
+        }
         let units = program.modules.iter().map(|(name, module)| {
             let path = source_path(path, name);
             let interfaces = Default::default();

@@ -1,0 +1,32 @@
+move struct Tile {
+    width: Int
+    data: Array<Int>
+}
+
+fn grow(xs: &mut Array<Int>) -> Int {
+    Array#push(&mut xs, 4)
+    return 7
+}
+
+fn tiles() -> Array<Tile> {
+    let a = Tile(width: 2, data: [1, 2])
+    return [move a, Tile(width: 1, data: [3])]
+}
+
+fn main() {
+    let xs: Array<Int> = []
+    Array#push(&mut xs, 3)
+    Array#push(&mut xs, xs[0] + 1)
+    xs[2] = grow(&mut xs)
+    print(Array#remove(&mut xs, 0), xs[0], xs[1])
+    let rows = tiles()
+    print(rows[0].width, rows[1].data[0])
+    let first = Array#remove(&mut rows, 0)
+    print(Array#len(&rows), first.data[1], rows[0].width)
+    let old = replace(&mut rows, [])
+    print(Array#len(&old), Array#len(&rows))
+    let values = [0, 9]
+    print(values[Array#remove(&mut values, 0)])
+    old[0].data[0] = 8
+    print(old[0].data[0])
+}

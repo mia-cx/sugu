@@ -1,7 +1,7 @@
 # Sugu alpha
 
 > **Status:** `0.1.0-alpha.1`, an early alpha of the stage-zero host in `host/`.
-> It implements scalars, copyable structs and move-only structs from the [bootstrap language](bootstrap-language.md).
+> It implements scalars, structs and arrays from the [bootstrap language](bootstrap-language.md).
 > It cannot compile itself and has no regions or resources.
 
 This document is the contract for what the alpha accepts and how programs behave.
@@ -28,6 +28,14 @@ sugu --version                  print the version (also -V)
 
 `PATH` can be a single source file with any extension, or a
 [package directory](#packages). Try `cargo run -- run examples/bayer`.
+
+Pass `--no-alloc` to `check` or `build` for a target without an allocator.
+Both inspect function bodies again, including private functions in imported
+modules. `check` includes unused modules and still type-checks tests, which
+may use arrays even when the target has no allocator. `build` checks only
+the modules it compiles and leaves tests out. An array literal, a push or an
+owner that must free its storage needs an allocator. Reading a borrowed
+array does not. This checks Sugu operations, not the C library or the OS.
 
 For a package, `check` reads each file and reuses a successful check when
 the source text is unchanged, its imports still exist and the declarations
@@ -140,8 +148,8 @@ also reports at most one body error per function, in source order.
 ### Statement ends
 
 A newline ends a statement when it follows a token that can end one: an
-identifier, an integer or string literal, `true`, `false`, `return`, `)`, or `}`.
-Newlines inside parentheses never end a statement, so argument and parameter
+identifier, an integer or string literal, `true`, `false`, `return`, `)`, `]` or `}`.
+Newlines inside parentheses or square brackets never end a statement, so argument and parameter
 lists may span lines. Other newlines are ignored, so a line ending in `+`, `,`,
 `(`, `{`, or `=` continues on the next line.
 
@@ -170,11 +178,12 @@ Consequences:
 | `Int` | signed 32-bit integers, -2147483648 to 2147483647 |
 | `Bool` | `true`, `false` |
 | `String` | immutable UTF-8 text from string literals |
+| [`Array<T>`](#arrays) | an ordered, growable list of values of one type |
 | [Named struct](#structs) | one or more fields of any of these types, including structs |
 
 There are no implicit conversions. A function without `-> Type` returns no value;
 calls to it may only be used as statements. Other type names, including `I64`,
-`U8`, `Unit`, `Array`, `Option`, and `Result`, are rejected.
+`U8`, `Unit`, `Option`, and `Result`, are rejected.
 
 ### Structs
 
@@ -259,6 +268,65 @@ fn main() {
   again on every path back to the condition. A move in the condition also
   counts on the path out of the loop.
 
+### Arrays
+
+An `Array<T>` has one owner even when `T` can be copied. An element can be
+an `Int`, `Bool`, `String`, ordinary or move-only struct, or another array.
+A struct containing an array must say `move struct`. The nesting limit of
+32 counts arrays and structs together. There is no operation to copy an
+entire array yet.
+
+```sugu
+test "keep the last two" {
+    let xs: Array<Int> = []
+    Array#push(&mut xs, 3)
+    Array#push(&mut xs, xs[0] + 1)
+    Array#push(&mut xs, 5)
+    expect(Array#remove(&mut xs, 0), 3)
+    xs[0] = 7
+    expect(xs, [7, 5])
+    expect(Array#len(&xs), 2)
+}
+```
+
+- A literal evaluates its elements once, left to right. Without a declared
+  type, the first element gives the type. `[move a, move b]` takes both owners.
+  An empty `[]` needs a type from a typed `let`, assignment, parameter, field,
+  return type, enclosing array element type or the actual value in `expect`.
+- Use `move xs`, `&xs` or `&mut xs` at a call. A function with a mutable borrow
+  can replace the whole array. `replace(&mut xs, [])` returns the old array.
+- The built-in functions need no import. An import named `Array` needs
+  another name, as in `import Array as lists`. `Array#len(&xs)` gives the number
+  of elements as an `Int`. `Array#push(&mut xs, value)` adds one at the end.
+  `Array#remove(&mut xs, i)` returns the element at `i` and shifts the rest
+  down one position, keeping them in order.
+- Later arguments may read the array before the operation runs.
+  `Array#remove(&mut xs, Array#len(&xs) - 1)` takes the last element.
+  `Array#push(&mut xs, xs[0])` copies the first element before any growth
+  and works only for a copyable element.
+- Indices start at zero. Reading, writing or removing outside the array
+  panics with `index out of range`, including for negative indices.
+  Reading `xs[i]` copies a copyable element, including a whole struct.
+  You may read a copyable field such as `tiles[i].spot.x` even if the tile
+  itself cannot be copied. To take ownership of an element, remove it.
+  You cannot borrow an element or move it out by index.
+  A read uses the array as it stands after evaluating the indices.
+- In `xs[i] = value`, evaluate the index once, then the new value. Check the
+  index and write to the array as it stands after both, even if it grew or
+  shrank through a call such as `xs[i()] = f(&mut xs)`. The new value
+  replaces the old one before its storage is freed. The same order applies
+  when writing a field, as in `tiles[i].spot.x = 3`.
+- `expect(xs, [1, 2])` reads the array without taking it. If there are three
+  elements, the message is `length: expected 2, got 3`. When the
+  lengths match, the first difference names the index, such as `[1].spot.x`.
+- Replacing or discarding an array frees its storage and all the elements
+  it still owns. Local owners are released when their block ends, including on
+  an early return. A move hands this duty to the recipient. The interpreter
+  also releases every initialized owner when a call fails. A native panic
+  ends the process.
+- An array holds at most 2,147,483,647 elements. A request that exceeds this
+  limit or cannot obtain storage panics with `out of memory`.
+
 ### Grammar
 
 ```ebnf
@@ -271,12 +339,13 @@ fn_decl   = [ "export" ] "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
 params    = param { "," param } [ "," ] ;
 param     = IDENT ":" [ mode ] type ;
 mode      = "&" [ "mut" ] ;
-type      = [ IDENT "::" ] IDENT ;
+type      = [ IDENT "::" ] IDENT | "Array" "<" type ">" ;
 
 block     = "{" { stmt END } "}" ;          (* END: a statement-ending newline, or before "}" *)
 stmt      = let | assign | if | while | return | expr ;
 let       = "let" IDENT [ ":" type ] "=" expr ;
-assign    = IDENT { "." IDENT } "=" expr ;
+assign    = IDENT { selector } "=" expr ;
+selector  = "." IDENT | "[" expr "]" ;
 if        = "if" expr block [ "else" ( block | if ) ] ;
 while     = "while" expr block ;
 return    = "return" [ expr ] ;
@@ -288,8 +357,9 @@ not       = "not" not | compare ;
 compare   = sum [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) sum ] ;
 sum       = product { ( "+" | "-" ) product } ;
 product   = unary { ( "*" | "/" | "%" ) unary } ;
-unary     = "-" unary | "move" IDENT | primary { "." IDENT } ;
-primary   = INT | STRING | "true" | "false" | IDENT | call | "(" expr ")" ;
+unary     = "-" unary | "move" IDENT | primary { selector } ;
+primary   = INT | STRING | "true" | "false" | IDENT | call | array | "(" expr ")" ;
+array     = "[" [ expr { "," expr } [ "," ] ] "]" ;
 call      = [ IDENT ( "#" | "::" ) ] IDENT "(" [ args ] ")" ;
 args      = arg { "," arg } [ "," ] ;
 arg       = [ IDENT ":" ] [ mode ] expr ;
@@ -323,16 +393,17 @@ test "half rounds towards zero" {
 failure with its place and both values, and exits with 1 if there is one. A file or
 package that is only tested needs no `main`.
 
-- `expect(actual, expected)` compares two values of one type, a struct field by field. The
+- `expect(actual, expected)` compares two values of one type, a struct field by field
+  and an array by length, then element by element. The
   test ends at the first difference and names the full field path, such as `to.x`.
   Checking a variable or field this way leaves its owner in place.
-- The expected value must be written out: a number, text, `true`, `false`, or a struct made
+- The expected value must be written out: a number, text, `true`, `false`, or a struct or array made
   of those. To check something that has no single answer, compare it yourself, as in
   `expect(sum == total, true)`.
 - A test without an `expect` is an error. One that finishes without reaching an `expect`
   fails.
 - Each test runs alone in the interpreter, reaches nothing outside the program, and is
-  stopped after 10,000,000 statements and loop rounds. A panic or a stop fails that test
+  has 10,000,000 [units of fuel](embedding.md#execution-limits). A panic or a stop fails that test
   only. What a test prints is shown when it fails, up to 16 KB.
 - `check` also checks tests. `run`, `build`, `emit c`, `interface` and embedded scripts
   leave them out.
@@ -528,12 +599,14 @@ the panic is written to stdout first.
 | --- | --- |
 | `integer overflow` | `+ - *`, unary `-`, or `/` produced a result outside `Int` |
 | `division by zero` | `/` or `%` with a zero divisor |
+| `index out of range` | an index was negative or at least the length of the array |
 | `call depth limit exceeded` | a call would make more than 10000 calls active at once, counting `main` |
 | `out of stack space` | active calls with large variables would use more memory than there is for calls |
+| `out of memory` | an array could not grow within the element or memory limit |
 
-The first two always happen at the same point in the interpreter and in native programs,
-and the third does unless the stack is smaller than usual. The last one doesn't, because
-each measures its own memory:
+Arithmetic and index errors happen at the same point in both backends.
+The call depth limit agrees unless the stack is smaller than usual.
+Memory limits depend on how each backend stores values.
 
 - A native program may use three quarters of the stack it starts with, usually 8 MB. Half
   of that goes first to calls of small functions, whose variables take up to 128 bytes, and
@@ -541,10 +614,13 @@ each measures its own memory:
   Functions with larger variables share the rest, and can call others only if the stack is
   at least 256 KB.
 - The interpreter keeps calls on the heap, and all active calls may take 64 MB together.
+  Live array storage has a separate 64 MiB limit, which a host can change with
+  [`set_heap_limit`](embedding.md#execution-limits).
 
 A struct takes at most 4,096 bytes, and the variables, intermediate values and passed
-arguments of one function at most 65,536. Tests have no such limit. An `Int` takes 4 bytes, a `Bool` 1 and a `String`
-16. Pass a large struct with `&` to avoid the copy. An infinite loop runs forever in both.
+arguments of one function at most 65,536. Tests have no such limit. An `Int` takes 4 bytes, a `Bool` 1
+and a `String` or `Array<T>` 16 on 64-bit targets, excluding the data they point to.
+Pass a large struct with `&` to avoid the copy.
 
 A program that returns from `main` exits with status 0. Write errors on stdout
 are not part of the portable contract: the interpreter reports one as an error
@@ -582,7 +658,7 @@ API.
 
 ## Not in this alpha
 
-Enums, `match`, arrays, maps, `Option`, `Result`, `try`, explicit `panic`,
+Enums, `match`, maps, `Option`, `Result`, `try`, explicit `panic`,
 `for`, `break`, `continue`, default arguments, string operations, `I64`, `U8`,
 floats, barrel modules, inline paths such as `net::http#listen()`, regions, resources,
 closures, generics, async, the JavaScript backend, and token, AST, or IR dumps.

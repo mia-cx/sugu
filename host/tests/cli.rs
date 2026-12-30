@@ -131,6 +131,76 @@ fn building_cannot_destroy_the_input_program() {
 }
 
 #[test]
+#[cfg(target_os = "linux")]
+fn native_arrays_free_every_buffer_and_report_growth_failure_at_the_literal() {
+    let fixture = Fixture::new(include_str!("../../tests/run/array-cleanup.sg"));
+    let emitted = Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .args(["emit", "c"])
+        .arg(&fixture.source)
+        .output()
+        .unwrap();
+    success(&emitted);
+    // At most two buffers survive from the last edit. During the next edit
+    // we hold the outer array, its two rows and one replacement or spare.
+    let prefix = r#"
+#include <stdlib.h>
+static int live, peak;
+static void *grow(void *old, size_t bytes) {
+    if (getenv("FAIL_GROW")) return NULL;
+    if (!old && ++live > peak) peak = live;
+    return realloc(old, bytes);
+}
+static void release(void *old) {
+    if (old) --live;
+    free(old);
+}
+#define realloc grow
+#define free release
+#define main run_sugu
+"#;
+    let suffix = r#"
+#undef main
+int main(void) {
+    int status = run_sugu();
+    return status || live || !peak || peak > 6;
+}
+"#;
+    let source = fixture.directory.join("arrays.c");
+    let program = fixture.directory.join("arrays");
+    fs::write(
+        &source,
+        [prefix.as_bytes(), &emitted.stdout, suffix.as_bytes()].concat(),
+    )
+    .unwrap();
+    let built = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+        .args(["-std=c11", "-O1", "-fsanitize=address", "-no-pie"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&program)
+        .output()
+        .unwrap();
+    success(&built);
+    let result = Command::new(&program)
+        .env("ASAN_OPTIONS", "detect_leaks=1")
+        .output()
+        .unwrap();
+    success(&result);
+    assert_eq!(result.stdout, b"2000 4\n");
+    let failed = Command::new(program)
+        .env("FAIL_GROW", "1")
+        .output()
+        .unwrap();
+    assert_eq!(failed.status.code(), Some(101), "{failed:?}");
+    assert_eq!(
+        String::from_utf8(failed.stderr).unwrap(),
+        format!(
+            "panic: out of memory\n  at {}:6:17\n",
+            fixture.source.display()
+        )
+    );
+}
+
+#[test]
 fn emitted_c_works_under_optimization_and_undefined_behavior_checks() {
     // Proves the emitted artifact itself works independently of the build command.
     let fixture = Fixture::new(

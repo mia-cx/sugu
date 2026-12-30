@@ -71,7 +71,7 @@ impl Package {
 
     fn run_native(&self) -> Output {
         let exe = self.0.join("program");
-        let inputs = package::build_inputs(&self.0, false).unwrap();
+        let inputs = package::build_inputs(&self.0, false, false).unwrap();
         assert!(native::build(&inputs, &exe, false).unwrap());
         Command::new(exe).output().unwrap()
     }

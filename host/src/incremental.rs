@@ -118,7 +118,7 @@ impl Checks {
         // A field type must exist even when no function constructs its owner.
         for def in module.structs.values() {
             for (_, ty) in &def.fields {
-                if let Ty::Struct(child) = ty
+                if let Ty::Struct(child) = ty.base()
                     && child.module.as_ref() != name
                 {
                     used.insert(child.fingerprint);
@@ -134,7 +134,7 @@ impl Checks {
             }
             let locals = function.locals.iter().map(|local| &local.ty);
             for ty in locals.chain(&function.ret) {
-                if let Ty::Struct(def) = ty
+                if let Ty::Struct(def) = ty.base()
                     && def.module.as_ref() != name
                 {
                     // This type can arrive through another module's return

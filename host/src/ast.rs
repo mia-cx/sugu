@@ -116,6 +116,8 @@ pub enum ExprKind {
     Str(String),
     Var(String, usize),
     Move(String),
+    Array(Vec<Expr>),
+    Index(Box<Expr>, Box<Expr>),
     Field(Box<Expr>, String),
     Neg(Box<Expr>),
     Not(Box<Expr>),
@@ -130,6 +132,8 @@ pub enum ExprKind {
 
 /// A local name, imported function (`m#f`) or imported type (`m::T`).
 pub struct Callee {
+    /// Number of enclosing Array types. Zero for a call.
+    pub arrays: usize,
     pub is_type: bool,
     pub qualifier: Option<(String, Span)>,
     pub name: String,

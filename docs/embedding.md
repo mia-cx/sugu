@@ -41,6 +41,7 @@ successful call afterwards. Run it from `host/` with
 | `runtime.compile(source)` | Checks source into a `Script`, or returns `CompileError`. |
 | `runtime.call(&script, name, &args)` | Calls a script function; returns `Option<Value>` or `CallError`. |
 | `runtime.set_fuel(n)` | Sets the fuel each later call starts with. |
+| `runtime.set_heap_limit(bytes)` | Sets the array storage budget for each later call. |
 | `runtime.take_output()` | Returns and clears the text `print` has written. |
 
 `Value` is `Int(i32)`, `Bool(bool)`, or `String(String)`, with `From`
@@ -50,8 +51,8 @@ return type returns `None`. Returned strings are owned by the caller.
 ### Libraries
 
 `compile` accepts a library of structs and functions with no required `main`.
-Scripts can use structs and borrows internally. The host can only pass and
-receive scalar values. A direct call taking a borrow or returning a struct
+Scripts can use structs, arrays and borrows internally. The host can only pass and
+receive scalar values. A direct call taking a borrow or returning a struct or array
 fails with `CallError::Arguments` before the body runs.
 `main` is an ordinary function name there. The CLI still requires
 `fn main()`.
@@ -92,7 +93,7 @@ when there is one certain edit. `CompileError::Internal` reports a compiler bug.
 | `UnknownFunction` | The script has no function by that name. | No |
 | `Arguments` | Wrong argument count or types, or a struct result. | No |
 | `ForeignScript` | Another runtime compiled the script. | No |
-| `Panic { message, span, module }` | `integer overflow`, `division by zero`, `call depth limit exceeded`, or `out of stack space`. | Yes |
+| `Panic { message, span, module }` | `integer overflow`, `division by zero`, `index out of range`, `call depth limit exceeded`, `out of memory` or `out of stack space`. | Yes |
 | `OutOfFuel` | The call used up its fuel. | Yes |
 | `Host { function, message, span }` | A host function returned `Err`. | Yes |
 
@@ -112,9 +113,10 @@ fuel bounds how many lines one call can print.
 
 | Limit | Default | Notes |
 | --- | --- | --- |
-| Fuel | 1,000,000 per call | One unit per IR statement executed and per loop iteration. Configurable. |
+| Fuel | 1,000,000 per call | One unit per IR statement executed and per loop iteration. Removing an element costs one extra unit for each group of up to 64 elements shifted. Configurable. |
 | Call depth | 10,000 active calls | The language's limit, counting the entry call and host calls. Not configurable. |
 | Call memory | 64 MB | What the variables of all active calls take together. Not configurable. |
+| Array storage | 64 MiB per call | Capacity of all live arrays, including nested arrays. Configurable. |
 
 - **Fuel** is deterministic: the same script, arguments, and host results use
   the same fuel and fail at the same point, including loops whose conditions
@@ -123,6 +125,11 @@ fuel bounds how many lines one call can print.
   host callback runs. `set_fuel(0)` fails any call that executes a statement;
   `set_fuel(u64::MAX)` is effectively unlimited, so an infinite loop runs
   until it exhausts that budget or execution is terminated externally.
+- **Array storage** counts capacity in interpreter bytes, including space for
+  each element's fields. Removing an element keeps the outer capacity.
+  Replacing an array needs room for both versions until the new one is ready.
+  Growth beyond the budget fails with `CallError::Panic` and `out of memory`.
+  The interpreter frees all arrays even if the call fails or runs out of fuel.
 - **Call depth** past the limit is `CallError::Panic` with
   `call depth limit exceeded`, as in the CLI.
 - **Host stack.** The interpreter keeps calls and nested blocks in heap
@@ -145,7 +152,7 @@ a host that catches the panic can keep using it. Callbacks cannot call back
 into the runtime, since `call` holds it mutably.
 
 Scripts can affect the world only through registered host functions and
-`print`. The runtime does not limit memory or wall-clock time and gives no
+`print`. The runtime does not limit total process memory or wall-clock time and gives no
 process isolation, so do not treat it as a security boundary.
 
 `Runtime` and `Script` are not `Send`: callbacks may capture `Rc` state, and
@@ -157,4 +164,4 @@ thread.
 Modules and imports, resources, typed call entry points (`call`
 takes `&[Value]`), host functions with more than four parameters,
 reentrant callbacks, async or suspended execution, hot reloading, a JIT, and
-memory or time budgets.
+total process memory or wall-clock time budgets.
