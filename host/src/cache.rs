@@ -175,8 +175,12 @@ const WORKSPACE: &str = "sugu-";
 /// Whether a build outside the cache might use a folder of this name.
 #[cfg(unix)]
 pub(crate) fn is_workspace(name: &str) -> bool {
-    let number = name.strip_prefix(WORKSPACE);
-    number.is_some_and(|n| n.len() == 32 && n.bytes().all(|b| b.is_ascii_hexdigit()))
+    // Some disks don't tell capital letters apart.
+    let Some((start, number)) = name.split_at_checked(WORKSPACE.len()) else {
+        return false;
+    };
+    let hexadecimal = number.len() == 32 && number.bytes().all(|b| b.is_ascii_hexdigit());
+    hexadecimal && start.eq_ignore_ascii_case(WORKSPACE)
 }
 
 fn unique(parent: &Path) -> io::Result<PathBuf> {

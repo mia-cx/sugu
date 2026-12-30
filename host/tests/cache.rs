@@ -340,9 +340,14 @@ fn another_compiler_header_or_option_compiles_everything_again() {
     }
 
     // Nothing is kept with folders that only the environment names.
-    for name in ["CPATH", "C_INCLUDE_PATH"] {
+    let folder = headers.display().to_string();
+    for (name, value) in [
+        ("CPATH", folder.clone()),
+        ("C_INCLUDE_PATH", folder.clone()),
+        ("CCC_OVERRIDE_OPTIONS", format!("+-I{folder}")),
+    ] {
         let by_environment = |command: &mut Command| {
-            command.env(name, &headers);
+            command.env(name, &value);
         };
         assert_eq!(project.build(by_environment), all, "{name}");
         assert_eq!(project.build(by_environment), all, "{name}");

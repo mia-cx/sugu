@@ -179,11 +179,13 @@ impl Compiler {
     /// A script may call anything. Never start one speculatively. And in folders that only
     /// the environment names, a file can change between asking and compiling.
     fn cacheable_program(&self) -> Option<PathBuf> {
-        const SEARCHED: [&str; 4] = [
+        const SEARCHED: [&str; 6] = [
             "CPATH",
             "C_INCLUDE_PATH",
             "COMPILER_PATH",
             "GCC_EXEC_PREFIX",
+            "CCC_OVERRIDE_OPTIONS",
+            "SDKROOT",
         ];
         if SEARCHED.iter().any(|name| env::var_os(name).is_some()) {
             return None;

@@ -78,6 +78,8 @@ pub struct Folder {
     folder: OwnedFd,
     /// The numbers of this folder and of those that it lies in, if the way there is open.
     above: Option<Vec<Number>>,
+    /// Whether it belongs to a build.
+    workspace: bool,
 }
 
 /// The disk and the number on it, by which the system knows a folder under any name.
@@ -97,7 +99,12 @@ impl Folder {
             .custom_flags(flags)
             .open(&path)?;
         let this = number(&folder.metadata()?);
-        let above = path.as_ref().canonicalize().and_then(|path| {
+        let path = path.as_ref().canonicalize();
+        let workspace = path.as_ref().is_ok_and(|path| {
+            let mut parts = path.iter().filter_map(|part| part.to_str());
+            parts.any(crate::cache::is_workspace)
+        });
+        let above = path.and_then(|path| {
             let above = path.ancestors().map(|path| Ok(number(&path.metadata()?)));
             above.chain([Ok(this)]).collect::<io::Result<_>>()
         });
@@ -106,6 +113,7 @@ impl Folder {
         Ok(Self {
             folder: folder.into(),
             above,
+            workspace,
         })
     }
 
@@ -131,7 +139,7 @@ impl Folder {
         }
         let mut passed = self.above.clone().ok_or(WriteError::Failed)?;
         // Without a safe cache, a build links what lies in such a folder.
-        if name.split('/').any(crate::cache::is_workspace) {
+        if self.workspace || name.split('/').any(crate::cache::is_workspace) {
             return Err(WriteError::Disallowed);
         }
         let reached = self.reach(name, Some(&mut passed));

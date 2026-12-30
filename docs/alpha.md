@@ -107,8 +107,10 @@ The unfinished parts of a build lie in the cache as well, also with `--no-cache`
 temporary folder if the cache can't be used. A build that was stopped can leave some, and a
 build on a later day removes them.
 
-With `CPATH`, `C_INCLUDE_PATH`, `COMPILER_PATH` or `GCC_EXEC_PREFIX` set, no object is reused
-or kept, because what they lead to can change at any moment.
+With `CPATH`, `C_INCLUDE_PATH`, `COMPILER_PATH`, `GCC_EXEC_PREFIX`, `CCC_OVERRIDE_OPTIONS` or
+`SDKROOT` set, no object is reused or kept, because what they lead to can change at any
+moment. Sugu can't protect a build from what these variables and `LIBRARY_PATH` name, so
+point none of them at a folder that a script may write to.
 
 A `CC` that is a script gets no cache. If yours is another kind of wrapper that changes
 its own options, pass `--no-cache`.
