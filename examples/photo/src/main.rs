@@ -165,6 +165,67 @@ mod tests {
     }
 
     #[test]
+    fn half_the_size_of_a_transparent_picture_matches_the_engine() {
+        use ditherette_wasm::spec::contract::request::{
+            Output, ResizePolicy, ResizeRequest, Source,
+        };
+        use ditherette_wasm::spec::coverage::resize::resize;
+
+        let (width, height) = (512, 256);
+        let mut pixels = noise(width as usize * height as usize * 4);
+        // Many hidden and barely visible pixels, where the rounding matters most.
+        for (at, pixel) in pixels.chunks_exact_mut(4).enumerate() {
+            pixel[3] = match at / 2 % 4 {
+                0 => 0,
+                1 => pixel[3] % 3,
+                2 => 255,
+                _ => pixel[3],
+            };
+        }
+        let source = Source {
+            width,
+            height,
+            data: &pixels,
+        };
+        let expected = resize(ResizeRequest {
+            version: 1,
+            source,
+            output: Output {
+                width: width / 2,
+                height: height / 2,
+                resize: ResizePolicy::Area {},
+            },
+        })
+        .unwrap();
+        let got = plugin::shrink(include_str!("../half.sg"), &pixels, width).unwrap();
+        assert_eq!((got.0, got.1), (width / 2, height / 2));
+        // The engine rounds its products of colour and alpha to 32 bits. So where the exact
+        // average lies in the middle between two bytes, it can take the lower one.
+        let mut ties = 0;
+        let stride = width as usize * 4;
+        for (at, (got, want)) in got.2.iter().zip(expected.data()).enumerate() {
+            if got == want {
+                continue;
+            }
+            let (pixel, channel) = (at / 4, at % 4);
+            assert_ne!(channel, 3, "alpha of pixel {pixel}: {got} for {want}");
+            let (x, y) = (pixel % (stride / 8), pixel / (stride / 8));
+            let four = [0, 4, stride, stride + 4].map(|part| y * 2 * stride + x * 8 + part);
+            let all: u32 = four.iter().map(|&at| u32::from(pixels[at + 3])).sum();
+            let color = |&at: &usize| u32::from(pixels[at + channel]) * u32::from(pixels[at + 3]);
+            let sum: u32 = four.iter().map(color).sum();
+            assert_eq!(
+                2 * sum,
+                (2 * u32::from(*want) + 1) * all,
+                "pixel {pixel}: {got} for {want}"
+            );
+            assert_eq!(*got, want + 1);
+            ties += 1;
+        }
+        assert!(ties < got.2.len() / 50, "{ties} ties");
+    }
+
+    #[test]
     fn hidden_colours_never_show_at_an_edge() {
         let half = |pixels: &[u8], width| {
             plugin::shrink(include_str!("../half.sg"), pixels, width).unwrap()
@@ -176,8 +237,9 @@ mod tests {
         // Weighted by 1 to 3: (100 * 60 + 20 * 180) / 240.
         let soft = [[100, 0, 0, 60], [20, 0, 0, 180]].concat();
         assert_eq!(half(&soft, 2), (1, 1, vec![40, 0, 0, 120]));
-        let nothing = [hidden, [0, 0, 255, 0]].concat();
-        assert_eq!(half(&nothing, 2), (1, 1, vec![0, 128, 128, 0]));
+        // An alpha that rounds to nothing keeps no colour.
+        let almost = [[9, 9, 9, 1], hidden, hidden, hidden].concat();
+        assert_eq!(half(&almost, 2), (1, 1, vec![0; 4]));
     }
 
     #[test]

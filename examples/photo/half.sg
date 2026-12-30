@@ -14,21 +14,18 @@ fn shrink(top: Array<Int>, bottom: Array<Int>) -> Array<Int> {
         let b = top[r + 3]
         let c = bottom[l + 3]
         let d = bottom[r + 3]
-        let alpha = a + b + c + d
-        let all = alpha
-        if alpha == 0 {
-            // Nothing shows here, so all four count the same.
-            a = 1
-            b = 1
-            c = 1
-            d = 1
-            all = 4
-        }
+        let all = a + b + c + d
+        let alpha = (all + 2) / 4
         for i in 0..3 {
-            let sum = top[l + i] * a + top[r + i] * b + bottom[l + i] * c + bottom[r + i] * d
-            Array#push(&mut row, (sum + all / 2) / all)
+            let color = 0
+            // Where nothing shows, the colour is black.
+            if alpha > 0 {
+                let sum = top[l + i] * a + top[r + i] * b + bottom[l + i] * c + bottom[r + i] * d
+                color = (sum + all / 2) / all
+            }
+            Array#push(&mut row, color)
         }
-        Array#push(&mut row, (alpha + 2) / 4)
+        Array#push(&mut row, alpha)
     }
     return move row
 }

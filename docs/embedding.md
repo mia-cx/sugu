@@ -289,9 +289,10 @@ target/release/photo photo.jpg small.png --half half.sg --plugin bayer.sg 700
 
 The host calls `shrink(top: Array<Int>, bottom: Array<Int>) -> Array<Int>` once for every two
 rows. The first result decides the new width, and all others must agree. An odd height gives
-the last row twice. For an opaque picture with even sides, the plugin gives the same bytes as
-Ditherette. Ditherette averages colour and alpha apart, so a hidden colour can show at a soft
-edge. The plugin counts each colour by its alpha instead.
+the last row twice. Each colour counts by its alpha, so a hidden colour never shows at a soft
+edge. For even sides, the plugin gives the same bytes as Ditherette's `coverage` resize. Only
+where a transparent picture has an average exactly between two bytes, it can be one higher. The engine in `poster.sg` uses the older one, which averages colour
+and alpha apart.
 
 Run `cargo test --release` in the same folder to compare all 524,288 bytes
 of eight Bayer results with Ditherette before palette matching. The [row
