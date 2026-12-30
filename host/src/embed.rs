@@ -133,6 +133,7 @@ impl Runtime {
     /// statement and loop iteration costs one unit. Removing an element
     /// costs one more per group of up to 64 elements shifted. Copying an
     /// array costs one more per element and per field, including nested fields.
+    /// Copying a struct of more than 8 values costs one more per 8 further ones.
     /// Building, comparing, printing or exporting text costs one per started
     /// 64 bytes. Joining strings also costs one per part.
     pub fn set_fuel(&mut self, fuel: u64) {

@@ -495,6 +495,7 @@ impl<'a> Interp<'a, '_> {
                     tag,
                     payloads,
                 } => {
+                    copying(locals, [value], &mut self.env.fuel)?;
                     let Value::Variant { ok, value } =
                         consume(&mut self.locals, base, &call.function.strings, *value)
                     else {
@@ -518,6 +519,7 @@ impl<'a> Interp<'a, '_> {
                     compare(a, b, ty, field, &mut self.env, span.at(origin))?;
                 }
                 Stmt::Push { place, value, span } => {
+                    copying(locals, [value], &mut self.env.fuel)?;
                     let path = locals.indices(place, origin)?;
                     let value = consume(&mut self.locals, base, &call.function.strings, *value);
                     let root = slot_mut(&mut self.locals, base + place.root);
@@ -570,38 +572,52 @@ impl<'a> Interp<'a, '_> {
                             array.items.remove(index)
                         }
                         Rvalue::Use(op) => {
+                            copying(locals, [op], &mut self.env.fuel)?;
                             consume(&mut self.locals, base, &call.function.strings, *op)
                         }
-                        Rvalue::Variant { ok, value, .. } => Value::Variant {
-                            ok: *ok,
-                            value: value.map(|op| {
-                                Box::new(consume(
-                                    &mut self.locals,
-                                    base,
-                                    &call.function.strings,
-                                    op,
-                                ))
-                            }),
-                        },
-                        Rvalue::Struct { fields, .. } => Value::Struct(
-                            fields
-                                .iter()
-                                .map(|op| {
-                                    consume(&mut self.locals, base, &call.function.strings, *op)
-                                })
-                                .collect(),
-                        ),
+                        Rvalue::Field(place) => {
+                            let value = locals.project(place, origin)?;
+                            spend(&mut self.env.fuel, price(value))?;
+                            value.clone()
+                        }
+                        Rvalue::Variant { ok, value, .. } => {
+                            copying(locals, value, &mut self.env.fuel)?;
+                            Value::Variant {
+                                ok: *ok,
+                                value: value.map(|op| {
+                                    Box::new(consume(
+                                        &mut self.locals,
+                                        base,
+                                        &call.function.strings,
+                                        op,
+                                    ))
+                                }),
+                            }
+                        }
+                        Rvalue::Struct { fields, .. } => {
+                            copying(locals, fields, &mut self.env.fuel)?;
+                            Value::Struct(
+                                fields
+                                    .iter()
+                                    .map(|op| {
+                                        consume(&mut self.locals, base, &call.function.strings, *op)
+                                    })
+                                    .collect(),
+                            )
+                        }
                         _ => rvalue(locals, value, origin)?,
                     };
                     *slot_mut(&mut self.locals, base + *dst) = result;
                 }
                 Stmt::SetField { place, value } => {
+                    copying(locals, [value], &mut self.env.fuel)?;
                     let path = locals.indices(place, origin)?;
                     let value = consume(&mut self.locals, base, &call.function.strings, *value);
                     let root = slot_mut(&mut self.locals, base + place.root);
                     *root.project_mut(&path) = value;
                 }
                 Stmt::Replace { dst, place, next } => {
+                    copying(locals, [next], &mut self.env.fuel)?;
                     let path = locals.indices(place, origin)?;
                     let value = consume(&mut self.locals, base, &call.function.strings, *next);
                     let root = slot_mut(&mut self.locals, base + place.root);
@@ -670,6 +686,7 @@ impl<'a> Interp<'a, '_> {
                     self.control.truncate(control_base + loop_index);
                 }
                 Stmt::Return(value) => {
+                    copying(locals, value, &mut self.env.fuel)?;
                     let value = value.map(|operand| {
                         consume(&mut self.locals, base, &call.function.strings, operand)
                     });
@@ -738,6 +755,7 @@ impl<'a> Interp<'a, '_> {
                     };
                     self.locals[callee_base + index] = match arg {
                         Argument::Value(value) => {
+                            copying(caller, [value], &mut self.env.fuel)?;
                             consume(&mut self.locals, caller_base, strings, *value)
                         }
                         Argument::Borrow { place, .. } => {
@@ -779,9 +797,45 @@ fn spend(fuel: &mut Option<u64>, cost: u64) -> Result<(), Trap> {
     Ok(())
 }
 
+/// How many values one unit of fuel copies. The statement itself pays for the first group,
+/// so small structs cost nothing extra.
+const COPIED: u64 = 8;
+
+/// What copying a value costs on top of its statement. A struct is one value per field.
+fn price(value: &Value) -> u64 {
+    fn count(value: &Value) -> u64 {
+        match value {
+            Value::Struct(fields) => fields.iter().map(count).sum(),
+            Value::Variant { value, .. } => 1 + value.as_deref().map_or(0, count),
+            _ => 1,
+        }
+    }
+    match value {
+        Value::Struct(_) | Value::Variant { .. } => count(value).saturating_sub(1) / COPIED,
+        _ => 0,
+    }
+}
+
+/// Charges for the operands that a statement is about to copy. A move is free.
+fn copying<'a>(
+    locals: Slots,
+    operands: impl IntoIterator<Item = &'a Operand>,
+    fuel: &mut Option<u64>,
+) -> Result<(), Trap> {
+    for operand in operands {
+        if let Operand::Local(id) = operand {
+            let extra = price(locals.get(*id));
+            if extra > 0 {
+                spend(fuel, extra)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
     Ok(match rvalue {
-        Rvalue::Use(_) | Rvalue::Struct { .. } | Rvalue::Variant { .. } => {
+        Rvalue::Use(_) | Rvalue::Field(_) | Rvalue::Struct { .. } | Rvalue::Variant { .. } => {
             unreachable!("assignments consume their inputs")
         }
         Rvalue::Text(..)
@@ -796,7 +850,6 @@ fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
             };
             Value::Int(array.items.len() as i32)
         }
-        Rvalue::Field(place) => locals.project(place, origin)?.clone(),
         Rvalue::Binary { op, lhs, rhs, span } => binary(
             *op,
             &read(locals, *lhs),

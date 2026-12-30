@@ -743,3 +743,41 @@ fn embedded_scripts_are_standalone() {
         "2:5: error: no import names a module `http`"
     );
 }
+
+#[test]
+fn copying_a_struct_costs_fuel_for_its_size() {
+    // What `call` needs beyond a function that copies a struct of one field.
+    let extra = |fields: usize, call: &str| {
+        let least = |fields: usize| {
+            let names = |each: fn(usize) -> String| (0..fields).map(each).collect::<Vec<_>>();
+            let source = format!(
+                "struct Big {{\n{}\n}}\nmove struct Box {{\nbig: Big\nxs: Array<Int>\n}}\n\
+                 fn same(a: Big) -> Int {{ return a.f0 }}\n\
+                 fn go() -> Int {{\nlet box = Box(big: Big({}), xs: [])\nlet a = Big({})\n{call}\nreturn 1\n}}",
+                names(|n| format!("f{n}: Int")).join("\n"),
+                names(|n| format!("f{n}: 1")).join(", "),
+                names(|n| format!("f{n}: 1")).join(", "),
+            );
+            let mut runtime = Runtime::new();
+            let script = runtime.compile(&source).unwrap();
+            (0..500)
+                .find(|fuel| {
+                    runtime.set_fuel(*fuel);
+                    runtime.call(&script, "go", &[]).is_ok()
+                })
+                .expect("the function ends")
+        };
+        // Building the values costs the same with and without the copy.
+        least(fields) - least(1)
+    };
+    let built = |fields| extra(fields, "");
+    for call in ["let b = a", "same(a)", "let b = box.big"] {
+        for (fields, units) in [(8, 0), (9, 1), (16, 1), (17, 2), (100, 12)] {
+            assert_eq!(
+                extra(fields, call) - built(fields),
+                units,
+                "{call}: {fields}"
+            );
+        }
+    }
+}
