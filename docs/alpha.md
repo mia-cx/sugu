@@ -592,6 +592,7 @@ name, as in `import String as labels`. Arguments can be named as shown.
 | `String#slice(text: String, start: Int, end: Int)` | New `String` containing the bytes from `start` up to but excluding `end`. |
 | `String#join(parts: &Array<String>, separator: String)` | One `String` with the separator between successive parts. No parts gives `""`. |
 | `String#fromInt(value: Int)` | Decimal `String`, with a minus sign only for negative values and no leading zeros. |
+| `String#fromCodePoint(value: Int)` | `Some` with the character that has this number in Unicode, such as `"é"` for 233, or `None` if there is none. That is a negative number, one above 1,114,111, and 55,296 to 57,343, which only UTF-16 uses. 0 gives a NUL character. |
 
 `String#len("é")` is 2. Its bytes are 195 and 169. Use `String#byteAt`
 to read either byte. Brackets like `name[0]` work on arrays and maps.
@@ -1121,6 +1122,7 @@ fn main() {
   [`list`](#listing-a-folder), and [`create` and `overwrite`](#writing-a-file).
 - `std::process` has [`run`](#starting-programs).
 - `std::path` has [`join`, `name`, `parent` and `extension`](#working-with-paths).
+- `std::json` [reads JSON and quotes strings](#reading-json).
 - `std::text` has `startsWith`, `endsWith`, `contains`, `find`, `findFrom`, `split`,
   `splitOnce`, `lines`, `trim`, `replaceAll`, `parseInt` and `parseFloat`. They compare exact bytes, like `==`.
 - No package can have a module called `std`, or a folder of that name with `.sg` files.
@@ -1161,6 +1163,65 @@ extension. A name without a dot, or with its last dot at either end, has no exte
 These functions work on text alone. `join` keeps both parts as written, so
 `path#join("photos", "/a")` gives `"photos//a"` and `path#join(".", "a")` gives
 `"./a"`. [File operations](#reading-a-file) refuse both.
+
+#### Reading JSON
+
+This program reads the titles from a list of issues. It handles invalid JSON separately
+from a missing title.
+
+```sugu
+import std::json
+
+fn titles(doc: &json::Document) -> Option<Array<String>> {
+    let rows = try json#items(&doc, doc.root)
+    let found: Array<String> = []
+    for row in &rows {
+        let title = try json#field(&doc, row, "title")
+        Array#push(&mut found, try json#string(title))
+    }
+    return Some(move found)
+}
+
+fn main() {
+    match json#parse("[{\"title\":\"First\"},{\"title\":\"Second\"}]") {
+        Ok(doc) => match titles(&doc) {
+            Some(names) => print(String#join(&names, ", ")) // First, Second
+            None => print("expected a list of issues with titles")
+        }
+        Err(e) => print("invalid JSON at byte", e.at, e.reason)
+    }
+}
+```
+
+`json#parse(source: String) -> Result<Document, Error>` reads one complete JSON value.
+An error gives the zero-based byte offset `at` and a short `reason`. Parsing accepts
+up to 128 nested arrays and objects. It rejects comments, trailing commas, extra input,
+unescaped control characters and unpaired UTF-16 surrogates in `\u` escapes.
+
+Start at `doc.root`. A `json::Value` is copyable and has six cases. You can `match`
+on `Null`, `Boolean(b)`, `Number(spelling)`, `Text(s)`, `List(i)` or `Object(i)`.
+The last two hold indexes into the document that owns the containers. Pass those
+values back to the same document. The document itself is move-only.
+
+Each lookup below returns `Some` of the result, or `None` for the wrong kind,
+a missing field, an index out of range or a number that doesn't fit. A field
+whose value is `null` gives `Some(json::Value#Null)`.
+
+| Call | Result inside `Some` |
+| --- | --- |
+| `json#field(&doc, v, "title")` | the field as a `Value`. The last occurrence of a key wins. |
+| `json#keys(&doc, v)` | an `Array<String>` of distinct keys in order of first appearance |
+| `json#at(&doc, v, 0)` | the first element as a `Value` |
+| `json#items(&doc, v)` | an independent `Array<Value>` of the elements in order |
+| `json#string(v)` | the decoded `String` |
+| `json#boolean(v)` | the `Bool` |
+| `json#number(v)` | the exact number as a `String`, useful for large IDs |
+| `json#int(v)` | an `Int` for a number written without a fraction or exponent |
+| `json#float(v)` | the number rounded to a `Float` |
+
+Empty arrays and objects give `Some([])` for `items` and `keys` respectively.
+To write a JSON string, use `json#quote(text)`. It includes the surrounding quotes
+and escapes double quotes, backslashes and control characters.
 
 ### Arguments and input
 

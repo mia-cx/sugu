@@ -197,6 +197,12 @@ pub(super) fn evaluate(
             }
             out
         }
+        TextOp::Encode(n) => {
+            let character = encode(number(n));
+            let mut out = allocate(character.len_utf8(), fuel)?;
+            out.push(character);
+            out
+        }
         TextOp::FromInt(n) => {
             let n = number(n);
             let digits = n.unsigned_abs().checked_ilog10().unwrap_or(0) as usize + 1;
@@ -249,6 +255,12 @@ pub(super) fn received(
     }
     charge(fuel, data.len())?;
     Ok(owned(data, remaining))
+}
+
+/// The character with this number, or `�` for a number without one.
+pub fn encode(number: i32) -> char {
+    let character = u32::try_from(number).ok().and_then(char::from_u32);
+    character.unwrap_or(char::REPLACEMENT_CHARACTER)
 }
 
 /// How long a new text may be now.

@@ -167,6 +167,10 @@ pub(super) extern "C" fn from_int(rt: &mut Runtime, n: usize) -> usize {
     number(rt, (n as i32).to_string())
 }
 
+pub(super) extern "C" fn encode(rt: &mut Runtime, n: usize) -> usize {
+    number(rt, sugu::interp::encode(n as i32).into())
+}
+
 fn number(rt: &mut Runtime, value: String) -> usize {
     if cost(value.len()) > rt.remaining.get() {
         return 0;

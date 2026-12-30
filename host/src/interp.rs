@@ -34,7 +34,7 @@ pub use processes::{
 };
 pub use programs::{LARGEST_OUTPUT, MOST_ARGUMENTS, Ran, RunError};
 use text::Text;
-pub use text::longest_text;
+pub use text::{encode, longest_text};
 
 use crate::diag::Span;
 use crate::ir::{

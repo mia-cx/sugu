@@ -1369,6 +1369,7 @@ impl Emitter<'_> {
                         format!("sugu_slice({}, {}, {}, {here})", v(s), v(a), v(b))
                     }
                     TextOp::FromInt(n) => format!("sugu_from_int({}, {here})", v(n)),
+                    TextOp::Encode(n) => format!("sugu_encode({}, {here})", v(n)),
                     TextOp::FromFloat(n) => format!("sugu_float_text({}, {here})", v(n)),
                     TextOp::Fixed(n, digits) => {
                         format!("sugu_float_fixed({}, {}, {here})", v(n), v(digits))

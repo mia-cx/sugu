@@ -589,7 +589,7 @@ fn indexed(ty: Ty, span: Span) -> LResult<Ty> {
     }
 }
 
-/// A function of `lists.sg` for one call.
+/// A function of `built_ins.sg` for one call.
 #[derive(Clone, PartialEq)]
 struct BuiltIn {
     name: String,
@@ -600,7 +600,7 @@ struct BuiltIn {
     at: Span,
 }
 
-const LISTS: &str = include_str!("lists.sg");
+const LISTS: &str = include_str!("built_ins.sg");
 
 /// No source can write a name that begins with a digit, and C only sees it after others.
 /// The place of the call makes it unique, so another call that comes or goes, as for
@@ -622,7 +622,7 @@ fn request(built_ins: &mut Vec<BuiltIn>, function: BuiltIn) -> Rc<str> {
     name
 }
 
-/// Lowers a function of `lists.sg` as if this module had written it for its own types.
+/// Lowers a function of `built_ins.sg` as if this module had written it for its own types.
 fn lower_built_in(
     scope: &Scope,
     index: usize,
@@ -643,7 +643,7 @@ fn lower_built_in(
     for token in &mut tokens {
         token.span = function.at;
     }
-    let file = crate::parser::parse(tokens).expect("`lists.sg` parses");
+    let file = crate::parser::parse(tokens).expect("`built_ins.sg` parses");
     // Nothing that the module declares or imports may get in the way of the names in here.
     let types = Types {
         local: BTreeMap::new(),
@@ -666,14 +666,14 @@ fn lower_built_in(
         .functions
         .iter()
         .find(|decl| decl.name == function.name);
-    let decl = decl.expect("a function of `lists.sg`");
+    let decl = decl.expect("a function of `built_ins.sg`");
     let sig = scope.functions[function.name.as_str()].as_ref();
     let sig = sig.expect("its types are given");
     let mut lower = FnLower::new(&scope, decl, sig, strings, built_ins, false);
     lower.built_in = Some(function);
     match lower.finish(decl) {
         Ok((function, _)) => function,
-        Err(error) => unreachable!("`lists.sg` fits these types: {error:?}"),
+        Err(error) => unreachable!("`built_ins.sg` fits these types: {error:?}"),
     }
 }
 
@@ -873,7 +873,7 @@ struct FnLower<'a> {
     name: &'a str,
     sig: &'a Signature,
     strings: &'a mut Vec<Rc<str>>,
-    /// The functions of `lists.sg` that this module needs, and where first.
+    /// The functions of `built_ins.sg` that this module needs, and where first.
     built_ins: &'a mut Vec<BuiltIn>,
     /// Set while lowering one of them.
     built_in: Option<BuiltIn>,
@@ -2748,6 +2748,21 @@ impl<'a> FnLower<'a> {
                 ("separator".into(), Ty::String),
             ],
             "fromInt" => vec![("value".into(), Ty::Int)],
+            "encode" if self.built_in.is_some() => vec![("value".into(), Ty::Int)],
+            "fromCodePoint" => {
+                let function = BuiltIn {
+                    name: name.into(),
+                    types: Vec::new(),
+                    key: String::new(),
+                    at: span,
+                };
+                let params = [("value".to_string(), Ty::Int)];
+                let ret = Ty::Variant(Variants::option(Ty::String).into());
+                let args: Vec<_> = args.iter().collect();
+                let call = (&params[..], &[Mode::Value][..], Some(ret));
+                let call = self.call_built_in(callee, function, call, &args, span, out)?;
+                return Ok(call.expect("it gives an option"));
+            }
             "fromFloat" => vec![("value".into(), Ty::Float)],
             "fixed" => vec![("value".into(), Ty::Float), ("digits".into(), Ty::Int)],
             _ => {
@@ -2770,6 +2785,7 @@ impl<'a> FnLower<'a> {
             ("slice", [Value(s), Value(a), Value(b)]) => TextOp::Slice(*s, *a, *b),
             ("join", [Borrow { place, .. }, Value(sep)]) => TextOp::Join(place.clone(), *sep),
             ("fromInt", [Value(n)]) => TextOp::FromInt(*n),
+            ("encode", [Value(n)]) => TextOp::Encode(*n),
             ("fromFloat", [Value(n)]) => TextOp::FromFloat(*n),
             ("fixed", [Value(n), Value(digits)]) => TextOp::Fixed(*n, *digits),
             _ => unreachable!("checked string arguments"),
@@ -3020,7 +3036,7 @@ impl<'a> FnLower<'a> {
         })
     }
 
-    /// Calls a function of `lists.sg`, which this module gets for these types.
+    /// Calls a function of `built_ins.sg`, which this module gets for these types.
     fn list_call(
         &mut self,
         callee: &ast::Callee,

@@ -647,6 +647,8 @@ pub enum TextOp {
     Slice(Operand, Operand, Operand),
     Join(Place, Operand),
     FromInt(Operand),
+    /// The character with this number, or `�` for a number without one.
+    Encode(Operand),
     /// The text that `print` shows.
     FromFloat(Operand),
     /// A Float with this many digits after the point.
@@ -665,6 +667,7 @@ impl TextOp {
             Self::Slice(..)
             | Self::Join(..)
             | Self::FromInt(_)
+            | Self::Encode(_)
             | Self::FromFloat(_)
             | Self::Fixed(..)
             | Self::Concat(..) => Ty::String,

@@ -1,0 +1,55 @@
+// One character for each number that has one, with one to four bytes.
+fn show(value: Int) {
+    match String#fromCodePoint(value) {
+        Some(text) => print(value, String#len(text), text)
+        None => print(value, "none")
+    }
+}
+
+fn main() {
+    let numbers = [
+        65,
+        126,
+        127,
+        128,
+        233,
+        2047,
+        2048,
+        8364,
+        55295,
+        55296,
+        57343,
+        57344,
+        65533,
+        65535,
+    ]
+    for number in &numbers {
+        show(number)
+    }
+    show(65536)
+    show(128512)
+    show(1114111)
+    show(1114112)
+    show(-1)
+    show(-2147483648)
+    show(2147483647)
+    match String#fromCodePoint(0) {
+        Some(text) => print(String#len(text), String#byteAt(text, 0))
+        None => print("none")
+    }
+    // Many of them, by the sum of all bytes.
+    let total = 0
+    let count = 0
+    for i in 0..11031 {
+        match String#fromCodePoint(i * 101) {
+            Some(text) => {
+                count += 1
+                for at in 0..String#len(text) {
+                    total = (total * 31 + String#byteAt(text, at)) % 1000003
+                }
+            }
+            None => {}
+        }
+    }
+    print(count, total)
+}

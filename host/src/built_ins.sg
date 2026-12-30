@@ -1,4 +1,4 @@
-// The functions of `Array` and `Map` that need no code of their own in the compiler. A
+// The functions of `Array`, `Map` and `String` that need no code of their own in the compiler. A
 // module that calls one gets it as a hidden function, made for the types of that call. T, K
 // and V stand for those types, KEY for a field and ZERO for 0 or 0.0.
 
@@ -185,4 +185,12 @@ fn merge(array: &mut Array<T>, from: Int, middle: Int, end: Int) {
     }
     merge(&mut array, from, low, half)
     merge(&mut array, half, other, end)
+}
+
+// Every character has a number up to 1,114,111, but 55,296 to 57,343 belong to UTF-16.
+fn fromCodePoint(value: Int) -> Option<String> {
+    if value < 0 or value > 1114111 or value >= 55296 and value <= 57343 {
+        return None
+    }
+    return Some(String#encode(value))
 }
