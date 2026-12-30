@@ -251,9 +251,10 @@ def compare(sugu, folder, seed):
             return None, f"seed {seed}: `{command}` took too long\n{source}"
         ends.append((ran.returncode, ran.stdout, ran.stderr))
     path.unlink()
-    message = ends[0][2]
-    # Without this, a program that the interpreter can't run would count as fine.
-    valid = not message or message.startswith(b"panic: ")
+    status, _, message = ends[0]
+    # Otherwise a program that the interpreter can't run, or that crashes both, would
+    # count as fine. A crash has a negative status.
+    valid = status >= 0 if not message else status == 101 and message.startswith(b"panic: ")
     if valid and ends[1] == TOO_LARGE:
         return "too large", None
     if valid and ends[0] == ends[1]:
