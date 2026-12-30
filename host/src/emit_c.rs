@@ -642,7 +642,19 @@ impl Emitter<'_> {
             Stmt::Break => self.line(depth, "break;"),
             Stmt::Return(None) => self.line(depth, "return;"),
             Stmt::Return(Some(value)) => {
-                let value = self.operand(*value);
+                // An owned result transfers its reference. A borrowed
+                // parameter belongs to the caller even after this return.
+                let value = match *value {
+                    Operand::Local(id)
+                        if matches!(
+                            self.function.param_modes.get(id),
+                            Some(Mode::Read | Mode::Mut)
+                        ) =>
+                    {
+                        self.owned(*value)
+                    }
+                    _ => self.operand(*value),
+                };
                 self.line(depth, &format!("return {value};"));
             }
         }

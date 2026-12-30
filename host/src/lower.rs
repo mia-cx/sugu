@@ -429,7 +429,7 @@ fn lower_function(
         lower.declare(name, ty.clone());
     }
     let mut body = lower.block(&decl.body)?;
-    lower.release_owners(&mut body);
+    lower.release_owners(&mut body, None);
     if sig.ret.is_some() && !always_returns(&decl.body) {
         let message = format!(
             "`{}` can reach the end of its body without returning a value",
@@ -548,11 +548,12 @@ struct FnLower<'a> {
 }
 
 impl<'a> FnLower<'a> {
-    fn release_owners(&self, out: &mut Vec<Stmt>) {
+    fn release_owners(&self, out: &mut Vec<Stmt>, returned: Option<Operand>) {
         for (_, named) in self.scopes.iter().flatten().rev() {
             let id = named.place.root;
             if named.lent.is_empty()
                 && named.ty.needs_drop()
+                && returned != Some(Operand::Local(id))
                 && !matches!(self.sig.modes.get(id), Some(Mode::Mut | Mode::Read))
             {
                 out.push(Stmt::Drop(id));
@@ -696,9 +697,7 @@ impl<'a> FnLower<'a> {
                 let value = match (value, &self.sig.ret) {
                     (None, None) => None,
                     (Some(value), Some(ret)) => {
-                        // The result must own its text before local owners are released.
-                        let (operand, ty) =
-                            self.value_before(value, ret.has_text(), Some(ret), out)?;
+                        let (operand, ty) = self.value_before(value, false, Some(ret), out)?;
                         if ty != *ret {
                             let message =
                                 format!("`{name}` returns {}, but this value is {}", ret, ty);
@@ -718,7 +717,8 @@ impl<'a> FnLower<'a> {
                     }
                 };
                 self.finish_temps(out, value);
-                self.release_owners(out);
+                // A returned local hands its reference to the caller.
+                self.release_owners(out, value);
                 out.push(Stmt::Return(value));
             }
             ast::Stmt::Expr(expr) => match &expr.kind {
