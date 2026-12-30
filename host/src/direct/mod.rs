@@ -14,10 +14,10 @@ mod services;
 mod stack;
 mod variant;
 
+use crate::world::{Outcome, Refused, World};
 use arch::{A, ARGS, B, FP, SP};
 use layout::{Kind, Layout, Layouts};
 use runtime::Runtime;
-pub use runtime::World;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use sugu::Span;
@@ -141,19 +141,14 @@ struct Generator<'a> {
     traps: Vec<Site>,
 }
 
-pub(super) struct Outcome {
-    pub result: std::result::Result<u8, (Rc<str>, Trap)>,
-    #[cfg(test)]
-    releases: Vec<(String, usize)>,
-}
-
 /// Accepts the validated program from package::compile. Check every
 /// reachable function before mapping any executable memory. `world` has
-/// what `main` needs, and arguments only if it takes them.
+/// what `main` needs, and arguments only if it takes them. An error means that
+/// nothing of the program ran.
 pub(super) fn run<'a>(
     program: &'a Program,
     world: World<'a>,
-) -> std::result::Result<Outcome, String> {
+) -> std::result::Result<Outcome, Refused> {
     let entry = program.main.as_ref().unwrap();
     let main = &program.modules[&entry.module].functions[&entry.name];
     let mut generator = Generator::default();
@@ -190,6 +185,7 @@ pub(super) fn run<'a>(
         let (message, span) = (PANIC_MEMORY, main.origin);
         return Ok(Outcome {
             result: Err((entry.module.clone(), Trap::Panic { message, span })),
+            leaked: false,
             #[cfg(test)]
             releases: runtime.releases,
         });
@@ -207,10 +203,8 @@ pub(super) fn run<'a>(
             argument,
         )
     }
-    .map_err(|error| format!("cannot run generated code: {error}"))?;
-    if !runtime.all_released() {
-        return Err("direct generator left owned storage alive".into());
-    }
+    .map_err(|error| Refused(format!("cannot run generated code: {error}")))?;
+    let leaked = !runtime.all_released();
     let result = if let Some(error) = runtime.error {
         Err((entry.module.clone(), Trap::Output(error)))
     } else if let Some(id) = status.checked_sub(1) {
@@ -232,6 +226,7 @@ pub(super) fn run<'a>(
     };
     Ok(Outcome {
         result,
+        leaked,
         #[cfg(test)]
         releases: runtime.releases,
     })

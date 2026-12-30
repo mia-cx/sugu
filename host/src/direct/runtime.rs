@@ -3,9 +3,10 @@
 mod array;
 mod map;
 mod services;
+use crate::world::World;
 pub(super) use array::*;
 pub(super) use map::*;
-pub use services::*;
+pub(super) use services::*;
 use std::cell::Cell;
 use std::io;
 use std::rc::Rc;
