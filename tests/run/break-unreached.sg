@@ -1,0 +1,38 @@
+// What stands after an exit never runs, so its moves and exits don't count.
+move struct Tile {
+    n: Int
+}
+
+fn take(tile: Tile) -> Int {
+    return tile.n
+}
+
+fn main() {
+    let tile = Tile(n: 4)
+    for i in 0..2 {
+        print("round", i)
+        continue
+        print(take(move tile))
+        break
+    }
+    print(tile.n)
+    for i in 0..2 {
+        if i == 0 {
+            print(take(move tile))
+            break
+            continue
+        }
+    }
+    tile = Tile(n: 5)
+    while true {
+        if tile.n == 5 {
+            break
+        } else {
+            tile = Tile(n: 5)
+            continue
+        }
+        print(take(move tile))
+        break
+    }
+    print(tile.n)
+}

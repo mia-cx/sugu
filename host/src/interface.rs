@@ -265,6 +265,7 @@ impl fmt::Display for Interface {
         fn spell(ty: &Ty, interface: &Interface) -> String {
             match ty {
                 Ty::Array(inner) => format!("Array<{}>", spell(inner, interface)),
+                Ty::Map(types) => format!("Map<{}, {}>", types.key, spell(&types.value, interface)),
                 Ty::Variant(types) => {
                     let value = spell(&types.value, interface);
                     match &types.error {

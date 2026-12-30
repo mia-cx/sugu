@@ -56,6 +56,7 @@ pub struct Param {
 pub enum TypeName {
     Named(Callee),
     Array(Box<TypeName>),
+    Map(Box<[TypeName; 2]>, Span),
     Result(Box<[TypeName; 2]>, Span),
     Option(Box<TypeName>, Span),
 }
@@ -65,7 +66,7 @@ impl TypeName {
         match self {
             Self::Named(name) => name.span,
             Self::Array(item) => item.span(),
-            Self::Result(_, span) | Self::Option(_, span) => *span,
+            Self::Map(_, span) | Self::Result(_, span) | Self::Option(_, span) => *span,
         }
     }
 
@@ -73,7 +74,7 @@ impl TypeName {
         match self {
             Self::Named(name) => f(name),
             Self::Array(item) | Self::Option(item, _) => item.visit(f),
-            Self::Result(pair, _) => pair.iter().for_each(|ty| ty.visit(f)),
+            Self::Map(pair, _) | Self::Result(pair, _) => pair.iter().for_each(|ty| ty.visit(f)),
         }
     }
 }
@@ -116,6 +117,10 @@ pub enum Stmt {
         over: Over,
         body: Vec<Stmt>,
     },
+    /// Leaves the innermost loop.
+    Break(Span),
+    /// Goes on with the next round of the innermost loop.
+    Continue(Span),
     Return {
         span: Span,
         value: Option<Expr>,

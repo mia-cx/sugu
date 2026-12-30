@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use crate::ast::{Callee, File, StructDecl, TypeName};
-use crate::ir::{HostSig, Struct, Ty, Variants};
+use crate::ir::{HostSig, MapTypes, Struct, Ty, Variants};
 use crate::lower::{Interfaces, PRELUDE, scalar};
 use crate::{Code, Diagnostic};
 
@@ -42,6 +42,20 @@ pub fn resolve_type(
     let resolved = match ty {
         TypeName::Named(name) => return named(name, depth),
         TypeName::Array(item) => Ty::Array(Rc::new(resolve_type(item, depth + 1, named)?)),
+        TypeName::Map(pair, _) => {
+            let key = resolve_type(&pair[0], depth + 1, named)?;
+            if !matches!(key, Ty::Int | Ty::String) {
+                return Err(Some(Box::new(Diagnostic::new(
+                    Code::TypeMismatch,
+                    pair[0].span(),
+                    format!("a map key must be Int or String, found {key}"),
+                ))));
+            }
+            Ty::Map(Rc::new(MapTypes {
+                key,
+                value: resolve_type(&pair[1], depth + 1, named)?,
+            }))
+        }
         TypeName::Result(pair, _) => Ty::Variant(Rc::new(Variants {
             value: resolve_type(&pair[0], depth + 1, named)?,
             error: Some(resolve_type(&pair[1], depth + 1, named)?),
@@ -81,7 +95,7 @@ pub fn resolve<'a>(
             }
             let name = &decl.name;
             let key = (path.clone(), name.clone());
-            if matches!(name.as_str(), "Array" | "Result" | "Option")
+            if matches!(name.as_str(), "Array" | "Map" | "Result" | "Option")
                 || scalar(name).is_some()
                 || PRELUDE.contains(&name.as_str())
                 || group.declarations.contains_key(&key)
@@ -300,6 +314,8 @@ fn too_deep(span: crate::Span) -> Diagnostic {
     Diagnostic::new(
         Code::StructDepth,
         span,
-        format!("structs, results, options and arrays can nest at most {MAX_DEPTH} levels deep"),
+        format!(
+            "structs, results, options, arrays and maps can nest at most {MAX_DEPTH} levels deep"
+        ),
     )
 }

@@ -208,6 +208,7 @@ fn written(value: &Value) -> String {
         }
         Value::Moved
         | Value::Array(_)
+        | Value::Map(_)
         | Value::Struct(_)
         | Value::Variant { .. }
         | Value::Ref(_) => {

@@ -78,7 +78,7 @@ fn require_no_alloc(root: &Path, program: &Program) -> Result<(), Error> {
                 Some(Diagnostic::new(
                     Code::NeedsAllocator,
                     span,
-                    "creating text or owning, growing or freeing an array requires an allocator",
+                    "creating text or owning, growing or freeing an array or map requires an allocator",
                 ))
             })
             .collect();

@@ -25,12 +25,10 @@ test "endsWith" {
 
 /// Whether `part` occurs anywhere in `text`. Every text contains `""`.
 export fn contains(text: String, part: String) -> Bool {
-    for at in 0..String#len(text) - String#len(part) {
-        if matches(text, part: part, at: at) {
-            return true
-        }
+    match find(text, part: part) {
+        Some(at) => return true
+        None => return false
     }
-    return endsWith(text, suffix: part)
 }
 
 test "contains" {
@@ -40,6 +38,50 @@ test "contains" {
     expect(contains("a", part: "aa"), false)
     expect(contains("abc", part: "ac"), false)
     expect(contains("", part: ""), true)
+}
+
+/// The byte where `part` first begins in `text`, or `None`. Use it with `String#slice`.
+export fn find(text: String, part: String) -> Option<Int> {
+    return findFrom(text, part: part, start: 0)
+}
+
+/// Like `find`, but looks only from the byte `start` on. Nothing begins after the end of
+/// `text`. A negative `start` panics.
+export fn findFrom(text: String, part: String, start: Int) -> Option<Int> {
+    if start < 0 {
+        // Always panics, also where the search would compare nothing.
+        String#byteAt(text, index: start)
+    }
+    for at in start..String#len(text) - String#len(part) {
+        if matches(text, part: part, at: at) {
+            return Some(at)
+        }
+    }
+    // The last place where it fits. Counting up to it could overflow with an empty `part`.
+    let last = String#len(text) - String#len(part)
+    if last >= start and matches(text, part: part, at: last) {
+        return Some(last)
+    }
+    return None
+}
+
+test "find" {
+    expect(find("a café, a", part: "a"), Some(0))
+    expect(find("a café, a", part: "é,"), Some(5))
+    expect(find("abc", part: "bc"), Some(1))
+    expect(find("abc", part: "abcd"), None)
+    expect(find("abc", part: "ac"), None)
+    expect(find("", part: ""), Some(0))
+}
+
+test "findFrom" {
+    expect(findFrom("a, b, c", part: ", ", start: 1), Some(1))
+    expect(findFrom("a, b, c", part: ", ", start: 2), Some(4))
+    expect(findFrom("a, b, c", part: "c", start: 6), Some(6))
+    expect(findFrom("a, b, c", part: "a", start: 1), None)
+    expect(findFrom("ab", part: "", start: 2), Some(2))
+    expect(findFrom("ab", part: "", start: 3), None)
+    expect(findFrom("ab", part: "b", start: 2147483647), None)
 }
 
 /// The parts of `text` between separators, without them. There is always at least one

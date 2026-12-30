@@ -1,0 +1,15 @@
+move struct Tile {
+    n: Int
+}
+
+fn use(tile: Tile) {}
+
+fn main() {
+    let tile = Tile(n: 1)
+    for i in 0..3 {
+        if i == 1 {
+            use(move tile)
+            continue
+        }
+    }
+}

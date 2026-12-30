@@ -113,8 +113,9 @@ owned data, is under way.
 
 - **Language.** Programs span several modules and use numbers, text, booleans, nested
   structs, borrows for the length of a call, structs with a single owner, and lists that free
-  their own memory, text that programs can build, loops over numbers and lists, and failures
-  with `Result`, `try` and `match`. Decimals, maps and a program's own enums don't exist yet. The
+  their own memory, text that programs can build, loops with `break` and `continue`, failures
+  with `Result` and `try`, values that may be missing with `Option`, and maps that look up
+  values by key. Decimals and a program's own enums don't exist yet. The
   [alpha contract](docs/alpha.md) says exactly what works.
 - **Library.** Modules under `std::` ship inside the compiler: `std::math` and `std::text`.
 - **Tools.** One program checks, runs, builds, formats and tests, and gives agents errors
@@ -130,7 +131,7 @@ owned data, is under way.
 ## Immediate priority
 
 Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29.
-Lists, loops, text and failures work. Next comes `Option`, and with it finding text. The standard library grows alongside.
+Lists, maps, loops, text and failures work. The standard library grows alongside.
 Measure again whether Sugu saves tokens, with changes to existing code.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.
@@ -138,8 +139,7 @@ Refuse a program where a rule isn't settled yet. Allowing it later breaks nothin
 Stage zero uses Rust. A first parser and checking pass
 [written in Sugu](docs/research/interface-parser.md) agrees with it on every input
 tried, with 19% more tokens and about half the speed of the same subset in Rust. So a port
-looks feasible, and the Rust version stays the main one until the language can report
-failures. Stable F# is the fallback if Rust needs too much scaffolding. Repeat the
+looks feasible, and the Rust version stays the main one for now. Stable F# is the fallback if Rust needs too much scaffolding. Repeat the
 replaced-state measurements with the compiler's own output and on Apple silicon.
 
 ## Design decisions
@@ -248,7 +248,7 @@ No change may break these limits. They are for a 50,000-line project on heph
 
 Compiled programs and the test runner must be at least as fast as Blood's.
 ([baselines](docs/research/codegen.md#baselines),
-[results after stage 1](docs/research/stage-1.md), [how to measure](bench/README.md))
+[latest results](docs/research/stage-2.md), [how to measure](bench/README.md))
 
 ## Design constraints
 

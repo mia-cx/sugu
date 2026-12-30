@@ -246,6 +246,48 @@ fn discarded_options_and_early_returns_release_their_owners() {
 
 #[test]
 #[cfg(target_os = "linux")]
+fn native_maps_reuse_slots_and_free_owned_keys_and_values() {
+    let fixture = Fixture::new(
+        r#"
+fn first() -> String {
+    let names: Map<String, Array<String>> = Map()
+    names["ab" + "c"] = ["x" + "y"]
+    names["a" + "bc"] = ["new" + " value"]
+    for key in &names { return key + names[key][0] }
+    return "empty"
+}
+fn main() {
+    let m: Map<Int, Int> = Map()
+    for i in 0..1024 { m[i] = i }
+    print(Map#len(&m))
+    let total = 0
+    for i in 0..32768 {
+        let key = i * 101 % 1024
+        match Map#remove(&mut m, key) {
+            Some(n) => total = total + n
+            None => return
+        }
+        m[key] = key
+    }
+    print(total)
+    print(first())
+}
+"#,
+    );
+    let program = track_storage(
+        &fixture,
+        &["-O2", "-fsanitize=address,undefined", "-no-pie"],
+    );
+    let result = Command::new(program).output().unwrap();
+    success(&result);
+    assert_eq!(result.stdout, b"1024\n16760832\nabcnew value\n");
+    let [_, before, after, _, allocations] = storage(&result);
+    assert_eq!(before, after);
+    assert_eq!(allocations, 0);
+}
+
+#[test]
+#[cfg(target_os = "linux")]
 fn joining_many_parts_allocates_just_the_result() {
     let fixture = Fixture::new(
         r#"fn main() {
@@ -392,6 +434,73 @@ fn emitted_c_works_under_optimization_and_undefined_behavior_checks() {
         success(&output);
         assert_eq!(output.stdout, b"55\n");
         assert!(output.stderr.is_empty());
+    }
+}
+
+#[test]
+fn a_build_says_nothing_about_the_c_it_generated() {
+    // GCC takes the literal for something this program frees, and warns.
+    let fixture = Fixture::new(
+        r#"fn main() {
+    let n = 0
+    while n < 5 {
+        n = n + 1
+        let words = [String#fromInt(n), "x"]
+        let more = Array#copy(&words)
+        print(String#join(&more, "-"))
+    }
+}"#,
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .args(["build", "--no-cache"])
+        .arg(&fixture.source)
+        .arg("-o")
+        .arg(fixture.directory.join("quiet"))
+        .output()
+        .unwrap();
+    success(&built);
+    assert_eq!(String::from_utf8_lossy(&built.stderr), "");
+}
+
+#[test]
+fn generated_c_causes_no_other_warnings() {
+    for source in [
+        include_str!("../../tests/run/results.sg"),
+        include_str!("../../tests/run/options.sg"),
+        include_str!("../../tests/run/text-owners.sg"),
+        include_str!("../../tests/run/for-array.sg"),
+    ] {
+        let fixture = Fixture::new(source);
+        let emitted = Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .args(["emit", "c"])
+            .arg(&fixture.source)
+            .output()
+            .unwrap();
+        success(&emitted);
+        let c = fixture.directory.join("program.c");
+        fs::write(&c, emitted.stdout).unwrap();
+        // Not every program needs every helper of a type, and one assigns a variable to
+        // itself on purpose. The other two are the false ones from the test above.
+        let compiled = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+            .args([
+                "-std=c11",
+                "-O2",
+                "-DSUGU_COUNTED=1",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+            ])
+            .args(["-Wno-unused-function", "-Wno-self-assign"])
+            .args(["-Wno-stringop-overflow", "-Wno-free-nonheap-object"])
+            // Clang doesn't know those two.
+            .arg("-Wno-unknown-warning-option")
+            .arg("-c")
+            .arg(&c)
+            .arg("-o")
+            .arg(fixture.directory.join("program.o"))
+            .output()
+            .unwrap();
+        success(&compiled);
     }
 }
 

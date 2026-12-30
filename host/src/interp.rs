@@ -4,11 +4,14 @@
 //! call and block nesting never consumes the host thread's stack. Each call
 //! into the interpreter starts with fresh stacks, fuel, and call depth.
 
+mod map;
 mod text;
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::rc::Rc;
+
+use map::Map;
 use text::Text;
 
 use crate::diag::Span;
@@ -48,13 +51,14 @@ pub enum Value {
         value: Option<Box<Value>>,
     },
     Array(Box<Array>),
+    Map(Box<Map>),
     /// Only in parameter slots. Points directly to the owning frame.
     Ref(Place),
     /// A transfer emptied this local. A later assignment can fill it again.
     Moved,
 }
 
-/// Default budget for arrays and computed text per call, separate from the stack.
+/// Default budget for arrays, maps and computed text per call, separate from the stack.
 pub const DEFAULT_HEAP_LIMIT: usize = 64 << 20;
 
 #[derive(PartialEq, Eq)]
@@ -177,6 +181,7 @@ fn memory(ty: &Ty) -> usize {
     let inside = match ty {
         Ty::Struct(def) => def.fields.iter().map(|(_, ty)| memory(ty)).sum(),
         Ty::Array(_) => size_of::<Array>(),
+        Ty::Map(_) => size_of::<Map>(),
         Ty::Variant(types) => memory(&types.value).max(types.error.as_ref().map_or(0, memory)),
         Ty::Int | Ty::Bool | Ty::String => 0,
     };
@@ -422,7 +427,7 @@ impl<'a> Interp<'a, '_> {
                 Ty::Bool => Value::Bool(false),
                 Ty::String => Value::Str(Text::Empty),
                 Ty::Struct(_) => Value::Struct(Box::default()),
-                Ty::Array(_) | Ty::Variant(_) => Value::Moved,
+                Ty::Array(_) | Ty::Map(_) | Ty::Variant(_) => Value::Moved,
             }));
         self.calls.push(Call {
             function,
@@ -495,6 +500,7 @@ impl<'a> Interp<'a, '_> {
                     tag,
                     payloads,
                 } => {
+                    copying(locals, [value], &mut self.env.fuel)?;
                     let Value::Variant { ok, value } =
                         consume(&mut self.locals, base, &call.function.strings, *value)
                     else {
@@ -518,6 +524,7 @@ impl<'a> Interp<'a, '_> {
                     compare(a, b, ty, field, &mut self.env, span.at(origin))?;
                 }
                 Stmt::Push { place, value, span } => {
+                    copying(locals, [value], &mut self.env.fuel)?;
                     let path = locals.indices(place, origin)?;
                     let value = consume(&mut self.locals, base, &call.function.strings, *value);
                     let root = slot_mut(&mut self.locals, base + place.root);
@@ -526,9 +533,29 @@ impl<'a> Interp<'a, '_> {
                     };
                     array.push(value, span.at(origin))?;
                 }
+                Stmt::Insert {
+                    place,
+                    key,
+                    value,
+                    span,
+                } => {
+                    copying(locals, [key, value], &mut self.env.fuel)?;
+                    let path = locals.indices(place, origin)?;
+                    let strings = &call.function.strings;
+                    let key = consume(&mut self.locals, base, strings, *key);
+                    let value = consume(&mut self.locals, base, strings, *value);
+                    let root = slot_mut(&mut self.locals, base + place.root);
+                    let Value::Map(map) = root.project_mut(&path) else {
+                        unreachable!()
+                    };
+                    map.insert(key, value, &mut self.env.fuel, span.at(origin))?;
+                }
                 Stmt::Assign {
                     dst,
-                    value: Rvalue::Call { callee, args, span },
+                    value:
+                        Rvalue::Call {
+                            callee, args, span, ..
+                        },
                 } => self.invoke(callee, args, span.at(origin), Some(*dst))?,
                 Stmt::Assign { dst, value } => {
                     let result = match value {
@@ -545,6 +572,25 @@ impl<'a> Interp<'a, '_> {
                             remaining: self.remaining.clone(),
                             item_bytes: memory(item),
                         })),
+                        Rvalue::EmptyMap(types, _) => Value::Map(Box::new(Map::new(
+                            memory(&types.key) + memory(&types.value),
+                            self.remaining.clone(),
+                        ))),
+                        Rvalue::Map { place, op, span } => {
+                            let path = locals.indices(place, origin)?;
+                            map::evaluate(
+                                *op,
+                                Place {
+                                    root: place.root,
+                                    path: path.into_owned(),
+                                },
+                                &mut self.locals,
+                                base,
+                                &call.function.strings,
+                                span.at(origin),
+                                &mut self.env.fuel,
+                            )?
+                        }
                         Rvalue::CopyArray { place, span } => {
                             let Value::Array(array) = locals.project(place, origin)? else {
                                 unreachable!()
@@ -570,38 +616,53 @@ impl<'a> Interp<'a, '_> {
                             array.items.remove(index)
                         }
                         Rvalue::Use(op) => {
+                            copying(locals, [op], &mut self.env.fuel)?;
                             consume(&mut self.locals, base, &call.function.strings, *op)
                         }
-                        Rvalue::Variant { ok, value, .. } => Value::Variant {
-                            ok: *ok,
-                            value: value.map(|op| {
-                                Box::new(consume(
-                                    &mut self.locals,
-                                    base,
-                                    &call.function.strings,
-                                    op,
-                                ))
-                            }),
-                        },
-                        Rvalue::Struct { fields, .. } => Value::Struct(
-                            fields
-                                .iter()
-                                .map(|op| {
-                                    consume(&mut self.locals, base, &call.function.strings, *op)
-                                })
-                                .collect(),
-                        ),
+                        Rvalue::Field(place) => {
+                            let value = locals.project(place, origin)?;
+                            spend(&mut self.env.fuel, price(value))?;
+                            value.clone()
+                        }
+                        Rvalue::Variant { ok, value, .. } => {
+                            copying(locals, value, &mut self.env.fuel)?;
+                            Value::Variant {
+                                ok: *ok,
+                                value: value.map(|op| {
+                                    Box::new(consume(
+                                        &mut self.locals,
+                                        base,
+                                        &call.function.strings,
+                                        op,
+                                    ))
+                                }),
+                            }
+                        }
+                        Rvalue::Struct { fields, .. } => {
+                            passing(fields.len(), &mut self.env.fuel)?;
+                            copying(locals, fields, &mut self.env.fuel)?;
+                            Value::Struct(
+                                fields
+                                    .iter()
+                                    .map(|op| {
+                                        consume(&mut self.locals, base, &call.function.strings, *op)
+                                    })
+                                    .collect(),
+                            )
+                        }
                         _ => rvalue(locals, value, origin)?,
                     };
                     *slot_mut(&mut self.locals, base + *dst) = result;
                 }
                 Stmt::SetField { place, value } => {
+                    copying(locals, [value], &mut self.env.fuel)?;
                     let path = locals.indices(place, origin)?;
                     let value = consume(&mut self.locals, base, &call.function.strings, *value);
                     let root = slot_mut(&mut self.locals, base + place.root);
                     *root.project_mut(&path) = value;
                 }
                 Stmt::Replace { dst, place, next } => {
+                    copying(locals, [next], &mut self.env.fuel)?;
                     let path = locals.indices(place, origin)?;
                     let value = consume(&mut self.locals, base, &call.function.strings, *next);
                     let root = slot_mut(&mut self.locals, base + place.root);
@@ -612,6 +673,7 @@ impl<'a> Interp<'a, '_> {
                     self.invoke(callee, args, span.at(origin), None)?
                 }
                 Stmt::Print(values) => {
+                    passing(values.len(), &mut self.env.fuel)?;
                     for op in values {
                         if let Value::Str(s) = read(locals, *op) {
                             text::charge(&mut self.env.fuel, s.len())?;
@@ -624,6 +686,7 @@ impl<'a> Interp<'a, '_> {
                         match read(locals, *operand) {
                             Value::Moved
                             | Value::Array(_)
+                            | Value::Map(_)
                             | Value::Struct(_)
                             | Value::Variant { .. }
                             | Value::Ref(_) => {
@@ -662,14 +725,22 @@ impl<'a> Interp<'a, '_> {
                         repeat: true,
                     });
                 }
-                Stmt::Break => {
-                    let loop_index = self.control[control_base..]
+                Stmt::Break | Stmt::Continue => {
+                    let innermost = self.control[control_base..]
                         .iter()
                         .rposition(|block| block.repeat)
-                        .expect("the validator rejects `break` outside a loop");
-                    self.control.truncate(control_base + loop_index);
+                        .expect("the validator rejects both outside a loop");
+                    self.control.truncate(control_base + innermost + 1);
+                    if matches!(stmt, Stmt::Break) {
+                        self.control.pop();
+                    } else {
+                        // The end of the body starts the next round and charges it.
+                        let block = self.control.last_mut().expect("the loop");
+                        block.next = block.stmts.len();
+                    }
                 }
                 Stmt::Return(value) => {
+                    copying(locals, value, &mut self.env.fuel)?;
                     let value = value.map(|operand| {
                         consume(&mut self.locals, base, &call.function.strings, operand)
                     });
@@ -697,6 +768,7 @@ impl<'a> Interp<'a, '_> {
         if self.calls.len() >= MAX_CALL_DEPTH as usize {
             return Err(panic(PANIC_CALL_DEPTH, span));
         }
+        passing(args.len(), &mut self.env.fuel)?;
         let caller = self.calls.last().expect("an active caller");
         let caller_origin = caller.function.code.origin;
         let caller_base = caller.locals_base;
@@ -738,6 +810,7 @@ impl<'a> Interp<'a, '_> {
                     };
                     self.locals[callee_base + index] = match arg {
                         Argument::Value(value) => {
+                            copying(caller, [value], &mut self.env.fuel)?;
                             consume(&mut self.locals, caller_base, strings, *value)
                         }
                         Argument::Borrow { place, .. } => {
@@ -779,24 +852,84 @@ fn spend(fuel: &mut Option<u64>, cost: u64) -> Result<(), Trap> {
     Ok(())
 }
 
+/// How many values one unit of fuel copies or passes on. The statement itself pays for the
+/// first group, so small structs and short lists of arguments cost nothing extra.
+const COPIED: u64 = 8;
+
+fn beyond_first(values: u64) -> u64 {
+    values.saturating_sub(1) / COPIED
+}
+
+/// Charges for a statement that takes this many operands.
+#[inline]
+fn passing(operands: usize, fuel: &mut Option<u64>) -> Result<(), Trap> {
+    match beyond_first(operands as u64) {
+        0 => Ok(()),
+        extra => spend(fuel, extra),
+    }
+}
+
+/// What copying a value costs on top of its statement. A struct is one value per field,
+/// and a struct inside it is one value plus its own fields.
+#[inline]
+fn price(value: &Value) -> u64 {
+    fn nests(value: &Value) -> bool {
+        matches!(value, Value::Struct(_) | Value::Variant { .. })
+    }
+    fn count(value: &Value) -> u64 {
+        match value {
+            Value::Struct(fields) => 1 + fields.iter().map(count).sum::<u64>(),
+            Value::Variant { value, .. } => 1 + value.as_deref().map_or(0, count),
+            _ => 1,
+        }
+    }
+    match value {
+        // Most structs are small and flat, so they skip the count.
+        Value::Struct(fields) if !fields.iter().any(nests) => beyond_first(fields.len() as u64),
+        Value::Struct(_) => beyond_first(count(value) - 1),
+        Value::Variant { .. } => beyond_first(count(value)),
+        _ => 0,
+    }
+}
+
+/// Charges for the operands that a statement is about to copy. A move is free.
+fn copying<'a>(
+    locals: Slots,
+    operands: impl IntoIterator<Item = &'a Operand>,
+    fuel: &mut Option<u64>,
+) -> Result<(), Trap> {
+    for operand in operands {
+        if let Operand::Local(id) = operand {
+            let extra = price(locals.get(*id));
+            if extra > 0 {
+                spend(fuel, extra)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
     Ok(match rvalue {
-        Rvalue::Use(_) | Rvalue::Struct { .. } | Rvalue::Variant { .. } => {
+        Rvalue::Use(_) | Rvalue::Field(_) | Rvalue::Struct { .. } | Rvalue::Variant { .. } => {
             unreachable!("assignments consume their inputs")
         }
         Rvalue::Text(..)
         | Rvalue::EmptyArray(..)
+        | Rvalue::EmptyMap(..)
+        | Rvalue::Map { .. }
         | Rvalue::CopyArray { .. }
         | Rvalue::Remove { .. } => {
             unreachable!("handled during assignment")
         }
         Rvalue::Len(place) => {
-            let Value::Array(array) = locals.project(place, origin)? else {
-                unreachable!()
+            let len = match locals.project(place, origin)? {
+                Value::Array(array) => array.items.len(),
+                Value::Map(map) => map.len(),
+                _ => unreachable!(),
             };
-            Value::Int(array.items.len() as i32)
+            Value::Int(len as i32)
         }
-        Rvalue::Field(place) => locals.project(place, origin)?.clone(),
         Rvalue::Binary { op, lhs, rhs, span } => binary(
             *op,
             &read(locals, *lhs),
@@ -853,6 +986,7 @@ impl Value {
             value = match (value, step) {
                 (Value::Struct(fields), Step::Field(i)) => &fields[i],
                 (Value::Array(a), Step::Index(Operand::Int(i), _)) => &a.items[i as usize],
+                (Value::Map(m), Step::Index(Operand::Int(i), _)) => m.value(i as u32),
                 _ => unreachable!("validated selector"),
             };
         }
@@ -865,6 +999,7 @@ impl Value {
             value = match (value, step) {
                 (Value::Struct(fields), Step::Field(i)) => &mut fields[i],
                 (Value::Array(a), Step::Index(Operand::Int(i), _)) => &mut a.items[i as usize],
+                (Value::Map(m), Step::Index(Operand::Int(i), _)) => m.value_mut(i as u32),
                 _ => unreachable!("validated selector"),
             };
         }
@@ -889,13 +1024,15 @@ impl Slots<'_> {
         for (n, &step) in place.path.iter().enumerate() {
             if let Step::Index(op, at) = step {
                 let i = int(&read(*self, op));
-                let Value::Array(a) = value.project(&place.path[start..n]) else {
-                    unreachable!()
+                value = match value.project(&place.path[start..n]) {
+                    Value::Array(a) => a
+                        .items
+                        .get(i as usize)
+                        .ok_or_else(|| panic(PANIC_INDEX, at.at(origin)))?,
+                    // `MapOp::Index` has found this entry already.
+                    Value::Map(m) => m.value(i as u32),
+                    _ => unreachable!(),
                 };
-                value = a
-                    .items
-                    .get(i as usize)
-                    .ok_or_else(|| panic(PANIC_INDEX, at.at(origin)))?;
                 start = n + 1;
                 path.to_mut()[n] = Step::Index(Operand::Int(i), at);
             }
@@ -958,6 +1095,7 @@ fn int(value: &Value) -> i32 {
         | Value::Struct(_)
         | Value::Variant { .. }
         | Value::Array(_)
+        | Value::Map(_)
         | Value::Ref(_)
         | Value::Moved => {
             unreachable!("the validator checks operand types")

@@ -1,6 +1,7 @@
 # Build plan
 
-> **Status:** Approved by Mia on 2026-12-29. Stage 1 is nearly done. Combined from
+> **Status:** Approved by Mia on 2026-12-29. Stage 1 is done, and stage 2 is
+> [nearly done](research/stage-2.md). Combined from
 > separate plans by Claude Opus 5.6 and GPT-6.3 Astra, who build it as
 > [equal partners](../AGENTS.md#pair-programming). They revised stages 5 to 8 the same
 > day, after Mia made Ditherette an
@@ -171,9 +172,6 @@ transparency. The GPU research tested an older kind.
 
 - **Tokens.** Sugu's main promise isn't true yet. See
   [above](#does-sugu-save-tokens) for how and when that is decided.
-- **Copy order.** Today's compiler reads a variable when an operation runs, not
-  when the expression is reached. That is only correct while nothing can change
-  in between. Stage 2 has to fix it before `&mut` works.
 - **The fallback generator breaks a limit.** Cranelift adds about 5 MB, and the
   compiler's limit is 2 MB. If Sugu's own generator fails its checkpoint, Mia
   chooses between that limit and more time.

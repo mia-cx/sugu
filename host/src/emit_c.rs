@@ -17,6 +17,7 @@ use crate::ir::{
 use crate::lower::Interfaces;
 
 mod last_use;
+mod map;
 
 /// Every unit includes these. GCC would silently use a
 /// precompiled copy of the first header, which may be out of date, unless a
@@ -205,7 +206,10 @@ fn prints(stmts: &[Stmt]) -> bool {
 
 /// C needs a complete definition of every field before its containing type.
 fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool, counted: bool) {
-    if !matches!(ty, Ty::Array(_) | Ty::Struct(_) | Ty::Variant(_)) {
+    if !matches!(
+        ty,
+        Ty::Array(_) | Ty::Map(_) | Ty::Struct(_) | Ty::Variant(_)
+    ) {
         return;
     }
     let name = c_type(ty);
@@ -215,6 +219,19 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
     if let Ty::Array(item) = ty {
         declare(c, item, declared, heap, counted);
         array_helpers(c, &name, item, heap, counted);
+    } else if let Ty::Map(types) = ty {
+        if declared.insert("sugu_map".into()) {
+            c.push_str(include_str!("map.c"));
+        }
+        let option = Ty::Variant(
+            crate::ir::Variants {
+                value: types.value.clone(),
+                error: None,
+            }
+            .into(),
+        );
+        declare(c, &option, declared, heap, counted);
+        map::helpers(c, &name, types, heap, counted);
     } else {
         let fields: Vec<_> = match ty {
             Ty::Struct(def) => def
@@ -246,7 +263,7 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
         let _ = writeln!(c, "}} {name};");
         // Even an empty inline helper can force a large structure through
         // a stack temporary. A literal-only build needs just the assignment.
-        if counted && ty.has_text() && !ty.owns_array() {
+        if counted && ty.has_text() && !ty.owns_collection() {
             let _ = writeln!(
                 c,
                 r#"#if defined(SUGU_COUNTED) && !SUGU_COUNTED
@@ -312,14 +329,14 @@ static inline void store_{name}({name} *p, {name} next) {{
     *p = next;
 }}"#
         );
-        if !ty.owns_array() {
+        if !ty.owns_collection() {
             c.push_str("#endif\n");
         }
     }
 }
 
 fn managed(ty: &Ty, counted: bool) -> bool {
-    ty.owns_array() || (counted && ty.has_text())
+    ty.owns_collection() || (counted && ty.has_text())
 }
 
 fn array_helpers(c: &mut String, name: &str, ty: &Ty, heap: bool, counted: bool) {
@@ -540,8 +557,15 @@ fn prototype<'a>(
     ret: Option<&Ty>,
     types: impl Iterator<Item = (&'a Ty, &'a Mode)>,
 ) -> String {
-    let ret = ret.map_or(Cow::Borrowed("void"), c_type);
     let mut params = String::new();
+    let ret = match ret {
+        Some(ty) if ty.split_return() => {
+            let _ = write!(params, "{} *restrict out, ", c_type(ty));
+            Cow::Borrowed("bool")
+        }
+        Some(ty) => c_type(ty),
+        None => Cow::Borrowed("void"),
+    };
     for (id, (ty, mode)) in types.enumerate() {
         let (qualifier, pointer) = match mode {
             Mode::Value => ("", ""),
@@ -567,13 +591,20 @@ fn linkage(function: &Function) -> &'static str {
 fn emit_function(c: &mut String, prefix: &str, name: &str, function: &Function, counted: bool) {
     let signature = signature(prefix, name, function);
     let _ = writeln!(c, "{}{signature} {{", linkage(function));
+    if function.ret.as_ref().is_some_and(Ty::split_return) {
+        // A function that only returns None writes no payload.
+        c.push_str("    (void)out;\n");
+    }
     for (id, local) in function.locals.iter().enumerate() {
+        if local.return_failed.is_some() {
+            continue;
+        }
         if id >= function.param_modes.len() {
             let zero = match local.ty {
                 Ty::Int => "0",
                 Ty::Bool => "false",
                 Ty::String => "{0}",
-                Ty::Struct(_) | Ty::Array(_) | Ty::Variant(_) => "{0}",
+                Ty::Struct(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_) => "{0}",
             };
             let _ = writeln!(
                 c,
@@ -713,6 +744,26 @@ impl Emitter<'_> {
                 let name = c_type(&self.function.locals[*id].ty);
                 self.line(depth, &format!("drop_{name}(&l{id});"));
             }
+            Stmt::Insert {
+                place,
+                key,
+                value,
+                span,
+            } => {
+                let (slot, ty) = self.project(place);
+                let at = span.at(self.function.origin);
+                self.line(
+                    depth,
+                    &format!(
+                        "insert_{}(&{slot}, {}, {}, {}, {});",
+                        c_type(&ty),
+                        self.owned(*key),
+                        self.owned(*value),
+                        at.line,
+                        at.col
+                    ),
+                );
+            }
             Stmt::Push { place, value, span } => {
                 let (slot, ty) = self.project(place);
                 let at = span.at(self.function.origin);
@@ -732,6 +783,43 @@ impl Emitter<'_> {
                 // dropped before a loop runs its initializer again. A nested
                 // call can also refill a slot the previous call just cleared.
                 let first = !std::mem::replace(&mut self.written[*dst], true);
+                let local = &self.function.locals[*dst];
+                if let Rvalue::Variant { value, .. } = value
+                    && let Some(failed) = local.return_failed
+                {
+                    if let Some(op) = value {
+                        self.line(
+                            depth,
+                            &format!("out->f{} = {};", usize::from(failed), self.owned(*op)),
+                        );
+                    }
+                    return;
+                }
+                if let Rvalue::Call {
+                    callee,
+                    args,
+                    span,
+                    reassign,
+                } = value
+                    && local.ty.split_return()
+                {
+                    let slot = self.local(*dst);
+                    if !reassign {
+                        let call = self.call(callee, args, *span, Some(&slot));
+                        self.line(depth, &format!("{slot}.failed = {call};"));
+                        return;
+                    }
+                    let name = c_type(&local.ty);
+                    let call = self.call(callee, args, *span, Some("next"));
+                    self.line(depth, &format!("{{ {name} next = {{0}};"));
+                    self.line(depth + 1, &format!("next.failed = {call};"));
+                    if managed(&local.ty, self.counted) && !self.moved.contains(dst) {
+                        self.line(depth + 1, &format!("drop_{name}(&{slot});"));
+                    }
+                    self.line(depth + 1, &format!("{slot} = next;"));
+                    self.line(depth, "}");
+                    return;
+                }
                 if self.moved.contains(dst)
                     || cleared.contains(dst)
                     || (first && !self.moved.is_empty())
@@ -757,7 +845,7 @@ impl Emitter<'_> {
                 self.store(depth, &slot, &ty, &Rvalue::Use(*value));
             }
             Stmt::Call { callee, args, span } => {
-                let call = self.call(callee, args, *span);
+                let call = self.call(callee, args, *span, None);
                 self.line(depth, &format!("{call};"));
             }
             Stmt::Print(values) => {
@@ -769,7 +857,7 @@ impl Emitter<'_> {
                         Ty::Int => "sugu_print_int",
                         Ty::Bool => "sugu_print_bool",
                         Ty::String => "sugu_print_str",
-                        Ty::Struct(_) | Ty::Array(_) | Ty::Variant(_) => {
+                        Ty::Struct(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_) => {
                             unreachable!("only scalars reach print")
                         }
                     };
@@ -797,24 +885,44 @@ impl Emitter<'_> {
                 self.line(depth, "}");
             }
             Stmt::Break => self.line(depth, "break;"),
+            Stmt::Continue => self.line(depth, "continue;"),
             Stmt::Return(None) => self.line(depth, "return;"),
-            Stmt::Return(Some(value)) => {
-                // An owned result transfers its reference. A borrowed
-                // parameter belongs to the caller even after this return.
-                let value = match *value {
-                    Operand::Local(id)
-                        if matches!(
-                            self.function.param_modes.get(id),
-                            Some(Mode::Read | Mode::Mut)
-                        ) =>
-                    {
-                        self.owned(*value)
-                    }
-                    _ => self.operand(*value),
-                };
-                self.line(depth, &format!("return {value};"));
-            }
+            Stmt::Return(Some(value)) => self.return_value(depth, *value),
         }
+    }
+
+    fn return_value(&mut self, depth: usize, value: Operand) {
+        let borrowed = matches!(value, Operand::Local(id)
+            if matches!(self.function.param_modes.get(id), Some(Mode::Read | Mode::Mut)));
+        if let Some(ty @ Ty::Variant(types)) = &self.function.ret
+            && ty.split_return()
+        {
+            let (Operand::Local(id) | Operand::Take(id)) = value else {
+                unreachable!()
+            };
+            if let Some(failed) = self.function.locals[id].return_failed {
+                self.line(depth, &format!("return {failed};"));
+                return;
+            }
+            // A saved variant still needs its active field transferred.
+            // A borrowed parameter keeps its own reference as well.
+            let slot = self.local(id);
+            if borrowed && self.counted && ty.has_text() {
+                self.line(depth, &format!("(void)retain_{}(&{slot});", c_type(ty)));
+            }
+            self.line(depth, &format!("if (!{slot}.failed) out->f0 = {slot}.f0;"));
+            if types.error.is_some() {
+                self.line(depth, &format!("else out->f1 = {slot}.f1;"));
+            }
+            self.line(depth, &format!("return {slot}.failed;"));
+            return;
+        }
+        let value = if borrowed {
+            self.owned(value)
+        } else {
+            self.operand(value)
+        };
+        self.line(depth, &format!("return {value};"));
     }
 
     fn rvalue(&self, rvalue: &Rvalue) -> String {
@@ -844,6 +952,8 @@ impl Emitter<'_> {
                 }
             }
             Rvalue::EmptyArray(item, _) => format!("(sugu_array_{}){{0}}", c_type(item)),
+            Rvalue::EmptyMap(types, _) => format!("({}){{0}}", c_type(&Ty::Map(types.clone()))),
+            Rvalue::Map { place, op, span } => self.map_op(place, *op, *span),
             Rvalue::Len(place) => format!("{}.len", self.place(place)),
             Rvalue::CopyArray { place, span } => {
                 let (slot, ty) = self.project(place);
@@ -912,18 +1022,23 @@ impl Emitter<'_> {
                 )
             }
             Rvalue::Not(operand) => format!("!{}", self.operand(*operand)),
-            Rvalue::Call { callee, args, span } => self.call(callee, args, *span),
+            Rvalue::Call {
+                callee, args, span, ..
+            } => self.call(callee, args, *span, None),
         }
     }
 
     /// Arguments are operands without side effects, so checking the depth among
     /// them is the same as checking it before the call.
-    fn call(&self, callee: &Callee, args: &[Argument], span: Offset) -> String {
+    fn call(&self, callee: &Callee, args: &[Argument], span: Offset, out: Option<&str>) -> String {
         let Callee::Fn(index) = callee else {
             unreachable!("the CLI registers no host functions")
         };
         let func = &self.function.callees[*index];
         let mut arguments = String::new();
+        if let Some(out) = out {
+            let _ = write!(arguments, "&{out}, ");
+        }
         for arg in args {
             match arg {
                 Argument::Value(value) => arguments.push_str(&self.owned(*value)),
@@ -961,6 +1076,14 @@ impl Emitter<'_> {
                 (Step::Field(index), Ty::Struct(def)) => {
                     let _ = write!(text, ".f{index}");
                     ty = &def.fields[index].1;
+                }
+                (Step::Index(slot, _), Ty::Map(types)) => {
+                    text = format!(
+                        "entries_{}(&{text})[{}].value",
+                        c_type(ty),
+                        self.operand(slot)
+                    );
+                    ty = &types.value;
                 }
                 (Step::Index(index, span), Ty::Array(item)) => {
                     let at = span.at(self.function.origin);
@@ -1027,6 +1150,9 @@ fn c_type(ty: &Ty) -> Cow<'static, str> {
         Ty::Bool => "bool".into(),
         Ty::String => "sugu_str".into(),
         Ty::Array(item) => format!("sugu_array_{}", c_type(item)).into(),
+        Ty::Map(types) => {
+            format!("sugu_map_{}_{}", c_type(&types.key), c_type(&types.value)).into()
+        }
         Ty::Variant(types) => {
             let ok = c_type(&types.value);
             match &types.error {

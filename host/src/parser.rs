@@ -220,7 +220,7 @@ impl Parser {
             self.bump();
             (name, name_span) = self.ident("a name after `as`")?;
         }
-        if matches!(name.as_str(), "Array" | "String") {
+        if matches!(name.as_str(), "Array" | "Map" | "String") {
             return Err(error_at(
                 Code::DuplicateName,
                 name_span,
@@ -319,7 +319,10 @@ impl Parser {
         if self.eat(&Tok::TypeOpen) {
             self.enter()?;
             let first = self.type_name()?;
-            let ty = if name == "Result" {
+            let ty = if name == "Map" {
+                self.expect(Tok::Comma, "`,` and a value type")?;
+                TypeName::Map(Box::new([first, self.type_name()?]), span)
+            } else if name == "Result" {
                 self.expect(Tok::Comma, "`,` and an error type")?;
                 TypeName::Result(Box::new([first, self.type_name()?]), span)
             } else if name == "Option" {
@@ -413,6 +416,16 @@ impl Parser {
                     span,
                     over,
                     body: self.block()?,
+                })
+            }
+            Tok::Break | Tok::Continue => {
+                let span = self.span();
+                let leaves = *self.peek() == Tok::Break;
+                self.bump();
+                Ok(if leaves {
+                    Stmt::Break(span)
+                } else {
+                    Stmt::Continue(span)
                 })
             }
             Tok::Return => {
@@ -996,6 +1009,8 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::Else => "else",
         Tok::While => "while",
         Tok::Return => "return",
+        Tok::Break => "break",
+        Tok::Continue => "continue",
         Tok::True => "true",
         Tok::False => "false",
         Tok::None => "None",

@@ -1,0 +1,10 @@
+status 0
+--- stdout
+red 2
+blue 1
+missing
+fallback
+2
+blue
+red
+new 2 4 0

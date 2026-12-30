@@ -1,4 +1,4 @@
-"""Random programs with text, structs, arrays, results, borrows and moves, against a model of docs/alpha.md.
+"""Random programs with text, structs, arrays, results, options, maps, borrows and moves, against a model of docs/alpha.md.
 
 The model was written from that document alone. It decides which programs break a rule
 and what the others print. Nothing here may be copied from the compiler, or both could
@@ -14,18 +14,20 @@ An expression is a tuple that starts with its kind:
     ("math", left, right, operator)
     ("plus", left, right)            two strings joined
     ("minus", expression, n)
-    ("wrap", "Ok" or "Err", type, expression)
+    ("wrap", "Ok", "Err" or "Some", type, expression), or ("wrap", "None", type, None)
     ("try", expression)
     ("call", function, [(parameter, mode, expression or place)], named)
     ("move", name)
     ("list", type, [expression])
     ("index", array, index, fields)  an element of the array in a place, or a field of it
     ("last", array)                  the index of the last element
+    ("map", type)                    an empty map
 
 A place is a name with steps that lead inside: a field, or `("at", expression)` for an
-element, which only a borrow may use. Reading an element is "index" instead.
+element, which only a borrow may use. Reading an element is "index" instead. The value at a
+key of a map works the same way, with the key as its index.
 
-A mode is "", "&" or "&mut ". `replace` and the functions of `Array#` and `String#` are
+A mode is "", "&" or "&mut ". `replace` and the functions of `Array#`, `Map#` and `String#` are
 calls like others.
 """
 
@@ -40,29 +42,53 @@ STRUCTS = {
     "Label": [("text", "String"), ("n", "Int")],
     # Large enough that a copy too many shows on the stack.
     "Wide": [("one", "Label"), ("line", "Line"), ("two", "Label"), ("three", "Label")],
-    "Tried": [("n", "Int"), ("last", "Result<Int, String>")],
+    "Tried": [("n", "Int"), ("last", "Result<Int, String>"), ("maybe", "Option<Label>")],
     "Page": [("title", "String"), ("lines", "Array<String>"), ("label", "Label")],
+    "Book": [("n", "Int"), ("counts", "Map<String, Int>")],
 }
 # Most have the same error type, so `try` can pass a failure from one to another.
 RESULTS = ["Result<Int, String>", "Result<Label, String>", "Result<Tile, String>", "Result<Array<Int>, String>",
            "Result<String, Label>", "Result<Int, Tile>"]
-ARRAYS = ["Array<Result<Label, String>>", "Array<Wide>", "Array<String>", "Array<Label>", "Array<Page>", "Array<Int>", "Array<Point>", "Array<Tile>", "Array<Bag>", "Array<Array<Int>>"]
-MOVE_ONLY = {"Tile", "Board", "Bag", "Page", "Result<Tile, String>", "Result<Array<Int>, String>", "Result<Int, Tile>",
-             *ARRAYS}
-TYPES = ["Int", "Int", "String", "String", "String", *STRUCTS, "Tile", *ARRAYS, *RESULTS]
+OPTIONS = ["Option<Int>", "Option<Label>", "Option<String>", "Option<Tile>", "Option<Array<Int>>",
+           "Option<Map<Int, String>>"]
+SUMS = RESULTS + OPTIONS
+ARRAYS = ["Array<Option<Int>>", "Array<Result<Label, String>>", "Array<Wide>", "Array<String>", "Array<Label>", "Array<Page>", "Array<Int>", "Array<Point>", "Array<Tile>", "Array<Bag>", "Array<Array<Int>>"]
+MAPS = ["Map<String, Int>", "Map<Int, String>", "Map<String, Label>", "Map<Int, Tile>", "Map<String, Array<Int>>",
+        "Map<String, Map<Int, String>>", "Map<Int, Wide>"]
+MOVE_ONLY = {"Tile", "Board", "Bag", "Page", "Book", "Option<Map<Int, String>>", *MAPS, "Result<Tile, String>", "Result<Array<Int>, String>", "Result<Int, Tile>",
+             "Option<Tile>", "Option<Array<Int>>", *ARRAYS}
+TYPES = ["Int", "Int", "String", "String", "String", *STRUCTS, "Tile", *ARRAYS, *MAPS, *SUMS]
 # Characters of one to four bytes.
 CHARACTERS = ["a", "b", " ", "é", "€", "😀"]
 # Longer strings would meet the memory limit, which isn't part of the model.
 LONGEST = 100_000
 
 
-def element(array):
-    return array.removeprefix("Array<").removesuffix(">")
+def element(ty):
+    """What an array holds, or what a map holds at its keys."""
+    if ty in MAPS:
+        return ty.removeprefix("Map<").removesuffix(">").split(", ", 1)[1]
+    return ty.removeprefix("Array<").removesuffix(">")
 
 
-def payloads(result):
-    """What `Ok` and `Err` of this type hold."""
-    return result.removeprefix("Result<").removesuffix(">").split(", ")
+def key_of(ty):
+    return ty.removeprefix("Map<").split(", ", 1)[0]
+
+
+def payloads(ty):
+    """What `Ok` and `Err` of a result hold, or `Some` and `None` of an option."""
+    if ty in OPTIONS:
+        return ty.removeprefix("Option<").removesuffix(">"), None
+    return ty.removeprefix("Result<").removesuffix(">").split(", ")
+
+
+def sides(ty):
+    return ("Some", "None") if ty in OPTIONS else ("Ok", "Err")
+
+
+def failure(ty):
+    """What `try` passes on from this type. Two types fit when it is the same."""
+    return "None" if ty in OPTIONS else payloads(ty)[1] if ty in RESULTS else None
 
 
 def inside(ty):
@@ -92,8 +118,10 @@ class Writer:
         self.held = frozenset()
         # The arrays that loops run over. Mostly, nothing else changes them.
         self.looped = frozenset()
-        # The error type of the function being written, if it returns a result.
+        # What `try` can pass on in the function being written.
         self.fails = None
+        # How many loops are around the statement being written.
+        self.inside = 0
         self.names = 0
 
     def place(self, scope, ty, allowed=lambda mode: True, avoid=frozenset()):
@@ -120,23 +148,70 @@ class Writer:
         return avoid | self.looped if self.random.random() < 0.97 else avoid
 
     def borrowed(self, scope, ty, allowed=lambda mode: True, avoid=frozenset()):
-        """A place for a borrow, which may also be an element of an array."""
+        """A place for a borrow, which may also be an element of an array or a map."""
         random = self.random
         if not allowed("&"):
             avoid = self.untouched(avoid)
         if random.random() < 0.35:
-            array = random.choice(ARRAYS)
+            array = random.choice(ARRAYS + MAPS)
             paths = [path for path, found in inside(element(array)) if found == ty]
             if paths and (place := self.place(scope, array, allowed, avoid)):
-                return *place, ("at", self.index(scope, place)), *random.choice(paths)
+                return *place, ("at", self.index(scope, place, array)), *random.choice(paths)
         return self.place(scope, ty, allowed, avoid)
 
-    def index(self, scope, array):
+    def index(self, scope, array, ty):
         """Mostly one that exists. Whether it does shows only when the program runs."""
+        if ty in MAPS:
+            return self.key(scope, ty)
         chance = self.random.random()
         if chance < 0.55:
             return "last", array
         return ("int", 0) if chance < 0.97 else self.expression(scope, "Int", 0)
+
+    def key(self, scope, ty):
+        """Mostly one of a few keys, so that maps often have it."""
+        if self.random.random() < 0.85:
+            return self.common(key_of(ty))
+        return self.expression(scope, key_of(ty), 1)
+
+    def common(self, ty):
+        # Strings of different lengths, and some that differ only at the end.
+        return ("int", self.random.choice([0, 1, 1, 2, 7])) if ty == "Int" else (
+            "text", self.random.choice(["", "a", "a", "b", "é", "aaaaaaaa", "aaaaaaab"]))
+
+    def from_map(self, scope, ty, depth):
+        """Asks a map for something of this type. None if no map can give it."""
+        random, found = self.random, []
+        for map in MAPS:
+            value = element(map)
+            # Now and then a copy of what can't be copied.
+            copies = value not in MOVE_ONLY or random.random() < 0.01
+            wanted = [("index", path) for path, inner in inside(value) if inner == ty and ty not in MOVE_ONLY]
+            wanted += [("Map#getOr", None)] * (value == ty and copies)
+            wanted += [("Map#get", None)] * (ty == f"Option<{value}>" and copies)
+            wanted += [("Map#remove", None)] * (ty == f"Option<{value}>")
+            wanted += [("Map#len", None)] * (ty == "Int")
+            if wanted:
+                found.append((map, *random.choice(wanted)))
+        if not found:
+            return None
+        map, name, path = random.choice(found)
+        if name == "index":
+            place = self.place(scope, map)
+            return place and ("index", place, self.key(scope, map), path)
+        takes = name == "Map#remove"
+        place = self.borrowed(scope, map, (lambda mode: mode != "&") if takes else (lambda mode: True),
+                              self.held if takes else frozenset())
+        if not place:
+            return None
+        if name == "Map#len":
+            return self.built_in(name, ("map", "&", place))
+        outside, self.held = self.held, self.held | {place[0]}
+        arguments = [("map", "&mut " if takes else "&", place), ("key", "", self.key(scope, map))]
+        if name == "Map#getOr":
+            arguments.append(("fallback", "", self.expression(scope, ty, depth - 1)))
+        self.held = outside
+        return self.built_in(name, *arguments)
 
     def from_array(self, scope, ty, depth):
         """Reads or takes something of this type from an array. None if there is none."""
@@ -149,16 +224,16 @@ class Writer:
             find = self.borrowed if takes else self.place
             place = find(scope, array, allowed, self.held if takes else frozenset())
             if place and paths:
-                found.append((place, random.choice(paths)))
+                found.append((place, array, random.choice(paths)))
         if not found:
             return None
-        place, path = random.choice(found)
+        place, array, path = random.choice(found)
         if not takes and (path or random.random() < 0.7):
-            return "index", place, self.index(scope, place), path
+            return "index", place, self.index(scope, place, array), path
         if not takes and (place[0] in self.held or scope[place[0]][1] == "&"):
-            return "index", place, self.index(scope, place), path
+            return "index", place, self.index(scope, place, array), path
         outside, self.held = self.held, self.held | {place[0]}
-        call = "call", "Array#remove", [("array", "&mut ", place), ("index", "", self.index(scope, place))], False
+        call = "call", "Array#remove", [("array", "&mut ", place), ("index", "", self.index(scope, place, array))], False
         self.held = outside
         return call
 
@@ -185,7 +260,8 @@ class Writer:
 
     def wrapped(self, ty, make):
         which = 0 if self.random.random() < 0.65 else 1
-        return "wrap", ("Ok", "Err")[which], ty, make(payloads(ty)[which])
+        payload = payloads(ty)[which]
+        return "wrap", sides(ty)[which], ty, payload and make(payload)
 
     def literal(self):
         return "text", "".join(self.random.choices(CHARACTERS, k=self.random.choice([0, 1, 1, 2, 3, 5])))
@@ -228,7 +304,10 @@ class Writer:
 
     def expression(self, scope, ty, depth):
         random, chance = self.random, self.random.random()
-        if depth > 0 and self.fails and random.random() < 0.4 and (wanted := f"Result<{ty}, {self.fails}>") in RESULTS:
+        # Now and then what this function can't pass on, or `try` where nothing can be.
+        fails = self.fails if random.random() < 0.995 else random.choice(["None", "String", "Label"])
+        wanted = f"Option<{ty}>" if fails == "None" else f"Result<{ty}, {fails}>"
+        if depth > 0 and wanted in SUMS and random.random() < 0.4:
             if attempted := self.attempted(scope, wanted, depth - 1):
                 return "try", attempted
         fitting = [name for name, function in self.functions.items() if function["returns"] == ty]
@@ -254,6 +333,8 @@ class Writer:
             return self.built_in("String#byteAt", ("text", "", whole), ("index", "", index))
         if random.random() < 0.2 and (found := self.from_array(scope, ty, depth)):
             return found
+        if depth > -2 and random.random() < 0.15 and (found := self.from_map(scope, ty, depth)):
+            return found
         place = self.place(scope, ty)
         if ty in MOVE_ONLY:
             if place and random.random() < 0.005:
@@ -261,6 +342,8 @@ class Writer:
             place = None
             if chance < 0.85 and (owner := self.owner(scope, ty)):
                 return owner
+        if ty in MAPS:
+            return "map", ty
         if ty in ARRAYS and random.random() < 0.25 and (element(ty) not in MOVE_ONLY or random.random() < 0.02):
             if array := self.borrowed(scope, ty):
                 return "call", "Array#copy", [("array", "&", array)], False
@@ -269,7 +352,7 @@ class Writer:
             return "list", ty, [self.expression(scope, element(ty), depth - 1) for _ in range(count)]
         if ty != "Int" and place and random.random() < 0.004 and len(place) == 1:
             return "move", place[0]
-        if ty in RESULTS:
+        if ty in SUMS:
             if place and chance < 0.6:
                 return "place", place
             return self.wrapped(ty, lambda inner: self.expression(scope, inner, depth - 1))
@@ -328,6 +411,9 @@ class Writer:
             if self.random.random() < 0.3:
                 sides = [self.expression(scope, "String", 1) for _ in range(2)]
                 return "same", *sides, self.random.choice(["==", "!="])
+            map = self.random.choice(MAPS)
+            if self.random.random() < 0.3 and (place := self.borrowed(scope, map)):
+                return self.built_in("Map#has", ("map", "&", place), ("key", "", self.key(scope, map)))
             return "less", self.expression(scope, "Int", 1), self.random.choice([20, 50, 200])
 
         tests = [test(), test()]
@@ -338,18 +424,31 @@ class Writer:
         body = [self.statement(inner, returns, depth - 1) for _ in range(self.random.randint(1, 3))]
         if returns and self.random.random() < 0.25:
             body.append(("return", self.expression(inner, returns, 1)))
+        elif self.random.random() < (0.3 if self.inside else 0.001):
+            body.append((self.random.choice(["break", "continue"]),))
+            if self.random.random() < 0.15:
+                # Never runs, and has to be right all the same.
+                body.append(self.statement(inner, returns, 0))
+                body.append((self.random.choice(["break", "continue"]),))
+        return body
+
+    def round(self, scope, returns, depth):
+        """The body of a loop."""
+        self.inside += 1
+        body = self.block(scope, returns, depth)
+        self.inside -= 1
         return body
 
     def statement(self, scope, returns=None, depth=2):
         """`returns` is the type of the function around it, if it returns something."""
         random, chance = self.random, self.random.random()
         if depth > 0 and random.random() < 0.12:
-            ty = random.choice(RESULTS)
+            ty = random.choice(SUMS)
             if subject := self.attempted(scope, ty, 1):
                 arms, before, after = [], set(self.gone), set()
-                for which, payload in zip(("Ok", "Err"), payloads(ty)):
+                for which, payload in zip(sides(ty), payloads(ty)):
                     self.gone, inner = set(before), dict(scope)
-                    name = self.new_name(inner, payload)
+                    name = payload and self.new_name(inner, payload)
                     arms.append((which, name, self.block(inner, returns, depth)))
                     after |= self.gone
                 self.gone = after
@@ -368,15 +467,17 @@ class Writer:
             self.names += 1
             first = random.random() < 0.5
             test = "less", self.expression(scope, "Int", 1), 200
-            body = self.block(scope, returns, depth)
+            body = self.round(scope, returns, depth)
             for name in sorted(self.gone & set(scope)):
                 if random.random() < 0.9:
                     self.gone.discard(name)
-                    body.insert(len(body) - (body[-1][0] == "return"), (
+                    body.insert(len(body) - (body[-1][0] in ("return", "break", "continue")), (
                         "assign", (name,), self.fresh(scope[name][0])))
             return "while", counter, random.randint(1, 3), first, test, body
         if depth > 0 and 0.23 <= chance < 0.31:
-            mode, array = random.choice(["&", "&mut ", "&mut "]), random.choice(ARRAYS)
+            mode, array = random.choice(["&", "&mut ", "&mut "]), random.choice(ARRAYS + MAPS)
+            if array in MAPS and random.random() < 0.98:
+                mode = "&"
             writes = mode == "&mut "
             place = self.borrowed(scope, array, lambda has: not writes or has != "&")
             # A list inside a struct, whose other fields the body may change.
@@ -388,10 +489,16 @@ class Writer:
             if place:
                 outer, looped, gone = set(scope), self.looped, set(self.gone)
                 inner = dict(scope)
-                name = self.new_name(inner, element(array))
-                inner[name] = element(array), mode
+                each = key_of(array) if array in MAPS else element(array)
+                name = self.new_name(inner, each)
+                inner[name] = each, mode
                 self.looped = looped | {tuple(takewhile(lambda step: isinstance(step, str), place))}
-                body = self.block(inner, returns, depth)
+                body = self.round(inner, returns, depth)
+                paths = [path for path, found in inside(element(array)) if found in ("Int", "String")]
+                if array in MAPS and paths and all(isinstance(step, str) for step in place) and random.random() < 0.6:
+                    # The usual way to visit the values as well.
+                    key = "place", (name,)
+                    body.insert(0, ("print", [key, ("index", place, key, random.choice(paths))]))
                 if beside and random.random() < 0.7:
                     whole = random.random() < 0.1
                     body.insert(0, ("assign", beside[:1], self.fresh("Bag")) if whole else (
@@ -400,7 +507,7 @@ class Writer:
                 for lost in sorted(self.gone & outer - gone):
                     if random.random() < 0.9:
                         self.gone.discard(lost)
-                        body.insert(len(body) - (body[-1][0] == "return"), (
+                        body.insert(len(body) - (body[-1][0] in ("return", "break", "continue")), (
                             "assign", (lost,), self.fresh(scope[lost][0])))
                 return "each", name, mode, place, body
         if depth > 0 and chance < 0.25:
@@ -412,11 +519,11 @@ class Writer:
             outer = set(scope)
             inner = dict(scope)
             counter = self.new_name(inner, "Int")
-            body = self.block(inner, returns, depth)
+            body = self.round(inner, returns, depth)
             for name in sorted(self.gone & outer):
                 if random.random() < 0.9:
                     self.gone.discard(name)
-                    body.insert(len(body) - (body[-1][0] == "return"), (
+                    body.insert(len(body) - (body[-1][0] in ("return", "break", "continue")), (
                         "assign", (name,), self.fresh(scope[name][0])))
             return "for", counter, start, end, body
         if self.gone and chance < 0.3:
@@ -430,8 +537,15 @@ class Writer:
             value = self.expression(scope, ty, 2)
             return "let", self.new_name(scope, ty), value, ty
         if chance >= 0.86:
-            array = random.choice(ARRAYS)
+            array = random.choice(ARRAYS + MAPS)
             if place := self.place(scope, array, lambda mode: mode != "&" or random.random() < 0.02, self.untouched()):
+                if array in MAPS:
+                    if random.random() < 0.25:
+                        return "call", self.built_in("Map#remove", ("map", "&mut ", place), ("key", "", self.key(scope, array)))
+                    path, ty = (), element(array)
+                    if random.random() < 0.3:
+                        path, ty = random.choice(list(inside(ty)))
+                    return "store", place, self.key(scope, array), path, self.expression(scope, ty, 1)
                 if random.random() < 0.6:
                     place = self.borrowed(scope, array, lambda mode: mode != "&") or place
                     self.held = frozenset({place[0]})
@@ -439,7 +553,7 @@ class Writer:
                     self.held = frozenset()
                     return "call", ("call", "Array#push", [("array", "&mut ", place), ("value", "", value)], False)
                 path, ty = random.choice(list(inside(element(array))))
-                return "store", place, self.index(scope, place), path, self.expression(scope, ty, 1)
+                return "store", place, self.index(scope, place, array), path, self.expression(scope, ty, 1)
         if 0.45 <= chance < 0.8:
             ty = random.choice(TYPES)
             # Now and then, one that can only be read.
@@ -452,8 +566,8 @@ class Writer:
             name = random.choice(list(self.functions))
             if call := self.call(scope, name, 2):
                 ty = self.functions[name]["returns"]
-                if ty in RESULTS and random.random() < 0.95:
-                    if payloads(ty)[1] == self.fails:
+                if ty in SUMS and random.random() < (0.95 if ty in RESULTS else 0.5):
+                    if failure(ty) == self.fails:
                         return "call", ("try", call)
                     return "let", self.new_name(scope, ty), call, ty
                 return "call", call
@@ -464,8 +578,8 @@ class Writer:
         parameters = {f"p{n}": (random.choice(TYPES), random.choice(["", "&", "&mut ", "&mut "]))
                       for n in range(random.randint(1, 3))}
         self.gone = set()
-        scope, returns = dict(parameters), random.choice(RESULTS if random.random() < 0.4 else TYPES)
-        self.fails = payloads(returns)[1] if returns in RESULTS else None
+        scope, returns = dict(parameters), random.choice(SUMS if random.random() < 0.4 else TYPES)
+        self.fails = failure(returns)
         body = [self.statement(scope, returns) for _ in range(random.randint(1, 3))]
         result = self.expression(scope, returns, 1)
         self.functions[f"f{len(self.functions)}"] = {
@@ -475,9 +589,10 @@ class Writer:
         """A function without variables of its own, which works on what it borrows. Its
         callers don't look at the stack, so it must not need much for its copies."""
         random = self.random
-        parameters = {"p0": ("Wide", "&mut "), "p1": ("Wide", "&"), "p2": ("Array<Wide>", "&mut ")}
+        parameters = {"p0": ("Wide", "&mut "), "p1": ("Wide", "&"), "p2": ("Array<Wide>", "&mut "),
+                      "p3": ("Map<Int, Wide>", "&mut ")}
         read = lambda *path: ("place", ("p1", *path))
-        labels = ["one", "two", "three"]
+        labels, key = ["one", "two", "three"], self.common("Int")
         choices = [
             ("assign", ("p0",), read()),
             ("assign", ("p0", random.choice(labels)), read(random.choice(labels))),
@@ -485,6 +600,9 @@ class Writer:
                 *((label, read(random.choice(labels))) for label in labels), ("line", read("line"))])),
             ("call", ("call", "Array#push", [("array", "&mut ", ("p2",)), ("value", "", read())], False)),
             ("store", ("p2",), ("last", ("p2",)), (), read()),
+            ("store", ("p3",), key, (), read()),
+            ("assign", ("p0",), ("call", "Map#getOr", [("map", "&", ("p3",)), ("key", "", key), ("fallback", "", read())], False)),
+            ("call", ("call", "Map#remove", [("map", "&mut ", ("p3",)), ("key", "", key)], False)),
         ]
         body = random.choices(choices, k=random.randint(1, 3))
         others = [name for name, function in self.functions.items() if function["parameters"] == parameters]
@@ -535,6 +653,33 @@ class Writer:
         self.functions[f"f{len(self.functions)}"] = {"parameters": parameters, "returns": returns, "body": body,
                                                      "result": ("wrap", "Ok", returns, value), "chain": True}
 
+    def tally(self):
+        """A function that fills two maps with up to a hundred keys, in rising or mixed order,
+        and removes some on the way. The other functions rarely get beyond a few keys."""
+        random = self.random
+        i, n = ("place", ("i",)), ("place", ("p0",))
+        # 97 is a prime, so each step visits every key once before any comes back.
+        some = lambda step: ("math", i, ("int", step), "*")
+        step = lambda: random.choice([1, 96, random.randrange(2, 96)])
+        text = lambda number: self.built_in("String#fromInt", ("value", "", number))
+        take = lambda map, key: ("call", self.built_in("Map#remove", ("map", "&mut ", (map,)), ("key", "", key)))
+        body = [("let", "v0", ("map", "Map<String, Int>"), "Map<String, Int>"),
+                ("let", "v1", ("map", "Map<Int, String>"), "Map<Int, String>")]
+        for _ in range(random.randint(1, 2)):
+            seldom = random.choice([0, 20, 50, 97])
+            removes = [take("v0", text(some(step()))), take("v1", some(step()))]
+            body.append(("for", "i", ("int", 0), ("int", random.randrange(130)), [
+                ("store", ("v0",), text(some(step())), (), ("math", i, n, "+")),
+                ("store", ("v1",), some(step()), (), text(i)),
+                ("if", ("and", ("less", some(step()), seldom), ("less", i, 200)), removes, [])]))
+        for map in ("v0", "v1"):
+            key = "place", ("k",)
+            body.append(("each", "k", "&", (map,), [("print", [key, ("index", (map,), key, ())])]))
+        size = lambda map: ("call", "Map#len", [("map", "&", (map,))], False)
+        self.functions[f"f{len(self.functions)}"] = {
+            "parameters": {"p0": ("Int", "")}, "returns": "Int", "body": body,
+            "result": ("math", size("v0"), size("v1"), "+"), "tally": True}
+
     def handing(self):
         """A function that copies text between a few variables, in branches and loops. Many
         copies are the last use of a value, where the compiler may hand it over. Nothing
@@ -561,13 +706,19 @@ class Writer:
                 return "if", ("and", test, test), block(depth - 1), random.choice([[], block(depth - 1)])
             if depth and chance < 0.4:
                 self.names += 1
-                return "for", f"i{self.names}", ("int", 0), ("int", random.randint(0, 3)), block(depth - 1)
+                counter = f"i{self.names}"
+                self.inside += 1
+                body = block(depth - 1)
+                self.inside -= 1
+                return "for", counter, ("int", 0), ("int", random.randint(0, 3)), body
             if chance < 0.55:
                 return "assign", (random.choice(names), "text"), text()
             if chance < 0.62:
                 return "print", [text()]
             if chance < 0.68:
                 return "return", some()
+            if self.inside and chance < 0.76:
+                return (random.choice(["break", "continue"]),)
             return "assign", (random.choice(names),), value()
 
         def block(depth):
@@ -585,24 +736,37 @@ class Writer:
             "parameters": parameters, "returns": "Label", "body": body, "result": some(), "hands": hands}
 
     def fresh(self, ty):
-        if ty in RESULTS:
+        if ty in SUMS:
             return self.wrapped(ty, self.fresh)
         if ty == "Int":
             return "int", self.random.randrange(50)
         if ty == "String":
             return self.literal()
+        if ty in MAPS:
+            return "map", ty
         if ty in ARRAYS:
             return "list", ty, [self.fresh(element(ty)) for _ in range(self.random.randint(2, 4))]
         return "struct", ty, [(field, self.fresh(inner)) for field, inner in STRUCTS[ty]]
 
     def main(self):
         self.gone, self.fails = set(), None
-        scope = {f"m{n}": (ty, "") for n, ty in enumerate(["Int", "String", *STRUCTS, *ARRAYS, *RESULTS])}
+        scope = {f"m{n}": (ty, "") for n, ty in enumerate(["Int", "String", *STRUCTS, *ARRAYS, *MAPS, *SUMS])}
         body = [("let", name, self.fresh(ty), ty) for name, (ty, _) in scope.items()]
+        # Maps start empty, so they get a few entries, some at the same key.
+        for name, (ty, _) in scope.items():
+            for path, map in inside(ty):
+                for _ in range(self.random.randint(1, 4) if map in MAPS else 0):
+                    key, value = self.common(key_of(map)), element(map)
+                    body.append(("store", (name, *path), key, (), self.fresh(value)))
+                    if value in MAPS:
+                        body.append(("store", (name, *path, ("at", key)), self.common(key_of(value)), (),
+                                     self.fresh(element(value))))
         start = list(scope.items())
         # Each chain runs a few times, with numbers that fail in different places.
         log = next(name for name, (ty, _) in scope.items() if ty == "Array<String>")
         for name, function in self.functions.items():
+            if function.get("tally"):
+                body.append(("print", [("call", name, [("p0", "", ("int", self.random.randrange(9)))], False)]))
             if function.get("chain"):
                 for _ in range(2):
                     call = "call", name, [("p0", "", ("int", self.random.randrange(40))), ("p1", "&mut ", (log,)),
@@ -624,10 +788,14 @@ def shown(name, ty, level=0):
         if found in ARRAYS or found.startswith("Array<"):
             lines += [f"print(Array#len(&{place}))", f"for e{level} in &{place} {{",
                       *shown(f"e{level}", element(found), level + 1), "}"]
-        if found in RESULTS:
+        if found in MAPS:
+            lines += [f"print(Map#len(&{place}))", f"for e{level} in &{place} {{", f"print(e{level})",
+                      *shown(f"{place}[e{level}]", element(found), level + 1), "}"]
+        if found in SUMS:
             lines.append(f"match {'move ' * (found in MOVE_ONLY)}{place} {{")
-            for which, payload in zip(("Ok", "Err"), payloads(found)):
-                lines += [f"{which}(e{level}) => {{", f'print("{which}")', *shown(f"e{level}", payload, level + 1), "}"]
+            for which, payload in zip(sides(found), payloads(found)):
+                inner = shown(f"e{level}", payload, level + 1) if payload else []
+                lines += [f"{which}(e{level}) => {{" if payload else "None => {", f'print("{which}")', *inner, "}"]
             lines.append("}")
     return lines
 
@@ -639,7 +807,7 @@ def written(e):
         case "text", characters:
             return f'"{characters}"'
         case "wrap", which, _, value:
-            return f"{which}({written(value)})"
+            return f"{which}({written(value)})" if value else which
         case "try", value:
             return f"(try {written(value)})"
         case "plus", left, right:
@@ -662,6 +830,8 @@ def written(e):
             return f"[{', '.join(map(written, values))}]"
         case "index", array, index, path:
             return ".".join([f"{text_of(array)}[{written(index)}]", *path])
+        case "map", _:
+            return "Map()"
         case "last", array:
             return f"Array#len(&{text_of(array)}) - 1"
         case "less", value, limit:
@@ -680,7 +850,7 @@ def line(statement):
             return f"print({', '.join(map(written, values))})"
         case "let", name, value, ty:
             # An empty array or one side of a result has no type of its own.
-            named = f": {ty}" if any(part in written(value) for part in ("[]", "Ok(", "Err(")) else ""
+            named = f": {ty}" if any(part in written(value) for part in ("[]", "Map()", "Ok(", "Err(", "Some(", "None")) else ""
             return f"let {name}{named} = {written(value)}"
         case "store", array, index, path, value:
             return f"{written(('index', array, index, path))} = {written(value)}"
@@ -689,9 +859,9 @@ def line(statement):
         case "match", subject, _, arms:
             lines = [f"match {written(subject)} {{"]
             for which, name, body in arms:
-                short = len(body) == 1 and body[0][0] in ("print", "assign", "call", "return", "match", "if")
+                short = len(body) == 1 and body[0][0] in ("print", "assign", "call", "return", "match", "if", "break", "continue")
                 inner = "\n".join(map(line, body))
-                lines.append(f"{which}({name}) => " + (inner if short else f"{{\n{inner}\n}}"))
+                lines.append((f"{which}({name}) => " if name else "None => ") + (inner if short else f"{{\n{inner}\n}}"))
             return "\n".join([*lines, "}"])
         case "assign", place, value:
             return f"{'.'.join(place)} = {written(value)}"
@@ -701,6 +871,8 @@ def line(statement):
             return written(call)
         case "return", value:
             return f"return {written(value)}"
+        case ("break" | "continue") as word,:
+            return word
         case "if", condition, yes, no:
             return "\n".join([f"if {written(condition)} {{", *map(line, yes), "} else {", *map(line, no), "}"])
         case "each", name, mode, array, body:
@@ -746,7 +918,7 @@ class Rules:
         self.functions = functions
 
     def function(self, parameters, body, returns=None):
-        self.fails = payloads(returns)[1] if returns in RESULTS else None
+        self.fails = failure(returns)
         # For each variable its type and mode, and in `moved` where it was moved, if
         # any path to this point did that.
         self.types = {name: ty for name, (ty, _) in parameters.items()}
@@ -756,6 +928,10 @@ class Rules:
         # and the arrays of the loops around this point.
         self.stands_for = {}
         self.loops = []
+        # For each loop around this point: the variables from before it, what was moved
+        # when it began, and what was moved at any `break`.
+        self.rounds = []
+        self.reached = True
         self.block(body)
 
     def full(self, place):
@@ -797,12 +973,13 @@ class Rules:
             case "text", _:
                 return "String"
             case "wrap", _, ty, value:
-                self.value(value, reserved)
+                if value:
+                    self.value(value, reserved)
                 return ty
             case "try", value:
-                success, error = payloads(self.value(value, reserved))
-                self.need(error == self.fails)
-                return success
+                ty = self.value(value, reserved)
+                self.need(failure(ty) == self.fails)
+                return payloads(ty)[0]
             case "plus", left, right:
                 self.need(self.value(left, reserved) == "String")
                 self.need(self.value(right, reserved) == "String")
@@ -823,6 +1000,8 @@ class Rules:
                 self.change((name,))
                 self.moved[name] = object()
                 return self.types[name]
+            case "map", ty:
+                return ty
             case "list", ty, values:
                 for value in values:
                     self.value(value, reserved)
@@ -873,8 +1052,15 @@ class Rules:
                 match name:
                     case "replace":
                         return ty
-                    case "Array#len" | "String#len" | "String#byteAt":
+                    case "Array#len" | "Map#len" | "String#len" | "String#byteAt":
                         return "Int"
+                    case "Map#has":
+                        return "Bool"
+                    case "Map#get" | "Map#getOr":
+                        self.need(element(ty) not in MOVE_ONLY)
+                        return element(ty) if name == "Map#getOr" else f"Option<{element(ty)}>"
+                    case "Map#remove":
+                        return f"Option<{element(ty)}>"
                     case "String#slice" | "String#join" | "String#fromInt":
                         return "String"
                     case "Array#push":
@@ -886,12 +1072,23 @@ class Rules:
                         return ty
                 return self.functions[name]["returns"]
 
+    def round(self, body, before, done):
+        """The body of a loop. `done` is what was moved when it ends by itself."""
+        self.rounds.append((set(self.types), before, broken := {}))
+        if not self.block(body):
+            # What had a value before the loop needs one again for the next round.
+            self.need(all(name in before for name in self.moved))
+        self.rounds.pop()
+        self.moved = done | broken
+
     def block(self, statements):
-        """Whether every path through it returns."""
+        """Whether every path through it returns or leaves the round."""
         outside = set(self.types)
-        ends = False
+        ends, reached = False, self.reached
         for statement in statements:
             ends = self.statement(statement) or ends
+            self.reached = reached and not ends
+        self.reached = reached
         for name in set(self.types) - outside:
             del self.types[name]
             self.moved.pop(name, None)
@@ -909,9 +1106,10 @@ class Rules:
                 before, after, ends = dict(self.moved), {}, []
                 for which, name, body in arms:
                     self.moved = dict(before)
-                    self.types[name] = payloads(ty)[which == "Err"]
+                    if name:
+                        self.types[name] = payloads(ty)[sides(ty).index(which)]
                     ends.append(self.block(body))
-                    del self.types[name]
+                    self.types.pop(name, None)
                     self.moved.pop(name, None)
                     # Only an arm that goes on decides what is left.
                     if not ends[-1]:
@@ -938,6 +1136,15 @@ class Rules:
             case "return", value:
                 self.value(value)
                 return True
+            case ("break" | "continue") as word,:
+                self.need(self.rounds)
+                names, before, broken = self.rounds[-1]
+                moved = {name: at for name, at in self.moved.items() if name in names}
+                if word == "break":
+                    broken |= moved if self.reached else {}
+                elif self.reached:
+                    self.need(all(name in before for name in moved))
+                return True
             case "if", condition, yes, no:
                 self.value(condition)
                 before = dict(self.moved)
@@ -953,34 +1160,28 @@ class Rules:
             case "while", _, _, _, test, body:
                 before = dict(self.moved)
                 self.value(test)
-                left = dict(self.moved)
-                if not self.block(body):
-                    # What had a value before the loop needs one again for the next round.
-                    self.need(all(name in before for name in self.moved))
-                self.moved = left
+                self.round(body, before, dict(self.moved))
             case "each", name, mode, array, body:
                 self.reach(array, ())
+                ty = self.type_of(array)
                 if mode == "&mut ":
+                    self.need(ty not in MAPS)
                     self.change(array)
                 before = dict(self.moved)
                 lent = self.stands_for.get(array[0], ((), ()))[1]
                 self.stands_for[name] = (*self.full(array), ("each", name)), (*lent, len(self.loops))
-                self.types[name], self.modes[name] = element(self.type_of(array)), mode
+                self.types[name], self.modes[name] = key_of(ty) if ty in MAPS else element(ty), mode
                 self.loops.append(self.full(array))
-                if not self.block(body):
-                    self.need(all(name in before for name in self.moved))
+                self.round(body, before, before)
                 self.loops.pop()
                 del self.stands_for[name], self.types[name], self.modes[name]
-                self.moved = before
             case "for", counter, start, end, body:
                 self.value(start)
                 self.value(end)
                 before = dict(self.moved)
                 self.types[counter] = "Int"
-                if not self.block(body):
-                    self.need(all(name in before for name in self.moved))
+                self.round(body, before, before)
                 del self.types[counter]
-                self.moved = before
         return False
 
 
@@ -999,8 +1200,12 @@ class Panic(Exception):
     """The program stops with this message."""
 
 
+class Left(Exception):
+    """`break` or `continue`, on its way to the innermost loop."""
+
+
 class Failed(Exception):
-    """`try` found this error."""
+    """`try` found this result or option, which the function now returns."""
 
 
 class TooLong(Exception):
@@ -1010,7 +1215,7 @@ class TooLong(Exception):
 class Machine:
     """Runs a program. A variable is a container and a key, so a borrow is the same pair
     in another scope. A struct is a dictionary that is copied when read as a value, and
-    handed over when moved."""
+    handed over when moved. A map is one too, which keeps the order its keys came in."""
 
     def __init__(self, functions):
         self.functions, self.printed = functions, []
@@ -1026,6 +1231,10 @@ class Machine:
         return container, key
 
     def at(self, array, index):
+        if isinstance(array, dict):
+            if index not in array:
+                raise Panic("key not found")
+            return index
         if not 0 <= index < len(array):
             raise Panic("index out of range")
         return index
@@ -1054,12 +1263,12 @@ class Machine:
             case ("int" | "text"), literal:
                 return literal
             case "wrap", which, _, value:
-                return {which: self.value(value, scope)}
+                return {which: value and self.value(value, scope)}
             case "try", value:
-                result = self.value(value, scope)
-                if "Err" in result:
-                    raise Failed(result["Err"])
-                return result["Ok"]
+                (which, payload), = self.value(value, scope).items()
+                if which in ("Err", "None"):
+                    raise Failed({which: payload})
+                return payload
             case "plus", left, right:
                 return self.short(self.value(left, scope) + self.value(right, scope))
             case "minus", value, n:
@@ -1083,6 +1292,8 @@ class Machine:
                 container, key = scope[name]
                 value, container[key] = container[key], None
                 return value
+            case "map", _:
+                return {}
             case "list", _, values:
                 return [self.value(value, scope) for value in values]
             case "last", place:
@@ -1130,6 +1341,20 @@ class Machine:
                             return array.append(inner["value"][0][0])
                         case "Array#remove":
                             return array.pop(self.at(array, inner["index"][0][0]))
+                if name.startswith("Map#"):
+                    container, key = inner["map"]
+                    map, at = container[key], "key" in inner and inner["key"][0][0]
+                    match name:
+                        case "Map#len":
+                            return len(map)
+                        case "Map#has":
+                            return at in map
+                        case "Map#getOr":
+                            return self.copy(map[at]) if at in map else inner["fallback"][0][0]
+                        case "Map#get":
+                            return {"Some": self.copy(map[at])} if at in map else {"None": None}
+                        case "Map#remove":
+                            return {"Some": map.pop(at)} if at in map else {"None": None}
                 if name == "replace":
                     container, key = inner["slot"]
                     old, container[key] = container[key], inner["next"][0][0]
@@ -1138,7 +1363,7 @@ class Machine:
                     returned = self.run(self.functions[name]["body"], inner)
                     return returned[0] if returned else self.value(self.functions[name]["result"], inner)
                 except Failed as failed:
-                    return {"Err": failed.args[0]}
+                    return failed.args[0]
 
     def show(self, value, ty):
         numbers, rest = [], []
@@ -1151,15 +1376,29 @@ class Machine:
             elif found.startswith("Array<"):
                 rest.append((None, len(part)))
                 rest += [(element(found), item) for item in part]
-            elif found in RESULTS:
+            elif found in MAPS:
+                rest.append((None, len(part)))
+                for key, held in part.items():
+                    rest += [(None, key), (element(found), held)]
+            elif found in SUMS:
                 (which, payload), = part.items()
-                rest += [(None, which), (payloads(found)[which == "Err"], payload)]
+                rest.append((None, which))
+                if which != "None":
+                    rest.append((payloads(found)[sides(found).index(which)], payload))
         self.printed += [" ".join(numbers)] * bool(numbers)
         for ty, part in rest:
             if ty:
                 self.show(part, ty)
             else:
                 self.printed.append(str(part))
+
+    def round(self, body, scope):
+        """Whether the loop goes on after this round, and what the function returned."""
+        try:
+            returned = self.run(body, scope)
+        except Left as left:
+            return left.args[0] == "continue", None
+        return not returned, returned
 
     def run(self, statements, scope):
         """The returned value in a list, or None when it reaches the end."""
@@ -1174,7 +1413,10 @@ class Machine:
                     index = self.value(index, scope)
                     new = self.value(value, scope)
                     container, key = self.find(scope, place)
-                    container, key = container[key], self.at(container[key], index)
+                    container, key = container[key], index
+                    # Only an assignment to a whole entry of a map adds a key.
+                    if path or isinstance(container, list):
+                        self.at(container, key)
                     for field in path:
                         container, key = container[key], field
                     container[key] = new
@@ -1193,26 +1435,31 @@ class Machine:
                     self.value(call, scope)
                 case "return", value:
                     returned = [self.value(value, scope)]
+                case ("break" | "continue") as word,:
+                    raise Left(word)
                 case "if", condition, yes, no:
                     returned = self.run(yes if self.value(condition, scope) else no, scope)
                 case "while", _, times, first, test, body:
-                    count = 0
-                    while not returned:
+                    count, goes_on = 0, True
+                    while goes_on:
                         if first and count >= times or not self.value(test, scope) or count >= times:
                             break
                         count += 1
-                        returned = self.run(body, scope)
+                        goes_on, returned = self.round(body, scope)
                 case "each", name, _, array, body:
                     container, key = self.find(scope, array)
                     array = container[key]
-                    for index in range(len(array)):
-                        returned = self.run(body, scope | {name: (array, index)})
-                        if returned:
+                    # Nothing can change a map while a loop runs over it.
+                    rounds = [([key], 0) for key in array] if isinstance(array, dict) else [
+                        (array, index) for index in range(len(array))]
+                    for this in rounds:
+                        goes_on, returned = self.round(body, scope | {name: this})
+                        if not goes_on:
                             break
                 case "for", counter, start, end, body:
                     for number in range(self.value(start, scope), self.value(end, scope)):
-                        returned = self.run(body, scope | {counter: ([number], 0)})
-                        if returned:
+                        goes_on, returned = self.round(body, scope | {counter: ([number], 0)})
+                        if not goes_on:
                             break
             if returned:
                 return returned
@@ -1229,6 +1476,8 @@ def attack(random, sugu, failure):
             writer.handing()
         for _ in range(random.choice([0, 2, 3, 4])):
             writer.chain()
+        if random.random() < 0.3:
+            writer.tally()
         main = writer.main()
         text = program(writer.functions, main)
         (sugu.folder / "a.sg").write_text(text)

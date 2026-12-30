@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::ir::{Argument, Function, LocalId, Mode, Operand, Rvalue, Stmt, TextOp};
+use crate::ir::{Argument, Function, LocalId, MapOp, Mode, Operand, Rvalue, Stmt, TextOp};
 
 /// Identify individual uses in the immutable IR without cloning its bodies.
 #[derive(Default)]
@@ -48,7 +48,7 @@ impl Transfers {
                     state.fill(Use::Live);
                     self.block(f, body, state);
                 }
-                Stmt::Break => state.fill(Use::Live),
+                Stmt::Break | Stmt::Continue => state.fill(Use::Live),
                 Stmt::Return(value) => {
                     state.fill(Use::Dead);
                     if let Some(op) = value {
@@ -76,6 +76,20 @@ impl Transfers {
                         Rvalue::Struct { fields, .. } => self.values(f, stmt, state, fields),
                         Rvalue::Call { args, .. } => self.call(f, stmt, state, args),
                         Rvalue::Field(place) => state[place.root] = Use::Live,
+                        Rvalue::Map { place, op, .. } => {
+                            state[place.root] = Use::Live;
+                            match op {
+                                MapOp::Has(key)
+                                | MapOp::Get(key)
+                                | MapOp::Remove(key)
+                                | MapOp::Index(key) => read(state, key),
+                                MapOp::GetOr(key, fallback) => {
+                                    read(state, key);
+                                    self.values(f, stmt, state, [fallback]);
+                                }
+                                MapOp::First | MapOp::Next(_) | MapOp::Key(_) => {}
+                            }
+                        }
                         Rvalue::Text(op, _) => match op {
                             TextOp::Len(s)
                             | TextOp::ByteAt(s, _)
@@ -90,6 +104,7 @@ impl Transfers {
                         // Numbers, indices and array owners cannot be text copies.
                         Rvalue::Variant { value: None, .. }
                         | Rvalue::EmptyArray(..)
+                        | Rvalue::EmptyMap(..)
                         | Rvalue::Len(_)
                         | Rvalue::CopyArray { .. }
                         | Rvalue::Remove { .. }
@@ -99,6 +114,12 @@ impl Transfers {
                     }
                 }
                 Stmt::Call { args, .. } => self.call(f, stmt, state, args),
+                Stmt::Insert {
+                    place, key, value, ..
+                } => {
+                    state[place.root] = Use::Live;
+                    self.values(f, stmt, state, [key, value]);
+                }
                 Stmt::SetField { place, value }
                 | Stmt::Push { place, value, .. }
                 | Stmt::Replace {

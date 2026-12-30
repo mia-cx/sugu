@@ -21,9 +21,13 @@ use crate::emit_c;
 ///
 /// On Linux, a large frame touches each page it takes, so it can't step over the
 /// guard below the stack, whatever else goes wrong.
+///
+/// No warnings: they are about C that nobody wrote, and an agent that reads one tries to
+/// fix its program. Our tests compile the same C with warnings on.
 const FLAGS: &[&str] = if cfg!(target_os = "linux") {
     &[
         "-std=c11",
+        "-w",
         "-O2",
         "-falign-functions=64",
         "-fno-asynchronous-unwind-tables",
@@ -32,6 +36,7 @@ const FLAGS: &[&str] = if cfg!(target_os = "linux") {
 } else {
     &[
         "-std=c11",
+        "-w",
         "-O2",
         "-falign-functions=64",
         "-fno-asynchronous-unwind-tables",

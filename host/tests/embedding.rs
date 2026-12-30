@@ -80,6 +80,28 @@ fn count(s: String) -> Int { return String#len(s) }
 }
 
 #[test]
+fn reassigning_an_option_fits_the_editors_fuel_budget() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            r#"
+fn sample() -> Option<String> { return None }
+fn water() -> Int {
+    let slot: Option<String> = Some("initial")
+    for i in 0..2200 { slot = sample() }
+    match slot {
+        Some(text) => return 0
+        None => return 1
+    }
+}
+"#,
+        )
+        .unwrap();
+    runtime.set_fuel(20_000);
+    assert_eq!(runtime.call(&script, "water", &[]).unwrap(), int(1));
+}
+
+#[test]
 fn removing_from_the_front_costs_fuel_for_the_elements_shifted() {
     let mut runtime = Runtime::new();
     let script = runtime
@@ -741,5 +763,140 @@ fn embedded_scripts_are_standalone() {
     assert_eq!(
         refusal("fn f() {\n    http#get()\n}\n"),
         "2:5: error: no import names a module `http`"
+    );
+}
+
+/// The least fuel with which `go` in this script ends.
+fn least_fuel(source: &str) -> u64 {
+    least_fuel_up_to(source, 500)
+}
+
+fn least_fuel_up_to(source: &str, most: u64) -> u64 {
+    let mut runtime = Runtime::new();
+    let script = runtime.compile(source).unwrap();
+    (0..most)
+        .find(|fuel| {
+            runtime.set_fuel(*fuel);
+            runtime.call(&script, "go", &[]).is_ok()
+        })
+        .expect("the function ends")
+}
+
+fn list(count: usize, each: impl Fn(usize) -> String, between: &str) -> String {
+    (0..count).map(each).collect::<Vec<_>>().join(between)
+}
+
+#[test]
+fn copying_a_struct_costs_fuel_for_its_size() {
+    let needed = |fields: usize, copy: &str| {
+        let types = list(fields, |n| format!("f{n}: Int"), "\n");
+        let values = list(fields, |n| format!("f{n}: 1"), ", ");
+        least_fuel(&format!(
+            "struct Big {{\n{types}\n}}\nmove struct Box {{\nbig: Big\nxs: Array<Int>\n}}\n\
+             fn same(a: Big) -> Int {{ return a.f0 }}\n\
+             fn go() -> Int {{\nlet a = Big({values})\nlet box = Box(big: a, xs: [])\n{copy}\nreturn 1\n}}",
+        ))
+    };
+    for copy in ["let b = a", "same(a)", "let b = box.big"] {
+        let one = needed(1, copy) - needed(1, "");
+        for (fields, units) in [(8, 0), (9, 1), (16, 1), (17, 2), (100, 12)] {
+            let cost = needed(fields, copy) - needed(fields, "");
+            assert_eq!(cost - one, units, "{copy}: {fields} fields");
+        }
+    }
+}
+
+#[test]
+fn copying_nested_structs_costs_fuel_for_every_level() {
+    let needed = |depth: usize, copy: &str| {
+        let types = list(
+            depth,
+            |n| format!("struct S{} {{\ninner: S{n}\n}}", n + 1),
+            "\n",
+        );
+        let value = (1..=depth).fold("S0(inner: 1)".into(), |inner: String, n| {
+            format!("S{n}(inner: {inner})")
+        });
+        least_fuel(&format!(
+            "struct S0 {{\ninner: Int\n}}\n{types}\n\
+             fn go() -> Int {{\nlet a = {value}\n{copy}\nreturn 1\n}}"
+        ))
+    };
+    let cost = |depth| needed(depth, "let b = a") - needed(depth, "");
+    for (depth, units) in [(7, 0), (8, 1), (30, 3)] {
+        assert_eq!(cost(depth) - cost(0), units, "{depth} structs around one");
+    }
+}
+
+#[test]
+fn many_values_in_one_statement_cost_fuel() {
+    for (count, units) in [(8, 0), (9, 1), (17, 2), (100, 12)] {
+        let build = |count: usize| {
+            let types = list(count, |n| format!("f{n}: Int"), "\n");
+            let values = list(count, |n| format!("f{n}: 1"), ", ");
+            format!(
+                "struct Big {{\n{types}\n}}\nfn go() -> Int {{\nlet a = Big({values})\nreturn 1\n}}"
+            )
+        };
+        let call = |count: usize| {
+            let params = list(count, |n| format!("p{n}: Int"), ", ");
+            let args = list(count, |_| "1".into(), ", ");
+            format!("fn f({params}) {{}}\nfn go() -> Int {{\nf({args})\nreturn 1\n}}")
+        };
+        let print = |count: usize| {
+            let args = list(count, |_| "1".into(), ", ");
+            format!("fn go() -> Int {{\nprint({args})\nreturn 1\n}}")
+        };
+        for (what, source) in [
+            ("a constructor", &build as &dyn Fn(usize) -> String),
+            ("a call", &call),
+            ("print", &print),
+        ] {
+            let cost = least_fuel(&source(count)) - least_fuel(&source(1));
+            assert_eq!(cost, units, "{what} with {count} values");
+        }
+    }
+}
+
+#[test]
+fn looking_up_a_key_costs_no_more_than_promised() {
+    // docs/alpha.md: seven keys of 100 bytes cost at most 18 extra units.
+    let script = |lookup: &str| {
+        let fill = list(7, |n| format!("m[\"{n:0>100}\"] = {n}"), "\n");
+        format!(
+            "fn go() -> Int {{\nlet m: Map<String, Int> = Map()\n{fill}\n{lookup}\nreturn 1\n}}"
+        )
+    };
+    let without = least_fuel_up_to(&script(""), 2_000);
+    for n in 0..7 {
+        let key = format!("{n:0>100}");
+        let cost = least_fuel_up_to(&script(&format!("let x = m[\"{key}\"]")), 2_000) - without;
+        // The search, and at most three statements around it.
+        assert!((4..=18 + 3).contains(&cost), "key {n} costs {cost}");
+    }
+}
+
+#[test]
+fn maps_count_toward_the_heap_limit_and_reuse_removed_entries() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            "fn grow(n: Int) -> Int {\nlet m: Map<Int, Int> = Map()\n\
+             for i in 0..n { m[i] = i }\nreturn Map#len(&m)\n}\n\
+             fn churn(n: Int) -> Int {\nlet m: Map<Int, Int> = Map()\n\
+             for i in 0..n {\nm[i] = i\nMap#remove(&mut m, i)\n}\nreturn Map#len(&m)\n}",
+        )
+        .unwrap();
+    runtime.set_fuel(100_000_000);
+    runtime.set_heap_limit(64 << 10);
+    assert_eq!(
+        runtime.call(&script, "grow", &[100.into()]).unwrap(),
+        int(100)
+    );
+    let error = runtime.call(&script, "grow", &[10_000.into()]).unwrap_err();
+    assert!(error.to_string().contains("out of memory"), "{error}");
+    assert_eq!(
+        runtime.call(&script, "churn", &[10_000.into()]).unwrap(),
+        int(0)
     );
 }
