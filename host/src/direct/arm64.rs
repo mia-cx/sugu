@@ -15,10 +15,19 @@ impl Code {
         self.bytes.extend(word.to_le_bytes());
     }
 
-    pub fn enter(&mut self, frame: u32) {
+    pub fn enter(&mut self) {
         self.emit(0xa9bf7bfd); // stp fp,lr,[sp,#-16]!
         self.emit(0x910003fd); // mov fp,sp
-        self.emit(0xd10003ff | frame << 10); // sub sp,sp,#frame
+    }
+
+    pub fn grow_page(&mut self) {
+        self.emit(0xd14007ff); // sub sp,sp,#1,lsl #12
+        self.emit(0xf90003ff); // str xzr,[sp]
+    }
+
+    /// Less than a page.
+    pub fn grow(&mut self, bytes: u32) {
+        self.emit(0xd10003ff | bytes << 10); // sub sp,sp,#bytes
     }
 
     pub fn leave(&mut self) {
@@ -90,7 +99,13 @@ impl Code {
     }
 
     pub fn address(&mut self, dst: u8, base: u8, slot: usize) {
-        self.emit(0x91000000 | (slot as u32 * 8) << 10 | (base as u32) << 5 | dst as u32);
+        let bytes = slot as u32 * 8;
+        let mut base = base as u32;
+        if bytes >> 12 != 0 {
+            self.emit(0x91400000 | (bytes >> 12) << 10 | base << 5 | dst as u32); // add dst,base,#n,lsl #12
+            base = dst as u32;
+        }
+        self.emit(0x91000000 | (bytes & 0xfff) << 10 | base << 5 | dst as u32);
     }
 
     pub fn add(&mut self) {

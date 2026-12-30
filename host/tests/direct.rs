@@ -228,10 +228,10 @@ fn temporary_texts_fit_across_statements_without_replacing_loop_state() {
 fn a_full_frame_runs_and_one_more_word_refuses_the_whole_program() {
     let path =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("frame-{}.sg", std::process::id()));
-    // 19 private and outgoing words plus 490 integers leave the last
+    // 19 private and outgoing words plus 4,074 integers leave the last
     // word for text, whose address is also used during cleanup.
     let mut source = String::from("fn main() {\nprint(7)\nfill()\n}\nfn fill() {\n");
-    for i in 0..490 {
+    for i in 0..4074 {
         source.push_str(&format!("let v{i} = {i}\n"));
     }
     let run = |extra: &str| {
@@ -255,8 +255,53 @@ fn a_full_frame_runs_and_one_more_word_refuses_the_whole_program() {
     assert!(larger.stdout.is_empty());
     assert_eq!(
         larger.stderr,
-        b"sugu: error: direct generator stack frame exceeds 4080 bytes\n"
+        b"sugu: error: direct generator stack frame exceeds 32752 bytes\n"
     );
+}
+
+#[test]
+fn values_beyond_the_first_page_of_a_frame_work_at_every_depth() {
+    let path =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("pages-{}.sg", std::process::id()));
+    let numbers: String = (0..600).map(|i| format!("let v{i} = n + {i}\n")).collect();
+    let source = format!(
+        r#"struct Row {{
+    name: String
+    n: Int
+}}
+fn grow(row: &mut Row, rows: &mut Array<Row>) {{
+    row.n += 1
+    Array#push(&mut rows, row)
+}}
+fn down(n: Int, row: Row) -> Row {{
+    {numbers}
+    let last = row
+    let rows: Array<Row> = []
+    grow(&mut last, &mut rows)
+    if n == 0 {{ return last }}
+    last.name = "\(v599) \(Array#len(&rows))"
+    return down(n - 1, last)
+}}
+fn main(args: Array<String>) {{
+    let row = down(900, Row(name: "start", n: 0))
+    print(row.name, row.n)
+    if Array#len(&args) == 1 {{ down(9000, row) }}
+}}"#
+    );
+    fs::write(&path, source).unwrap();
+    let run = |lane: &str, given: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sugu"));
+        command.arg(lane).arg(&path).args(given).output().unwrap()
+    };
+    let output = run("direct", &[]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"600 1 901\n");
+    // Deeper calls run out of stack at the same place as in the interpreter.
+    let output = run("direct", &["x"]);
+    assert_eq!(output.status.code(), Some(101), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).starts_with("panic: out of stack space\n"));
+    assert_eq!(output, run("--interpret", &["x"]));
+    fs::remove_file(path).unwrap();
 }
 
 #[test]
