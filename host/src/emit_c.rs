@@ -11,9 +11,8 @@ use std::fmt::Write;
 
 use crate::ir::{
     Argument, BinOp, Callee, Function, LocalId, MAX_CALL_DEPTH, MAX_FRAME, MatchMode, Mode, Module,
-    Offset, Operand, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_INPUT, PANIC_MEMORY,
-    PANIC_OVERFLOW, PANIC_STACK, PANIC_STATUS, Program, Rvalue, SMALL_CALL, SMALL_FRAME, Step,
-    Stmt, TextOp, Ty,
+    Offset, Operand, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_INPUT, PANIC_OVERFLOW,
+    PANIC_STACK, PANIC_STATUS, Program, Rvalue, SMALL_CALL, SMALL_FRAME, Step, Stmt, TextOp, Ty,
 };
 use crate::lower::Interfaces;
 
@@ -109,6 +108,9 @@ pub(crate) fn unit(
         );
         c.push_str(include_str!("text.c"));
     }
+    if prints || reads || main.is_some() {
+        c.push_str(OUTPUT);
+    }
     if prints {
         c.push_str(PRINT);
     }
@@ -200,7 +202,35 @@ pub(crate) fn unit(
     c
 }
 
+/// For units that print or read, and the main one.
+const OUTPUT: &str = r#"
+/* The program can't tell anyone more than this, and maybe not even this. */
+static _Noreturn void sugu_unwritten(void) {
+    fputs("sugu: cannot write the output\n", stderr);
+    fflush(stderr);
+    _exit(1);
+}
+"#;
+
+/// The bytes of an argument live as long as the program, like a literal. Only text that
+/// had to be corrected is new and has an owner.
+const ARGUMENT: &str = r#"
+static sugu_str sugu_argument(const char *given, int line, int col) {
+    const unsigned char *bytes = (const unsigned char *)given;
+    size_t size = __builtin_strlen(given), len = sugu_utf8(NULL, bytes, size);
+    sugu_str text = sugu_text(len, line, col);
+    if (len) sugu_utf8((char *)text.ptr, bytes, size);
+    if (len != size || __builtin_memcmp(text.ptr, given, len)) return text;
+    drop_sugu_str(&text);
+    return (sugu_str){given, (uint32_t)size, 0};
+}
+"#;
+
 const PRINT: &str = r#"
+static inline void sugu_end_line(FILE *to) {
+    if (fputc('\n', to) == EOF || ferror(to)) sugu_unwritten();
+}
+
 static inline void sugu_print_int(FILE *to, int32_t value) {
     fprintf(to, "%" PRId32, value);
 }
@@ -231,18 +261,12 @@ fn entry(prefix: &str, name: &str, main: &Function) -> String {
         ""
     } else {
         let array = c_type(&main.locals[0].ty);
-        // They live as long as the program, like literals.
+        c.insert_str(0, ARGUMENT);
         let _ = write!(
             c,
             "    {array} args = {{0}};
-    for (int i = 1; i < argc; ++i) {{
-        const unsigned char *given = (const unsigned char *)argv[i];
-        size_t size = __builtin_strlen(argv[i]), len = sugu_utf8(NULL, given, size);
-        char *text = malloc(len + 1);
-        if (!text || len > INT32_MAX) sugu_panic(\"{PANIC_MEMORY}\", {line}, {col});
-        sugu_utf8(text, given, size);
-        push_{array}(&args, (sugu_str){{text, (uint32_t)len, 0}}, {line}, {col});
-    }}
+    for (int i = 1; i < argc; ++i)
+        push_{array}(&args, sugu_argument(argv[i], {line}, {col}), {line}, {col});
 "
         );
         "args, "
@@ -531,9 +555,8 @@ uintptr_t sugu_stack_end;
 static char sugu_output[4096], sugu_errors[512];
 
 static int sugu_finish(int status) {{
-    if (fflush(stdout) == 0 && !ferror(stdout)) return status;
-    fputs("sugu: cannot write the output\n", stderr);
-    return 1;
+    if (fflush(stdout) || ferror(stdout)) sugu_unwritten();
+    return status;
 }}
 
 /* Returns the number of calls to count from. */
@@ -1005,7 +1028,7 @@ impl Emitter<'_> {
             Stmt::Print { values, error } => {
                 let to = if *error { "stderr" } else { "stdout" };
                 if *error {
-                    self.line(depth, "fflush(stdout);");
+                    self.line(depth, "if (fflush(stdout)) sugu_unwritten();");
                 }
                 for (i, operand) in values.iter().enumerate() {
                     if i > 0 {
@@ -1022,7 +1045,7 @@ impl Emitter<'_> {
                     let operand = self.operand(*operand);
                     self.line(depth, &format!("{helper}({to}, {operand});"));
                 }
-                self.line(depth, &format!("fputc('\\n', {to});"));
+                self.line(depth, &format!("sugu_end_line({to});"));
             }
             Stmt::If {
                 cond,

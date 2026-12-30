@@ -102,6 +102,25 @@ fn lowered(
     Ok((program, interfaces))
 }
 
+/// The standard library with its own tests, as one program.
+#[doc(hidden)]
+pub fn library_tests() -> Result<ir::Program, CompileError> {
+    let files = library::files();
+    let interfaces = library::publish(&files);
+    let hosts = lower::expectations();
+    let mut modules = std::collections::BTreeMap::new();
+    for (name, file) in files {
+        let module = lower::module(&name, &file, &interfaces, &hosts, false, true)
+            .map_err(CompileError::Source)?;
+        modules.insert(name, module);
+    }
+    Ok(ir::Program {
+        main: None,
+        modules,
+        hosts,
+    })
+}
+
 /// What a self-contained module at `path`, such as `net::http`, publishes.
 /// Use `package::interfaces` for signatures with imported types. Trusts `path` to be
 /// names joined by `::`; no import can match the fingerprints of anything else.

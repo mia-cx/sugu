@@ -63,12 +63,14 @@ pub fn publish(files: &BTreeMap<Rc<str>, ast::File>) -> Interfaces {
     interfaces
 }
 
+pub fn files() -> BTreeMap<Rc<str>, ast::File> {
+    let parsed = |(name, source): &(&str, &str)| (Rc::from(*name), parse(source));
+    MODULES.iter().map(parsed).collect()
+}
+
 /// Every module whose name is `name` or starts with it, such as `std`.
 pub fn interfaces(name: &str) -> Vec<(&'static str, Interface)> {
-    let files = MODULES
-        .iter()
-        .map(|(name, source)| (Rc::from(*name), parse(source)));
-    let mut published = publish(&files.collect());
+    let mut published = publish(&files());
     let inside = format!("{name}::");
     let modules = MODULES.iter().map(|(name, _)| *name);
     modules

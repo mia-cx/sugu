@@ -200,6 +200,55 @@ fn main() {
 }
 
 #[test]
+fn a_failed_write_stops_the_program_at_once() {
+    let program = Program::new(
+        "unwritten",
+        r#"
+import std::input
+fn main(args: Array<String>) -> Int {
+    print("question")
+    if Array#len(&args) > 0 { printError("problem") }
+    match input#line() {
+        Some(line) => print(line)
+        None => print("end")
+    }
+    return 17
+}
+"#,
+    );
+    let full = || fs::File::options().write(true).open("/dev/full").unwrap();
+    for mut command in program.both() {
+        // The input stays open, so a program that reads would wait forever.
+        let mut child = command
+            .stdin(Stdio::piped())
+            .stdout(full())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(text(&output.stderr).contains("cannot write"));
+        drop(stdin);
+    }
+    for mut command in program.both() {
+        let mut child = command
+            .arg("x")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(full())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take();
+        let output = child.wait_with_output().unwrap();
+        // Nobody can be told more than this.
+        let shown = (output.status.code(), text(&output.stdout));
+        assert_eq!(shown, (Some(1), "question\n".into()));
+        drop(stdin);
+    }
+}
+
+#[test]
 fn a_reader_that_leaves_ends_the_program_quietly() {
     let program = Program::new(
         "closed",

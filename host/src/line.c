@@ -10,7 +10,7 @@ static bool sugu_read_line(sugu_str *text, int line, int col) {
     while (!ended) {
         if (sugu_input_at == sugu_input_len) {
             if (sugu_input_ended) break;
-            fflush(stdout);
+            if (fflush(stdout)) sugu_unwritten();
             ssize_t got;
             do got = read(STDIN_FILENO, sugu_input, sizeof sugu_input);
             while (got < 0 && errno == EINTR);
@@ -32,7 +32,9 @@ static bool sugu_read_line(sugu_str *text, int line, int col) {
             break;
         }
         /* The line goes on in the next part of the input. */
-        if (len + size > INT32_MAX) sugu_panic(SUGU_MEMORY, line, col);
+        /* A carriage return at the end may still belong to the line end. */
+        bool pending = size ? part[size - 1] == '\r' : len && held[len - 1] == '\r';
+        if (len + size > (size_t)INT32_MAX + pending) sugu_panic(SUGU_MEMORY, line, col);
         unsigned char *more = realloc(held, len + size + 1);
         if (!more) sugu_panic(SUGU_MEMORY, line, col);
         __builtin_memcpy(more + len, part, size);

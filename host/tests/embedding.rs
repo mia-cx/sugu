@@ -940,6 +940,34 @@ fn a_host_decides_whether_a_script_gets_input() {
 }
 
 #[test]
+fn a_line_end_takes_no_memory() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile("import std::input\nfn go() { input#line() }")
+        .unwrap();
+    // One text of a byte, and the same bytes with either line end.
+    let part = "x".repeat(65_535);
+    let boundary = format!("{part}\r\n");
+    for (limit, input) in [
+        (97, "a\n"),
+        (97, "a\r\n"),
+        (0, "\n"),
+        (0, "\r\n"),
+        (65_535 + 96, &boundary),
+    ] {
+        runtime.set_heap_limit(limit);
+        runtime.set_input(std::io::Cursor::new(input.to_string()));
+        runtime.call(&script, "go", &[]).unwrap();
+    }
+    runtime.set_heap_limit(97);
+    for input in ["ab\n", "a\r", "a\r\r\n"] {
+        runtime.set_input(input.as_bytes());
+        let error = runtime.call(&script, "go", &[]).unwrap_err();
+        assert!(error.to_string().contains("out of memory"), "{input:?}");
+    }
+}
+
+#[test]
 fn a_long_line_stops_at_the_heap_limit() {
     let mut runtime = Runtime::new();
     let script = runtime

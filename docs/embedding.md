@@ -71,7 +71,7 @@ type is fixed by Rust.
 - Scripts call host functions by bare name, positionally. Host parameters
   have no names; diagnostics call them `#1`, `#2`, and so on.
 - `register` rejects names that are not identifiers or are keywords or
-  reserved words (`RegisterError::InvalidName`), and `print`, `replace`, `expect` or an already
+  reserved words (`RegisterError::InvalidName`), and `print`, `printError`, `replace`, `expect` or an already
   registered name (`RegisterError::Taken`).
 - A script that defines a function with a host function's name does not
   compile.
@@ -96,7 +96,7 @@ when there is one certain edit. `CompileError::Internal` reports a compiler bug.
 | `Arguments` | Wrong argument count or types, a string over 2,147,483,647 bytes, or a non-scalar result. | No |
 | `ForeignScript` | Another runtime compiled the script. | No |
 | `MissingService` | The function [needs input](alpha.md#what-a-function-needs), itself or through what it calls, and the host set none. | No |
-| `Panic { message, span, module }` | `integer overflow`, `division by zero`, `index out of range`, `slice out of range`, `slice splits a character`, `call depth limit exceeded`, `out of memory` or `out of stack space`. | Yes |
+| `Panic { message, span, module }` | `integer overflow`, `division by zero`, `index out of range`, `slice out of range`, `slice splits a character`, `call depth limit exceeded`, `out of memory`, `out of stack space` or `cannot read input`. | Yes |
 | `OutOfFuel` | The call used up its fuel. | Yes |
 | `Host { function, message, span }` | A host function returned `Err`. | Yes |
 
@@ -134,8 +134,8 @@ fuel bounds how many lines one call can print.
   of equal length costs the same for one string. Joining a list also costs
   one unit per part, even for empty parts. Host callbacks that return a
   string over 2,147,483,647 bytes fail with `CallError::Host`.
-- **Heap storage** counts each non-empty computed string once until the
-  last copy goes away. It costs its UTF-8 length plus 96 bytes for the
+- **Heap storage** counts each non-empty computed string and each line of input once
+  until the last copy goes away. A line that is too long stops while it is read. It costs its UTF-8 length plus 96 bytes for the
   buffer and reference counts. Empty, literal and host-provided strings
   use no heap budget.
   Arrays and maps count capacity in interpreter bytes, including space for
@@ -165,8 +165,10 @@ panic unwinds out of `Runtime::call`; the runtime holds no partial state, so
 a host that catches the panic can keep using it. Callbacks cannot call back
 into the runtime, since `call` holds it mutably.
 
-Scripts can affect the world only through registered host functions and
-`print`. The runtime does not limit total process memory or wall-clock time and gives no
+Scripts can affect the world only through registered host functions, the output
+buffers and the reader given to `set_input`. That reader is trusted like a callback: it
+runs on the calling thread and may block, and fuel doesn't count the wait. A failure to
+read is a `Panic` with `cannot read input`. The runtime does not limit total process memory or wall-clock time and gives no
 process isolation, so do not treat it as a security boundary.
 
 `Runtime` and `Script` are not `Send`: callbacks may capture `Rc` state, and
@@ -175,7 +177,7 @@ thread.
 
 ## Not included
 
-Modules and imports, resources, typed call entry points (`call`
+Imports outside the standard library, resources, typed call entry points (`call`
 takes `&[Value]`), host functions with more than four parameters,
 reentrant callbacks, async or suspended execution, hot reloading, a JIT, and
 total process memory or wall-clock time budgets.

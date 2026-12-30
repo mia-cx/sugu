@@ -914,11 +914,10 @@ impl<'a> Interp<'a, '_> {
         } else {
             let input = self.env.input.as_mut();
             let input = input.expect("the caller checked what the function needs");
-            let mut flushed = Ok(());
             let most = text::longest(&self.remaining);
-            let line = input.line(most, || flushed = self.env.out.flush());
-            flushed.map_err(Trap::Output)?;
+            let line = input.line(most, || self.env.out.flush());
             line.map_err(|error| match error {
+                ReadError::Unwritten(error) => Trap::Output(error),
                 ReadError::Failed => panic(PANIC_INPUT, span),
                 ReadError::TooLong => panic(PANIC_MEMORY, span),
             })?

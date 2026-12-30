@@ -273,19 +273,29 @@ fn settle_needs(
     uses: &BTreeMap<Rc<str>, Vec<Use>>,
     functions: &mut BTreeMap<Rc<str>, Function>,
 ) -> Vec<Diagnostic> {
-    loop {
-        let mut settled = true;
-        for (name, uses) in uses {
-            let needs = uses.iter().fold(Services::default(), |all, used| {
-                all.with(used.services(functions))
-            });
-            let function = functions.get_mut(name).expect("lowered with its uses");
-            settled &= function.needs == needs;
-            function.needs = needs;
+    // Start where a service is used, and go from there to every caller.
+    let mut callers: BTreeMap<&Rc<str>, Vec<(&Rc<str>, Services)>> = BTreeMap::new();
+    let mut open = Vec::new();
+    for (name, uses) in uses {
+        for used in uses {
+            if let Some(callee) = &used.local {
+                callers
+                    .entry(callee)
+                    .or_default()
+                    .push((name, used.provided));
+            }
+            open.push((name, used.services.without(used.provided)));
         }
-        if settled {
-            break;
+    }
+    while let Some((name, services)) = open.pop() {
+        let function = functions.get_mut(name).expect("lowered with its uses");
+        let new = services.without(function.needs);
+        if new.is_empty() {
+            continue;
         }
+        function.needs = function.needs.with(new);
+        let callers = callers.get(name).into_iter().flatten();
+        open.extend(callers.map(|(caller, provided)| (*caller, new.without(*provided))));
     }
     let mut errors = Vec::new();
     for decl in &file.functions {
@@ -651,10 +661,10 @@ fn checks_something(stmts: &[ast::Stmt]) -> bool {
     })
 }
 
-/// Only `std::input` reaches the input itself. Everything else calls it. The tests of
-/// the library check its folder as a package, where the module is just `input`.
+/// Only the library's own `std::input` reaches the input itself. No package can have a
+/// module of that name.
 fn reads_input(callee: &ast::Callee, module: &str) -> bool {
-    matches!(module, "std::input" | "input")
+    module == "std::input"
         && matches!(&callee.qualifier, Some((name, _)) if name == "Input")
         && callee.name == "readLine"
 }
@@ -2662,7 +2672,7 @@ impl<'a> FnLower<'a> {
                 if is_map_call(callee) {
                     return self.map_call(callee, args, span, out);
                 }
-                if reads_input(callee, self.scope.path) {
+                if reads_input(callee, self.scope.path) && args.is_empty() {
                     self.uses.push(Use {
                         name: "Input#readLine".into(),
                         local: None,

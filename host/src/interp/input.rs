@@ -13,6 +13,8 @@ pub struct Input {
 
 pub enum ReadError {
     Failed,
+    /// What was printed before couldn't be written, so nothing was read.
+    Unwritten(io::Error),
     TooLong,
 }
 
@@ -31,13 +33,13 @@ impl Input {
     pub fn line(
         &mut self,
         most: usize,
-        mut wait: impl FnMut(),
+        mut wait: impl FnMut() -> io::Result<()>,
     ) -> Result<Option<String>, ReadError> {
         let mut line = Vec::new();
         loop {
             if self.at == self.part.len() {
                 if !self.ended {
-                    wait();
+                    wait().map_err(ReadError::Unwritten)?;
                     self.fill().map_err(|_| ReadError::Failed)?;
                 }
                 if self.ended {
@@ -48,7 +50,9 @@ impl Input {
             let rest = &self.part[self.at..];
             let end = rest.iter().position(|byte| *byte == b'\n');
             let size = end.unwrap_or(rest.len());
-            if line.len() + size > most {
+            // A carriage return at the end may still belong to the line end.
+            let last = rest[..size].last().or(line.last());
+            if line.len() + size > most + usize::from(last == Some(&b'\r')) {
                 return Err(ReadError::TooLong);
             }
             line.extend_from_slice(&rest[..size]);

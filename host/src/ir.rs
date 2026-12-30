@@ -378,7 +378,10 @@ impl Module {
                 _ => false,
             })
         }
-        self.functions.values().any(|f| creates(&f.body))
+        // Arguments that aren't UTF-8 become new text.
+        let arguments = |main: &Function| !main.param_modes.is_empty();
+        self.functions.get("main").is_some_and(arguments)
+            || self.functions.values().any(|f| creates(&f.body))
     }
 }
 

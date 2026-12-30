@@ -50,11 +50,10 @@ fn every_module_passes_its_tests_and_ships() {
     let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
     let dir = Folder::new("own", &[("a.sg", "")]);
     let path = std.to_str().unwrap();
-    let (status, text) = dir.answer(&["test", path]);
-    assert!(
-        status == Some(0) && text.ends_with(", 0 failed\n"),
-        "{text}"
-    );
+    let (passed, failures) = sugu::testing::run(sugu::library_tests().unwrap());
+    assert!(passed > 0);
+    let failed: Vec<_> = failures.iter().map(|f| (&f.test, &f.message)).collect();
+    assert!(failed.is_empty(), "{failed:?}");
     assert_eq!(dir.sugu(&["fmt", "--check", path]).status.code(), Some(0));
     let (_, shipped) = dir.answer(&["interface", "std"]);
     for file in fs::read_dir(std).unwrap() {

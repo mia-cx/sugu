@@ -34,7 +34,8 @@ pub fn format(source: &str) -> Option<String> {
 }
 
 /// Everything the parser and a reader of comments can see. The parser takes a
-/// newline before `}` and a comma before `)` or leaves them, so they don't count.
+/// newline before `}` and a comma before a closing bracket or leaves them, so they
+/// don't count.
 fn meaning(source: &str) -> (Vec<Tok>, Vec<String>) {
     let mut tokens: Vec<Tok> = Vec::new();
     for token in lexer::lex(source) {
@@ -44,6 +45,10 @@ fn meaning(source: &str) -> (Vec<Tok>, Vec<String>) {
             _ => None,
         };
         if optional.is_some() && tokens.last() == optional.as_ref() {
+            tokens.pop();
+        }
+        // After the last service in `needs {Input,}`.
+        if token.tok == Tok::RBrace && tokens.last() == Some(&Tok::Comma) {
             tokens.pop();
         }
         tokens.push(token.tok);
@@ -528,16 +533,22 @@ fn close(open: char) -> char {
 
 /// Whether a `{` after these nodes lists services and starts no block.
 fn names_services(nodes: &[Node]) -> bool {
-    let words = nodes.iter().filter_map(|node| match node {
-        Node::Tok(tok, _) => Some(tok),
-        _ => None,
-    });
-    let Some(Node::Tok(Tok::Ident(word), _)) = nodes.last() else {
+    let mut words = nodes
+        .iter()
+        .filter(|node| !matches!(node, Node::Comment { .. }));
+    let Some(Node::Tok(Tok::Ident(word), _)) = words.next_back() else {
         return false;
     };
+    let tok = |node: &Node, tok: &Tok| matches!(node, Node::Tok(found, _) if found == tok);
+    let before = words.clone().next_back();
     match word.as_str() {
-        "needs" => words.take(2).any(|tok| *tok == Tok::Fn),
-        "provide" => nodes.len() == 1,
+        // After these it is the name of a type.
+        "needs" => {
+            words.take(2).any(|node| tok(node, &Tok::Fn))
+                && !before.is_some_and(|node| tok(node, &Tok::Arrow) || tok(node, &Tok::ColonColon))
+        }
+        // It starts a statement, which can be the whole arm of a match.
+        "provide" => before.is_none_or(|node| tok(node, &Tok::FatArrow)),
         _ => false,
     }
 }
@@ -702,5 +713,52 @@ mod tests {
         let widest = formatted.lines().map(|line| line.chars().count()).max();
         assert!(widest <= Some(WIDTH), "{formatted}");
         assert_eq!(format(&formatted).unwrap(), formatted);
+    }
+
+    #[test]
+    fn short_braces_stay_on_the_line_and_types_may_have_their_names() {
+        let source = "import std::input
+struct needs { x: Int }
+fn a() -> needs { return needs(x: 1) }
+export fn b() -> Option<String> needs {
+  Input,
+} { return input#line() }
+fn main() { let provide = 1
+if provide == 1 { print(provide) } }
+test \"t\" { match b() { Some(n) => provide {Input = n} { expect(b(), None) }
+None => {} } }
+";
+        let laid_out = "import std::input
+
+struct needs {
+    x: Int
+}
+
+fn a() -> needs {
+    return needs(x: 1)
+}
+
+export fn b() -> Option<String> needs {Input} {
+    return input#line()
+}
+
+fn main() {
+    let provide = 1
+    if provide == 1 {
+        print(provide)
+    }
+}
+
+test \"t\" {
+    match b() {
+        Some(n) => provide {Input = n} {
+            expect(b(), None)
+        }
+        None => {}
+    }
+}
+";
+        assert_eq!(format(source).as_deref(), Some(laid_out));
+        assert_eq!(format(laid_out).as_deref(), Some(laid_out));
     }
 }

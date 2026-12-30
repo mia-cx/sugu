@@ -551,7 +551,7 @@ fn run(program: ir::Program, arguments: Vec<OsString>, path: &Path) -> ExitCode 
     let main = program.main.as_ref().expect("a program has `main`");
     let takes = &program.modules[&main.module].functions[&main.name].param_modes;
     if takes.is_empty() && !arguments.is_empty() {
-        eprintln!("this program takes no arguments");
+        complain("this program takes no arguments");
         return ExitCode::from(USAGE_ERROR);
     }
     let arguments = arguments.into_iter();
@@ -565,12 +565,12 @@ fn run(program: ir::Program, arguments: Vec<OsString>, path: &Path) -> ExitCode 
     let flushed = out.flush();
     match (result, flushed) {
         (Err((module, Trap::Panic { message, span })), _) => {
-            eprintln!(
+            complain(&format!(
                 "panic: {message}\n  at {}:{}:{}",
                 package::source_path(path, &module).to_string_lossy(),
                 span.line,
                 span.col
-            );
+            ));
             ExitCode::from(PANIC_STATUS)
         }
         (Err((_, Trap::Output(error))), _) | (Ok(_), Err(error)) => {
@@ -594,7 +594,12 @@ fn write_stdout(bytes: &[u8]) -> ExitCode {
     }
 }
 
+/// Writes to stderr. When even that fails, only the exit status can tell.
+fn complain(message: &str) {
+    let _ = writeln!(io::stderr(), "{message}");
+}
+
 fn fail(message: &str) -> ExitCode {
-    eprintln!("sugu: error: {message}");
+    complain(&format!("sugu: error: {message}"));
     ExitCode::from(PROGRAM_ERROR)
 }
