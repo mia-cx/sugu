@@ -1502,7 +1502,7 @@ A status other than 0 is no `RunError`, because the program did run. These are:
 | `NotAllowed` | the script wasn't started with this name |
 | `BadArgument` | an argument contains a NUL character, which no program can receive |
 | `TooLarge` | both outputs together went past 16,777,216 bytes. The program was killed |
-| `Failed` | the system couldn't start it, such as a text file without a first line like `#!/bin/sh`. macOS runs such a file with `/bin/sh` |
+| `Failed` | the system couldn't start it, such as with more arguments than it allows, or a text file without a first line like `#!/bin/sh`. macOS runs such a file with `/bin/sh` |
 
 - **There is no shell.** Each text in `args` arrives as one argument, exactly as it is, also with
   spaces, quotes or `*`, and also when it is empty. So a file name never becomes a command.
@@ -1538,7 +1538,8 @@ use it at your keyboard.
   there or that you can't run is a mistake in the command, with status 2.
 - If the program lies in the folder of `--write`, by whatever way, the script doesn't start.
   It could replace the program with another one. This is about the program itself and not
-  about what it loads or reads, such as the interpreter behind its `#!` or a `Makefile`.
+  about what it loads or reads, such as the interpreter behind its `#!` or a `Makefile`. If
+  you mounted its folder a second time below the folder of `--write`, that isn't noticed.
 - A script whose `main` needs `Programs` doesn't start without the option, and says so.
 - A native program has no such options. It looks a name without `/` up in the `PATH` of its own
   environment, at each call, and anything else is `NotAllowed`. It can do everything that its user can anyway.

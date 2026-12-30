@@ -97,6 +97,10 @@ static int sugu_run_program(sugu_str name, const sugu_str *args, int32_t count, 
     if (fflush(stdout)) sugu_unwritten();
     char *path = sugu_find_program(name);
     if (!path) return 4;
+    if (bytes > SUGU_MOST_ARGUMENTS) {
+        free(path);
+        return 4;
+    }
     char **given = malloc(((size_t)count + 2) * sizeof *given), *text = malloc(bytes + 1), *to = text;
     if (!given || !text) sugu_panic(SUGU_MEMORY, line, col);
     given[0] = path;
