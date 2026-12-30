@@ -38,21 +38,24 @@ On Linux amd64 or Apple silicon, run the two-module program from
 cargo run --features direct -- direct host/tests/direct
 cargo run --features direct -- direct tests/run/bayer.sg
 cargo run --features direct -- direct tests/run/text-calls
+cargo run --features direct -- direct tests/run/row.sg
 cargo test --features direct --bin sugu --test direct
 cargo test --features direct --test conformance direct_matches_the_written_scalar_results
 ```
 
 The first command prints `36 37` twice. The second prints all 64 ranks of
 Ditherette's Bayer matrix. The third passes the same text twice, replaces
-a label and prints the new and old values. The tests also try the first program with its
+a label and prints the new and old values. The fourth dithers four pixels in place
+and prints `black white black white`. The tests also try the first program with its
 final argument set to `true`. That run prints one line, then panics at
 `edit.sg:23:23`. The tests check both runs against written results and record
 when each of the three text buffers loses its last owner.
 
 The experimental command generates machine code in memory from checked Sugu.
 Start with a parameterless `main` that can return an integer exit status.
-Functions can pass and return `Int`, `Bool` and `String`, call each other recursively and pass
-borrowed flat structs on to other functions. The same 10,000-call
+Functions can pass and return `Int`, `Bool`, `String` and lists of these types.
+They can call each other recursively and pass borrowed flat structs on to
+other functions. The same 10,000-call
 limit applies as in the interpreter. Each procedure gets a stack frame sized
 for its arguments, locals and temporaries. The generator refuses a program
 before it starts if any frame needs more than 4,080 bytes. Generated code
@@ -62,8 +65,11 @@ Try a range or `while` loop with `break`, `continue`, `if`/`else` and early
 `return`. The generator supports checked integer arithmetic, comparisons,
 boolean logic and printing integers, booleans and text.
 Strings support literals, `+`, `==`, `!=`, `String#fromInt`, `String#len`,
-`String#byteAt` and `String#slice`. Each nonempty computed string counts
-once toward the 64 MiB limit until its last owner lets go. Literals are free.
+`String#byteAt`, `String#slice` and `String#join`. Lists support indexing,
+iteration, moves, element borrows, `replace`, `Array#len`, `Array#push`,
+`Array#remove` and `Array#copy`. List capacity and computed strings share
+the interpreter's 64 MiB limit. Each nonempty computed string counts once
+until its last owner lets go. Literals are free.
 It refuses unsupported operations before execution. Use only trusted inputs.
 Normal builds omit this command.
 

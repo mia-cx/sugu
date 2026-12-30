@@ -127,7 +127,7 @@ fn an_unsupported_operation_refuses_the_program_before_any_output() {
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("skip-{}.sg", std::process::id()));
     fs::write(
         &path,
-        "fn main() { print(7)\nlet xs = [9, 4]\nprint(xs[1]) }",
+        "fn main() { print(7)\nlet xs = [[9, 4]]\nprint(xs[0][1]) }",
     )
     .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
@@ -168,6 +168,40 @@ fn main() {
             String::from_utf8_lossy(&output.stderr),
             format!("panic: out of memory\n  at {}:2:17\n", path.display())
         );
+    }
+    fs::remove_file(path).unwrap();
+}
+
+#[cfg(feature = "direct")]
+#[test]
+fn list_growth_and_copy_share_the_budget_with_live_text() {
+    let path =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("lists-{}.sg", std::process::id()));
+    // Two strings leave just under 64 KiB. One buffer of 1,024 entries
+    // fits, but growing it or keeping a second copy does not.
+    let source = r#"fn main() {
+    let text = "a"
+    for i in 0..25 { text = text + text }
+    let parts = [text, String#slice(text, 0, 33554432 - 65536)]
+    for i in 2..1024 { Array#push(&mut parts, text) }
+    print(Array#len(&parts))
+    OPERATION
+}"#;
+    for operation in ["Array#push(&mut parts, text)", "Array#copy(&parts)"] {
+        fs::write(&path, source.replace("OPERATION", operation)).unwrap();
+        for command in ["run", "direct"] {
+            let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
+                .arg(command)
+                .arg(&path)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(101), "{command}: {output:?}");
+            assert_eq!(output.stdout, b"1024\n");
+            assert_eq!(
+                String::from_utf8_lossy(&output.stderr),
+                format!("panic: out of memory\n  at {}:7:5\n", path.display())
+            );
+        }
     }
     fs::remove_file(path).unwrap();
 }

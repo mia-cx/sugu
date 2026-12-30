@@ -104,6 +104,7 @@ impl Code {
             Branch::Equal => 0x54000000,      // b.eq
             Branch::Zero => 0x34000000,       // cbz w0
             Branch::Nonzero => 0x35000000,    // cbnz w0
+            Branch::Address => 0xb5000000,    // cbnz x0
         });
         at
     }

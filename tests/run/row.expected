@@ -1,0 +1,5 @@
+status 0
+--- stdout
+black white black white
+0 255,0,0 255
+white
