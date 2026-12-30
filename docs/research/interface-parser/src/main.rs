@@ -3,7 +3,7 @@ mod parse;
 
 use std::fmt::Write;
 use std::hint::black_box;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Instant;
 use sugu::{Runtime, Value, interface::Interface};
@@ -96,7 +96,10 @@ fn native(sugu: &Path, work: &Path, body: &str) -> Command {
 
 fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let sugu = root.join("../../../target/release/sugu");
+    let target = std::env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("../../../target"));
+    let sugu = target.join("release/sugu");
     let work = root
         .join("target")
         .join(format!("run-{}", std::process::id()));

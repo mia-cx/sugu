@@ -20,6 +20,8 @@ uv run --no-project --with tiktoken python docs/research/interface-parser/tokens
 ```
 
 Omit `--time` to check agreement alone. The last command counts source tokens.
+If you configure a different Cargo target directory, export `CARGO_TARGET_DIR`
+for both Cargo commands so the runner uses the compiler you just built.
 
 ## What agreed
 
@@ -54,7 +56,7 @@ unchanged.
 | --- | ---: | ---: |
 | Sugu | 214 | 1,813 |
 | Rust, same subset | 209 | 1,521 |
-| Rust runner and cases, separate | 196 | 1,807 |
+| Rust runner and cases, separate | 199 | 1,843 |
 
 [Counting script](interface-parser/tokens.py) uses `o200k_base`. It removes
 full-line comments, counts nonblank lines and keeps internal blank lines for
