@@ -56,7 +56,7 @@ impl Summary {
 
 // Sorting by name keeps each module independent of the order in which
 // another module calls its functions.
-type Sizes = BTreeMap<Rc<str>, BTreeMap<Rc<str>, usize>>;
+pub(super) type Sizes = BTreeMap<Rc<str>, BTreeMap<Rc<str>, usize>>;
 
 #[derive(Default)]
 pub(super) struct Stack {
