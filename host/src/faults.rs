@@ -265,6 +265,7 @@ fn possible(
         if let Some(now) = instead(tok, after_operand) {
             plant(piece, piece, &now);
         }
+        in_values(piece, &mut plant);
         // The name in `if let Some(x)` is needed in the block, so there is no fault to plant.
         let named = code.get(at + 1).is_some_and(|(next, _)| **next == Tok::Let);
         if matches!(tok, Tok::If | Tok::While) && !named {
@@ -292,6 +293,19 @@ fn possible(
         }
     }
     faults
+}
+
+/// Plants what fits in the values of a string.
+fn in_values(string: &Piece, plant: &mut dyn FnMut(&Piece, &Piece, &str)) {
+    let mut after_operand = false;
+    for piece in &string.inside {
+        let Some(tok) = &piece.tok else { continue };
+        if let Some(now) = instead(tok, after_operand) {
+            plant(piece, piece, &now);
+        }
+        in_values(piece, plant);
+        after_operand = lexer::ends_operand(tok);
+    }
 }
 
 /// Whether a statement ends between two neighbors, outside brackets.
