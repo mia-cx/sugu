@@ -532,7 +532,7 @@ fn main() {
 
 #### Showing a case
 
-If **no** case of an enum carries a value, `print`, `printError` and
+If an enum is copyable and **no** case of it carries a value, `print`, `printError` and
 [values inside a string](#values-inside-a-string) show the name of the case as it is declared.
 
 ```sugu
@@ -546,8 +546,8 @@ fn load(name: String) -> Result<String, String> {
 For a file that isn't there, this gives `cannot read notes.md: Missing`.
 
 - The module and the type aren't shown, also for an enum of another module.
-- An enum with a value in any of its cases is refused, whichever case a variable holds. Use `match`
-  and show what you need. The same goes for a result or an option.
+- An enum with a value in any of its cases is refused, whichever case a variable holds, and so is
+  a `move enum`. Use `match` and show what you need. The same goes for a result or an option.
 - To show a name needs no memory. A string with values inside needs it as always.
 - Renaming a case changes what is shown. For text that others rely on, such as a file format,
   choose each word with `match`.

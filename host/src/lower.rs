@@ -17,7 +17,8 @@ use crate::ir::{
 
 mod decode;
 
-const ENUM_WITH_VALUES: &str = "only an enum whose cases all carry no value shows its name. Use `match` and show what you need";
+const ENUM_WITH_VALUES: &str =
+    "only a copyable enum whose cases carry no values shows its name. Use `match` instead";
 
 /// Boxed, because every nested expression keeps room for one on the stack.
 /// `None` means a call into a module that has errors of its own, which can't be
