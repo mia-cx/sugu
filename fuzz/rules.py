@@ -223,6 +223,22 @@ class Writer:
                     body.insert(len(body) - (body[-1][0] == "return"), (
                         "assign", (name,), self.fresh(scope[name][0])))
             return "while", counter, random.randint(1, 3), first, test, body
+        if depth > 0 and chance < 0.27:
+            # Often empty or reversed. The body may use and change its counter.
+            start = ("int", random.randrange(4)) if random.random() < 0.7 else self.expression(scope, "Int", 1)
+            end = "math", start, ("int", random.randrange(4)), "+"
+            if random.random() < 0.2:
+                end = "int", random.randrange(4)
+            outer = set(scope)
+            inner = dict(scope)
+            counter = self.new_name(inner, "Int")
+            body = self.block(inner, returns, depth)
+            for name in sorted(self.gone & outer):
+                if random.random() < 0.9:
+                    self.gone.discard(name)
+                    body.insert(len(body) - (body[-1][0] == "return"), (
+                        "assign", (name,), self.fresh(scope[name][0])))
+            return "for", counter, start, end, body
         if self.gone and chance < 0.3:
             if names := sorted(self.gone & set(scope)):
                 name = random.choice(names)
@@ -348,6 +364,8 @@ def line(statement):
             return f"return {written(value)}"
         case "if", condition, yes, no:
             return "\n".join([f"if {written(condition)} {{", *map(line, yes), "} else {", *map(line, no), "}"])
+        case "for", counter, start, end, body:
+            return "\n".join([f"for {counter} in {written(start)}..{written(end)} {{", *map(line, body), "}"])
         case "while", counter, times, first, test, body:
             tests = [f"{counter} < {times}", written(test)]
             tests = " and ".join(tests if first else tests[::-1])
@@ -525,6 +543,15 @@ class Rules:
                     # What had a value before the loop needs one again for the next round.
                     self.need(all(name in before for name in self.moved))
                 self.moved = left
+            case "for", counter, start, end, body:
+                self.value(start)
+                self.value(end)
+                before = dict(self.moved)
+                self.types[counter] = "Int"
+                if not self.block(body):
+                    self.need(all(name in before for name in self.moved))
+                del self.types[counter]
+                self.moved = before
         return False
 
 
@@ -673,6 +700,11 @@ class Machine:
                             break
                         count += 1
                         returned = self.run(body, scope)
+                case "for", counter, start, end, body:
+                    for number in range(self.value(start, scope), self.value(end, scope)):
+                        returned = self.run(body, scope | {counter: ([number], 0)})
+                        if returned:
+                            break
             if returned:
                 return returned
 
