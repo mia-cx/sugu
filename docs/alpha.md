@@ -706,7 +706,8 @@ fn main() {
   `for` loop the counter or element still moves on. Both release what the blocks they
   leave own. A variable that was moved on the way to a `break` counts as moved after the
   loop, and before a `continue` it needs a new value like at the end of the body.
-  Neither takes a value or a label.
+  What follows either in the same block never runs, so a `break` or `continue` there
+  changes nothing. Neither takes a value or a label.
 - `return value` returns from a function with a return type; `return` alone
   returns from a function without one. A function with a return type must
   return on every path. The check is structural: a path returns when it ends

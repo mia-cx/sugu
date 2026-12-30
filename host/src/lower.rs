@@ -425,6 +425,7 @@ fn lower_function(
         scopes: vec![Vec::new()],
         reservations: Vec::new(),
         loops: Vec::new(),
+        reached: true,
         discards: Vec::new(),
         temps: Vec::new(),
         moved: BTreeMap::new(),
@@ -563,6 +564,8 @@ struct FnLower<'a> {
     reservations: Vec<Reservation>,
     /// Innermost last.
     loops: Vec<Around>,
+    /// Whether the current statement can run, as far as `always_returns` sees it.
+    reached: bool,
     /// Locals that take results nobody looks at, one for each type.
     discards: Vec<LocalId>,
     /// Temporary owners created in the current statement.
@@ -605,10 +608,13 @@ impl<'a> FnLower<'a> {
 
     fn scoped(&mut self, stmts: &[ast::Stmt]) -> LResult<Vec<Stmt>> {
         let mut out = Vec::new();
+        let reached = self.reached;
         for stmt in stmts {
             self.stmt(stmt, &mut out)?;
             self.finish_temps(&mut out, None);
+            self.reached &= !always_returns(std::slice::from_ref(stmt));
         }
+        self.reached = reached;
         for (_, named) in self.scopes.pop().unwrap().into_iter().rev() {
             let id = named.place.root;
             self.moved.remove(&id);
@@ -748,12 +754,16 @@ impl<'a> FnLower<'a> {
                 };
                 let scopes = around.scopes;
                 self.release_scopes(scopes, out, None);
-                let moved = self.moved_before(scopes);
+                // After an earlier exit in the same block, nothing gets here.
+                let moved = self.reached.then(|| self.moved_before(scopes));
                 if leaves {
-                    self.loops.last_mut().unwrap().broken.extend(moved);
+                    let broken = &mut self.loops.last_mut().unwrap().broken;
+                    broken.extend(moved.into_iter().flatten());
                     out.push(Stmt::Break);
                 } else {
-                    self.ready_again(&moved)?;
+                    if let Some(moved) = moved {
+                        self.ready_again(&moved)?;
+                    }
                     out.push(Stmt::Continue);
                 }
             }
