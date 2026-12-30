@@ -261,6 +261,7 @@ fn direct_matches_the_written_scalar_results() {
         "run/comparisons.sg",
         "run/deepest-recursion.sg",
         "run/for.sg",
+        "run/import-names.sg",
         "run/integer-boundaries.sg",
         "run/mutable-loop.sg",
         "run/operand-order.sg",

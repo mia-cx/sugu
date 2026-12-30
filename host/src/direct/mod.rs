@@ -126,8 +126,8 @@ pub(super) struct Outcome {
     releases: Vec<(String, usize)>,
 }
 
-/// Accepts the validated program from package::compile. Reject the entire
-/// unsupported subset before mapping any executable memory.
+/// Accepts the validated program from package::compile. Check every
+/// reachable function before mapping any executable memory.
 pub(super) fn run(
     program: &Program,
     output: &mut dyn Write,
@@ -140,15 +140,24 @@ pub(super) fn run(
     let mut generator = Generator::default();
     let mut targets = BTreeMap::new();
     let mut runtime = Runtime::new(output);
-    for (module, file) in &program.modules {
-        let literals = runtime.literals(&file.strings);
-        for (name, function) in &file.functions {
-            let start = generator.function(module, function, literals)?;
-            if generator.code.0.len() > MAX_CODE {
-                return Err("direct generator code limit exceeded".into());
-            }
-            targets.insert((module, name), start);
+    let mut literals = BTreeMap::new();
+    let mut pending = vec![entry];
+    while let Some(symbol) = pending.pop() {
+        let key = (&symbol.module, &symbol.name);
+        if targets.contains_key(&key) {
+            continue;
         }
+        let file = &program.modules[&symbol.module];
+        let first = literals
+            .entry(&symbol.module)
+            .or_insert_with(|| runtime.literals(&file.strings));
+        let function = &file.functions[&symbol.name];
+        let start = generator.function(&symbol.module, function, *first)?;
+        if generator.code.0.len() > MAX_CODE {
+            return Err("direct generator code limit exceeded".into());
+        }
+        targets.insert(key, start);
+        pending.extend(&function.callees);
     }
     for (at, symbol) in generator.calls {
         generator

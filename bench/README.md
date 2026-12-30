@@ -70,7 +70,8 @@ iteration, moves, element borrows, `replace`, `Array#len`, `Array#push`,
 `Array#remove` and `Array#copy`. List capacity and computed strings share
 the interpreter's 64 MiB limit. Each nonempty computed string counts once
 until its last owner lets go. Literals are free.
-It refuses unsupported operations before execution. Use only trusted inputs.
+Only functions reachable from `main` are generated. An unsupported operation
+in any of them stops the build before execution. Use only trusted inputs.
 Normal builds omit this command.
 
 On Linux amd64, `sh bench/direct-size.sh` builds the same revision twice.
