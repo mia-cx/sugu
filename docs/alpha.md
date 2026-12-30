@@ -1689,7 +1689,8 @@ lies directly in a folder. An `Entry` has a `name: String`, which is only the la
   move it out of the folder.
 - Something that comes, goes or changes while the folder is read may be in the list or not.
   Each kind is what it was at that moment, and `read` checks again.
-- `list` looks at one folder and follows no links. Going deeper is up to the script, as above.
+- `list` looks at one folder and follows no links. To go deeper, a script calls it again, as
+  above, or uses [`walk`](#everything-below-a-folder).
 - `--read FOLDER` allows it. Whoever may read every file by its name may know the names, too.
 - A list that is too large for the memory of the script panics with `out of memory`.
 - In a test, the names in the map make the folders: `notes/old/c.txt` gives a folder `notes`
@@ -1698,6 +1699,40 @@ lies directly in a folder. An `Entry` has a `name: String`, which is only the la
   folders, no links and no other kinds, and names that `read` would refuse don't show up.
 - An app offers it with a function of its own beside the one for [reading](embedding.md).
   Without one, `list` gives `Failed`.
+
+#### Everything below a folder
+
+`files#walk` goes through a folder and all folders below it. This script lists the Markdown files.
+
+```sugu
+import std::files
+import std::text
+
+fn main() -> Result<Nothing, String> {
+    let all = try files#walk(".", skip: &[".git"]) else e => Err("cannot list " + e.folder)
+    for found in &all {
+        if found.kind == files::Kind#File and text#endsWith(found.name, ".md") {
+            print(found.name)
+        }
+    }
+    return Ok()
+}
+```
+
+`files#walk(folder: String, skip: &Array<String>) -> Result<Array<Found>, WalkError> needs {FileRead}`
+gives a `Found` for each entry, with a `kind: Kind` and a `name: String`. That name starts at the
+allowed folder, as in `notes/old/c.txt`, so `read`, `list` and `overwrite` take it as it is.
+
+- Each folder stands before what is in it. Otherwise the order is that of `list`.
+- A folder whose own name is in `skip` is left out, with everything in it, wherever it is. Files
+  and links with such a name stay. The folder that `walk` starts in is never skipped, and isn't
+  in the result.
+- A link is in the result, and `walk` doesn't follow it.
+- If one folder can't be listed, there is no result. The `WalkError` has the name of that `folder`
+  and, as its `reason`, the `ListError`.
+- `walk` looks at the whole tree before it returns and keeps all of it in memory. To stop early, or
+  to choose by what is in a folder, call [`list`](#listing-a-folder) for one folder at a time.
+- For permission, tests and apps, the same applies as for `list`.
 
 #### Staying inside the folder
 
