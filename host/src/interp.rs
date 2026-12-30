@@ -4,6 +4,7 @@
 //! call and block nesting never consumes the host thread's stack. Each call
 //! into the interpreter starts with fresh stacks, fuel, and call depth.
 
+mod map;
 mod text;
 use std::cell::Cell;
 use std::collections::BTreeMap;
