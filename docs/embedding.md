@@ -275,10 +275,24 @@ Each pixel takes four integers in red, green, blue and alpha order. The first
 row has `y = 0`. Strength runs from 0 to 1000. At zero, Bayer leaves the pixels
 alone. Rust still matches them to the same 16 colours and writes the PNG.
 
-The plugin has no host modules or services. Each row gets the default fuel
-and heap limits. This colour operation expects a row of the same width, with
+The plugin has no host modules or services. Each row gets fuel for its width and
+the default heap limit. This colour operation expects a row of the same width, with
 every channel in 0 to 255. If the plugin fails or gives an invalid row, the
 host discards the draft before opening the output file.
+
+A second plugin makes the picture [half its size](../examples/photo/half.sg) first. It shows that
+a plugin may return a row of another length.
+
+```sh
+target/release/photo photo.jpg small.png --half half.sg --plugin bayer.sg 700
+```
+
+The host calls `shrink(top: Array<Int>, bottom: Array<Int>) -> Array<Int>` once for every two
+rows. The first result decides the new width, and all others must agree. An odd height gives
+the last row twice. Each colour counts by its alpha, so a hidden colour never shows at a soft
+edge. For even sides, the plugin gives the same bytes as Ditherette's `coverage` resize. Only
+where a transparent picture has an average exactly between two bytes, it can be one higher. The engine in `poster.sg` uses the older one, which averages colour
+and alpha apart.
 
 Run `cargo test --release` in the same folder to compare all 524,288 bytes
 of eight Bayer results with Ditherette before palette matching. The [row

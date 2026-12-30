@@ -1,4 +1,4 @@
-//! Time one megapixel through the same path with and without Bayer.
+//! Time one megapixel through the same path with and without Bayer, and down to half its size.
 #[path = "../src/plugin.rs"]
 mod plugin;
 
@@ -19,4 +19,8 @@ fn main() {
         println!("{name}: {:.3?}", start.elapsed());
         assert_eq!(result == pixels, name == "identity");
     }
+    let start = Instant::now();
+    let half = plugin::shrink(include_str!("../half.sg"), &pixels, SIDE).unwrap();
+    println!("half size: {:.3?}", start.elapsed());
+    assert_eq!((half.0, half.1), (SIDE / 2, SIDE / 2));
 }

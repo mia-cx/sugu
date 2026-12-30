@@ -9,12 +9,15 @@ on:
       - '!.changeset/**'
       - '!.github/workflows/codeql.yml'
       - '!.github/workflows/web*.yml'
+      - '!.github/workflows/photo.yml'
       - '!.node-version'
       - '!apps/**'
       - '!bench/**'
       - bench/direct-size.sh
       - '!docs/**'
       - '!eval/**'
+      # `photo.yml` tests it and checks the layout of its Sugu files.
+      - '!examples/photo/**'
       - '!package.json'
       - '!pnpm-*.yaml'
       - '!**.md'

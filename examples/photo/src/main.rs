@@ -3,6 +3,7 @@
 //!     cargo run --release -- photo.jpg poster.png
 //!     cargo run --release -- photo.jpg poster.png other.sg
 //!     cargo run --release -- photo.jpg poster.png --plugin bayer.sg 700
+//!     cargo run --release -- photo.jpg poster.png --half half.sg --plugin bayer.sg 700
 //!
 //! A poster script directs the engine. A colour plugin gets one row of pixels at a time.
 
@@ -41,18 +42,29 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), Box<dyn Error>> {
-    const USAGE: &str = "usage: photo INPUT OUTPUT [SCRIPT | --plugin FILE STRENGTH]";
+    const USAGE: &str =
+        "usage: photo INPUT OUTPUT [SCRIPT | [--half FILE]... --plugin FILE STRENGTH]";
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [input, output, options @ ..] = args.as_slice() else {
         return Err(USAGE.into());
     };
     let picture = match options {
         [] => poster(input, include_str!("../poster.sg"))?,
-        [path] if path != "--plugin" => poster(input, &std::fs::read_to_string(path)?)?,
-        [flag, path, strength] if flag == "--plugin" => {
-            let source = std::fs::read_to_string(path)?;
+        [path] if !path.starts_with("--") => poster(input, &std::fs::read_to_string(path)?)?,
+        [halves @ .., flag, path, strength]
+            if flag == "--plugin"
+                && halves.len() % 2 == 0
+                && halves.chunks(2).all(|half| half[0] == "--half") =>
+        {
             let strength = strength.parse()?;
+            let source = std::fs::read_to_string(path)?;
             let mut picture = opened(Picture::open(input), input)?;
+            for half in halves.chunks(2) {
+                let half = std::fs::read_to_string(&half[1])?;
+                let (width, height, pixels) =
+                    plugin::shrink(&half, &picture.pixels, picture.width)?;
+                picture = Picture::new(width, height, pixels);
+            }
             picture.pixels = plugin::apply(&source, &picture.pixels, picture.width, strength)?;
             picture.match_palette();
             picture
@@ -127,6 +139,142 @@ mod tests {
                 assert_eq!(got, want, "strength {strength}, byte {at}");
             }
         }
+    }
+
+    /// Bytes that repeat only after a long while.
+    fn noise(count: usize) -> Vec<u8> {
+        let mut state = 7_u32;
+        let next = |_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 24) as u8
+        };
+        (0..count).map(next).collect()
+    }
+
+    #[test]
+    fn half_the_size_of_an_opaque_picture_matches_the_engine() {
+        for (width, height) in [(2, 2), (64, 32), (1024, 256)] {
+            let mut pixels = noise(width as usize * height as usize * 4);
+            pixels.chunks_exact_mut(4).for_each(|pixel| pixel[3] = 255);
+            let mut expected = Picture::new(width, height, pixels.clone());
+            expected.shrink(width as i32 / 2);
+            let got = plugin::shrink(include_str!("../half.sg"), &pixels, width).unwrap();
+            assert_eq!((got.0, got.1), (expected.width, expected.height));
+            assert_eq!(got.2, expected.pixels);
+        }
+    }
+
+    #[test]
+    fn half_the_size_of_a_transparent_picture_matches_the_engine() {
+        use ditherette_wasm::spec::contract::request::{
+            Output, ResizePolicy, ResizeRequest, Source,
+        };
+        use ditherette_wasm::spec::coverage::resize::resize;
+
+        let (width, height) = (512, 256);
+        let mut pixels = noise(width as usize * height as usize * 4);
+        // Many hidden and barely visible pixels, where the rounding matters most.
+        for (at, pixel) in pixels.chunks_exact_mut(4).enumerate() {
+            pixel[3] = match at / 2 % 4 {
+                0 => 0,
+                1 => pixel[3] % 3,
+                2 => 255,
+                _ => pixel[3],
+            };
+        }
+        let source = Source {
+            width,
+            height,
+            data: &pixels,
+        };
+        let expected = resize(ResizeRequest {
+            version: 1,
+            source,
+            output: Output {
+                width: width / 2,
+                height: height / 2,
+                resize: ResizePolicy::Area {},
+            },
+        })
+        .unwrap();
+        let got = plugin::shrink(include_str!("../half.sg"), &pixels, width).unwrap();
+        assert_eq!((got.0, got.1), (width / 2, height / 2));
+        // The engine rounds its products of colour and alpha to 32 bits. So where the exact
+        // average lies in the middle between two bytes, it can take the lower one.
+        let mut ties = 0;
+        let stride = width as usize * 4;
+        for (at, (got, want)) in got.2.iter().zip(expected.data()).enumerate() {
+            if got == want {
+                continue;
+            }
+            let (pixel, channel) = (at / 4, at % 4);
+            assert_ne!(channel, 3, "alpha of pixel {pixel}: {got} for {want}");
+            let (x, y) = (pixel % (stride / 8), pixel / (stride / 8));
+            let four = [0, 4, stride, stride + 4].map(|part| y * 2 * stride + x * 8 + part);
+            let all: u32 = four.iter().map(|&at| u32::from(pixels[at + 3])).sum();
+            let color = |&at: &usize| u32::from(pixels[at + channel]) * u32::from(pixels[at + 3]);
+            let sum: u32 = four.iter().map(color).sum();
+            assert_eq!(
+                2 * sum,
+                (2 * u32::from(*want) + 1) * all,
+                "pixel {pixel}: {got} for {want}"
+            );
+            assert_eq!(*got, want + 1);
+            ties += 1;
+        }
+        assert!(ties < got.2.len() / 50, "{ties} ties");
+    }
+
+    #[test]
+    fn hidden_colours_never_show_at_an_edge() {
+        let half = |pixels: &[u8], width| {
+            plugin::shrink(include_str!("../half.sg"), pixels, width).unwrap()
+        };
+        // Red beside green that nobody can see: half as opaque, and still red.
+        let (red, hidden) = ([200, 0, 0, 255], [0, 255, 0, 0]);
+        let mixed = [red, hidden, red, hidden].concat();
+        assert_eq!(half(&mixed, 2), (1, 1, vec![200, 0, 0, 128]));
+        // Weighted by 1 to 3: (100 * 60 + 20 * 180) / 240.
+        let soft = [[100, 0, 0, 60], [20, 0, 0, 180]].concat();
+        assert_eq!(half(&soft, 2), (1, 1, vec![40, 0, 0, 120]));
+        // An alpha that rounds to nothing keeps no colour.
+        let almost = [[9, 9, 9, 1], hidden, hidden, hidden].concat();
+        assert_eq!(half(&almost, 2), (1, 1, vec![0; 4]));
+    }
+
+    #[test]
+    fn odd_sizes_repeat_the_last_row_and_column() {
+        let gray = |v: u8| [v, v, v, 255];
+        let pixels = [10, 20, 30, 50, 60, 70, 90, 100, 110].map(gray).concat();
+        let half = plugin::shrink(include_str!("../half.sg"), &pixels, 3).unwrap();
+        assert_eq!(half, (2, 2, [35, 50, 95, 110].map(gray).concat()));
+        let one = plugin::shrink(include_str!("../half.sg"), &gray(9), 1).unwrap();
+        assert_eq!(one, (1, 1, gray(9).to_vec()));
+    }
+
+    #[test]
+    fn rows_for_half_the_size_fit_the_budget_and_must_agree() {
+        let pixels = [7, 255, 0, 128].repeat(16_384 * 2);
+        let half = plugin::shrink(include_str!("../half.sg"), &pixels, 16_384).unwrap();
+        assert_eq!(half, (8_192, 1, [7, 255, 0, 128].repeat(8_192)));
+        let bad = |body: &str| {
+            let source = format!(
+                "fn shrink(top: Array<Int>, bottom: Array<Int>) -> Array<Int> {{ {body} }}"
+            );
+            let pixels: Vec<u8> = (0..32).collect();
+            plugin::shrink(&source, &pixels, 2).unwrap_err().to_string()
+        };
+        assert_eq!(bad("return []"), "the first row has 0 channels");
+        assert_eq!(bad("return [1, 2, 3]"), "the first row has 3 channels");
+        assert_eq!(
+            bad("if top[0] == 0 { return [1, 2, 3, 4] }\nreturn move top"),
+            "row 1 has 8 channels, expected 4"
+        );
+        assert_eq!(
+            bad("return [0, 0, 0, 256]"),
+            "row 0 has a channel outside 0 to 255"
+        );
+        assert!(bad("while true {}\nreturn []").contains("out of fuel"));
     }
 
     #[test]
