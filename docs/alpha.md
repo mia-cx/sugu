@@ -333,6 +333,33 @@ test "keep the last two" {
 - An array holds at most 2,147,483,647 elements. A request that exceeds this
   limit or cannot obtain storage panics with `out of memory`.
 
+### Loops over arrays
+
+```sugu
+fn brighten(tiles: &mut Array<Tile>) -> Int {
+    let total = 0
+    for tile in &mut tiles {
+        tile.shade = tile.shade + 1
+        total = total + tile.shade
+    }
+    return total
+}
+```
+
+- The array can be a variable, a field or an element, as in any borrow. Its indices and
+  its length are evaluated once, before the first round. An empty array runs zero times.
+- In the body, `x` is another name for the current element. With `&`, it can only be read,
+  like a `&` parameter. With `&mut`, the body may assign to it, change its fields, lend it
+  with `&mut x` and replace it. Used as a value, a copyable `x` gives a copy. It can't be
+  moved out of the array.
+- While the loop runs, nothing else may change the array. The body can't push, remove,
+  assign, replace or move it, or lend it with `&mut`, and the same goes for whatever
+  contains it. Other fields beside it are free. With `&mut xs`, changes to elements go
+  through `x`.
+- The body can read the array in both kinds, as in `set(&mut x, xs[0])`. One call can't
+  borrow `&mut x` and the array or one of its elements together.
+- A loop over `x` itself reserves `x` in the same way.
+
 ### Grammar
 
 ```ebnf
@@ -354,7 +381,7 @@ assign    = IDENT { selector } "=" expr ;
 selector  = "." IDENT | "[" expr "]" ;
 if        = "if" expr block [ "else" ( block | if ) ] ;
 while     = "while" expr block ;
-for       = "for" IDENT "in" expr ".." expr block ;
+for       = "for" IDENT "in" ( expr ".." expr | mode expr ) block ;
 return    = "return" [ expr ] ;
 
 expr      = or ;
@@ -516,6 +543,9 @@ fn main() {
   It evaluates both ends once, before the first round. If the first isn't smaller than
   the second, the body never runs. `i` belongs to the body, which gets a fresh one each
   round, so changing it changes nothing about the loop.
+- `for x in &xs` runs its body once for each element of an array, in order, and
+  `for x in &mut xs` also lets the body change them. See
+  [loops over arrays](#loops-over-arrays).
 - `return value` returns from a function with a return type; `return` alone
   returns from a function without one. A function with a return type must
   return on every path. The check is structural: a path returns when it ends

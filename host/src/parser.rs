@@ -1,7 +1,8 @@
 //! Recursive-descent parser. Stops at the first syntax error.
 
 use crate::ast::{
-    Arg, BinOp, Callee, Expr, ExprKind, File, FnDecl, Import, Param, Stmt, StructDecl, TypeName,
+    Arg, BinOp, Callee, Expr, ExprKind, File, FnDecl, Import, Over, Param, Stmt, StructDecl,
+    TypeName,
 };
 use crate::diag::{Code, Diagnostic, Span};
 use crate::ir::Mode;
@@ -388,13 +389,23 @@ impl Parser {
                 self.bump();
                 let (name, span) = self.new_name("a variable name")?;
                 self.expect(Tok::In, "`in`")?;
-                let from = self.expr()?;
-                self.expect(Tok::DotDot, "`..`, as in `for i in 0..10`")?;
+                let mode = self.mode();
+                let value = self.expr()?;
+                let over = if mode == Mode::Value {
+                    let or = "`..`, as in `0..10`, or `&` before an array, as in `for x in &xs`";
+                    self.expect(Tok::DotDot, or)?;
+                    Over::Range(value, self.expr()?)
+                } else {
+                    Over::Array(Arg {
+                        name: None,
+                        value,
+                        mode,
+                    })
+                };
                 Ok(Stmt::For {
                     name,
                     span,
-                    from,
-                    to: self.expr()?,
+                    over,
                     body: self.block()?,
                 })
             }

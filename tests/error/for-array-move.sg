@@ -1,0 +1,12 @@
+move struct Tile {
+    n: Int
+}
+
+fn use(tile: Tile) {}
+
+fn main() {
+    let tiles = [Tile(n: 1)]
+    for tile in &mut tiles {
+        use(move tile)
+    }
+}

@@ -1,0 +1,3 @@
+status 1
+--- stderr
+{program}:10:13: error: cannot move `tile` out of the array its loop runs over

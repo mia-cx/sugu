@@ -76,12 +76,10 @@ pub enum Stmt {
         cond: Expr,
         body: Vec<Stmt>,
     },
-    /// `for name in from..to`, without `to` itself.
     For {
         name: String,
         span: Span,
-        from: Expr,
-        to: Expr,
+        over: Over,
         body: Vec<Stmt>,
     },
     Return {
@@ -116,6 +114,14 @@ impl Expr {
         selectors.reverse();
         (base, selectors)
     }
+}
+
+/// What a `for` loop runs over.
+pub enum Over {
+    /// `from..to`, without `to` itself.
+    Range(Expr, Expr),
+    /// The elements of a borrowed array.
+    Array(Arg),
 }
 
 pub enum ExprKind {
