@@ -1440,15 +1440,18 @@ A status other than 0 is no `RunError`, because the program did run. These are:
   spaces, quotes or `*`, and also when it is empty. So a file name never becomes a command.
 - The program gets the folder that the script was started in, the whole environment of whoever
   started it, and an empty input. The environment can include secrets, such as access tokens.
-  The script itself can't see it.
+  The script can't ask for it directly, but it sees whatever a program prints, and programs
+  such as `env` print all of it.
 - What the script printed before is written out before the program starts. The outputs of the
   program go only to the script.
 - `run` waits until the program has ended and both its outputs are closed. If it leaves
   something in the background that still holds them, `run` waits for that too. There is no
   time limit. Ctrl-C reaches both the script and the program.
-- The limit counts the bytes as the program wrote them. Text that doesn't fit into the memory
-  of the script panics with `out of memory`, as for a line of input. If a program is killed
-  for its output, what it started itself may go on.
+- Too much output is the exception. Then `run` stops reading, kills the program and gives
+  `TooLarge` as soon as the program itself has ended. What it started may go on, and nothing
+  waits for that. The limit counts the bytes as the program wrote them.
+- Text that is within the limit but doesn't fit into the memory of the script panics with
+  `out of memory`, as for a line of input.
 
 #### What the permission gives away
 
@@ -1471,7 +1474,8 @@ use it at your keyboard.
 - An app offers programs with a function, as for [files](#who-allows-it), and decides itself what a
   name means. Without one, calls that need them are refused. The editor on the website has none.
 - **In a test, no program ever starts.** `provide {Programs = &calls} { … }` gives an
-  `Array<process::Call>`. Each `run` must match the next call in name and every argument, and
+  `Array<process::Call>`. A `Call` is a `move struct` with the fields `name`, `args` and
+  `result`, as in the example. Each `run` must match the next call in name and every argument, and
   gets its `result`. Another call, one more than expected, or one that is left at the end of the block
   fails the test and is named in the message.
 
