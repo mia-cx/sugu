@@ -36,9 +36,11 @@ STRUCTS = {
     "Board": [("tile", "Tile"), ("n", "Int"), ("line", "Line"), ("spare", "Tile")],
     "Bag": [("numbers", "Array<Int>"), ("n", "Int")],
     "Label": [("text", "String"), ("n", "Int")],
+    # Large enough that a copy too many shows on the stack.
+    "Wide": [("one", "Label"), ("line", "Line"), ("two", "Label"), ("three", "Label")],
     "Page": [("title", "String"), ("lines", "Array<String>"), ("label", "Label")],
 }
-ARRAYS = ["Array<String>", "Array<Label>", "Array<Page>", "Array<Int>", "Array<Point>", "Array<Tile>", "Array<Bag>", "Array<Array<Int>>"]
+ARRAYS = ["Array<Wide>", "Array<String>", "Array<Label>", "Array<Page>", "Array<Int>", "Array<Point>", "Array<Tile>", "Array<Bag>", "Array<Array<Int>>"]
 MOVE_ONLY = {"Tile", "Board", "Bag", "Page", *ARRAYS}
 TYPES = ["Int", "Int", "String", "String", "String", *STRUCTS, "Tile", *ARRAYS]
 # Characters of one to four bytes.
@@ -414,6 +416,29 @@ class Writer:
         result = self.expression(scope, returns, 1)
         self.functions[f"f{len(self.functions)}"] = {
             "parameters": parameters, "returns": returns, "body": body, "result": result}
+
+    def slim(self):
+        """A function without variables of its own, which works on what it borrows. Its
+        callers don't look at the stack, so it must not need much for its copies."""
+        random = self.random
+        parameters = {"p0": ("Wide", "&mut "), "p1": ("Wide", "&"), "p2": ("Array<Wide>", "&mut ")}
+        read = lambda *path: ("place", ("p1", *path))
+        labels = ["one", "two", "three"]
+        choices = [
+            ("assign", ("p0",), read()),
+            ("assign", ("p0", random.choice(labels)), read(random.choice(labels))),
+            ("assign", ("p0",), ("struct", "Wide", [
+                *((label, read(random.choice(labels))) for label in labels), ("line", read("line"))])),
+            ("call", ("call", "Array#push", [("array", "&mut ", ("p2",)), ("value", "", read())], False)),
+            ("store", ("p2",), ("last", ("p2",)), (), read()),
+        ]
+        body = random.choices(choices, k=random.randint(1, 3))
+        others = [name for name, function in self.functions.items() if function["parameters"] == parameters]
+        borrowed = [(name, mode, (name,)) for name, (_, mode) in parameters.items()]
+        # A call makes it one of those that the limit is about.
+        result = ("call", random.choice(others), borrowed, False) if others else read("two", "n")
+        self.functions[f"f{len(self.functions)}"] = {
+            "parameters": parameters, "returns": "Int", "body": body, "result": result}
 
     def fresh(self, ty):
         if ty == "Int":
@@ -975,6 +1000,8 @@ def attack(random, sugu, failure):
         writer = Writer(random)
         for _ in range(random.randint(1, 4)):
             writer.function()
+        for _ in range(random.choice([0, 0, 2, 3])):
+            writer.slim()
         main = writer.main()
         text = program(writer.functions, main)
         (sugu.folder / "a.sg").write_text(text)
@@ -1008,4 +1035,6 @@ def attack(random, sugu, failure):
             native = built and built.returncode == 0 and sugu.finished()
             if not native or differs(native.returncode, native.stdout, native.stderr):
                 raise failure(f"the model prints:\n{(expected + end).decode()}\nbuilt: {built}\nnative: {native}\n{text}")
+            if oversized := sugu.oversized("a.sg"):
+                raise failure(f"more stack than callers assume: {oversized}\n{text}")
         yield counts

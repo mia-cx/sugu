@@ -5,6 +5,7 @@ import os
 import random
 import resource
 import signal
+import re
 import subprocess
 import sys
 import tempfile
@@ -70,6 +71,26 @@ class Sugu:
             ran.returncode = 1
             ran.stderr += f"{left} allocations are still in use\n".encode()
         return ran
+
+    def oversized(self, path):
+        """Functions that take more stack than their callers assume. A function that calls
+        others without looking at the stack counts as small, and 10,000 calls of those
+        have to fit in 2.5 MB."""
+        emitted = self("emit", "c", path).stdout.decode()
+        flags = ["-std=c11", "-O2", "-fstack-clash-protection", "-fstack-usage"]
+        counted = f"-DSUGU_COUNTED={int('sugu_text(' in emitted)}"
+        # Visible from outside, a function isn't left out where it could be merged.
+        visible = re.sub(r"^static (?=[^\n]*\bsugu_fn_)", "", emitted, flags=re.M)
+        (self.folder / "program.c").write_text(visible)
+        subprocess.run([self.env.get("CC", "cc"), *flags, counted, "-c", "program.c", "-o", "program.o"],
+                       cwd=self.folder, env=self.env, check=True, capture_output=True)
+        # Function bodies start in the first column, and so do their ends.
+        bodies = re.findall(r"^[^\s#/}][^;\n]*\b(sugu_fn_\w+)\([^;\n]*\{\n(.*?)^\}", emitted, re.M | re.S)
+        small = {name for name, body in bodies if "sugu_enter(" in body}
+        usage = [line.split("\t") for line in (self.folder / "program.su").read_text().splitlines()]
+        # GCC may split a function, and names the second part `sugu_fn_x.part.0`.
+        found = [(where.split(":")[-1].split(".")[0], int(size), kind) for where, size, kind in usage]
+        return [entry for entry in found if entry[0] in small and (entry[1] > 256 or entry[2] == "dynamic")]
 
     def native(self, path, *options):
         """What a program prints when it is built, or why it wasn't."""
