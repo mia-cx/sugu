@@ -224,7 +224,8 @@ fn a_script_needs_permission_and_a_native_program_its_own_folder() {
     let refused = program.sugu(&["a.sg", "file"]);
     assert_eq!(refused.status.code(), Some(2));
     assert_eq!(text(&refused.stdout), "");
-    assert!(text(&refused.stderr).ends_with("\n  sugu --read FOLDER a.sg\n"));
+    let how = "put `--read FOLDER` before its path\n";
+    assert!(text(&refused.stderr).ends_with(how));
 
     for (args, status, stdout) in [
         (&["run", "--read", "in", "a.sg", "file"][..], 0, "4 file\n"),
@@ -240,6 +241,17 @@ fn a_script_needs_permission_and_a_native_program_its_own_folder() {
         let found = (output.status.code(), text(&output.stdout));
         assert_eq!(found, (Some(status), stdout.into()), "{args:?}");
     }
+    // A pipe that nobody writes to is no folder, and nothing waits for it.
+    let pipe = program.0.join("pipe");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let output = program.sugu(&["--read", "pipe", "a.sg", "file"]);
+    assert_eq!(output.status.code(), Some(2));
     // The way to the folder may lead through a link, because the caller chose it.
     symlink("in", program.0.join("chosen")).unwrap();
     let output = program.sugu(&["--read", "chosen", "a.sg", "file"]);

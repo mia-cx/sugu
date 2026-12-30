@@ -587,7 +587,7 @@ fn run(
     if main.needs.has(ir::Services::FILE_READ) && folder.is_none() {
         let path = path.display();
         complain(&format!(
-            "{path} reads files. To allow it the files in one folder, run\n  sugu --read FOLDER {path}"
+            "{path} reads files. To allow it the files in one folder, put `--read FOLDER` before its path"
         ));
         return ExitCode::from(USAGE_ERROR);
     }

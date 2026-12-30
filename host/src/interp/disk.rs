@@ -1,8 +1,9 @@
 //! Reads files in one folder and never leaves it. The same rules as `folder.c`.
 use std::ffi::{CString, c_char, c_int};
-use std::fs::File;
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use super::files::{FileError, LARGEST_FILE};
@@ -46,10 +47,12 @@ pub struct Folder(OwnedFd);
 impl Folder {
     /// The way to the folder may lead through links, because the caller chose it.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
-        let folder = File::open(path)?;
-        if !folder.metadata()?.is_dir() {
-            return Err(io::Error::from_raw_os_error(NOT_A_FOLDER));
-        }
+        // Anything else fails at once, also a named pipe that nobody writes to.
+        let flags = flag::DIRECTORY | flag::NONBLOCK;
+        let folder = OpenOptions::new()
+            .read(true)
+            .custom_flags(flags)
+            .open(path)?;
         Ok(Self(folder.into()))
     }
 

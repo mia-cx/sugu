@@ -1125,7 +1125,7 @@ sugu --read logs compare.sg monday.log tuesday.log
   comes before `PATH` and stands at most once. A folder that can't be opened stops the
   program before it starts, with status 2.
 - Without the option, a program whose `main` needs `FileRead` doesn't start. The message on
-  stderr has the command that allows it, and the status is 2.
+  stderr says how to allow it, and the status is 2.
 - A native program reads from the folder it was started in. All its arguments are its own,
   also `--read`. The rules above hold for `files#read`, but they don't confine a native
   program. Run one only if you trust it.

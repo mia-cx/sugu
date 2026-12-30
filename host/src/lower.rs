@@ -1080,7 +1080,7 @@ impl<'a> FnLower<'a> {
         let mut given = Services::default();
         let (mut text, mut files) = (None, None);
         let lent = self.reservations.len();
-        for (service, arg) in services {
+        for (at, (service, arg)) in services.iter().enumerate() {
             let found = service_named(service)?;
             if !self.test {
                 let message =
@@ -1094,7 +1094,14 @@ impl<'a> FnLower<'a> {
             given = given.with(found);
             if found == Services::INPUT {
                 Self::check_mode(arg, Mode::Value, "Input")?;
-                text = Some(self.typed_operand(&arg.value, Ty::String, "the input", out)?);
+                // What comes later may change the variable that this reads.
+                let later = at + 1 < services.len();
+                let (input, ty) = self.value_before(&arg.value, later, None, out)?;
+                if ty != Ty::String {
+                    let message = format!("the input is a String, found {ty}");
+                    return Err(error(Code::TypeMismatch, arg.value.span, message));
+                }
+                text = Some(input);
                 continue;
             }
             Self::check_mode(arg, Mode::Read, "FileRead")?;

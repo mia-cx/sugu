@@ -283,6 +283,13 @@ fn a_test_can_provide_both_services_and_keeps_the_map() {
     let program = Program::new("both", &source(good));
     let output = program.sugu().args(["test", "a.sg"]).output().unwrap();
     assert_eq!(text(&output.stdout), "1 passed, 0 failed\n");
+    // Each value is what it was when its turn came.
+    let order = "import std::files\nimport std::input\nfn pick(s: &mut String) -> Int {\ns = \"new\"\nreturn 0\n}\n\
+                 test \"t\" {\nlet s = \"old\"\nlet m: Map<String, String> = Map()\nlet a = [move m]\n\
+                 provide {Input = s, FileRead = &a[pick(&mut s)]} {\nexpect(input#line(), Some(\"old\"))\n}\n}\nfn main() {}\n";
+    fs::write(program.0.join("a.sg"), order).unwrap();
+    let output = program.sugu().args(["test", "a.sg"]).output().unwrap();
+    assert_eq!(text(&output.stdout), "1 passed, 0 failed\n", "{output:?}");
     // Nothing can change the files while a block has them.
     for change in [
         "m[\"b\"] = \"\"",
