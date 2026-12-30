@@ -947,6 +947,68 @@ fn a_folder_shows_everything_in_it_and_nothing_below_a_link() {
 }
 
 #[test]
+fn a_walk_shows_the_whole_tree_and_never_leaves_it() {
+    let source = r#"
+import std::files
+fn main(args: Array<String>) {
+    for folder in &args {
+        match files#walk(folder, skip: &["skipped", "file", "inner"]) {
+            Ok(all) => {
+                let line = ""
+                for found in &all {
+                    let ends = ", "
+                    if found.kind == files::Kind#Folder { ends = "/, " }
+                    if found.kind == files::Kind#Link { ends = "@, " }
+                    line += found.name + ends
+                }
+                print(line)
+            }
+            Err(e) => {
+                let why = "another reason"
+                if e.reason == files::ListError#Failed { why = "closed" }
+                if e.reason == files::ListError#Disallowed { why = "disallowed" }
+                print(e.folder, why)
+            }
+        }
+    }
+}
+"#;
+    let program = Program::with("walk", source, "--read");
+    for folder in ["sub/deep/er", "sub/skipped/more", "skipped", "empty"] {
+        fs::create_dir_all(program.inside(folder)).unwrap();
+    }
+    for file in [
+        "file",
+        "sub/a",
+        "sub/deep/er/z",
+        "sub/deep/file",
+        "sub/skipped/x",
+        "skipped/y",
+    ] {
+        fs::write(program.inside(file), "").unwrap();
+    }
+    symlink("sub", program.inside("inner")).unwrap();
+    symlink("..", program.inside("sub/out")).unwrap();
+    let sub = "sub/a, sub/deep/, sub/deep/er/, sub/deep/er/z, sub/deep/file, sub/out@, ";
+    assert_eq!(
+        program.read(&[".", "sub", "skipped", "empty", "inner", "sub/out", ".."]),
+        format!(
+            "empty/, file, inner@, sub/, {sub}\n{sub}\nskipped/y, \n\n\
+             inner disallowed\nsub/out disallowed\n.. disallowed\n"
+        )
+    );
+    // One closed folder below ends it, and has a name.
+    let closed = program.inside("sub/deep/er");
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    let allowed = fs::read_dir(&closed).is_ok();
+    let printed = program.read(&["sub"]);
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
+    if !allowed {
+        assert_eq!(printed, "sub/deep/er closed\n");
+    }
+}
+
+#[test]
 fn a_folder_with_a_name_that_sugu_cannot_say_is_an_error() {
     use std::os::unix::ffi::OsStrExt;
     let program = Program::with("badname", FOLDERS, "--read");

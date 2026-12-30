@@ -1,3 +1,4 @@
+import std::path
 import std::text
 
 /// Why a file couldn't be read.
@@ -71,6 +72,80 @@ export fn list(folder: String) -> Result<Array<Entry>, ListError> needs {FileRea
         Ok(listed) => return Ok(entries(listed))
         Err(code) => return Err(listReason(code))
     }
+}
+
+/// Something below a folder. Its name starts at the allowed folder, so `read` takes it.
+export struct Found {
+    name: String
+    kind: Kind
+}
+
+/// Which folder `walk` couldn't list, and why.
+export struct WalkError {
+    folder: String
+    reason: ListError
+}
+
+/// Everything below a folder, each folder before what is in it, in the order of `list`.
+/// Leaves out each folder whose own name is in `skip`, with everything in it. Follows no
+/// links. Looks at the whole tree before it returns, so use `list` to stop early.
+export fn walk(folder: String, skip: &Array<String>) -> Result<Array<Found>, WalkError> needs {
+    FileRead
+} {
+    let all: Array<Found> = []
+    try gather(folder, &skip, &mut all)
+    return Ok(move all)
+}
+
+fn gather(
+    folder: String,
+    skip: &Array<String>,
+    all: &mut Array<Found>,
+) -> Result<Nothing, WalkError> {
+    let entries = try list(folder) else reason => Err(WalkError(folder: folder, reason: reason))
+    for entry in &entries {
+        let goes = entry.kind == Kind#Folder
+        if goes and among(&skip, entry.name) {
+            continue
+        }
+        let name = path#join(folder, entry.name)
+        Array#push(&mut all, Found(name: name, kind: entry.kind))
+        if goes {
+            try gather(name, &skip, &mut all)
+        }
+    }
+    return Ok()
+}
+
+fn among(names: &Array<String>, name: String) -> Bool {
+    for one in &names {
+        if one == name {
+            return true
+        }
+    }
+    return false
+}
+
+test "walk goes through folders in order and leaves out the skipped" {
+    let files: Map<String, String> = Map()
+    for name in &["b", "a/z", "a/target/x", "a/deep/y", "target/x", "c/target"] {
+        files[name] = ""
+    }
+    provide {FileRead = &files} {
+        expect(names(".", &["target"]), Ok("a a/deep a/deep/y a/z b c c/target"))
+        expect(names("a", &["a", "deep", "z"]), Ok("a/target a/target/x a/z"))
+        expect(names("c", &[]), Ok("c/target"))
+        expect(names("b", &[]), Err(WalkError(folder: "b", reason: ListError#NotAFolder)))
+        expect(names("../a", &[]), Err(WalkError(folder: "../a", reason: ListError#Disallowed)))
+    }
+}
+
+fn names(folder: String, skip: &Array<String>) -> Result<String, WalkError> {
+    let all: Array<String> = []
+    for found in &(try walk(folder, &skip)) {
+        Array#push(&mut all, found.name)
+    }
+    return Ok(String#join(&all, " "))
 }
 
 /// Each entry comes as a letter for its kind, its name and a `/`.

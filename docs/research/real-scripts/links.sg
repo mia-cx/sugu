@@ -65,30 +65,6 @@ fn scan(file: String, source: String, known: &mut Map<String, Bool>, links: &mut
     }
 }
 
-fn visit(
-    folder: String,
-    known: &mut Map<String, Bool>,
-    links: &mut Array<Link>,
-) -> Result<Nothing, String> {
-    for entry in &(try files#list(folder) else Err("cannot list " + folder)) {
-        let name = path#join(folder, entry.name)
-        if entry.kind == files::Kind#Folder {
-            if entry.name == ".git" or entry.name == "target" or entry.name == "node_modules" {
-                continue
-            }
-            known[name] = true
-            try visit(name, &mut known, &mut links)
-        } else if entry.kind == files::Kind#File {
-            known[name] = true
-            if text#endsWith(name, ".md") {
-                let source = try files#read(name) else Err("cannot read " + name)
-                scan(name, source, &mut known, &mut links)
-            }
-        }
-    }
-    return Ok()
-}
-
 fn parent(name: String) -> String {
     match path#parent(name) {
         Some(folder) => return folder
@@ -126,7 +102,19 @@ fn main() -> Result<Int, String> {
     let known: Map<String, Bool> = Map()
     known["."] = true
     let links: Array<Link> = []
-    try visit(".", &mut known, &mut links)
+    let all = try files#walk(".", skip: &[".git", "target", "node_modules"]) else e => Err(
+        "cannot list " + e.folder,
+    )
+    for found in &all {
+        if found.kind == files::Kind#Link or found.kind == files::Kind#Other {
+            continue
+        }
+        known[found.name] = true
+        if found.kind == files::Kind#File and text#endsWith(found.name, ".md") {
+            let source = try files#read(found.name) else Err("cannot read " + found.name)
+            scan(found.name, source, &mut known, &mut links)
+        }
+    }
     let status = 0
     for link in &links {
         if not Map#has(&known, resolve(link)) {
