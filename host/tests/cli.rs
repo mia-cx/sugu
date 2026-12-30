@@ -395,6 +395,73 @@ fn emitted_c_works_under_optimization_and_undefined_behavior_checks() {
     }
 }
 
+#[test]
+fn a_build_says_nothing_about_the_c_it_generated() {
+    // GCC takes the literal for something this program frees, and warns.
+    let fixture = Fixture::new(
+        r#"fn main() {
+    let n = 0
+    while n < 5 {
+        n = n + 1
+        let words = [String#fromInt(n), "x"]
+        let more = Array#copy(&words)
+        print(String#join(&more, "-"))
+    }
+}"#,
+    );
+    let built = Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .args(["build", "--no-cache"])
+        .arg(&fixture.source)
+        .arg("-o")
+        .arg(fixture.directory.join("quiet"))
+        .output()
+        .unwrap();
+    success(&built);
+    assert_eq!(String::from_utf8_lossy(&built.stderr), "");
+}
+
+#[test]
+fn generated_c_causes_no_other_warnings() {
+    for source in [
+        include_str!("../../tests/run/results.sg"),
+        include_str!("../../tests/run/options.sg"),
+        include_str!("../../tests/run/text-owners.sg"),
+        include_str!("../../tests/run/for-array.sg"),
+    ] {
+        let fixture = Fixture::new(source);
+        let emitted = Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .args(["emit", "c"])
+            .arg(&fixture.source)
+            .output()
+            .unwrap();
+        success(&emitted);
+        let c = fixture.directory.join("program.c");
+        fs::write(&c, emitted.stdout).unwrap();
+        // Not every program needs every helper of a type, and one assigns a variable to
+        // itself on purpose. The other two are the false ones from the test above.
+        let compiled = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+            .args([
+                "-std=c11",
+                "-O2",
+                "-DSUGU_COUNTED=1",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+            ])
+            .args(["-Wno-unused-function", "-Wno-self-assign"])
+            .args(["-Wno-stringop-overflow", "-Wno-free-nonheap-object"])
+            // Clang doesn't know those two.
+            .arg("-Wno-unknown-warning-option")
+            .arg("-c")
+            .arg(&c)
+            .arg("-o")
+            .arg(fixture.directory.join("program.o"))
+            .output()
+            .unwrap();
+        success(&compiled);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_script_runs_by_its_path_or_starts_itself() {
