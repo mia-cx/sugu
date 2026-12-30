@@ -16,9 +16,9 @@ struct Frame {
 // A reborrow adds its own steps to the path passed into the caller.
 // Only parameters can carry a path. Every other local starts at zero.
 pub(super) struct Loan {
-    parameter: u8,
-    root: u8,
-    steps: u8,
+    pub parameter: u8,
+    pub root: u8,
+    pub steps: u8,
 }
 
 pub(super) fn loans(args: &[Argument]) -> Box<[Loan]> {

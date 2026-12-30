@@ -7,6 +7,49 @@ use std::path::Path;
 use std::process::Command;
 
 #[test]
+fn cached_modules_follow_edits_to_their_callers_and_recover_from_damage() {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("edits-{}", std::process::id()));
+    let package = root.join("package");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(
+        package.join("words.sg"),
+        r#"
+export fn first() -> String { return "one" }
+export fn second() -> String { return "two" }
+"#,
+    )
+    .unwrap();
+    let run = |function: &str, expected: &[u8]| {
+        fs::write(
+            package.join("main.sg"),
+            format!("import words\nfn main() {{ print(words#{function}()) }}"),
+        )
+        .unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .env("XDG_CACHE_HOME", &root)
+            .arg("direct")
+            .arg(&package)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(output.stdout, expected);
+    };
+    run("first", b"one\n");
+    run("second", b"two\n");
+    run("first", b"one\n");
+    // Both the summaries and the generated code can be rebuilt from source.
+    let entries = fs::read_dir(root.join("sugu/code-1")).unwrap();
+    let mut damaged = 0;
+    for entry in entries {
+        fs::write(entry.unwrap().path(), b"cut short").unwrap();
+        damaged += 1;
+    }
+    assert!(damaged > 0);
+    run("second", b"two\n");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn direct_exits_quietly_when_the_reader_has_closed_the_pipe() {
     let path =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("pipe-{}.sg", std::process::id()));

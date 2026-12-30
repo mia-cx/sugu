@@ -5,11 +5,17 @@ use super::{runtime, stack};
 macro_rules! helpers {
     ($($(#[$attr:meta])* $name:ident => $function:path,)*) => {
         #[repr(u8)]
+        #[derive(Clone, Copy)]
         pub(super) enum Helper {
             $($(#[$attr])* $name,)*
         }
 
         impl Helper {
+            pub(super) fn from_id(id: u8) -> Option<Self> {
+                const ALL: &[Helper] = &[$($(#[$attr])* Helper::$name,)*];
+                ALL.get(id as usize).copied()
+            }
+
             pub(super) fn address(self) -> usize {
                 match self {
                     $($(#[$attr])* Self::$name => $function as *const () as usize,)*
