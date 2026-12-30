@@ -237,11 +237,6 @@ impl Plan {
     pub fn program(self) -> Result<Program, Error> {
         Ok(self.program)
     }
-
-    /// All of it, until the direct generator asks for single modules.
-    pub fn checked(&self) -> &Program {
-        &self.program
-    }
 }
 
 /// Prepares all reachable modules in link order. A checked module still

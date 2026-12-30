@@ -29,8 +29,9 @@ use sugu::interp::Trap;
 use sugu::ir::{
     Argument, BinOp, Callee, Function, MapOp, Mode, Offset, Operand, PANIC_CALL_DEPTH,
     PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_KEY, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_STACK,
-    PANIC_STATUS, Place, Program, Rvalue, Step, Stmt, TextOp, Ty,
+    PANIC_STATUS, Place, Rvalue, Step, Stmt, TextOp, Ty,
 };
+use sugu::package::Plan;
 
 // Leave space for the saved frame pointer and return address in 4 KiB.
 // The frame size and every local address fit in ARM64's 12-bit immediate.
@@ -141,24 +142,19 @@ impl Code {
     }
 }
 
-/// Accepts the validated program from package::compile. Check every
-/// reachable function before mapping any executable memory. `world` has
+/// Check every reachable function before mapping any executable memory. `world` has
 /// what `main` needs, and arguments only if it takes them. An error means that
 /// nothing of the program ran.
-pub(super) fn run<'a>(
-    program: &'a Program,
-    world: World<'a>,
-) -> std::result::Result<Outcome, Refused> {
-    let entry = program.main.as_ref().unwrap();
-    let main = &program.modules[&entry.module].functions[&entry.name];
+pub(super) fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<Outcome, Refused> {
+    let entry = plan.main();
     let mut runtime = Runtime::new(world);
-    let image = link::build(program, entry, &mut runtime)?;
-    let argument = match main.param_modes.is_empty() {
-        true => 0,
-        false => runtime.arguments(),
+    let image = link::build(plan, &mut runtime)?;
+    let argument = match plan.takes_arguments() {
+        true => runtime.arguments(),
+        false => 0,
     };
-    if argument == 0 && !main.param_modes.is_empty() {
-        let (message, span) = (PANIC_MEMORY, main.origin);
+    if argument == 0 && plan.takes_arguments() {
+        let (message, span) = (PANIC_MEMORY, plan.origin());
         return Ok(Outcome {
             result: Err((entry.module.clone(), Trap::Panic { message, span })),
             leaked: false,
@@ -194,7 +190,7 @@ pub(super) fn run<'a>(
                 entry.module.clone(),
                 Trap::Panic {
                     message: PANIC_STATUS,
-                    span: main.origin,
+                    span: plan.origin(),
                 },
             )
         })
@@ -973,7 +969,7 @@ fn replacement_and_both_exits_release_each_buffer_at_its_last_owner() {
     let main = include_str!("../../tests/direct/main.sg");
     for (flag, printed) in [("false", 2), ("true", 1)] {
         fs::write(root.join("main.sg"), main.replace("false", flag)).unwrap();
-        let program = sugu::package::compile(&root).unwrap();
+        let program = sugu::package::plan(&root, false).unwrap();
         let world = World {
             arguments: &[],
             input: &mut sugu::interp::Input::new(std::io::empty()),

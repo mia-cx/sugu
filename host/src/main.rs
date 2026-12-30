@@ -756,7 +756,7 @@ fn run(
         };
     }
     if lane != Lane::Interpreter {
-        match direct::run(plan.checked(), world!()) {
+        match direct::run(&plan, world!()) {
             Ok(outcome) if outcome.leaked && lane == Lane::Direct => {
                 return fail("the direct generator left owned storage alive");
             }

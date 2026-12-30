@@ -5,7 +5,8 @@ use super::{Code, Helper, Layout, Layouts, MAX_CODE, Result, Runtime, Site, UNSU
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use sugu::Span;
-use sugu::ir::{Module, Program, Symbol};
+use sugu::ir::{Module, Symbol};
+use sugu::package::Plan;
 
 pub(super) enum Reference {
     Literal(usize),
@@ -81,11 +82,12 @@ pub(super) struct Image {
     pub traps: Vec<Site>,
 }
 
-pub(super) fn build<'p>(
-    program: &'p Program,
-    entry: &'p Symbol,
-    runtime: &mut Runtime<'p>,
-) -> Result<Image> {
+pub(super) fn build<'p>(plan: &'p Plan, runtime: &mut Runtime<'p>) -> Result<Image> {
+    let entry = plan.main();
+    let load = |name: &str| {
+        plan.module(name)
+            .map_err(|_| "module changed since checking")
+    };
     let mut code = Code::default();
     let mut patch = Code::default();
     let mut targets = BTreeMap::new();
@@ -95,11 +97,11 @@ pub(super) fn build<'p>(
     // The runtime uses the same fixed indices for primitive kinds everywhere.
     let fixed = runtime.layouts.len();
     let sizes = runtime.stack.plan(entry, |symbol| {
-        let module = &program.modules[&symbol.module];
+        let module = load(&symbol.module)?;
         Ok(Summary::of(&module.functions[&symbol.name]))
     })?;
     for (module, names) in &sizes {
-        let file = &program.modules[module];
+        let file = load(module)?;
         let base = code.bytes.len();
         let object = Object::generate(file, names, runtime.stack.needs_check(), MAX_CODE - base)?;
         let first = runtime.literals(&file.strings);
