@@ -71,6 +71,29 @@ test "payload" { expect(read(), Ok([1, 9])) }
 }
 
 #[test]
+fn empty_options_count_as_assertions_and_nested_differences_name_the_payload() {
+    let source = r#"
+fn choose(show: Bool) -> Option<Result<Int, String>> {
+    if show { return Some(Ok(3)) }
+    return None
+}
+test "absent" { expect(choose(false), None) }
+test "presence" { expect(choose(true), None) }
+test "value" { expect(choose(true), Some(Ok(4))) }
+"#;
+    let dir = Folder::new("options", &[("a.sg", source)]);
+    let (status, report) = dir.stdout(&["test", "a.sg"]);
+    assert_eq!(status, Some(1), "{report}");
+    for wanted in [
+        "1 passed",
+        "expected \"None\", got \"Some\"",
+        "field `Some.Ok`: expected 4, got 3",
+    ] {
+        assert!(report.contains(wanted), "{report}");
+    }
+}
+
+#[test]
 fn comparing_text_inside_arrays_spends_the_test_budget() {
     let source = r#"
 test "repeated text" {
