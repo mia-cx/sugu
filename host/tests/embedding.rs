@@ -80,6 +80,28 @@ fn count(s: String) -> Int { return String#len(s) }
 }
 
 #[test]
+fn reassigning_an_option_fits_the_editors_fuel_budget() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            r#"
+fn sample() -> Option<String> { return None }
+fn water() -> Int {
+    let slot: Option<String> = Some("initial")
+    for i in 0..2200 { slot = sample() }
+    match slot {
+        Some(text) => return 0
+        None => return 1
+    }
+}
+"#,
+        )
+        .unwrap();
+    runtime.set_fuel(20_000);
+    assert_eq!(runtime.call(&script, "water", &[]).unwrap(), int(1));
+}
+
+#[test]
 fn removing_from_the_front_costs_fuel_for_the_elements_shifted() {
     let mut runtime = Runtime::new();
     let script = runtime

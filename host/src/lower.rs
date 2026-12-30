@@ -675,13 +675,16 @@ impl<'a> FnLower<'a> {
                 }
                 self.unlent(name, &named.place, &[], target.span)?;
                 let (dst, ty) = (named.place.root, named.ty);
-                let (rvalue, value_ty) = self.rvalue(value, Some(&ty), out)?;
+                let (mut rvalue, value_ty) = self.rvalue(value, Some(&ty), out)?;
                 if ty != value_ty {
                     let message =
                         format!("cannot assign {} to `{name}`, which is {}", value_ty, ty);
                     return Err(error(Code::TypeMismatch, value.span, message));
                 }
                 self.moved.remove(&dst);
+                if let Rvalue::Call { reassign, .. } = &mut rvalue {
+                    *reassign = true;
+                }
                 out.push(Stmt::Assign { dst, value: rvalue });
             }
             ast::Stmt::If {
@@ -772,11 +775,22 @@ impl<'a> FnLower<'a> {
                 let value = match (value, &self.sig.ret) {
                     (None, None) => None,
                     (Some(value), Some(ret)) => {
+                        let first_temp = self.locals.len();
                         let (operand, ty) = self.value_before(value, false, Some(ret), out)?;
                         if ty != *ret {
                             let message =
                                 format!("`{name}` returns {}, but this value is {}", ret, ty);
                             return Err(error(Code::TypeMismatch, value.span, message));
+                        }
+                        if let Some(Stmt::Assign {
+                            dst,
+                            value: Rvalue::Variant { ok, .. },
+                        }) = out.last()
+                            && *dst >= first_temp
+                            && operand == owned(*dst, &ty)
+                            && ty.split_return()
+                        {
+                            self.locals[*dst].return_failed = Some(!ok);
                         }
                         Some(operand)
                     }
@@ -927,6 +941,7 @@ impl<'a> FnLower<'a> {
         // Earlier argument temporaries still belong to the successful path.
         let ty = Ty::Variant(ret.clone());
         let dst = self.push_local("failure", ty.clone());
+        self.locals[dst].return_failed = ty.split_return().then_some(true);
         let mut failure = vec![Stmt::Assign {
             dst,
             value: Rvalue::Variant {
@@ -1191,6 +1206,7 @@ impl<'a> FnLower<'a> {
                     callee: target,
                     args,
                     span,
+                    reassign: false,
                 },
             },
             None => Stmt::Call {
@@ -2130,6 +2146,7 @@ impl<'a> FnLower<'a> {
                         callee: target,
                         args,
                         span,
+                        reassign: false,
                     },
                     ty,
                 )
@@ -2377,6 +2394,7 @@ impl<'a> FnLower<'a> {
         self.locals.push(Local {
             name: name.to_string(),
             ty,
+            return_failed: None,
         });
         self.locals.len() - 1
     }
