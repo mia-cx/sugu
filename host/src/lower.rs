@@ -1278,46 +1278,7 @@ impl<'a> FnLower<'a> {
                     out.push(Stmt::Continue);
                 }
             }
-            ast::Stmt::Return { span, value } => {
-                let name = self.name;
-                let value = match (value, &self.sig.ret) {
-                    (None, None) => None,
-                    (Some(value), Some(ret)) => {
-                        let first_temp = self.locals.len();
-                        let (operand, ty) = self.value_before(value, false, Some(ret), out)?;
-                        if ty != *ret {
-                            let message =
-                                format!("`{name}` returns {}, but this value is {}", ret, ty);
-                            return Err(error(Code::TypeMismatch, value.span, message));
-                        }
-                        if let Some(Stmt::Assign {
-                            dst,
-                            value: Rvalue::Variant { tag, .. },
-                        }) = out.last()
-                            && *dst >= first_temp
-                            && operand == owned(*dst, &ty)
-                            && ty.split_return()
-                        {
-                            self.locals[*dst].return_failed = Some(*tag == 1);
-                        }
-                        Some(operand)
-                    }
-                    (Some(value), None) => {
-                        let message =
-                            format!("`{name}` returns no value, but this `return` has one");
-                        return Err(error(Code::ReturnValue, value.span, message));
-                    }
-                    (None, Some(ret)) => {
-                        let message =
-                            format!("`{name}` returns {}, so `return` needs a value", ret);
-                        return Err(error(Code::ReturnValue, *span, message));
-                    }
-                };
-                self.finish_temps(out, value);
-                // A returned local hands its reference to the caller.
-                self.release_owners(out, value);
-                out.push(Stmt::Return(value));
-            }
+            ast::Stmt::Return { span, value } => self.give_back(*span, value.as_ref(), out)?,
             ast::Stmt::Expr(expr) => match &expr.kind {
                 ExprKind::Call { callee, args }
                     if !self.scope.types.constructor(callee)
@@ -1325,8 +1286,10 @@ impl<'a> FnLower<'a> {
                 {
                     self.call_stmt(callee, args, expr.span, out)?
                 }
-                ExprKind::Try(inner) => {
-                    if let Some((_, ty)) = self.propagate(inner, expr.span, out)? {
+                ExprKind::Try(inner, instead) => {
+                    if let Some((_, ty)) =
+                        self.propagate(inner, instead.as_deref(), expr.span, out)?
+                    {
                         Self::discardable(&ty, expr.span)?;
                     }
                 }
@@ -1336,6 +1299,46 @@ impl<'a> FnLower<'a> {
                 }
             },
         }
+        Ok(())
+    }
+
+    /// Leaves the function with this value.
+    fn give_back(&mut self, span: Span, value: Option<&Expr>, out: &mut Vec<Stmt>) -> LResult<()> {
+        let name = self.name;
+        let value = match (value, &self.sig.ret) {
+            (None, None) => None,
+            (Some(value), Some(ret)) => {
+                let first_temp = self.locals.len();
+                let (operand, ty) = self.value_before(value, false, Some(ret), out)?;
+                if ty != *ret {
+                    let message = format!("`{name}` returns {}, but this value is {}", ret, ty);
+                    return Err(error(Code::TypeMismatch, value.span, message));
+                }
+                if let Some(Stmt::Assign {
+                    dst,
+                    value: Rvalue::Variant { tag, .. },
+                }) = out.last()
+                    && *dst >= first_temp
+                    && operand == owned(*dst, &ty)
+                    && ty.split_return()
+                {
+                    self.locals[*dst].return_failed = Some(*tag == 1);
+                }
+                Some(operand)
+            }
+            (Some(value), None) => {
+                let message = format!("`{name}` returns no value, but this `return` has one");
+                return Err(error(Code::ReturnValue, value.span, message));
+            }
+            (None, Some(ret)) => {
+                let message = format!("`{name}` returns {}, so `return` needs a value", ret);
+                return Err(error(Code::ReturnValue, span, message));
+            }
+        };
+        self.finish_temps(out, value);
+        // A returned local hands its reference to the caller.
+        self.release_owners(out, value);
+        out.push(Stmt::Return(value));
         Ok(())
     }
 
@@ -1658,6 +1661,7 @@ impl<'a> FnLower<'a> {
     fn propagate(
         &mut self,
         expr: &Expr,
+        instead: Option<&ast::Instead>,
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<Option<(Operand, Ty)>> {
@@ -1669,13 +1673,13 @@ impl<'a> FnLower<'a> {
             ));
         };
         let (value, types) = self.variant_operand(expr, "try", out)?;
-        if types.error != ret.error {
+        if instead.is_none() && types.error != ret.error {
             let message = match (&types.error, &ret.error) {
                 (Some(got), Some(want)) => format!(
-                    "`try` would return an error of type {got}, but `{}` expects {want}", self.name
+                    "`try` would return an error of type {got}, but `{}` expects {want}. Say what to return instead, as in `try f() else e => Err(...)`", self.name
                 ),
-                (None, Some(_)) => "`try` cannot return None from a Result function. Use `match` with `None => return Err(...)`".into(),
-                (Some(_), None) => "`try` cannot return Err from an Option function. Use `match` with `Err(reason) => return None`".into(),
+                (None, Some(_)) => "`try` cannot return None from a Result function. Say what to return instead, as in `try f() else Err(...)`".into(),
+                (Some(_), None) => "`try` cannot return Err from an Option function. Say what to return instead, as in `try f() else None`".into(),
                 _ => unreachable!(),
             };
             return Err(error(Code::TypeMismatch, span, message));
@@ -1686,6 +1690,11 @@ impl<'a> FnLower<'a> {
             .error
             .as_ref()
             .map(|ty| (self.push_local("error", ty.clone()), ty));
+        let reason = instead.and_then(|instead| instead.reason.as_ref());
+        if let (Some((_, span)), None) = (reason, err) {
+            let message = "`None` has no reason to name. Write `else Err(...)` or `else None`";
+            return Err(error(Code::TypeMismatch, *span, message));
+        }
         out.push(Stmt::Unpack {
             value,
             tag,
@@ -1694,6 +1703,16 @@ impl<'a> FnLower<'a> {
 
         // On failure only, return Err or None with the caller's success type.
         // Earlier argument temporaries still belong to the successful path.
+        if let Some(instead) = instead {
+            let err = err.map(|(id, _)| id);
+            let failure = self.give_instead(instead, err, span)?;
+            out.push(Stmt::If {
+                cond: Operand::Local(tag),
+                then_body: vec![],
+                else_body: failure,
+            });
+            return Ok(ok.map(|(id, ty)| (owned(id, &ty), ty)));
+        }
         let ty = Ty::Variant(ret.clone());
         let dst = self.push_local("failure", ty.clone());
         self.locals[dst].return_failed = ty.split_return().then_some(true);
@@ -1721,6 +1740,36 @@ impl<'a> FnLower<'a> {
             else_body: failure,
         });
         Ok(ok.map(|(id, ty)| (owned(id, &ty), ty)))
+    }
+
+    /// Everything that runs only if a `try … else` fails. It ends with a `return`, so nothing
+    /// that it moves is missing afterwards.
+    fn give_instead(
+        &mut self,
+        instead: &ast::Instead,
+        err: Option<LocalId>,
+        span: Span,
+    ) -> LResult<Vec<Stmt>> {
+        let mut out = Vec::new();
+        let moved = self.moved.clone();
+        let waiting = std::mem::take(&mut self.temps);
+        self.scopes.push(Vec::new());
+        if let Some((name, span)) = &instead.reason {
+            self.unused(name, *span)?;
+            self.bind(name, err.expect("checked before"));
+        } else if let Some(id) = err
+            && self.locals[id].ty.needs_drop()
+        {
+            out.push(Stmt::Drop(id));
+        }
+        self.give_back(span, Some(&instead.value), &mut out)?;
+        let leave = out.pop().expect("a return");
+        out.extend(waiting.iter().rev().map(|&id| Stmt::Drop(id)));
+        out.push(leave);
+        self.scopes.pop();
+        self.temps = waiting;
+        self.moved = moved;
+        Ok(out)
     }
 
     fn discardable(ty: &Ty, span: Span) -> LResult<()> {
@@ -3328,8 +3377,8 @@ impl<'a> FnLower<'a> {
             ExprKind::Case { ty, case, value } => {
                 return self.construct_case(ty, case, value.as_deref(), out);
             }
-            ExprKind::Try(inner) => {
-                let value = self.propagate(inner, span, out)?;
+            ExprKind::Try(inner, instead) => {
+                let value = self.propagate(inner, instead.as_deref(), span, out)?;
                 let Some((value, ty)) = value else {
                     let message = "this `try` gives no value. Write it as a statement of its own";
                     return Err(error(Code::NoValue, span, message));

@@ -264,7 +264,8 @@ fn main() {
   The compiler cannot infer the other type from `let r = Ok(3)`.
 - `try e` evaluates `e` once. For `Ok(value)` it gives the value. For
   `Err(error)` it immediately returns `Err(error)` from the enclosing function.
-  Both result types must have exactly the same error type. Their success types
+  Both result types must have exactly the same error type, unless an
+  [`else`](#another-error-for-try) says what to return. Their success types
   may differ. Write `(try read()).field` to select a field of the success value.
 - A failed `try` skips the rest of the expression and function. Earlier writes
   stand. Earlier arguments and other live owners are released as on return.
@@ -285,6 +286,39 @@ fn main() {
 - Arrays, maps, results, options, structs and enums may nest up to 32 levels in total.
   A result or option holds a tag and space for its largest payload, with
   the same 4,096-byte limit as a struct.
+
+### Another error for `try`
+
+A function often calls others that fail in different ways. `else` after a `try` says what
+this function returns instead.
+
+```sugu
+import std::json
+import std::text
+
+fn port(config: String) -> Result<Int, String> {
+    let doc = try json#parse(config) else e => Err("not JSON at byte " + String#fromInt(e.at))
+    let word = try json#stringField(&doc, doc.root, "port") else Err("no port")
+    return Ok(try text#parseInt(word) else Err("the port is no number"))
+}
+
+test "says what is wrong" {
+    expect(port("{\"port\":\"80\"}"), Ok(80))
+    expect(port("{\"port\":\"x\"}"), Err("the port is no number"))
+    expect(port("{}"), Err("no port"))
+    expect(port("{"), Err("not JSON at byte 1"))
+}
+```
+
+- After `else` stands `Err(...)` or `None`, whichever the function returns. It is evaluated
+  only if the `try` fails, and the function returns it at once.
+- `else e => Err(...)` names the error of the failed `Result` first. `e` is a variable of its
+  own, by the same rules as in an arm of `match`. Without a name, the error is released.
+  A failed `Option` has nothing to name.
+- It isn't a value to go on with, so `else 0` is an error. Use `match` for that.
+- `else` stands on the line where the `try` ends. Inside a larger expression, put both in
+  parentheses, as in `1 + (try f() else None)`. An argument doesn't need them.
+- What moves after `else` is only gone if the `try` failed, and then the function has ended.
 
 ### Success without a value
 
@@ -357,8 +391,8 @@ fn main() {
 - In a function returning `Option<U>`, `try` on an `Option<T>` gives the
   value of `Some` or immediately returns `None`. The two payload types may
   differ. Evaluation order, short-circuiting and cleanup follow the result
-  rules. To switch between an option and a result, use `match` and choose
-  the other outcome explicitly, for example `None => return Err("missing")`.
+  rules. To switch between an option and a result, say what to return
+  [after `else`](#another-error-for-try).
 - An option is move-only exactly when its payload type is, even when empty.
   Use `match move x` or `try move x` for a stored move-only option.
   Use [`match &x`](#copying-moving-and-borrowing) to keep it. An expression
@@ -984,7 +1018,7 @@ while     = "while" expr block ;
 for       = "for" IDENT "in" ( expr ".." expr | mode expr ) block ;
 return    = "return" [ expr ] ;
 
-expr      = or ;
+expr      = or [ "else" [ IDENT "=>" ] expr ] ;   (* `else` only after a "try" *)
 or        = and { "or" and } ;
 and       = not { "and" not } ;
 not       = "not" not | compare ;

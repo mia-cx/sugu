@@ -174,6 +174,12 @@ impl Expr {
     }
 }
 
+/// `else reason => Err(…)` after a `try`: what the function returns if it fails.
+pub struct Instead {
+    pub reason: Option<(String, Span)>,
+    pub value: Expr,
+}
+
 /// What a `for` loop runs over.
 pub enum Over {
     /// `from..to`, without `to` itself.
@@ -196,7 +202,7 @@ pub enum ExprKind {
     Field(Box<Expr>, String),
     /// `.age` or `.person.age` as an argument: a field of each element.
     Selector(Vec<(String, Span)>),
-    Try(Box<Expr>),
+    Try(Box<Expr>, Option<Box<Instead>>),
     Case {
         ty: Box<Callee>,
         case: Box<(String, Span)>,

@@ -1,0 +1,21 @@
+status 0
+--- stdout
+42
+aaa!21
+no number
+nothing
+Hi
+error: the title is no text
+say no title
+error: no title
+error: invalid JSON at 1: expected a quoted key
+ok 1
+ok 2
+kept
+ok 1
+still here 2
+ok
+x+y
+2
+gone
+back 2

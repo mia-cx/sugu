@@ -1,0 +1,5 @@
+fn next(n: Option<Int>) -> Option<Int> {
+    return Some(1 + try n else None)
+}
+
+fn main() {}

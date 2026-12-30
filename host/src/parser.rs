@@ -1,8 +1,8 @@
 //! Recursive-descent parser. Stops at the first syntax error.
 
 use crate::ast::{
-    Arg, Arm, BinOp, Callee, Expr, ExprKind, File, FnDecl, Import, Over, Param, Stmt, TypeDecl,
-    TypeName,
+    Arg, Arm, BinOp, Callee, Expr, ExprKind, File, FnDecl, Import, Instead, Over, Param, Stmt,
+    TypeDecl, TypeName,
 };
 use crate::diag::{Code, Diagnostic, Span};
 use crate::ir::Mode;
@@ -536,7 +536,7 @@ impl Parser {
             }
             Tok::Else => Err(self.error(
                 Code::MisplacedElse,
-                "`else` must be on the same line as the `}` that closes the `if` block",
+                "`else` must be on the same line as the `}` that closes the `if` block, or as the `try` before it",
             )),
             _ => {
                 let start = self.pos;
@@ -653,9 +653,55 @@ impl Parser {
 
     fn expr(&mut self) -> PResult<Expr> {
         self.enter()?;
-        let expr = self.or();
+        let tries = *self.peek() == Tok::Try;
+        let mut expr = self.or()?;
+        if *self.peek() == Tok::Else {
+            let ExprKind::Try(_, instead) = &mut expr.kind else {
+                return Err(self.error(
+                    Code::MisplacedElse,
+                    "`else` belongs to a `try`. Inside a larger expression, put both in parentheses, as in `1 + (try f() else None)`",
+                ));
+            };
+            if !tries || instead.is_some() {
+                return Err(self.error(
+                    Code::MisplacedElse,
+                    "put `else` right after what the `try` stands for, inside the same parentheses",
+                ));
+            }
+            *instead = Some(Box::new(self.instead()?));
+            expr = self.node(expr.kind, expr.span)?;
+        }
         self.depth -= 1;
-        expr
+        Ok(expr)
+    }
+
+    /// What a function returns if its `try` fails.
+    fn instead(&mut self) -> PResult<Instead> {
+        self.bump();
+        let reason = match (self.peek().clone(), self.peek_at(1)) {
+            (Tok::Ident(name), Tok::FatArrow) => {
+                let span = self.span();
+                self.bump();
+                self.bump();
+                Some((name, span))
+            }
+            _ => None,
+        };
+        let at = self.span();
+        let value = self.expr()?;
+        let fails = match &value.kind {
+            ExprKind::None => true,
+            ExprKind::Call { callee, .. } => callee.qualifier.is_none() && callee.name == "Err",
+            _ => false,
+        };
+        if fails {
+            return Ok(Instead { reason, value });
+        }
+        Err(error_at(
+            Code::MisplacedElse,
+            at,
+            "`else` after a `try` says what the function returns: `Err(...)` or `None`. To go on with another value, use `match`",
+        ))
     }
 
     fn or(&mut self) -> PResult<Expr> {
@@ -748,7 +794,7 @@ impl Parser {
             self.enter()?;
             let operand = self.unary()?;
             self.depth -= 1;
-            return self.node(ExprKind::Try(Box::new(operand)), span);
+            return self.node(ExprKind::Try(Box::new(operand), None), span);
         }
         if *self.peek() == Tok::Move {
             let at = self.span();
@@ -1043,10 +1089,16 @@ impl Parser {
             ExprKind::Case { value, .. } => value
                 .as_ref()
                 .map_or((0, false), |v| (v.height + 1, v.may_write)),
-            ExprKind::Try(operand)
-            | ExprKind::Field(operand, _)
-            | ExprKind::Neg(operand)
-            | ExprKind::Not(operand) => (operand.height + 1, operand.may_write),
+            ExprKind::Try(operand, instead) => {
+                let instead = instead.as_ref().map(|instead| &instead.value);
+                (
+                    operand.height.max(instead.map_or(0, |v| v.height)) + 1,
+                    operand.may_write || instead.is_some_and(|v| v.may_write),
+                )
+            }
+            ExprKind::Field(operand, _) | ExprKind::Neg(operand) | ExprKind::Not(operand) => {
+                (operand.height + 1, operand.may_write)
+            }
             ExprKind::Array(values) => (
                 values.iter().map(|v| v.height + 1).max().unwrap_or(0),
                 values.iter().any(|v| v.may_write),
