@@ -52,7 +52,7 @@ final argument set to `true`. That run prints one line, then panics at
 when each of the three text buffers loses its last owner.
 
 The experimental command generates machine code in memory from checked Sugu.
-Start with a parameterless `main` that can return an integer exit status.
+`main` can take arguments and return an integer exit status.
 Functions can pass and return `Int`, `Bool`, `String`, structs, lists, maps,
 enums, `Option` and `Result`. These can nest. Try
 `cargo run --features direct -- direct tests/run/variant-lists.sg` to
@@ -68,7 +68,10 @@ is limited to 512 KiB per function and 128 MiB for the whole program.
 
 Try a range or `while` loop with `break`, `continue`, `if`/`else` and early
 `return`. The generator supports checked integer arithmetic, comparisons,
-boolean logic and printing integers, booleans and text.
+boolean logic and printing integers, booleans and text, also with `printError`.
+Programs read their input and use files as with `sugu run`. Try
+`cargo run --features direct -- direct --write reports examples/keep.sg today.txt`
+with the errors of a build as its input.
 Strings support literals, `+`, `==`, `!=`, `String#fromInt`, `String#len`,
 `String#byteAt`, `String#slice` and `String#join`. Lists support indexing,
 iteration, moves, element borrows, `replace`, `Array#len`, `Array#push`,

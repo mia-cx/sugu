@@ -44,9 +44,8 @@ jobs:
       - run: python3 fuzz/direct.py --seconds 20
       # The same results on both processors, and as in Python.
       - run: python3 fuzz/float.py --seconds 10
-      # The other jobs cover these on Linux.
-      - if: runner.os == 'macOS'
-        run: cargo test --test files --test input
+      # As a script, as a native program and with the direct generator.
+      - run: cargo test --features direct --test files --test input
       - if: runner.os == 'Linux'
         run: sh bench/direct-size.sh
 

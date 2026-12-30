@@ -64,7 +64,11 @@ struct Grants {
 
 enum Cli {
     #[cfg(feature = "direct")]
-    Direct(PathBuf),
+    Direct {
+        source: PathBuf,
+        grants: Grants,
+        arguments: Vec<OsString>,
+    },
     Check {
         source: PathBuf,
         json: bool,
@@ -122,18 +126,14 @@ fn execute(args: &[OsString]) -> ExitCode {
     };
     match cli {
         #[cfg(feature = "direct")]
-        Cli::Direct(source) => {
-            let program = match package::compile(&source) {
-                Ok(program) => program,
-                Err(error) => return report(error),
-            };
-            let mut out = BufWriter::new(io::stdout().lock());
-            let outcome = match direct::run(&program, &mut out) {
-                Ok(outcome) => outcome,
-                Err(message) => return fail(&message),
-            };
-            finish_run(&source, outcome.result, &mut out)
-        }
+        Cli::Direct {
+            source,
+            grants,
+            arguments,
+        } => match package::compile(&source) {
+            Ok(program) => run(program, arguments, &source, &grants, true),
+            Err(error) => report(error),
+        },
         Cli::Help => write_stdout(format!("{USAGE}\n").as_bytes()),
         Cli::Version => write_stdout(format!("sugu {}\n", env!("CARGO_PKG_VERSION")).as_bytes()),
         Cli::Check {
@@ -152,7 +152,7 @@ fn execute(args: &[OsString]) -> ExitCode {
             grants,
             arguments,
         } => match package::compile(&source) {
-            Ok(program) => run(program, arguments, &source, &grants),
+            Ok(program) => run(program, arguments, &source, &grants, false),
             Err(error) => report(error),
         },
         Cli::Test {
@@ -207,7 +207,18 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
     let rest: Vec<&OsString> = rest.iter().collect();
     match command.to_str() {
         #[cfg(feature = "direct")]
-        Some("direct") => Ok(Cli::Direct(single_path("direct", &rest)?)),
+        Some("direct") => match parse_run(&rest)? {
+            Cli::Run {
+                source,
+                grants,
+                arguments,
+            } => Ok(Cli::Direct {
+                source,
+                grants,
+                arguments,
+            }),
+            _ => unreachable!("`parse_run` gives nothing else"),
+        },
         Some("help" | "-h" | "--help") if rest.is_empty() => Ok(Cli::Help),
         Some("--version" | "-V") if rest.is_empty() => Ok(Cli::Version),
         Some("help" | "-h" | "--help" | "--version" | "-V") => Err(format!(
@@ -603,7 +614,13 @@ fn format_result(changed: &[PathBuf], problems: Vec<Problem>, write: bool) -> Ex
     }
 }
 
-fn run(program: ir::Program, arguments: Vec<OsString>, path: &Path, grants: &Grants) -> ExitCode {
+fn run(
+    program: ir::Program,
+    arguments: Vec<OsString>,
+    path: &Path,
+    grants: &Grants,
+    #[cfg_attr(not(feature = "direct"), expect(unused))] direct: bool,
+) -> ExitCode {
     let main = program.main.as_ref().expect("a program has `main`");
     let main = &program.modules[&main.module].functions[&main.name];
     let open = |folder: &Option<PathBuf>, verb: &str| {
@@ -649,12 +666,32 @@ fn run(program: ir::Program, arguments: Vec<OsString>, path: &Path, grants: &Gra
     let mut files = read.map(|folder| move |name: &str| folder.read(name));
     let mut writer =
         write.map(|folder| move |name: &str, text: &str, mode| folder.write(name, text, mode));
+    let files = files.as_mut().map(|files| files as _);
+    let writer = writer.as_mut().map(|writer| writer as _);
+    #[cfg(feature = "direct")]
+    if direct {
+        let arguments: Vec<std::rc::Rc<str>> = arguments.map(Into::into).collect();
+        let world = direct::World {
+            arguments: &arguments,
+            input: &mut input,
+            files,
+            writer,
+            out: &mut out,
+            err: &mut err,
+        };
+        let outcome = direct::run(&program, world);
+        drop(err);
+        return match outcome {
+            Ok(outcome) => finish_run(path, outcome.result, &mut out),
+            Err(message) => fail(&message),
+        };
+    }
     let result = interp::run(
         program,
         arguments.collect(),
         &mut input,
-        files.as_mut().map(|files| files as _),
-        writer.as_mut().map(|writer| writer as _),
+        files,
+        writer,
         &mut out,
         &mut err,
     );

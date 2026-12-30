@@ -31,16 +31,23 @@ impl Program {
         command
     }
 
-    /// The script and the native program.
-    fn both(&self) -> [Command; 2] {
+    /// The script, the native program and, if this build has it, the direct generator.
+    fn lanes(&self) -> Vec<Command> {
         let mut script = self.sugu();
         script.arg("./a.sg");
-        [script, Command::new(self.0.join("a"))]
+        let mut lanes = vec![script, Command::new(self.0.join("a"))];
+        if cfg!(feature = "direct") {
+            let mut direct = self.sugu();
+            direct.args(["direct", "./a.sg"]);
+            lanes.push(direct);
+        }
+        lanes
     }
 
-    /// Status, stdout and stderr of both.
-    fn run(&self, args: &[&[u8]], input: &[u8]) -> [(Option<i32>, Vec<u8>, String); 2] {
-        self.both().map(|mut command| {
+    /// Status, stdout and stderr of each.
+    fn run(&self, args: &[&[u8]], input: &[u8]) -> Vec<(Option<i32>, Vec<u8>, String)> {
+        let lanes = self.lanes().into_iter();
+        let run = lanes.map(|mut command| {
             let mut child = command
                 .args(args.iter().map(|arg| OsStr::from_bytes(arg)))
                 .stdin(Stdio::piped())
@@ -59,7 +66,8 @@ impl Program {
             } = child.wait_with_output().unwrap();
             writer.join().unwrap();
             (status.code(), stdout, text(&stderr))
-        })
+        });
+        run.collect()
     }
 }
 
@@ -183,7 +191,7 @@ fn main() {
 }
 "#,
     );
-    for mut command in program.both() {
+    for mut command in program.lanes() {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -218,7 +226,7 @@ fn main(args: Array<String>) -> Int {
 "#,
     );
     let full = || fs::File::options().write(true).open("/dev/full").unwrap();
-    for mut command in program.both() {
+    for mut command in program.lanes() {
         // The input stays open, so a program that reads would wait forever.
         let mut child = command
             .stdin(Stdio::piped())
@@ -232,7 +240,7 @@ fn main(args: Array<String>) -> Int {
         assert!(text(&output.stderr).contains("cannot write"));
         drop(stdin);
     }
-    for mut command in program.both() {
+    for mut command in program.lanes() {
         let mut child = command
             .arg("x")
             .stdin(Stdio::piped())
@@ -255,7 +263,7 @@ fn a_reader_that_leaves_ends_the_program_quietly() {
         "closed",
         "fn main() { for i in 0..1000000 { print(\"line\", i) } }",
     );
-    for mut command in program.both() {
+    for mut command in program.lanes() {
         let mut child = command
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

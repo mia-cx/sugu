@@ -37,12 +37,14 @@ impl Drop for Mapping {
 }
 
 /// The caller must supply complete, linked code with a C entry at `start`
-/// that observes the runtime's lifetime and returns a valid trap number.
+/// that observes the runtime's lifetime and returns a valid trap number. The
+/// entry can ignore `argument`.
 pub(super) unsafe fn execute(
     code: &[u8],
     start: usize,
     runtime: &mut Runtime,
     result: &mut usize,
+    argument: usize,
 ) -> io::Result<usize> {
     #[cfg(target_os = "linux")]
     let (access, flags) = (READ | WRITE, PRIVATE | 0x20); // MAP_ANONYMOUS
@@ -72,8 +74,8 @@ pub(super) unsafe fn execute(
         }
         // SAFETY: the encoder supplies the entry ABI. The mapping remains
         // executable and the runtime exclusively borrowed for the whole call.
-        let entry: unsafe extern "C" fn(&mut Runtime, usize, &mut usize) -> usize =
+        let entry: unsafe extern "C" fn(&mut Runtime, usize, &mut usize, usize) -> usize =
             std::mem::transmute(address.byte_add(start));
-        Ok(entry(runtime, MAX_CALL_DEPTH as usize, result))
+        Ok(entry(runtime, MAX_CALL_DEPTH as usize, result, argument))
     }
 }

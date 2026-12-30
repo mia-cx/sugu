@@ -109,33 +109,52 @@ impl Program {
         native
     }
 
-    /// What both print for these names.
-    fn read(&self, names: &[&str]) -> String {
-        let [script, native] = [self.script(), self.native()].map(|mut command| {
-            let output = command.args(names).output().unwrap();
-            assert_eq!(text(&output.stderr), "");
-            assert!(output.status.success());
-            text(&output.stdout)
-        });
-        assert!(script == native, "script: {script}native: {native}");
-        script
+    /// The script, the native program and, if this build has it, the direct generator.
+    fn lanes(&self) -> Vec<Command> {
+        let mut lanes = vec![self.script(), self.native()];
+        if cfg!(feature = "direct") {
+            let mut direct = Command::new(env!("CARGO_BIN_EXE_sugu"));
+            direct
+                .current_dir(&self.dir)
+                .args(["direct", self.option, "in", "./a.sg"]);
+            lanes.push(direct);
+        }
+        lanes
     }
 
-    /// What each version prints for these names and texts. `reset` puts the folder back
-    /// between the two.
+    /// What each prints for these names.
+    fn read(&self, names: &[&str]) -> String {
+        self.same(names, || ())
+    }
+
+    /// What each prints for these names and texts. `reset` puts the folder back before
+    /// each.
     fn write(&self, pairs: &[(&str, &str)], reset: impl Fn()) -> Vec<String> {
         let args: Vec<&str> = pairs
             .iter()
             .flat_map(|(name, text)| [*name, *text])
             .collect();
-        let [script, native] = [self.script(), self.native()].map(|mut command| {
+        let printed = self.same(&args, reset);
+        printed.lines().map(String::from).collect()
+    }
+
+    fn same(&self, args: &[&str], reset: impl Fn()) -> String {
+        let mut printed = self.lanes().into_iter().map(|mut command| {
             reset();
-            let output = command.args(&args).output().unwrap();
-            assert_eq!(text(&output.stderr), "");
+            let output = command.args(args).output().unwrap();
+            assert_eq!(text(&output.stderr), "", "{command:?}");
+            assert!(output.status.success());
             text(&output.stdout)
         });
-        assert!(script == native, "script: {script}native: {native}");
-        script.lines().map(String::from).collect()
+        let script = printed.next().unwrap();
+        for (lane, other) in printed.enumerate() {
+            assert!(
+                script == other,
+                "script: {script}lane {}: {other}",
+                lane + 1
+            );
+        }
+        script
     }
 
     /// Everything in the folder, also what is hidden.
@@ -268,8 +287,11 @@ fn swapping_a_folder_for_a_link_never_shows_what_is_outside() {
             }
         });
         let names = vec!["sub/file"; 20_000];
-        let outputs = [program.script(), program.native()]
-            .map(|mut command| command.args(&names).output().unwrap());
+        let mut lanes = program.lanes();
+        let outputs = lanes.iter_mut();
+        let outputs: Vec<_> = outputs
+            .map(|command| command.args(&names).output().unwrap())
+            .collect();
         done.store(true, Ordering::Relaxed);
         for output in outputs {
             let printed = text(&output.stdout);
@@ -440,14 +462,11 @@ fn swapping_a_folder_for_a_link_never_writes_outside() {
             }
         });
         let args = ["+sub/file", "text"].repeat(4_000);
-        for native in [false, true] {
+        for lane in 0..program.lanes().len() {
             let mut counts = std::collections::BTreeMap::new();
             // A slow machine can miss one of the moments for a while.
             for _ in 0..25 {
-                let mut command = match native {
-                    true => program.native(),
-                    false => program.script(),
-                };
+                let mut command = program.lanes().swap_remove(lane);
                 let printed = text(&command.args(&args).output().unwrap().stdout);
                 for line in printed.lines() {
                     *counts.entry(line.to_owned()).or_insert(0) += 1;
@@ -489,7 +508,7 @@ fn main() {
 "#;
     let program = Program::with("whole", source, "--write");
     let file = program.inside("file");
-    for mut command in [program.script(), program.native()] {
+    for mut command in program.lanes() {
         fs::write(&file, "a".repeat(1 << 18)).unwrap();
         let mut writer = command.stdout(Stdio::null()).spawn().unwrap();
         let mut seen = [0; 2];
@@ -530,7 +549,7 @@ fn a_write_that_fails_changes_nothing_and_leaves_nothing() {
 
     // A limit for files acts like a full disk once its signal is ignored.
     let long = "x".repeat(100_000);
-    for command in [program.script(), program.native()] {
+    for command in program.lanes() {
         let mut limited = Command::new("sh");
         limited
             .args(["-c", "trap '' XFSZ; ulimit -f 8; exec \"$@\"", "sh"])
@@ -646,7 +665,7 @@ fn overwrite_keeps_who_may_use_the_file() {
         };
         let before = access(&file);
         assert_eq!(!before.3.is_empty(), listed);
-        for mut command in [program.script(), program.native()] {
+        for mut command in program.lanes() {
             let output = command.args(["+old", "new"]).output().unwrap();
             assert_eq!(text(&output.stdout), "Ok\n");
             assert_eq!(access(&file), before);
