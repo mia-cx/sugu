@@ -107,6 +107,8 @@ class Writer:
         self.looped = frozenset()
         # What `try` can pass on in the function being written.
         self.fails = None
+        # How many loops are around the statement being written.
+        self.inside = 0
         self.names = 0
 
     def place(self, scope, ty, allowed=lambda mode: True, avoid=frozenset()):
@@ -355,6 +357,19 @@ class Writer:
         body = [self.statement(inner, returns, depth - 1) for _ in range(self.random.randint(1, 3))]
         if returns and self.random.random() < 0.25:
             body.append(("return", self.expression(inner, returns, 1)))
+        elif self.random.random() < (0.3 if self.inside else 0.001):
+            body.append((self.random.choice(["break", "continue"]),))
+            if self.random.random() < 0.15:
+                # Never runs, and has to be right all the same.
+                body.append(self.statement(inner, returns, 0))
+                body.append((self.random.choice(["break", "continue"]),))
+        return body
+
+    def round(self, scope, returns, depth):
+        """The body of a loop."""
+        self.inside += 1
+        body = self.block(scope, returns, depth)
+        self.inside -= 1
         return body
 
     def statement(self, scope, returns=None, depth=2):
@@ -385,11 +400,11 @@ class Writer:
             self.names += 1
             first = random.random() < 0.5
             test = "less", self.expression(scope, "Int", 1), 200
-            body = self.block(scope, returns, depth)
+            body = self.round(scope, returns, depth)
             for name in sorted(self.gone & set(scope)):
                 if random.random() < 0.9:
                     self.gone.discard(name)
-                    body.insert(len(body) - (body[-1][0] == "return"), (
+                    body.insert(len(body) - (body[-1][0] in ("return", "break", "continue")), (
                         "assign", (name,), self.fresh(scope[name][0])))
             return "while", counter, random.randint(1, 3), first, test, body
         if depth > 0 and 0.23 <= chance < 0.31:
@@ -408,7 +423,7 @@ class Writer:
                 name = self.new_name(inner, element(array))
                 inner[name] = element(array), mode
                 self.looped = looped | {tuple(takewhile(lambda step: isinstance(step, str), place))}
-                body = self.block(inner, returns, depth)
+                body = self.round(inner, returns, depth)
                 if beside and random.random() < 0.7:
                     whole = random.random() < 0.1
                     body.insert(0, ("assign", beside[:1], self.fresh("Bag")) if whole else (
@@ -417,7 +432,7 @@ class Writer:
                 for lost in sorted(self.gone & outer - gone):
                     if random.random() < 0.9:
                         self.gone.discard(lost)
-                        body.insert(len(body) - (body[-1][0] == "return"), (
+                        body.insert(len(body) - (body[-1][0] in ("return", "break", "continue")), (
                             "assign", (lost,), self.fresh(scope[lost][0])))
                 return "each", name, mode, place, body
         if depth > 0 and chance < 0.25:
@@ -429,11 +444,11 @@ class Writer:
             outer = set(scope)
             inner = dict(scope)
             counter = self.new_name(inner, "Int")
-            body = self.block(inner, returns, depth)
+            body = self.round(inner, returns, depth)
             for name in sorted(self.gone & outer):
                 if random.random() < 0.9:
                     self.gone.discard(name)
-                    body.insert(len(body) - (body[-1][0] == "return"), (
+                    body.insert(len(body) - (body[-1][0] in ("return", "break", "continue")), (
                         "assign", (name,), self.fresh(scope[name][0])))
             return "for", counter, start, end, body
         if self.gone and chance < 0.3:
@@ -578,13 +593,19 @@ class Writer:
                 return "if", ("and", test, test), block(depth - 1), random.choice([[], block(depth - 1)])
             if depth and chance < 0.4:
                 self.names += 1
-                return "for", f"i{self.names}", ("int", 0), ("int", random.randint(0, 3)), block(depth - 1)
+                counter = f"i{self.names}"
+                self.inside += 1
+                body = block(depth - 1)
+                self.inside -= 1
+                return "for", counter, ("int", 0), ("int", random.randint(0, 3)), body
             if chance < 0.55:
                 return "assign", (random.choice(names), "text"), text()
             if chance < 0.62:
                 return "print", [text()]
             if chance < 0.68:
                 return "return", some()
+            if self.inside and chance < 0.76:
+                return (random.choice(["break", "continue"]),)
             return "assign", (random.choice(names),), value()
 
         def block(depth):
@@ -707,7 +728,7 @@ def line(statement):
         case "match", subject, _, arms:
             lines = [f"match {written(subject)} {{"]
             for which, name, body in arms:
-                short = len(body) == 1 and body[0][0] in ("print", "assign", "call", "return", "match", "if")
+                short = len(body) == 1 and body[0][0] in ("print", "assign", "call", "return", "match", "if", "break", "continue")
                 inner = "\n".join(map(line, body))
                 lines.append((f"{which}({name}) => " if name else "None => ") + (inner if short else f"{{\n{inner}\n}}"))
             return "\n".join([*lines, "}"])
@@ -719,6 +740,8 @@ def line(statement):
             return written(call)
         case "return", value:
             return f"return {written(value)}"
+        case ("break" | "continue") as word,:
+            return word
         case "if", condition, yes, no:
             return "\n".join([f"if {written(condition)} {{", *map(line, yes), "} else {", *map(line, no), "}"])
         case "each", name, mode, array, body:
@@ -774,6 +797,10 @@ class Rules:
         # and the arrays of the loops around this point.
         self.stands_for = {}
         self.loops = []
+        # For each loop around this point: the variables from before it, what was moved
+        # when it began, and what was moved at any `break`.
+        self.rounds = []
+        self.reached = True
         self.block(body)
 
     def full(self, place):
@@ -905,12 +932,23 @@ class Rules:
                         return ty
                 return self.functions[name]["returns"]
 
+    def round(self, body, before, done):
+        """The body of a loop. `done` is what was moved when it ends by itself."""
+        self.rounds.append((set(self.types), before, broken := {}))
+        if not self.block(body):
+            # What had a value before the loop needs one again for the next round.
+            self.need(all(name in before for name in self.moved))
+        self.rounds.pop()
+        self.moved = done | broken
+
     def block(self, statements):
-        """Whether every path through it returns."""
+        """Whether every path through it returns or leaves the round."""
         outside = set(self.types)
-        ends = False
+        ends, reached = False, self.reached
         for statement in statements:
             ends = self.statement(statement) or ends
+            self.reached = reached and not ends
+        self.reached = reached
         for name in set(self.types) - outside:
             del self.types[name]
             self.moved.pop(name, None)
@@ -958,6 +996,15 @@ class Rules:
             case "return", value:
                 self.value(value)
                 return True
+            case ("break" | "continue") as word,:
+                self.need(self.rounds)
+                names, before, broken = self.rounds[-1]
+                moved = {name: at for name, at in self.moved.items() if name in names}
+                if word == "break":
+                    broken |= moved if self.reached else {}
+                elif self.reached:
+                    self.need(all(name in before for name in moved))
+                return True
             case "if", condition, yes, no:
                 self.value(condition)
                 before = dict(self.moved)
@@ -973,11 +1020,7 @@ class Rules:
             case "while", _, _, _, test, body:
                 before = dict(self.moved)
                 self.value(test)
-                left = dict(self.moved)
-                if not self.block(body):
-                    # What had a value before the loop needs one again for the next round.
-                    self.need(all(name in before for name in self.moved))
-                self.moved = left
+                self.round(body, before, dict(self.moved))
             case "each", name, mode, array, body:
                 self.reach(array, ())
                 if mode == "&mut ":
@@ -987,20 +1030,16 @@ class Rules:
                 self.stands_for[name] = (*self.full(array), ("each", name)), (*lent, len(self.loops))
                 self.types[name], self.modes[name] = element(self.type_of(array)), mode
                 self.loops.append(self.full(array))
-                if not self.block(body):
-                    self.need(all(name in before for name in self.moved))
+                self.round(body, before, before)
                 self.loops.pop()
                 del self.stands_for[name], self.types[name], self.modes[name]
-                self.moved = before
             case "for", counter, start, end, body:
                 self.value(start)
                 self.value(end)
                 before = dict(self.moved)
                 self.types[counter] = "Int"
-                if not self.block(body):
-                    self.need(all(name in before for name in self.moved))
+                self.round(body, before, before)
                 del self.types[counter]
-                self.moved = before
         return False
 
 
@@ -1017,6 +1056,10 @@ def breaks_a_rule(functions, main):
 
 class Panic(Exception):
     """The program stops with this message."""
+
+
+class Left(Exception):
+    """`break` or `continue`, on its way to the innermost loop."""
 
 
 class Failed(Exception):
@@ -1183,6 +1226,14 @@ class Machine:
             else:
                 self.printed.append(str(part))
 
+    def round(self, body, scope):
+        """Whether the loop goes on after this round, and what the function returned."""
+        try:
+            returned = self.run(body, scope)
+        except Left as left:
+            return left.args[0] == "continue", None
+        return not returned, returned
+
     def run(self, statements, scope):
         """The returned value in a list, or None when it reaches the end."""
         for statement in statements:
@@ -1215,26 +1266,28 @@ class Machine:
                     self.value(call, scope)
                 case "return", value:
                     returned = [self.value(value, scope)]
+                case ("break" | "continue") as word,:
+                    raise Left(word)
                 case "if", condition, yes, no:
                     returned = self.run(yes if self.value(condition, scope) else no, scope)
                 case "while", _, times, first, test, body:
-                    count = 0
-                    while not returned:
+                    count, goes_on = 0, True
+                    while goes_on:
                         if first and count >= times or not self.value(test, scope) or count >= times:
                             break
                         count += 1
-                        returned = self.run(body, scope)
+                        goes_on, returned = self.round(body, scope)
                 case "each", name, _, array, body:
                     container, key = self.find(scope, array)
                     array = container[key]
                     for index in range(len(array)):
-                        returned = self.run(body, scope | {name: (array, index)})
-                        if returned:
+                        goes_on, returned = self.round(body, scope | {name: (array, index)})
+                        if not goes_on:
                             break
                 case "for", counter, start, end, body:
                     for number in range(self.value(start, scope), self.value(end, scope)):
-                        returned = self.run(body, scope | {counter: ([number], 0)})
-                        if returned:
+                        goes_on, returned = self.round(body, scope | {counter: ([number], 0)})
+                        if not goes_on:
                             break
             if returned:
                 return returned
