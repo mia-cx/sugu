@@ -1159,6 +1159,8 @@ impl<'a> FnLower<'a> {
         };
         let shared = named("FileRead").is_some() && named("FileRead") == named("FileWrite");
         let lent = self.reservations.len();
+        // Where the loan of the first of both stands.
+        let mut first = None;
         for (at, (service, arg)) in services.iter().enumerate() {
             let found = service_named(service)?;
             if !self.test {
@@ -1186,9 +1188,10 @@ impl<'a> FnLower<'a> {
             let writes = found == Services::FILE_WRITE;
             let mode = if writes { Mode::Mut } else { Mode::Read };
             Self::check_mode(arg, mode, &service.0)?;
-            if shared {
+            let file = found != Services::PROGRAMS;
+            if let Some(at) = first.take_if(|_| shared && file) {
                 // Both are one loan, so the first doesn't stand in the way of the second.
-                self.reservations.truncate(lent);
+                self.reservations.remove(at);
             }
             let (place, ty, _) = self.borrow_place(arg, lent, out)?;
             if found == Services::PROGRAMS {
@@ -1208,6 +1211,7 @@ impl<'a> FnLower<'a> {
                 let message = format!("files are a Map<String, String>, found {ty}");
                 return Err(error(Code::TypeMismatch, arg.value.span, message));
             }
+            first = Some(self.reservations.len());
             self.reservations.push(Reservation {
                 place: place.clone(),
                 writes: writes || shared,
