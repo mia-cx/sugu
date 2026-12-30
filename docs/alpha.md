@@ -1607,7 +1607,9 @@ use it at your keyboard.
   The left side can also be a field, an element or a map entry, as in `counts[word] += 1`.
   Its indices and keys are evaluated once, then the old value is read, then the right side
   is evaluated, and the result is written like in an ordinary assignment. So the entry must
-  exist, and a missing key panics with `key not found`. There is no `++`.
+  exist, and a missing key panics with `key not found`. If the right side changes the same
+  list or map, the write finds the place again: a list that became too short panics, and an
+  entry that was removed comes back. There is no `++`.
 - An expression statement evaluates its expression and discards the value,
   except that a [result](#recoverable-failures) must be handled.
 - `if` and `while` conditions must be `Bool`. Each `if` and `while` body is its own
