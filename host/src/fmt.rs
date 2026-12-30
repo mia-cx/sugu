@@ -447,33 +447,33 @@ fn lay_out(nodes: &[Node], place: Place) -> String {
         return out;
     }
     // A line isn't broken inside `Some(x)` where that names a payload.
-    let breakable = |at: &usize| match &nodes[*at] {
+    let breakable = |at: usize| match &nodes[at] {
         Node::Brackets(b) if !b.items.is_empty() => {
-            let named = *at > 0 && matches!(nodes[*at - 1], Node::Tok(Tok::Ident(_), _));
+            let named = at > 0 && matches!(nodes[at - 1], Node::Tok(Tok::Ident(_), _));
             b.open != '(' || b.list || !named
         }
         _ => false,
     };
-    // The columns that nodes take on one line, if no comment forces a break.
-    let width = |from: usize, to: usize| {
-        let line = one_line(&nodes[..to])?.chars().count();
-        Some(line - one_line(&nodes[..from])?.chars().count())
-    };
     let mut broken = Vec::new();
     let (mut from, mut column) = (0, place.column);
-    loop {
-        let rest = width(from, nodes.len());
-        if from > 0 && rest.is_none_or(|rest| column + rest + place.after <= WIDTH) {
-            break;
+    while from < nodes.len() {
+        let mut last = None;
+        let mut by_comment = None;
+        for at in from..nodes.len() {
+            column += usize::from(space_before(nodes, at));
+            if breakable(at) && (column < WIDTH || last.is_none()) {
+                last = Some(at);
+            }
+            let Some(text) = one_line(&nodes[at..=at]) else {
+                by_comment = Some(at);
+                break;
+            };
+            column += text.chars().count();
         }
-        let opens_within = |at: &usize| {
-            width(from, *at).is_some_and(|before| {
-                column + before + usize::from(space_before(nodes, *at)) < WIDTH
-            })
-        };
-        let mut brackets = (from..nodes.len()).filter(breakable).rev();
-        let last = brackets.clone().next();
-        let Some(at) = brackets.find(opens_within).or(last) else {
+        // The line ends with an opening bracket, or with what comes after the nodes.
+        column += by_comment.map_or(place.after, |_| 1);
+        let end = if column > WIDTH { last } else { None };
+        let Some(at) = end.or(by_comment) else {
             break;
         };
         broken.push(at);
@@ -485,7 +485,7 @@ fn lay_out(nodes: &[Node], place: Place) -> String {
             out.push(' ');
         }
         match node {
-            Node::Brackets(brackets) if broken.contains(&at) || flat(brackets).is_none() => {
+            Node::Brackets(brackets) if broken.contains(&at) => {
                 break_open(brackets, place.indent, &mut out);
             }
             node => out
@@ -765,6 +765,14 @@ mod tests {
         );
         assert_eq!(format(&source).as_deref(), Some(expected.as_str()));
         assert_eq!(format(&expected).as_deref(), Some(expected.as_str()));
+        // What follows a call that a comment breaks has to fit as well.
+        let source =
+            format!("fn f() {{ let x = try g(1, // why\n2) else Err({long} + {long} + {long}) }}");
+        let expected = format!(
+            "fn f() {{\n    let x = try g(\n        1, // why\n        2,\n    ) else Err(\n        \
+             {long} +\n            {long} +\n            {long},\n    )\n}}\n"
+        );
+        assert_eq!(format(&source).as_deref(), Some(expected.as_str()));
     }
 
     #[test]
