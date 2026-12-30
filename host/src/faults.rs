@@ -257,6 +257,11 @@ fn possible(
                 plant(first, last, "true");
             }
         }
+        if **tok == Tok::In {
+            let block = (at..code.len()).find(|at| *code[*at].0 == Tok::LBrace);
+            let block = block.expect("a loop has a block");
+            plant(code[at + 1].1, code[block - 1].1, "0..0");
+        }
         let starts = before.is_some_and(|(tok, before)| {
             matches!(tok, Tok::LBrace)
                 || (ends_line(tok, before, piece) && !in_brackets(&code[..at]))

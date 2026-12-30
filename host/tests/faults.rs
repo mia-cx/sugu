@@ -228,3 +228,12 @@ fn leaving_out_a_sign_never_starts_a_comment() {
     let (_, text) = dir.test(&["--faults", "a.sg"]);
     assert!(!text.contains("can be left out"), "{text}");
 }
+
+#[test]
+fn a_loop_that_never_runs_is_a_fault() {
+    let source = "fn sum(n: Int) -> Int {\nlet total = 0\nfor i in 0..n {\ntotal = total + i\n}\nreturn total\n}\ntest \"sum\" {\nexpect(sum(1), 0)\n}";
+    let dir = Folder::new("loop", &[("a.sg", source)]);
+    let (_, text) = dir.test(&["--faults", "a.sg"]);
+    let missed = "a.sg:3:10: `0..n` can be `0..0` and no test fails\n";
+    assert!(text.contains(missed), "{text}");
+}

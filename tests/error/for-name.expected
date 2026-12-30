@@ -1,0 +1,3 @@
+status 1
+--- stderr
+{program}:3:9: error: a variable named `i` is already visible here
