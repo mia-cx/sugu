@@ -1,0 +1,16 @@
+// Functions with the names of helpers in the generated C.
+fn sugu_float_result() -> Int {
+    return 17
+}
+
+fn sugu_float_text(x: Float) -> Float {
+    return x * 2.0
+}
+
+fn sugu_float_print() -> Bool {
+    return true
+}
+
+fn main() {
+    print(sugu_float_result(), sugu_float_print(), sugu_float_text(1.5) > 2.0)
+}

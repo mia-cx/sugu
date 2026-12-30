@@ -566,7 +566,7 @@ fn unsupported(what: &str, span: Span) -> Tok {
     invalid(Code::UnsupportedFeature, span, message)
 }
 
-/// Whether a newline after this token ends a statement, outside parentheses.
+/// A literal with a point or an exponent.
 fn decimal(text: &str, span: Span) -> Tok {
     let plain = |digits: &str| digits == "0" || !digits.starts_with('0');
     let (number, exponent) = text.split_once('e').unwrap_or((text, "0"));
@@ -595,6 +595,7 @@ fn decimal(text: &str, span: Span) -> Tok {
     }
 }
 
+/// Whether a newline after this token ends a statement, outside parentheses.
 pub fn ends_statement(tok: &Tok) -> bool {
     ends_operand(tok)
         || matches!(

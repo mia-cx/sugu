@@ -309,7 +309,13 @@ fn exact(value: f64) -> String {
 
 /// What functions about decimal numbers need. Their names in `bodies` tell.
 fn decimals(c: &mut String, bodies: &str) {
-    if !bodies.contains("sugu_float_") {
+    // A program can have a function with the same name, which C knows as `sugu_fn_...`.
+    let uses = |name: &str| {
+        let inside = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let mut found = bodies.match_indices(name);
+        found.any(|(at, _)| !bodies[..at].ends_with(inside))
+    };
+    if !uses("sugu_float_") {
         return;
     }
     for (name, message) in [
@@ -323,8 +329,8 @@ fn decimals(c: &mut String, bodies: &str) {
     }
     c.push_str(include_str!("float.c"));
     let texts = ["text", "fixed", "result"].map(|name| format!("sugu_float_{name}("));
-    let prints = bodies.contains("sugu_float_print(");
-    let texts = texts.iter().any(|name| bodies.contains(name));
+    let prints = uses("sugu_float_print(");
+    let texts = texts.iter().any(|name| uses(name));
     if prints || texts {
         c.push_str(include_str!("spell.c"));
     }
@@ -343,7 +349,7 @@ static void sugu_float_print(FILE *to, double value) {
         let _ = writeln!(c, "#include <locale.h>\n#define SUGU_DIGITS_MOST {most}");
         c.push_str(include_str!("float_text.c"));
     }
-    if bodies.contains("sugu_float_result(") {
+    if uses("sugu_float_result(") {
         let result = Ty::Variant(crate::ir::Variants::result(Some(Ty::Float), Ty::Int).into());
         let result = c_type(&result);
         let _ = write!(

@@ -3106,7 +3106,7 @@ impl<'a> FnLower<'a> {
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<(Rvalue, Ty)> {
-        let whole = [lhs, rhs].map(as_float);
+        let sides = [lhs, rhs];
         let (lhs, lhs_ty) = self.value_before(lhs, rhs.may_write, None, out)?;
         let (rhs, rhs_ty) = self.operand(rhs, out)?;
         let symbol = op.symbol();
@@ -3161,7 +3161,10 @@ impl<'a> FnLower<'a> {
                 (Ty::Int, Ty::Float) | (Ty::Float, Ty::Int)
             ) {
                 let side = usize::from(lhs_ty == Ty::Float);
-                format!("`{symbol}` never mixes Int and Float. {}", whole[side])
+                format!(
+                    "`{symbol}` never mixes Int and Float. {}",
+                    as_float(sides[side])
+                )
             } else if equality && lhs_ty.case_count() > 0 {
                 format!(
                     "compare cases of {lhs_ty} with `match`. Only a copyable enum without payloads supports `{symbol}`"

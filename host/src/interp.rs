@@ -51,11 +51,9 @@ pub enum Trap {
     Output(io::Error),
 }
 
-/// A binary64 number that is neither infinite nor "not a number", so it equals itself.
+/// A binary64 number. In a script it is neither infinite nor "not a number".
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Finite(f64);
-
-impl Eq for Finite {}
 
 impl Finite {
     /// Zero loses its sign, since a program has no way to see one.
@@ -75,7 +73,7 @@ impl Finite {
 
 /// A runtime value. Strings are shared rather than indexed, so a string
 /// outlives the program whose literal or host call produced it.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 pub enum Value {
     Int(i32),
     Float(Finite),
@@ -113,7 +111,7 @@ pub const DEFAULT_HEAP_LIMIT: usize = 64 << 20;
 /// Bytes charged in addition to the UTF-8 data of each nonempty computed string.
 pub const TEXT_BUFFER_OVERHEAD: usize = text::BUFFER_OVERHEAD;
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq)]
 pub struct Array {
     items: Vec<Value>,
     remaining: Rc<Cell<usize>>,

@@ -15,7 +15,7 @@ const NONE: u32 = u32::MAX;
 /// An AVL tree of 2^31 entries is at most this high.
 const HIGHEST: usize = 45;
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq)]
 pub struct Map {
     entries: Vec<Entry>,
     len: usize,
@@ -28,7 +28,7 @@ pub struct Map {
     entry_bytes: usize,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq)]
 struct Entry {
     key: Value,
     value: Value,
