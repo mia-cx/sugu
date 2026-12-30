@@ -48,6 +48,10 @@ export fn find(text: String, part: String) -> Option<Int> {
 /// Like `find`, but looks only from the byte `start` on. Nothing begins after the end of
 /// `text`. A negative `start` panics.
 export fn findFrom(text: String, part: String, start: Int) -> Option<Int> {
+    if start < 0 {
+        // Always panics, also where the search would compare nothing.
+        String#byteAt(text, index: start)
+    }
     for at in start..String#len(text) - String#len(part) {
         if matches(text, part: part, at: at) {
             return Some(at)
