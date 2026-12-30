@@ -20,6 +20,10 @@ fn errors(source: &str) -> Vec<Diagnostic> {
 /// Runs `check --json` on `files`, or on a path that doesn't exist. Returns the
 /// output with the folder left out of paths.
 fn check_json(name: &str, files: Files) -> (Option<i32>, String) {
+    check_json_with(name, files, &[])
+}
+
+fn check_json_with(name: &str, files: Files, options: &[&str]) -> (Option<i32>, String) {
     let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("json-{name}-{}", std::process::id()));
     for (file, text) in files {
@@ -29,6 +33,7 @@ fn check_json(name: &str, files: Files) -> (Option<i32>, String) {
     }
     let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
         .args(["check", "--json"])
+        .args(options)
         .arg(&dir)
         .output()
         .unwrap();
@@ -211,6 +216,10 @@ fn every_code_names_the_mistake_it_describes() {
 
     let main: (&str, &[u8]) = ("main.sg", b"import lib\nfn main() { lib#go() }");
     let in_a_package: &[(Code, Files)] = &[
+        (
+            Code::NeedsAllocator,
+            &[("main.sg", b"fn main() { let xs = [1] }")],
+        ),
         (Code::UnreadableFile, &[]),
         (Code::MissingMainFile, &[("lib.sg", b"")]),
         (
@@ -260,7 +269,10 @@ fn every_code_names_the_mistake_it_describes() {
         ),
     ];
     for (code, files) in in_a_package {
-        let (status, json) = check_json(code.as_str(), files);
+        let (status, json) = check_json_with(code.as_str(), files, &["--no-alloc"]);
+        if *code == Code::NeedsAllocator {
+            assert!(json.contains(r#""line":1,"column":22"#), "{json}");
+        }
         assert_eq!(status, Some(1));
         let expected = format!("[{{\"code\":\"{}\",", code.as_str());
         assert!(json.starts_with(&expected), "{json}");

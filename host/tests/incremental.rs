@@ -65,6 +65,39 @@ impl Drop for Project {
 }
 
 #[test]
+fn no_alloc_sees_private_cleanup_in_a_cached_module_and_accepts_borrowed_reads() {
+    let project = Project::new("allocator");
+    project.write("main.sg", "import lib\nfn main() {}");
+    project.write("lib.sg", "fn discard(xs: Array<Int>) {}");
+    let run = |args: &[&str]| {
+        let mut cmd = Command::new(COMPILER);
+        cmd.env("XDG_CACHE_HOME", project.0.join("cache"))
+            .args(args)
+            .arg(project.0.join("src"));
+        if args[0] == "build" {
+            cmd.arg("-o").arg(project.0.join("out"));
+        }
+        cmd.output().unwrap()
+    };
+    for mode in ["check", "build"] {
+        let warm = run(&[mode]);
+        assert!(warm.status.success(), "{warm:?}");
+        let reject = run(&[mode, "--no-alloc"]);
+        assert_eq!(reject.status.code(), Some(1), "{reject:?}");
+        let message = String::from_utf8(reject.stderr).unwrap();
+        assert!(message.contains("lib.sg:1:4: error:"), "{message}");
+    }
+    project.write(
+        "lib.sg",
+        "fn first(xs: &Array<Int>) -> Int { return xs[0] + Array#len(&xs) }",
+    );
+    for mode in ["check", "build"] {
+        let result = run(&[mode, "--no-alloc"]);
+        assert!(result.status.success(), "{result:?}");
+    }
+}
+
+#[test]
 fn a_new_ownership_rule_rechecks_a_caller_that_only_knows_the_factory() {
     let project = Project::new("move");
     project.write(

@@ -1,7 +1,7 @@
 # Sugu alpha
 
 > **Status:** `0.1.0-alpha.1`, an early alpha of the stage-zero host in `host/`.
-> It implements scalars, copyable structs and move-only structs from the [bootstrap language](bootstrap-language.md).
+> It implements scalars, structs and arrays from the [bootstrap language](bootstrap-language.md).
 > It cannot compile itself and has no regions or resources.
 
 This document is the contract for what the alpha accepts and how programs behave.
@@ -28,6 +28,13 @@ sugu --version                  print the version (also -V)
 
 `PATH` can be a single source file with any extension, or a
 [package directory](#packages). Try `cargo run -- run examples/bayer`.
+
+Pass `--no-alloc` to `check` or `build` for a target without an allocator.
+Both inspect function bodies again, including private functions in imported
+modules. `check` includes tests and unused modules. `build` checks only the
+modules it compiles and leaves tests out. An array literal, a push or an
+owner that must free its storage needs an allocator. Reading a borrowed
+array does not. This checks Sugu operations, not the C library or the OS.
 
 For a package, `check` reads each file and reuses a successful check when
 the source text is unchanged, its imports still exist and the declarations
@@ -590,12 +597,14 @@ the panic is written to stdout first.
 | --- | --- |
 | `integer overflow` | `+ - *`, unary `-`, or `/` produced a result outside `Int` |
 | `division by zero` | `/` or `%` with a zero divisor |
+| `index out of range` | an index was negative or at least the length of the array |
 | `call depth limit exceeded` | a call would make more than 10000 calls active at once, counting `main` |
 | `out of stack space` | active calls with large variables would use more memory than there is for calls |
+| `out of memory` | an array could not grow within the element or memory limit |
 
-The first two always happen at the same point in the interpreter and in native programs,
-and the third does unless the stack is smaller than usual. The last one doesn't, because
-each measures its own memory:
+Arithmetic and index errors happen at the same point in both backends.
+The call depth limit agrees unless the stack is smaller than usual.
+Memory limits depend on how each backend stores values.
 
 - A native program may use three quarters of the stack it starts with, usually 8 MB. Half
   of that goes first to calls of small functions, whose variables take up to 128 bytes, and
@@ -603,10 +612,13 @@ each measures its own memory:
   Functions with larger variables share the rest, and can call others only if the stack is
   at least 256 KB.
 - The interpreter keeps calls on the heap, and all active calls may take 64 MB together.
+  Live array storage has a separate 64 MiB limit, which a host can change with
+  [`set_heap_limit`](embedding.md#execution-limits).
 
 A struct takes at most 4,096 bytes, and the variables, intermediate values and passed
-arguments of one function at most 65,536. Tests have no such limit. An `Int` takes 4 bytes, a `Bool` 1 and a `String`
-16. Pass a large struct with `&` to avoid the copy. An infinite loop runs forever in both.
+arguments of one function at most 65,536. Tests have no such limit. An `Int` takes 4 bytes, a `Bool` 1
+and a `String` or `Array<T>` 16 on 64-bit targets, excluding the data they point to.
+Pass a large struct with `&` to avoid the copy.
 
 A program that returns from `main` exits with status 0. Write errors on stdout
 are not part of the portable contract: the interpreter reports one as an error
