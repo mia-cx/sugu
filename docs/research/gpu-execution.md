@@ -6,7 +6,7 @@ Start with ordinary Sugu functions that return **one output pixel**. A plugin na
 
 **Admit bounded loops, immutable tables, multiple images and typed settings from the start.** Require byte equality for ordinary kernels. Reserve floating-point filters for an optional display-only profile. In one downscale a difference of one byte changed the result of a threshold test at 3,850 of 10,147 pixels. That matters in a palette editor.
 
-Keep the [Rust engine and its shaders](../../DIRECTION.md#proving-application). The smallest convincing proof is an independently installed plugin with adjustable Bayer and a weighted half-size resize. Add the masked curve to exercise a second image. No host edits between installs. Exercise each on GPU and with GPU permission denied. Compare the bytes before and after palette matching. Test a nonzero tile origin, an oversized request and cancellation. **Cut floating-point preview first** if implementation cost grows. All three passes can use checked integers.
+Keep the [Rust engine and its shaders](../../DIRECTION.md#early-prototype-ditherette). The smallest convincing proof is an independently installed plugin with adjustable Bayer and a weighted half-size resize. Add the masked curve to exercise a second image. No host edits between installs. Exercise each on GPU and with GPU permission denied. Compare the bytes before and after palette matching. Test a nonzero tile origin, an oversized request and cancellation. **Cut floating-point preview first** if implementation cost grows. All three passes can use checked integers.
 
 ## What a plugin author writes
 
