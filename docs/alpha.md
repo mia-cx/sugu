@@ -1117,8 +1117,8 @@ fn main() {
 - `sugu interface std` prints everything the library offers, and `sugu interface std::math`
   one module of it.
 - `std::math` has `min`, `max`, `clamp` and `abs`.
-- `std::input` has [`line`](#reading-lines), and `std::files` has [`read`](#reading-a-file), and
-  [`create` and `overwrite`](#writing-a-file).
+- `std::input` has [`line`](#reading-lines), and `std::files` has [`read`](#reading-a-file),
+  [`list`](#listing-a-folder), and [`create` and `overwrite`](#writing-a-file).
 - `std::process` has [`run`](#starting-programs).
 - `std::text` has `startsWith`, `endsWith`, `contains`, `find`, `findFrom`, `split`,
   `lines`, `trim`, `replaceAll`, `parseInt` and `parseFloat`. They compare exact bytes, like `==`.
@@ -1415,9 +1415,7 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
 - Writing needs a folder whose folders above can all be searched. Otherwise each write gives
   `Failed`.
 
-#### Listing a folder (planned)
-
-The compiler doesn't know `files#list` yet.
+#### Listing a folder
 
 This script counts the files in the allowed folder and everything below it.
 
@@ -1440,13 +1438,13 @@ fn count(folder: String) -> Result<Int, files::ListError> {
     let entries = try files#list(folder)
     for entry in &entries {
         match entry.kind {
-            File => total = total + 1
+            File => total += 1
             Folder => {
                 let inside = entry.name
                 if folder != "." {
                     inside = folder + "/" + entry.name
                 }
-                total = total + (try count(inside))
+                total += try count(inside)
             }
             else => {}
         }

@@ -122,8 +122,8 @@ owned data, is under way.
   `std::math`, `std::process` and `std::text`.
 - **Scripts.** A program takes arguments, reads its input line by line and chooses its exit
   status, so [one](examples/errors.sg) can count the errors of a build in a pipe. Functions
-  say that they read with `needs {Input}`. A script reads files only in one folder that
-  it was allowed to use, with `sugu --read FOLDER`, and writes them with
+  say that they read with `needs {Input}`. A script lists and reads files only in one
+  folder that it was allowed to use, with `sugu --read FOLDER`, and writes them with
   `--write FOLDER`. [This one](examples/keep.sg) keeps a report. It starts the programs
   that it was allowed to use, with `--run NAME`. These are the first
   [permissions](docs/research/permissions.md).
@@ -147,7 +147,7 @@ Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 20
 The language has what it needs for that. Two pieces come next, at the same time: running an
 edited program within 25 ms, and the standard library, because most of the tokens that Sugu
 costs more than Rust come from what it lacks there. Lists can be sorted, added up and
-searched. Paths, listing a folder and JSON follow. HTTP belongs into a package.
+searched, and a script can list a folder. Paths and JSON follow. HTTP belongs into a package.
 Measure again whether Sugu saves tokens, with changes to existing code.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.
