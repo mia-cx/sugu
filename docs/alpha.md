@@ -1191,6 +1191,7 @@ empty. An empty separator or one that doesn't occur gives `None`.
 | Call | Result |
 | --- | --- |
 | `path#join("photos", "été.png")` | `"photos/été.png"` |
+| `path#join(".", "été.png")` | `"été.png"` |
 | `path#join("", "été.png")` | `"été.png"` |
 | `path#name("photos/été.png")` | `"été.png"` |
 | `path#parent("photos/été.png")` | `Some("photos")` |
@@ -1200,9 +1201,10 @@ empty. An empty separator or one that doesn't occur gives `None`.
 The last `/` separates the parent and name. The last dot in the name starts the
 extension. A name without a dot, or with its last dot at either end, has no extension.
 
-These functions work on text alone. `join` keeps both parts as written, so
-`path#join("photos", "/a")` gives `"photos//a"` and `path#join(".", "a")` gives
-`"./a"`. [File operations](#reading-a-file) refuse both.
+For `"."` (the [root of the allowed folder](#listing-a-folder)) or `""`, `join` returns the
+name unchanged. Otherwise it puts one `/` between the parts as written. Only
+[file operations](#reading-a-file) check the path. For example, `path#join("photos", "/a")`
+gives `"photos//a"`, which `files#read` refuses.
 
 #### Reading JSON
 
@@ -1575,17 +1577,10 @@ fn main() -> Result<Nothing, String> {
 
 fn count(folder: String) -> Result<Int, files::ListError> {
     let total = 0
-    let entries = try files#list(folder)
-    for entry in &entries {
+    for entry in &(try files#list(folder)) {
         match entry.kind {
             File => total += 1
-            Folder => {
-                let inside = entry.name
-                if folder != "." {
-                    inside = path#join(folder, entry.name)
-                }
-                total += try count(inside)
-            }
+            Folder => total += try count(path#join(folder, entry.name))
             else => {}
         }
     }
