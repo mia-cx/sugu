@@ -171,7 +171,7 @@ picture never leaves Rust and is never copied.
 import host::image
 
 /// Opens a picture and dithers it, more strongly if it is large.
-export fn poster(name: String) -> Result<image::Image, image::OpenError> {
+fn poster(name: String) -> Result<image::Image, image::OpenError> {
     let photo = try image#open(name)
     let strength = 4
     if image#width(&photo) > 1000 {
@@ -220,7 +220,8 @@ let photo: Result<Photo, OpenError> = runtime.call_as(&script, "poster", ("cat.p
 ### The interface
 
 - The name is `host::` and one more name. A script imports it like any module, with `as` if
-  it wants another name. A package can't have a module called `host`.
+  it wants another name. Names that start with `host::` belong to hosts, so a package can't
+  have modules in a folder called `host`.
 - `move struct Image` without a body is a type that only the host can look into. It is
   allowed only in the interface of a host module. A script can't make one, read a field,
   print it or compare it.
@@ -249,8 +250,11 @@ let photo: Result<Photo, OpenError> = runtime.call_as(&script, "poster", ("cat.p
 ### What it costs
 
 - The function given to `owns` says how many bytes a value stands for. They count toward the
-  [memory limit](#execution-limits) while the script has it. The runtime asks again after
-  each call that could change it.
+  [memory limit](#execution-limits) while the script has it. When a value
+  moves back to the host or is dropped, its bytes no longer count.
+- After a call with `&mut` parameters, the runtime asks for their new sizes, also when the
+  call gave an `Err` that the script can handle. It compares the sum with the limit once,
+  before the script goes on. So two pictures can swap their pixels near the limit.
 - The host has already used the memory when the runtime learns about it. If that is over the
   limit, the script ends with `out of memory` at that call, and everything it had is
   dropped. The limit stops a script that collects pictures, not one huge picture. A host
@@ -263,6 +267,8 @@ let photo: Result<Photo, OpenError> = runtime.call_as(&script, "poster", ("cat.p
   handle it with `match` or pass it on with `try`.
 - `Err(sugu::Stop(message))` ends the script with `CallError::Host`, as `Err(String)` does
   for `Runtime::register`. It is for what a script can't do anything about.
+- A function that needs both gives `Result<Result<Photo, OpenError>, sugu::Stop>`. The
+  script only sees the inner result, `Result<Image, OpenError>`.
 - A panic in the host's function goes through to whoever called the script. The values that
   the script had are dropped on the way.
 
