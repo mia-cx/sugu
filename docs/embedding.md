@@ -158,6 +158,123 @@ fuel bounds how many lines one call can print.
   Outside that limit are nesting inside a call, string sizes and the output
   buffer. Allocation failure behaves as it does elsewhere in Rust.
 
+## Host modules (planned)
+
+`Runtime::module` doesn't exist yet, and the compiler still rejects a `struct` without a
+body.
+
+A host can give scripts a module of its own, with types that only the host can look into.
+A script gets a picture from the app, decides what happens to it and gives it back. The
+picture never leaves Rust and is never copied.
+
+```sugu
+import host::image
+
+/// Opens a picture and dithers it, more strongly if it is large.
+fn poster(name: String) -> Result<image::Image, image::OpenError> {
+    let photo = try image#open(name)
+    let strength = 4
+    if image#width(&photo) > 1000 {
+        strength = 8
+    }
+    image#dither(&mut photo, strength)
+    return Ok(move photo)
+}
+```
+
+The host describes the module in the text that `sugu interface` prints. People
+and agents who write scripts read the same file.
+
+```sugu
+/// A picture that the app keeps.
+move struct Image
+
+/// Why a picture can't be opened.
+enum OpenError {
+    Missing
+    NotAnImage
+}
+
+fn open(name: String) -> Result<Image, OpenError>
+fn width(image: &Image) -> Int
+/// Reduces the picture to a few colors with a regular pattern.
+fn dither(image: &mut Image, strength: Int)
+```
+
+Then it binds its own types and functions to those names.
+
+```rust
+runtime
+    .module("host::image", include_str!("image.sg"))
+    .owns("Image", |photo: &Photo| photo.pixels.capacity())
+    .cases("OpenError", [("Missing", OpenError::Missing), ("NotAnImage", OpenError::NotAnImage)])
+    .bind("open", |name: String| Photo::open(&name))
+    .bind("width", |photo: &Photo| photo.width)
+    .bind("dither", |photo: &mut Photo, strength: i32| photo.dither(strength))
+    .register()?;
+
+let script = runtime.compile(source)?;
+let photo: Result<Photo, OpenError> = runtime.call_as(&script, "poster", ("cat.png",))?;
+```
+
+### The interface
+
+- The name is `host::` and one more name. A script imports it like any module, with `as` if
+  it wants another name. Names that start with `host::` belong to hosts, so a package can't
+  have modules in a folder called `host`.
+- `move struct Image` without a body is a type that only the host can look into. It is
+  allowed only in the interface of a host module. A script can't make one, read a field,
+  print it or compare it.
+- Everything else follows the rules for a [struct that can only be moved](alpha.md#move-only-structs). A
+  script can lend it, move it, replace it and keep it in its own structs, lists, maps,
+  options and results. It can't copy it.
+- Functions can take and give `Int`, `Bool`, `String`, these types, and enums whose cases
+  carry nothing. They can take the host's types as `&T`, `&mut T` or a whole value, and give
+  an `Option` or a `Result` of what they can give. They have at most four parameters.
+- Names, order and documentation of the parameters come from the interface. Calls may name
+  them, as in `image#dither(&mut photo, strength: 4)`.
+- `register` compares every name and type with what was bound. It fails with a message that
+  names the function if something is missing, unknown or different. So a mistake shows when
+  the app starts, not when a script runs.
+
+### Who owns what
+
+- A value that a function gives belongs to the script. Rust drops it when its last owner in
+  the script goes away: at the end of a block, when it is replaced, or when the call ends
+  with a panic, a host error or without fuel. It is dropped exactly once.
+- `&T` and `&mut T` are borrowed for one call. The checker makes sure that nothing else uses
+  the value during `&mut`, so the host's function can work on it in place.
+- A value that moves into a function, or back out of `call_as`, belongs to the host again.
+- Nothing stays behind in the runtime after a call.
+
+### What it costs
+
+- The function given to `owns` says how many bytes a value stands for. They count toward the
+  [memory limit](#execution-limits) while the script has it. When a value
+  moves back to the host or is dropped, its bytes no longer count.
+- After a call with `&mut` parameters, the runtime asks for their new sizes, also when the
+  call gave an `Err` that the script can handle. It compares the sum with the limit once,
+  before the script goes on. So two pictures can swap their pixels near the limit.
+- The host has already used the memory when the runtime learns about it. If that is over the
+  limit, the script ends with `out of memory` at that call, and everything it had is
+  dropped. The limit stops a script that collects pictures, not one huge picture. A host
+  that opens files should refuse those itself.
+- A call costs fuel like any [host function](#host-functions). The work inside doesn't.
+
+### Failures
+
+- `Err` with an enum that the host named in `cases` is an ordinary result. The script can
+  handle it with `match` or pass it on with `try`.
+- `Err(sugu::Stop(message))` ends the script with `CallError::Host`, as `Err(String)` does
+  for `Runtime::register`. It is for what a script can't do anything about.
+- A function that needs both gives `Result<Result<Photo, OpenError>, sugu::Stop>`. The
+  script only sees the inner result, `Result<Image, OpenError>`.
+- A panic in the host's function goes through to whoever called the script. The values that
+  the script had are dropped on the way.
+
+`Runtime::register` stays as it is, for single functions without a module. Pixels can't be
+read in Sugu yet, and native programs can't use host modules.
+
 ## Trust model
 
 Host callbacks are trusted code. They run synchronously on the calling thread,
