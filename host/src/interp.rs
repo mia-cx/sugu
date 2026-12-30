@@ -422,6 +422,8 @@ pub struct World<'a> {
     pub programs: Option<&'a mut RunProgram<'a>>,
     pub out: &'a mut dyn Write,
     pub err: &'a mut dyn Write,
+    /// The most bytes that arrays, maps and computed text may take together.
+    pub memory: usize,
 }
 
 /// Runs `main` with unlimited fuel and no hosts, and gives its exit status. A failure
@@ -446,7 +448,7 @@ pub fn run(mut program: Program, world: World) -> Result<u8, (Rc<str>, Trap)> {
         programs: world.programs.map(|programs| programs as _),
         host: &mut no_hosts,
         fuel: None,
-        heap_limit: DEFAULT_HEAP_LIMIT,
+        heap_limit: world.memory,
     };
     let origin = entry.code.origin;
     let status = trace_with(&program, entry, env, false, |remaining, _| {

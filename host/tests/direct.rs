@@ -6,6 +6,11 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+/// The budget that these programs are made for.
+const MEMORY: [&str; 2] = ["--memory", "64"];
+const MORE: &str =
+    "  This script may take 64 MiB. To allow more, put `--memory MIB` before its path\n";
+
 #[test]
 fn cached_modules_follow_edits_to_their_callers_and_recover_from_damage() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("edits-{}", std::process::id()));
@@ -296,14 +301,16 @@ fn main() {
     fs::write(&path, source).unwrap();
     for command in ["--interpret", "direct"] {
         let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
-            .args([command, path.to_str().unwrap()])
+            .arg(command)
+            .args(MEMORY)
+            .arg(&path)
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(101), "{command}: {output:?}");
         assert_eq!(output.stdout, b"33554432\n");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
-            format!("panic: out of memory\n  at {}:2:17\n", path.display())
+            format!("panic: out of memory\n  at {}:2:17\n{MORE}", path.display())
         );
     }
     fs::remove_file(path).unwrap();
@@ -329,6 +336,7 @@ fn main() {
         for command in ["--interpret", "direct"] {
             let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
                 .arg(command)
+                .args(MEMORY)
                 .arg(&path)
                 .output()
                 .unwrap();
@@ -336,7 +344,7 @@ fn main() {
             assert_eq!(output.stdout, b"512\n");
             assert_eq!(
                 String::from_utf8_lossy(&output.stderr),
-                format!("panic: out of memory\n  at {}:8:5\n", path.display())
+                format!("panic: out of memory\n  at {}:8:5\n{MORE}", path.display())
             );
         }
     }
@@ -369,6 +377,7 @@ fn main() {
     for command in ["--interpret", "direct"] {
         let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
             .arg(command)
+            .args(MEMORY)
             .arg(&path)
             .output()
             .unwrap();
@@ -376,7 +385,10 @@ fn main() {
         assert_eq!(output.stdout, b"256 false true\n");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
-            format!("panic: out of memory\n  at {}:15:11\n", path.display())
+            format!(
+                "panic: out of memory\n  at {}:15:11\n{MORE}",
+                path.display()
+            )
         );
     }
     fs::remove_file(path).unwrap();
@@ -494,7 +506,9 @@ fn main(args: Array<String>) {
         fs::write(folder.join("file"), "x".repeat(size)).unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_sugu"))
             .current_dir(&folder)
-            .args([lane, "--read", ".", "a.sg"])
+            .arg(lane)
+            .args(MEMORY)
+            .args(["--read", ".", "a.sg"])
             .args(name)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

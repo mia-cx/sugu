@@ -18,6 +18,7 @@ sugu --read FOLDER PATH ...     the same, and let it read the files in FOLDER
 sugu --write FOLDER PATH ...    the same, and let it write files there
 sugu --no-write PATH ...        the same for a program that writes, but refuse every write
 sugu --run NAME PATH ...        the same, and let it start this program, once for each
+sugu --memory MIB PATH ...      the same, with up to this many MiB for its data, not 512
 sugu --interpret PATH ...       the same, without generating machine code
                                 (also after `run`)
 sugu test [--json] PATH         run the tests in a file or package
@@ -133,6 +134,20 @@ is for reading and doesn't compile as one file.
 
 A program that runs can choose any status from 0 to 255 for itself, as described under
 [arguments and input](#arguments-and-input).
+
+### How much memory a script gets
+
+A script that `sugu` runs may take 512 MiB for its arrays, maps, computed text and the files it
+has read. Each text counts with 96 bytes more than it has. Beyond that, the script panics with
+`out of memory`, so one with a mistake can't take the whole machine. For large files, allow more:
+
+```sh
+sugu --memory 2048 --read logs report.sg
+```
+
+`--memory` takes a whole number of MiB from 1 and can also be less than 512. It is the same with
+machine code and with `--interpret`. A native program is only limited by the machine. Tests have
+64 MiB each, and an app that embeds scripts [sets its own limit](embedding.md#execution-limits).
 
 ### Diagnostics
 
@@ -1559,10 +1574,9 @@ sugu --read logs compare.sg monday.log tuesday.log
 - The size comes first. A file that is too large gives `TooLarge` even if it isn't UTF-8,
   and `NotText` means that the whole file was read.
 - The text counts toward the [memory limit](embedding.md#execution-limits) like a line of
-  input, whether it comes from a folder or from a host. A script has 64 MiB for everything
-  it holds at once, and panics with `out of memory` beyond that. So a script that also
-  splits a file into lines can work with a few megabytes at a time. A native program is only
-  limited by the machine. In a test, the text is the one in the map and takes nothing extra.
+  input, whether it comes from a folder or from a host. A script has
+  [512 MiB](#how-much-memory-a-script-gets) for everything it holds at once, and panics with
+  `out of memory` beyond that. A native program is only limited by the machine. In a test, the text is the one in the map and takes nothing extra.
 - Arguments are always UTF-8, so a program can't be given a file name that isn't. The `�`
   that stands for wrong bytes only finds a file that has `�` in its name.
 
@@ -2108,8 +2122,7 @@ Memory limits depend on how each backend stores values.
   Functions with larger variables share the rest, and can call others only if the stack is
   at least 256 KB.
 - The interpreter keeps calls on the heap, and all active calls may take 64 MB together.
-  Live arrays, maps and computed text share a separate 64 MiB limit, which a host can change with
-  [`set_heap_limit`](embedding.md#execution-limits).
+  Live arrays, maps and computed text have a [limit of their own](#how-much-memory-a-script-gets).
 
 A struct, enum, result or option takes at most 4,096 bytes, and the variables, intermediate values and passed
 arguments of one function at most 65,536. Tests have no such limit. On 64-bit targets, an `Int` takes 4 bytes, a `Float` 8, a `Bool` 1,

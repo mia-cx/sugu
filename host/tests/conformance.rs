@@ -113,13 +113,18 @@ fn tests_directory() -> PathBuf {
 }
 
 fn sugu(args: &[&str]) -> Outcome {
-    outcome(
+    let mut run = outcome(
         Command::new(env!("CARGO_BIN_EXE_sugu"))
             .args(args)
             .current_dir(tests_directory())
             .output()
             .unwrap(),
-    )
+    );
+    // Only a script has this limit, so a native program doesn't name it.
+    if let Some(at) = run.stderr.find("  This script may take ") {
+        run.stderr.truncate(at);
+    }
+    run
 }
 
 fn outcome(output: Output) -> Outcome {
