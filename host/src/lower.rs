@@ -426,7 +426,7 @@ fn lower_function(
         reservations: Vec::new(),
         loops: Vec::new(),
         reached: true,
-        discards: Vec::new(),
+        scratch: Vec::new(),
         temps: Vec::new(),
         moved: BTreeMap::new(),
     };
@@ -566,8 +566,8 @@ struct FnLower<'a> {
     loops: Vec<Around>,
     /// Whether the current statement can run, as far as `always_returns` sees it.
     reached: bool,
-    /// Locals that take results nobody looks at, one for each type.
-    discards: Vec<LocalId>,
+    /// One slot per type for results discarded or reassigned immediately.
+    scratch: Vec<LocalId>,
     /// Temporary owners created in the current statement.
     temps: Vec<LocalId>,
     /// A variable absent here is initialized on every path reaching this point.
@@ -682,6 +682,18 @@ impl<'a> FnLower<'a> {
                     return Err(error(Code::TypeMismatch, value.span, message));
                 }
                 self.moved.remove(&dst);
+                // A call writing its payload directly must not overwrite
+                // an argument, as in slot = next(&mut slot).
+                let rvalue = if matches!(rvalue, Rvalue::Call { .. }) && ty.split_return() {
+                    let fresh = self.scratch(ty.clone());
+                    out.push(Stmt::Assign {
+                        dst: fresh,
+                        value: rvalue,
+                    });
+                    Rvalue::Use(owned(fresh, &ty))
+                } else {
+                    rvalue
+                };
                 out.push(Stmt::Assign { dst, value: rvalue });
             }
             ast::Stmt::If {
@@ -772,11 +784,22 @@ impl<'a> FnLower<'a> {
                 let value = match (value, &self.sig.ret) {
                     (None, None) => None,
                     (Some(value), Some(ret)) => {
+                        let first_temp = self.locals.len();
                         let (operand, ty) = self.value_before(value, false, Some(ret), out)?;
                         if ty != *ret {
                             let message =
                                 format!("`{name}` returns {}, but this value is {}", ret, ty);
                             return Err(error(Code::TypeMismatch, value.span, message));
+                        }
+                        if let Some(Stmt::Assign {
+                            dst,
+                            value: Rvalue::Variant { ok, .. },
+                        }) = out.last()
+                            && *dst >= first_temp
+                            && operand == owned(*dst, &ty)
+                            && ty.split_return()
+                        {
+                            self.locals[*dst].return_failed = Some(!ok);
                         }
                         Some(operand)
                     }
@@ -927,6 +950,7 @@ impl<'a> FnLower<'a> {
         // Earlier argument temporaries still belong to the successful path.
         let ty = Ty::Variant(ret.clone());
         let dst = self.push_local("failure", ty.clone());
+        self.locals[dst].return_failed = ty.split_return().then_some(true);
         let mut failure = vec![Stmt::Assign {
             dst,
             value: Rvalue::Variant {
@@ -1147,7 +1171,7 @@ impl<'a> FnLower<'a> {
         if is_string_call(callee) {
             let (value, ty) = self.string_call(callee, args, span, out)?;
             out.push(Stmt::Assign {
-                dst: self.discard(ty),
+                dst: self.scratch(ty),
                 value,
             });
             return Ok(());
@@ -1155,7 +1179,7 @@ impl<'a> FnLower<'a> {
         if is_array_call(callee) {
             if let Some((value, ty)) = self.array_call(callee, args, span, out)? {
                 Self::discardable(&ty, span)?;
-                let dst = self.discard(ty);
+                let dst = self.scratch(ty);
                 out.push(Stmt::Assign { dst, value });
             }
             return Ok(());
@@ -1186,7 +1210,7 @@ impl<'a> FnLower<'a> {
             .filter(|ty| !matches!(ty, Ty::Int | Ty::Bool));
         out.push(match ignored {
             Some(ty) => Stmt::Assign {
-                dst: self.discard(ty),
+                dst: self.scratch(ty),
                 value: Rvalue::Call {
                     callee: target,
                     args,
@@ -1235,9 +1259,10 @@ impl<'a> FnLower<'a> {
         Ok((Rvalue::Use(owned(dst, &ty)), ty))
     }
 
-    /// Nothing reads these, so calls with the same type of result share one.
-    fn discard(&mut self, ty: Ty) -> LocalId {
-        let known = self.discards.iter().find(|id| self.locals[**id].ty == ty);
+    /// Only the outermost call in a statement may use this slot. The
+    /// statement drops it before the next one can reuse it.
+    fn scratch(&mut self, ty: Ty) -> LocalId {
+        let known = self.scratch.iter().find(|id| self.locals[**id].ty == ty);
         if let Some(id) = known {
             if ty.needs_drop() {
                 self.temps.push(*id);
@@ -1245,7 +1270,7 @@ impl<'a> FnLower<'a> {
             return *id;
         }
         let id = self.temp(ty);
-        self.discards.push(id);
+        self.scratch.push(id);
         id
     }
 
@@ -2377,6 +2402,7 @@ impl<'a> FnLower<'a> {
         self.locals.push(Local {
             name: name.to_string(),
             ty,
+            return_failed: None,
         });
         self.locals.len() - 1
     }

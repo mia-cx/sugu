@@ -142,6 +142,12 @@ impl Ty {
         self.owns_array() || self.has_text()
     }
 
+    /// Native calls return a large variant's tag in a register and write its
+    /// payload directly into a fresh slot in the caller.
+    pub fn split_return(&self) -> bool {
+        matches!(self, Ty::Variant(_)) && self.layout().size() > 2 * size_of::<u64>()
+    }
+
     pub fn owns_array(&self) -> bool {
         match self {
             Ty::Array(_) => true,
@@ -316,6 +322,9 @@ pub struct Local {
     /// Source name, or a description for compiler temporaries.
     pub name: String,
     pub ty: Ty,
+    /// A constructor used only to return. Native code writes its payload
+    /// before releasing the other locals and returns this tag afterwards.
+    pub return_failed: Option<bool>,
 }
 
 /// The function a call runs: one defined in the program, or one the host
@@ -602,6 +611,7 @@ impl Function {
             .zip(modes)
             .map(|(local, mode)| match mode {
                 Some(Mode::Read | Mode::Mut) => POINTER,
+                _ if local.return_failed.is_some() => 0,
                 _ => aligned(local.ty.layout().size()),
             });
         let size = |arg: &Argument| match *arg {
@@ -615,7 +625,14 @@ impl Function {
             Stmt::Assign {
                 dst,
                 value: Rvalue::Call { args, .. },
-            } => args.iter().map(size).sum::<usize>() + result(*dst),
+            } => {
+                let extra = if self.locals[*dst].ty.split_return() {
+                    POINTER
+                } else {
+                    result(*dst)
+                };
+                args.iter().map(size).sum::<usize>() + extra
+            }
             // The native array helper takes the element by value. A constructor
             // or removal into a borrow also has no local to hold that value.
             Stmt::Push { value, .. } => aligned(self.operand_ty(*value).layout().size()),
@@ -625,7 +642,12 @@ impl Function {
             } if self.param_modes.get(*dst) == Some(&Mode::Mut) => result(*dst),
             _ => 0,
         };
-        locals.sum::<usize>() + most_passed(&self.body, &passed)
+        let output = if self.ret.as_ref().is_some_and(Ty::split_return) {
+            POINTER
+        } else {
+            0
+        };
+        output + locals.sum::<usize>() + most_passed(&self.body, &passed)
     }
 
     pub fn operand_ty(&self, operand: Operand) -> Ty {
