@@ -135,6 +135,20 @@ pub extern "C" fn element(rt: &Runtime, handle: usize, index: usize) -> *mut usi
         .map_or(std::ptr::null_mut(), |item| item[0].as_ptr())
 }
 
+/// Check both indices before moving any word, including owned handles.
+pub extern "C" fn swap(rt: &Runtime, handle: usize, a: usize, b: usize) -> usize {
+    let array = &rt.arrays[handle - 1];
+    let width = rt.layouts[array.layout].words.len();
+    let item = |i| array.items.chunks_exact(width).nth(i);
+    let (Some(left), Some(right)) = (item(a), item(b)) else {
+        return 0;
+    };
+    for (x, y) in left.iter().zip(right) {
+        x.swap(y);
+    }
+    1
+}
+
 // The checked element has already been moved into the destination.
 pub extern "C" fn erase(rt: &mut Runtime, handle: usize, index: usize) {
     let array = &mut rt.arrays[handle - 1];
