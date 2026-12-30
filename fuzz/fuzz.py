@@ -38,7 +38,7 @@ class Sugu:
         """The finished process, or None when it took too long or printed too much."""
         return self.start([self.program, *args], seconds)
 
-    def start(self, command, seconds=20):
+    def start(self, command, seconds=20, extra=None):
         def limit():
             resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30))
             resource.setrlimit(resource.RLIMIT_FSIZE, (64 << 20, 64 << 20))
@@ -48,7 +48,7 @@ class Sugu:
         out, err = self.folder / "stdout", self.folder / "stderr"
         with out.open("wb") as stdout, err.open("wb") as stderr:
             try:
-                done = subprocess.run(command, cwd=self.folder, env=self.env, stdin=subprocess.DEVNULL,
+                done = subprocess.run(command, cwd=self.folder, env=self.env | (extra or {}), stdin=subprocess.DEVNULL,
                                       stdout=stdout, stderr=stderr, timeout=seconds, preexec_fn=limit)
             except subprocess.TimeoutExpired:
                 return None
@@ -57,12 +57,26 @@ class Sugu:
         done.stdout, done.stderr = out.read_bytes(), err.read_bytes()
         return done
 
+    def finished(self):
+        """Runs the program that was built last. One that ends normally but leaves memory
+        in use gets the status 1, and says so."""
+        counter, live = self.folder / "live.so", self.folder / "live"
+        if not counter.exists():
+            compiler = self.env.get("CC", "cc")
+            subprocess.run([compiler, "-shared", "-fPIC", "-O1", REPO / "fuzz/live.c", "-o", counter],
+                           env=self.env, check=True)
+        ran = self.start(["./program"], extra={"LD_PRELOAD": str(counter), "SUGU_LIVE": str(live)})
+        if ran and ran.returncode == 0 and (left := live.read_text()) != "0":
+            ran.returncode = 1
+            ran.stderr += f"{left} allocations are still in use\n".encode()
+        return ran
+
     def native(self, path, *options):
         """What a program prints when it is built, or why it wasn't."""
         built = self("build", *options, path, "-o", "program", seconds=60)
         if built is None or built.returncode != 0:
             return b"not built: " + (built.stderr if built else b"took too long or printed too much")
-        ran = self.start(["./program"])
+        ran = self.finished()
         if ran is None:
             return b"took too long or printed too much"
         # A crash after the last line would look like a success.
