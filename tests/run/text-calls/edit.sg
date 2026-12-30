@@ -1,0 +1,12 @@
+export struct Row {
+    label: String
+}
+
+export fn change(row: &mut Row, a: String, b: String) -> String {
+    row.label = "new " + a
+    a = ""
+    if b != a {
+        return b
+    }
+    return "empty"
+}

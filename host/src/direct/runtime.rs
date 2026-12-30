@@ -1,15 +1,39 @@
-//! Native helpers for owned text and print. Handle zero marks an empty slot.
+//! Handle zero marks an empty slot. Literal handles precede the reusable
+//! slots for computed strings and live as long as the program.
 use std::io::{self, Write};
+use sugu::interp::{DEFAULT_HEAP_LIMIT, TEXT_BUFFER_OVERHEAD};
+use sugu::ir::{PANIC_BOUNDARY, PANIC_SLICE};
 
 pub(super) struct Runtime<'a> {
     output: &'a mut dyn Write,
     pub error: Option<io::Error>,
-    strings: Vec<Text>,
+    pub slice_error: Option<&'static str>,
+    pool: Pool<'a>,
     free: Vec<usize>,
+    remaining: usize,
     #[cfg(test)]
     lines: usize,
     #[cfg(test)]
     pub releases: Vec<(String, usize)>,
+}
+
+#[derive(Default)]
+struct Pool<'a> {
+    literals: Vec<&'a str>,
+    strings: Vec<Text>,
+}
+
+impl Pool<'_> {
+    fn get(&self, handle: usize) -> &str {
+        if handle <= self.literals.len() {
+            return self.literals[handle - 1];
+        }
+        &self.strings[handle - self.literals.len() - 1].value
+    }
+
+    fn index(&self, handle: usize) -> Option<usize> {
+        handle.checked_sub(self.literals.len() + 1)
+    }
 }
 
 struct Text {
@@ -22,8 +46,10 @@ impl<'a> Runtime<'a> {
         Self {
             output,
             error: None,
-            strings: Vec::new(),
+            slice_error: None,
+            pool: Pool::default(),
             free: Vec::new(),
+            remaining: DEFAULT_HEAP_LIMIT,
             #[cfg(test)]
             lines: 0,
             #[cfg(test)]
@@ -32,41 +58,127 @@ impl<'a> Runtime<'a> {
     }
 
     pub fn all_released(&self) -> bool {
-        self.strings.len() == self.free.len()
+        self.pool.strings.len() == self.free.len() && self.remaining == DEFAULT_HEAP_LIMIT
+    }
+
+    pub fn literals(&mut self, strings: &'a [std::rc::Rc<str>]) -> usize {
+        let first = self.pool.literals.len() + 1;
+        self.pool.literals.extend(strings.iter().map(AsRef::as_ref));
+        first
+    }
+
+    // Check the budget before copying, while the old destination is still live.
+    fn allocate(&self, len: usize) -> Option<String> {
+        self.remaining.checked_sub(cost(len))?;
+        let mut value = String::new();
+        value.try_reserve_exact(len).ok()?;
+        Some(value)
+    }
+
+    // The next instruction sequence installs the first owning reference.
+    fn install(&mut self, value: String) -> usize {
+        self.remaining -= cost(value.len());
+        let text = Text {
+            value,
+            references: 0,
+        };
+        let index = if let Some(index) = self.free.pop() {
+            self.pool.strings[index] = text;
+            index
+        } else {
+            self.pool.strings.push(text);
+            self.pool.strings.len() - 1
+        };
+        self.pool.literals.len() + index + 1
     }
 }
 
-/// The next instruction sequence installs the first owning reference.
-pub(super) extern "C" fn from_int(rt: &mut Runtime, value: usize) -> usize {
-    let text = Text {
-        value: (value as i32).to_string(),
-        references: 0,
-    };
-    if let Some(handle) = rt.free.pop() {
-        rt.strings[handle - 1] = text;
-        return handle;
+fn cost(len: usize) -> usize {
+    if len == 0 {
+        0
+    } else {
+        len + TEXT_BUFFER_OVERHEAD
     }
-    rt.strings.push(text);
-    rt.strings.len()
+}
+
+pub(super) extern "C" fn retain(rt: &mut Runtime, handle: usize) {
+    if let Some(index) = rt.pool.index(handle) {
+        rt.pool.strings[index].references += 1;
+    }
 }
 
 /// Both assignment and cleanup go through here. Retain before releasing
 /// because the new value may also be the old one.
 pub(super) extern "C" fn assign(rt: &mut Runtime, slot: &mut usize, next: usize) {
-    if next != 0 {
-        rt.strings[next - 1].references += 1;
-    }
+    retain(rt, next);
     let old = std::mem::replace(slot, next);
-    if old != 0 {
-        let text = &mut rt.strings[old - 1];
+    if let Some(index) = rt.pool.index(old) {
+        let text = &mut rt.pool.strings[index];
         text.references -= 1;
         if text.references == 0 {
             #[cfg(test)]
             rt.releases.push((text.value.clone(), rt.lines));
+            rt.remaining += cost(text.value.len());
             text.value = String::new();
-            rt.free.push(old);
+            rt.free.push(index);
         }
     }
+}
+
+pub(super) extern "C" fn from_int(rt: &mut Runtime, n: usize) -> usize {
+    let value = (n as i32).to_string();
+    if cost(value.len()) > rt.remaining {
+        return 0;
+    }
+    rt.install(value)
+}
+
+pub(super) extern "C" fn len(rt: &Runtime, handle: usize) -> usize {
+    rt.pool.get(handle).len()
+}
+
+pub(super) extern "C" fn equal(rt: &Runtime, a: usize, b: usize) -> usize {
+    (rt.pool.get(a) == rt.pool.get(b)).into()
+}
+
+pub(super) extern "C" fn concat(rt: &mut Runtime, a: usize, b: usize) -> usize {
+    let (a, b) = (rt.pool.get(a), rt.pool.get(b));
+    let Some(mut out) = rt.allocate(a.len() + b.len()) else {
+        return 0;
+    };
+    out.push_str(a);
+    out.push_str(b);
+    rt.install(out)
+}
+
+pub(super) extern "C" fn byte_at(
+    rt: &Runtime,
+    s: usize,
+    index: usize,
+    dst: &mut std::mem::MaybeUninit<usize>,
+) -> usize {
+    let Some(&byte) = rt.pool.get(s).as_bytes().get(index) else {
+        return 0;
+    };
+    dst.write(byte.into());
+    1
+}
+
+pub(super) extern "C" fn slice(rt: &mut Runtime, s: usize, start: usize, end: usize) -> usize {
+    let text = rt.pool.get(s);
+    let Some(part) = text.get(start..end) else {
+        rt.slice_error = Some(if start > end || end > text.len() {
+            PANIC_SLICE
+        } else {
+            PANIC_BOUNDARY
+        });
+        return 0;
+    };
+    let Some(mut out) = rt.allocate(part.len()) else {
+        return 0;
+    };
+    out.push_str(part);
+    rt.install(out)
 }
 
 pub(super) const INT: u32 = 0;
@@ -77,7 +189,7 @@ pub(super) const BOOL: u32 = 2;
 pub(super) extern "C" fn print(rt: &mut Runtime, value: usize, kind: u32, last: usize) -> usize {
     let result = match kind {
         INT => write!(rt.output, "{}", value as i32),
-        TEXT => rt.output.write_all(rt.strings[value - 1].value.as_bytes()),
+        TEXT => rt.output.write_all(rt.pool.get(value).as_bytes()),
         BOOL => rt
             .output
             .write_all(if value == 0 { b"false" } else { b"true" }),
