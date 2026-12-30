@@ -52,7 +52,18 @@ fn success(output: &Output) {
 
 #[test]
 fn programs_in_the_agent_reference_check_and_pass_their_tests() {
-    let guide = include_str!("../../docs/for-agents.md");
+    let guide = Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .arg("guide")
+        .output()
+        .unwrap();
+    success(&guide);
+    let guide = String::from_utf8(guide.stdout).unwrap();
+    assert_eq!(guide, include_str!("../../docs/for-agents.md"));
+    // Its readers may have nothing but this text.
+    assert!(
+        !guide.replace("](https://", "").contains("]("),
+        "a relative link"
+    );
     let mut programs = guide.split("```sugu\n").skip(1).peekable();
     assert!(programs.peek().is_some(), "no Sugu programs in the guide");
     for program in programs {
@@ -100,7 +111,7 @@ fn commands_accept_paths_with_spaces() {
 #[test]
 fn help_and_version_reject_extra_arguments_as_usage_errors() {
     // Proves valid commands with extra arguments remain recognizable in diagnostics.
-    for command in ["help", "-h", "--help", "--version", "-V"] {
+    for command in ["help", "-h", "--help", "guide", "--version", "-V"] {
         let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
             .args([command, "extra"])
             .output()
@@ -116,7 +127,7 @@ fn help_and_version_reject_extra_arguments_as_usage_errors() {
 #[test]
 fn help_and_version_report_output_failure_without_panicking() {
     // Proves an unwritable output stream is an ordinary error for informational commands.
-    for command in ["help", "--version"] {
+    for command in ["help", "guide", "--version"] {
         let full = fs::OpenOptions::new()
             .write(true)
             .open("/dev/full")

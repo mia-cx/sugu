@@ -35,6 +35,7 @@ Usage:
   sugu interface std          print what the standard library offers
   sugu emit c PATH            print the generated C to stdout
   sugu build PATH -o OUTPUT   compile a program to a native executable
+  sugu guide                  print a short guide to the language, with examples
   sugu help                   show this help
   sugu --version              show the version
 
@@ -117,6 +118,7 @@ enum Cli {
         reuse: bool,
         no_alloc: bool,
     },
+    Guide,
     Help,
     Version,
 }
@@ -147,6 +149,7 @@ fn execute(args: &[OsString]) -> ExitCode {
     };
     match cli {
         Cli::Help => write_stdout(format!("{USAGE}\n").as_bytes()),
+        Cli::Guide => write_stdout(include_bytes!("../../docs/for-agents.md")),
         Cli::Version => write_stdout(format!("sugu {}\n", env!("CARGO_PKG_VERSION")).as_bytes()),
         Cli::Check {
             source,
@@ -223,8 +226,9 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
         // For tests and comparisons, so the usage doesn't mention it.
         Some("direct") => parse_run(&rest, Lane::Direct),
         Some("help" | "-h" | "--help") if rest.is_empty() => Ok(Cli::Help),
+        Some("guide") if rest.is_empty() => Ok(Cli::Guide),
         Some("--version" | "-V") if rest.is_empty() => Ok(Cli::Version),
-        Some("help" | "-h" | "--help" | "--version" | "-V") => Err(format!(
+        Some("help" | "-h" | "--help" | "guide" | "--version" | "-V") => Err(format!(
             "`{}` takes no arguments",
             command.to_string_lossy()
         )),

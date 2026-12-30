@@ -6,6 +6,7 @@ on:
     paths:
       - .github/workflows/web-test.yml
       - apps/web/**
+      - docs/for-agents.md
       - host/**
       - Cargo.*
       - rust-toolchain.toml

@@ -29,6 +29,7 @@ sugu interface PATH|MODULE      print what a file or package exports
 sugu emit c PATH                check, then print the generated C to stdout
 sugu build PATH -o OUTPUT       check, generate C, and compile it to a native executable
                                 (--no-cache compiles every module again)
+sugu guide                      print a short guide to the language, with examples
 sugu help                       print usage (also -h, --help)
 sugu --version                  print the version (also -V)
 ```
