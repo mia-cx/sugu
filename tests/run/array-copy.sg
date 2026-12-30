@@ -1,0 +1,17 @@
+struct Label {
+    name: String
+    active: Bool
+}
+
+fn main() {
+    let rows = [[Label(name: "red", active: true)]]
+    let copy = Array#copy(&rows[0])
+    copy = Array#copy(&copy)
+    copy[0].active = false
+    rows[0][0].name = "blue"
+    print(rows[0][0].name, rows[0][0].active, copy[0].name, copy[0].active)
+    Array#remove(&mut copy, 0)
+    let empty = Array#copy(&copy)
+    Array#push(&mut empty, rows[0][0])
+    print(Array#len(&copy), empty[0].name)
+}

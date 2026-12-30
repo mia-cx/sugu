@@ -39,6 +39,42 @@ fn drain(first: Bool) {
 }
 
 #[test]
+fn copying_an_array_costs_storage_and_fuel_even_when_discarded() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            r#"fn copies() {
+    let xs: Array<Int> = []
+    while Array#len(&xs) < 64 { Array#push(&mut xs, 0) }
+    let n = 0
+    while n < 100 {
+        Array#copy(&xs)
+        n = n + 1
+    }
+}"#,
+        )
+        .unwrap();
+    let one = 64 * size_of::<sugu::interp::Value>();
+    runtime.set_heap_limit(one);
+    assert!(matches!(
+        runtime.call(&script, "copies", &[]),
+        Err(CallError::Panic {
+            message: "out of memory",
+            span: Span { line: 6, .. },
+            ..
+        })
+    ));
+    runtime.set_heap_limit(2 * one);
+    runtime.set_fuel(4000);
+    assert!(matches!(
+        runtime.call(&script, "copies", &[]),
+        Err(CallError::OutOfFuel)
+    ));
+    runtime.set_fuel(10000);
+    assert_eq!(runtime.call(&script, "copies", &[]).unwrap(), None);
+}
+
+#[test]
 fn live_arrays_share_a_budget_and_every_exit_returns_it() {
     let mut runtime = Runtime::new();
     let source = include_str!("../../tests/run/array-cleanup.sg");

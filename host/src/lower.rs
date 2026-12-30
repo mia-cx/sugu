@@ -1367,7 +1367,7 @@ impl<'a> FnLower<'a> {
     ) -> LResult<Option<(Rvalue, Ty)>> {
         let name = callee.name.as_str();
         let mode = match name {
-            "len" => Mode::Read,
+            "len" | "copy" => Mode::Read,
             "push" | "remove" => Mode::Mut,
             _ => {
                 return Err(error(
@@ -1396,6 +1396,13 @@ impl<'a> FnLower<'a> {
                 format!("expected an array, found {ty}"),
             ));
         };
+        if name == "copy" && item.move_only() {
+            return Err(error(
+                Code::InvalidMove,
+                span,
+                format!("cannot copy {ty} because each {item} has a single owner"),
+            ));
+        }
         let mut params = vec![("array".into(), ty.clone())];
         if name == "push" {
             params.push(("value".into(), (**item).clone()));
@@ -1411,6 +1418,7 @@ impl<'a> FnLower<'a> {
         let span = Offset::between(self.origin, span);
         Ok(match name {
             "len" => Some((Rvalue::Len(place), Ty::Int)),
+            "copy" => Some((Rvalue::CopyArray { place, span }, ty)),
             "push" => {
                 out.push(Stmt::Push {
                     place,

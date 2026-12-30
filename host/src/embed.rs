@@ -130,7 +130,8 @@ impl Runtime {
     /// Sets the fuel each later call starts with. A call fails with
     /// [`CallError::OutOfFuel`] before a step it cannot afford. Each IR
     /// statement and loop iteration costs one unit. Removing an element
-    /// costs one more per group of up to 64 elements shifted.
+    /// costs one more per group of up to 64 elements shifted. Copying an
+    /// array costs one more per element and per field, including nested fields.
     pub fn set_fuel(&mut self, fuel: u64) {
         self.fuel = fuel;
     }

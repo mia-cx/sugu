@@ -304,6 +304,10 @@ pub enum Rvalue {
     Use(Operand),
     EmptyArray(Ty, Offset),
     Len(Place),
+    CopyArray {
+        place: Place,
+        span: Offset,
+    },
     Remove {
         place: Place,
         index: Operand,
@@ -415,6 +419,7 @@ impl Function {
             // when the callee never owns a local array.
             Stmt::Assign { dst, value } if self.locals[*dst].ty.needs_drop() => Some(match value {
                 Rvalue::EmptyArray(_, span)
+                | Rvalue::CopyArray { span, .. }
                 | Rvalue::Call { span, .. }
                 | Rvalue::Remove { span, .. } => span.at(self.origin),
                 _ => self.origin,

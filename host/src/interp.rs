@@ -72,22 +72,46 @@ impl Drop for Array {
 }
 
 impl Array {
+    /// Both growth and an explicit copy start with a full buffer.
+    fn reserve(&mut self, next: usize, span: Span) -> Result<(), Trap> {
+        let cap = self.items.capacity();
+        let failed = || panic(PANIC_MEMORY, span);
+        if cap >= next || next - cap > self.remaining.get() / self.item_bytes {
+            return Err(failed());
+        }
+        self.items
+            .try_reserve_exact(next - cap)
+            .map_err(|_| failed())?;
+        self.remaining
+            .set(self.remaining.get() - (self.items.capacity() - cap) * self.item_bytes);
+        Ok(())
+    }
+
     fn push(&mut self, value: Value, span: Span) -> Result<(), Trap> {
         if self.items.len() == self.items.capacity() {
-            let cap = self.items.capacity();
-            let next = (cap * 2).clamp(1, i32::MAX as usize);
-            let failed = || panic(PANIC_MEMORY, span);
-            if cap >= next || next - cap > self.remaining.get() / self.item_bytes {
-                return Err(failed());
-            }
-            self.items
-                .try_reserve_exact(next - cap)
-                .map_err(|_| failed())?;
-            self.remaining
-                .set(self.remaining.get() - (self.items.capacity() - cap) * self.item_bytes);
+            self.reserve(
+                (self.items.capacity() * 2).clamp(1, i32::MAX as usize),
+                span,
+            )?;
         }
         self.items.push(value);
         Ok(())
+    }
+
+    fn duplicate(&self, fuel: &mut Option<u64>, span: Span) -> Result<Self, Trap> {
+        let mut copy = Self {
+            items: Vec::new(),
+            remaining: self.remaining.clone(),
+            item_bytes: self.item_bytes,
+        };
+        if !self.items.is_empty() {
+            // Copyable structs clone every field, including nested fields.
+            let values = self.items.len() * (self.item_bytes / size_of::<Value>());
+            spend(fuel, values as u64)?;
+            copy.reserve(self.items.len(), span)?;
+            copy.items.extend_from_slice(&self.items);
+        }
+        Ok(copy)
     }
 }
 
@@ -99,8 +123,8 @@ pub struct Env<'e> {
     /// Receives `print` output.
     pub out: &'e mut dyn Write,
     pub host: &'e mut HostCall<'e>,
-    /// Work budget for statements, loop iterations and shifts during
-    /// array removal. `None` is unlimited.
+    /// Work budget for statements, loops, array copies and shifts during
+    /// removal. `None` is unlimited.
     pub fuel: Option<u64>,
     pub heap_limit: usize,
 }
@@ -470,6 +494,14 @@ impl<'a> Interp<'a, '_> {
                             remaining: self.remaining.clone(),
                             item_bytes: memory(item),
                         })),
+                        Rvalue::CopyArray { place, span } => {
+                            let Value::Array(array) = locals.project(place, origin)? else {
+                                unreachable!()
+                            };
+                            Value::Array(Box::new(
+                                array.duplicate(&mut self.env.fuel, span.at(origin))?,
+                            ))
+                        }
                         Rvalue::Remove { place, index, span } => {
                             let index = int(&read(locals, *index)) as usize;
                             let path = locals.indices(place, origin)?;
@@ -678,7 +710,9 @@ fn spend(fuel: &mut Option<u64>, cost: u64) -> Result<(), Trap> {
 fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
     Ok(match rvalue {
         Rvalue::Use(_) | Rvalue::Struct { .. } => unreachable!("assignments consume their inputs"),
-        Rvalue::EmptyArray(..) | Rvalue::Remove { .. } => unreachable!("handled during assignment"),
+        Rvalue::EmptyArray(..) | Rvalue::CopyArray { .. } | Rvalue::Remove { .. } => {
+            unreachable!("handled during assignment")
+        }
         Rvalue::Len(place) => {
             let Value::Array(array) = locals.project(place, origin)? else {
                 unreachable!()
