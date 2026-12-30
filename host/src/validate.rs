@@ -182,8 +182,10 @@ impl Checker<'_> {
                 self.block(else_body, loop_depth)
             }
             Stmt::Loop(body) => self.block(body, loop_depth + 1),
-            Stmt::Break if loop_depth == 0 => Err("`break` outside a loop".into()),
-            Stmt::Break => Ok(()),
+            Stmt::Break | Stmt::Continue if loop_depth == 0 => {
+                Err("`break` or `continue` outside a loop".into())
+            }
+            Stmt::Break | Stmt::Continue => Ok(()),
             Stmt::Return(value) => match (value, self.function.ret.clone()) {
                 (None, None) => Ok(()),
                 (Some(value), Some(ret)) => expect(ret, self.operand(*value)?, "return value"),
@@ -481,7 +483,8 @@ fn returns(stmts: &[Stmt]) -> bool {
         | Stmt::Call { .. }
         | Stmt::Print(_)
         | Stmt::Loop(_)
-        | Stmt::Break => false,
+        | Stmt::Break
+        | Stmt::Continue => false,
     })
 }
 

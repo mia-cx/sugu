@@ -424,6 +424,7 @@ fn lower_function(
         locals: Vec::new(),
         scopes: vec![Vec::new()],
         reservations: Vec::new(),
+        loops: Vec::new(),
         discards: Vec::new(),
         temps: Vec::new(),
         moved: BTreeMap::new(),
@@ -461,11 +462,13 @@ fn lower_function(
     Ok(function)
 }
 
-/// A structural check: a block returns when it contains a `return`, or an
+/// A structural check: nothing after these statements in the same block runs.
+/// `break` and `continue` only stand in loops, which never count, so for a whole
+/// function this means that it returns: a block returns when it contains a `return`, or an
 /// `if` whose branches both return. Loops never count.
 fn always_returns(stmts: &[ast::Stmt]) -> bool {
     stmts.iter().any(|stmt| match stmt {
-        ast::Stmt::Return { .. } => true,
+        ast::Stmt::Return { .. } | ast::Stmt::Break(_) | ast::Stmt::Continue(_) => true,
         ast::Stmt::Match { arms, .. } => arms.iter().all(|arm| always_returns(&arm.body)),
         ast::Stmt::If {
             then_body,
@@ -493,7 +496,11 @@ fn checks_something(stmts: &[ast::Stmt]) -> bool {
             ..
         } => checks_something(then_body) || checks_something(else_body),
         ast::Stmt::While { body, .. } | ast::Stmt::For { body, .. } => checks_something(body),
-        ast::Stmt::Let { .. } | ast::Stmt::Assign { .. } | ast::Stmt::Return { .. } => false,
+        ast::Stmt::Let { .. }
+        | ast::Stmt::Assign { .. }
+        | ast::Stmt::Break(_)
+        | ast::Stmt::Continue(_)
+        | ast::Stmt::Return { .. } => false,
     })
 }
 
@@ -529,6 +536,16 @@ struct Reservation {
     by_loop: bool,
 }
 
+/// A loop around the current statement.
+struct Around {
+    /// How many scopes were open before it. `break` and `continue` leave the others.
+    scopes: usize,
+    /// What was moved when its first round began.
+    entry: BTreeMap<LocalId, Span>,
+    /// What was moved at any `break`, without variables of the loop itself.
+    broken: BTreeMap<LocalId, Span>,
+}
+
 struct FnLower<'a> {
     /// Whether this is a test, where `expect` may be used.
     test: bool,
@@ -544,6 +561,8 @@ struct FnLower<'a> {
     /// Arrays of the loops around this point, and borrows in arguments already
     /// evaluated, including enclosing calls.
     reservations: Vec<Reservation>,
+    /// Innermost last.
+    loops: Vec<Around>,
     /// Locals that take results nobody looks at, one for each type.
     discards: Vec<LocalId>,
     /// Temporary owners created in the current statement.
@@ -554,7 +573,12 @@ struct FnLower<'a> {
 
 impl<'a> FnLower<'a> {
     fn release_owners(&self, out: &mut Vec<Stmt>, returned: Option<Operand>) {
-        for (_, named) in self.scopes.iter().flatten().rev() {
+        self.release_scopes(0, out, returned);
+    }
+
+    /// Releases what the scopes from `first` on own.
+    fn release_scopes(&self, first: usize, out: &mut Vec<Stmt>, returned: Option<Operand>) {
+        for (_, named) in self.scopes[first..].iter().flatten().rev() {
             let id = named.place.root;
             if named.lent.is_empty()
                 && named.ty.needs_drop()
@@ -695,7 +719,7 @@ impl<'a> FnLower<'a> {
             ast::Stmt::While { cond, body } => {
                 // The condition is lowered inside the loop so it reruns before
                 // every iteration.
-                let entry = self.moved.clone();
+                self.enter_loop();
                 let mut looped = Vec::new();
                 let cond = self.condition(cond, "while", &mut looped)?;
                 let exit = self.moved.clone();
@@ -705,9 +729,8 @@ impl<'a> FnLower<'a> {
                     else_body: vec![Stmt::Break],
                 });
                 looped.extend(self.block(body)?);
-                self.ready_again(&entry, body)?;
                 // A loop may stop at the very first condition.
-                self.moved = exit;
+                self.leave_loop(exit, body)?;
                 out.push(Stmt::Loop(looped));
             }
             ast::Stmt::For {
@@ -716,6 +739,24 @@ impl<'a> FnLower<'a> {
                 over,
                 body,
             } => self.count(name, *span, over, body, out)?,
+            ast::Stmt::Break(span) | ast::Stmt::Continue(span) => {
+                let leaves = matches!(stmt, ast::Stmt::Break(_));
+                let word = if leaves { "break" } else { "continue" };
+                let Some(around) = self.loops.last() else {
+                    let message = format!("`{word}` only works inside a loop");
+                    return Err(error(Code::UnexpectedToken, *span, message));
+                };
+                let scopes = around.scopes;
+                self.release_scopes(scopes, out, None);
+                let moved = self.moved_before(scopes);
+                if leaves {
+                    self.loops.last_mut().unwrap().broken.extend(moved);
+                    out.push(Stmt::Break);
+                } else {
+                    self.ready_again(&moved)?;
+                    out.push(Stmt::Continue);
+                }
+            }
             ast::Stmt::Return { span, value } => {
                 let name = self.name;
                 let value = match (value, &self.sig.ret) {
@@ -963,6 +1004,7 @@ impl<'a> FnLower<'a> {
         self.finish_temps(out, None);
 
         let entry = self.moved.clone();
+        self.enter_loop();
         let cond = self.temp(Ty::Bool);
         let at = Offset::between(self.origin, span);
         let binary = |op, rhs| Rvalue::Binary {
@@ -1019,9 +1061,8 @@ impl<'a> FnLower<'a> {
         if matches!(over, ast::Over::Array(_)) {
             self.reservations.pop();
         }
-        self.ready_again(&entry, body)?;
         // There may be nothing to run over.
-        self.moved = entry;
+        self.leave_loop(entry, body)?;
         out.push(Stmt::Loop(looped));
         Ok(())
     }
@@ -1035,12 +1076,39 @@ impl<'a> FnLower<'a> {
         Ok(())
     }
 
-    /// What had a value before a loop needs one at the end of its body as well.
-    fn ready_again(&self, entry: &BTreeMap<LocalId, Span>, body: &[ast::Stmt]) -> LResult<()> {
-        let lost = self.moved.iter().find(|(id, _)| !entry.contains_key(id));
-        if let Some((&id, &at)) = lost
-            && !always_returns(body)
-        {
+    fn enter_loop(&mut self) {
+        self.loops.push(Around {
+            scopes: self.scopes.len(),
+            entry: self.moved.clone(),
+            broken: BTreeMap::new(),
+        });
+    }
+
+    /// `done` is what was moved when the loop ends by itself.
+    fn leave_loop(&mut self, done: BTreeMap<LocalId, Span>, body: &[ast::Stmt]) -> LResult<()> {
+        if !always_returns(body) {
+            self.ready_again(&self.moved)?;
+        }
+        self.moved = done;
+        self.moved.extend(self.loops.pop().unwrap().broken);
+        Ok(())
+    }
+
+    /// What was moved, without the variables of the scopes from `first` on.
+    fn moved_before(&self, first: usize) -> BTreeMap<LocalId, Span> {
+        let mut moved = self.moved.clone();
+        for (_, named) in self.scopes[first..].iter().flatten() {
+            if named.lent.is_empty() {
+                moved.remove(&named.place.root);
+            }
+        }
+        moved
+    }
+
+    /// What had a value before the innermost loop needs one again for its next round.
+    fn ready_again(&self, moved: &BTreeMap<LocalId, Span>) -> LResult<()> {
+        let entry = &self.loops.last().unwrap().entry;
+        if let Some((&id, &at)) = moved.iter().find(|(id, _)| !entry.contains_key(id)) {
             let name = &self.locals[id].name;
             let message = format!("assign a new value to `{name}` before the next iteration");
             return Err(error(Code::MovedValue, at, message));

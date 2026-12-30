@@ -797,6 +797,7 @@ impl Emitter<'_> {
                 self.line(depth, "}");
             }
             Stmt::Break => self.line(depth, "break;"),
+            Stmt::Continue => self.line(depth, "continue;"),
             Stmt::Return(None) => self.line(depth, "return;"),
             Stmt::Return(Some(value)) => {
                 // An owned result transfers its reference. A borrowed

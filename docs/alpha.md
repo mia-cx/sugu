@@ -142,15 +142,15 @@ also reports at most one body error per function, in source order.
   (see [Statement ends](#statement-ends)).
 - Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. Identifiers are ASCII only;
   non-ASCII text may appear only in strings and comments.
-- Keywords: `import export struct move fn let if else while for in return true false and or not try match None`.
+- Keywords: `import export struct move fn let if else while for in return break continue true false and or not try match None`.
 - Reserved words, rejected wherever they appear with "this alpha does not
-  support": `enum break continue async await region
-  trait`. The word `mut` is reserved for use after `&`.
+  support": `enum async await region trait`. The word `mut` is reserved for use after `&`.
 
 ### Statement ends
 
 A newline ends a statement when it follows a token that can end one: an
-identifier, an integer or string literal, `true`, `false`, `None`, `return`, `)`, `]` or `}`.
+identifier, an integer or string literal, `true`, `false`, `None`, `return`, `break`,
+`continue`, `)`, `]` or `}`.
 Newlines inside parentheses or square brackets never end a statement, so argument and parameter
 lists may span lines. Other newlines are ignored, so a line ending in `+`, `,`,
 `(`, `{`, or `=` continues on the next line.
@@ -522,7 +522,7 @@ type      = [ IDENT "::" ] IDENT | "Array" "<" type ">" | "Result" "<" type "," 
           | "Option" "<" type ">" ;
 
 block     = "{" { stmt END } "}" ;          (* END: a statement-ending newline, or before "}" *)
-stmt      = let | assign | if | while | for | match | return | expr ;
+stmt      = let | assign | if | while | for | match | return | "break" | "continue" | expr ;
 match     = "match" expr "{" arm END arm END "}" ;
 arm       = ( ( "Ok" | "Err" | "Some" ) "(" IDENT ")" | "None" ) "=>" ( stmt | block ) ;
 let       = "let" IDENT [ ":" type ] "=" expr ;
@@ -702,6 +702,11 @@ fn main() {
 - `for x in &xs` runs its body once for each element of an array, in order, and
   `for x in &mut xs` also lets the body change them. See
   [loops over arrays](#loops-over-arrays).
+- `break` leaves the innermost loop, and `continue` goes on with its next round. In a
+  `for` loop the counter or element still moves on. Both release what the blocks they
+  leave own. A variable that was moved on the way to a `break` counts as moved after the
+  loop, and before a `continue` it needs a new value like at the end of the body.
+  Neither takes a value or a label.
 - `return value` returns from a function with a return type; `return` alone
   returns from a function without one. A function with a return type must
   return on every path. The check is structural: a path returns when it ends
@@ -865,8 +870,7 @@ API.
 
 ## Not in this alpha
 
-User-defined enums, maps, explicit `panic`,
-`break`, `continue`, default arguments, `I64`, `U8`,
+User-defined enums, maps, explicit `panic`, default arguments, `I64`, `U8`,
 floats, barrel modules, inline paths such as `net::http#listen()`, regions, resources,
 closures, generics, async, the JavaScript backend, and token, AST, or IR dumps.
 Each is rejected with a diagnostic where the lexer or parser can recognize it.

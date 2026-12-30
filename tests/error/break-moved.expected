@@ -1,0 +1,3 @@
+status 1
+--- stderr
+{program}:15:9: error: `tile` may have been moved on line 11. Assign a new value before using it

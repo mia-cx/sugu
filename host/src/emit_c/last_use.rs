@@ -48,7 +48,7 @@ impl Transfers {
                     state.fill(Use::Live);
                     self.block(f, body, state);
                 }
-                Stmt::Break => state.fill(Use::Live),
+                Stmt::Break | Stmt::Continue => state.fill(Use::Live),
                 Stmt::Return(value) => {
                     state.fill(Use::Dead);
                     if let Some(op) = value {
