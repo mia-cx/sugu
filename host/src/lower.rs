@@ -1060,6 +1060,7 @@ impl<'a> FnLower<'a> {
         let function = Function {
             exported: decl.export.is_some(),
             origin: decl.span,
+            stands_for_readers: false,
             param_modes: sig.modes.clone(),
             locals: self.locals,
             callees: self.callees,

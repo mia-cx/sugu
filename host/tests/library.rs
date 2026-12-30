@@ -66,6 +66,76 @@ fn every_module_passes_its_tests_and_ships() {
     }
 }
 
+/// All decoders in a module share their readers, which can't tell whose turn it is.
+#[test]
+fn running_out_of_memory_names_the_decoder_that_runs() {
+    let fields: String = (0..16).map(|i| format!("f{i}: Option<String>\n")).collect();
+    // Small as text, and large as rows.
+    let source = format!(
+        r#"
+import std::json
+struct Row {{
+    {fields}
+}}
+fn number(text: String) -> Result<Int, json::Error> {{ return json#decode(text) }}
+fn some(text: String) -> Result<Array<Row>, json::Error> {{ return json#decode(text) }}
+fn more(text: String) -> Result<Array<Row>, json::Error> {{ return json#decode(text) }}
+fn size(rows: Result<Array<Row>, json::Error>) -> Int {{
+    match move rows {{
+        Ok(all) => return Array#len(&all)
+        Err(e) => return e.at
+    }}
+}}
+fn main(args: Array<String>) {{
+    let parts: Array<String> = []
+    for i in 0..100000 {{ Array#push(&mut parts, "{{}}") }}
+    let text = "[" + String#join(&parts, ",") + "]"
+    print(size(some("[]")), size(more("[{{}}]")), size(some("x")))
+    if Array#len(&args) == 0 {{ print(size(some(text))) }} else {{ print(size(more(text))) }}
+}}
+"#
+    );
+    let dir = Folder::new("places", &[("a.sg", &source)]);
+    let place = |name: &str| {
+        let (line, text) = source
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.starts_with(&format!("fn {name}(")))
+            .unwrap();
+        format!("{}:{}", line + 1, text.find("json#decode").unwrap() + 1)
+    };
+    let stops = |output: Output, name: &str| {
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.stdout, b"0 1 0\n", "{text}");
+        let mut lines = text.lines();
+        assert_eq!(lines.next(), Some("panic: out of memory"));
+        let expected = format!("a.sg:{}", place(name));
+        assert!(lines.next().unwrap().ends_with(&expected), "{text}");
+    };
+    let native = cfg!(target_os = "linux") && {
+        let built = dir.sugu(&["build", "a.sg", "-o", "a"]);
+        assert!(built.status.success(), "{built:?}");
+        true
+    };
+    for (name, given) in [("some", &[][..]), ("more", &["x"])] {
+        for lane in ["run", "--interpret"] {
+            let command = if lane == "run" {
+                &["run"][..]
+            } else {
+                &["run", lane]
+            };
+            let limit = ["--memory", "24", "a.sg"];
+            stops(dir.sugu(&[command, &limit, given].concat()), name);
+        }
+        if native {
+            let script = format!("ulimit -v 24000 && exec ./a {}", given.join(" "));
+            let mut shell = Command::new("sh");
+            let output = shell.current_dir(&dir.0).args(["-c", &script]).output();
+            stops(output.unwrap(), name);
+        }
+    }
+}
+
 #[cfg(generator)]
 #[test]
 fn wide_json_rows_run_as_machine_code() {

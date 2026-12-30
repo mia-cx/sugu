@@ -22,6 +22,8 @@ pub(super) struct Runtime<'a> {
     wrote: [String; 2],
     pub error: Option<io::Error>,
     pub message: Option<&'static str>,
+    /// The number of a trap at the running `json#decode`, for a panic in a shared reader.
+    site: usize,
     pool: Pool,
     free: Vec<usize>,
     arrays: Vec<array::Array>,
@@ -67,6 +69,7 @@ impl<'a> Runtime<'a> {
             wrote: Default::default(),
             error: None,
             message: None,
+            site: 0,
             pool: Pool::default(),
             free: Vec::new(),
             arrays: Vec::new(),
@@ -79,6 +82,15 @@ impl<'a> Runtime<'a> {
             #[cfg(test)]
             releases: Vec::new(),
         }
+    }
+
+    /// The trap with this number, which stands at the running decoder if it has no place.
+    pub fn trap(&self, traps: &[super::Site], number: usize) -> super::Site {
+        let (module, mut span, message) = traps[number - 1].clone();
+        if span.line == 0 {
+            span = traps[self.site - 1].1;
+        }
+        (module, span, message)
     }
 
     pub fn all_released(&self, heap_limit: usize) -> bool {
@@ -238,6 +250,10 @@ pub(super) const INT: u32 = 0;
 pub(super) const TEXT: u32 = 1;
 pub(super) const BOOL: u32 = 2;
 pub(super) const FLOAT: u32 = 3;
+pub extern "C" fn site(rt: &mut Runtime, id: usize) {
+    rt.site = id;
+}
+
 /// Added to the kind for `printError`.
 pub(super) const ERROR: u32 = 4;
 
