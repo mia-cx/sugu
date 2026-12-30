@@ -1,4 +1,4 @@
-"""Random programs with text, structs, arrays, results, borrows and moves, against a model of docs/alpha.md.
+"""Random programs with text, structs, arrays, results, options, borrows and moves, against a model of docs/alpha.md.
 
 The model was written from that document alone. It decides which programs break a rule
 and what the others print. Nothing here may be copied from the compiler, or both could
@@ -14,7 +14,7 @@ An expression is a tuple that starts with its kind:
     ("math", left, right, operator)
     ("plus", left, right)            two strings joined
     ("minus", expression, n)
-    ("wrap", "Ok" or "Err", type, expression)
+    ("wrap", "Ok", "Err" or "Some", type, expression), or ("wrap", "None", type, None)
     ("try", expression)
     ("call", function, [(parameter, mode, expression or place)], named)
     ("move", name)
@@ -40,16 +40,18 @@ STRUCTS = {
     "Label": [("text", "String"), ("n", "Int")],
     # Large enough that a copy too many shows on the stack.
     "Wide": [("one", "Label"), ("line", "Line"), ("two", "Label"), ("three", "Label")],
-    "Tried": [("n", "Int"), ("last", "Result<Int, String>")],
+    "Tried": [("n", "Int"), ("last", "Result<Int, String>"), ("maybe", "Option<Label>")],
     "Page": [("title", "String"), ("lines", "Array<String>"), ("label", "Label")],
 }
 # Most have the same error type, so `try` can pass a failure from one to another.
 RESULTS = ["Result<Int, String>", "Result<Label, String>", "Result<Tile, String>", "Result<Array<Int>, String>",
            "Result<String, Label>", "Result<Int, Tile>"]
-ARRAYS = ["Array<Result<Label, String>>", "Array<Wide>", "Array<String>", "Array<Label>", "Array<Page>", "Array<Int>", "Array<Point>", "Array<Tile>", "Array<Bag>", "Array<Array<Int>>"]
+OPTIONS = ["Option<Int>", "Option<Label>", "Option<String>", "Option<Tile>", "Option<Array<Int>>"]
+SUMS = RESULTS + OPTIONS
+ARRAYS = ["Array<Option<Int>>", "Array<Result<Label, String>>", "Array<Wide>", "Array<String>", "Array<Label>", "Array<Page>", "Array<Int>", "Array<Point>", "Array<Tile>", "Array<Bag>", "Array<Array<Int>>"]
 MOVE_ONLY = {"Tile", "Board", "Bag", "Page", "Result<Tile, String>", "Result<Array<Int>, String>", "Result<Int, Tile>",
-             *ARRAYS}
-TYPES = ["Int", "Int", "String", "String", "String", *STRUCTS, "Tile", *ARRAYS, *RESULTS]
+             "Option<Tile>", "Option<Array<Int>>", *ARRAYS}
+TYPES = ["Int", "Int", "String", "String", "String", *STRUCTS, "Tile", *ARRAYS, *SUMS]
 # Characters of one to four bytes.
 CHARACTERS = ["a", "b", " ", "é", "€", "😀"]
 # Longer strings would meet the memory limit, which isn't part of the model.
@@ -60,9 +62,20 @@ def element(array):
     return array.removeprefix("Array<").removesuffix(">")
 
 
-def payloads(result):
-    """What `Ok` and `Err` of this type hold."""
-    return result.removeprefix("Result<").removesuffix(">").split(", ")
+def payloads(ty):
+    """What `Ok` and `Err` of a result hold, or `Some` and `None` of an option."""
+    if ty in OPTIONS:
+        return ty.removeprefix("Option<").removesuffix(">"), None
+    return ty.removeprefix("Result<").removesuffix(">").split(", ")
+
+
+def sides(ty):
+    return ("Some", "None") if ty in OPTIONS else ("Ok", "Err")
+
+
+def failure(ty):
+    """What `try` passes on from this type. Two types fit when it is the same."""
+    return "None" if ty in OPTIONS else payloads(ty)[1] if ty in RESULTS else None
 
 
 def inside(ty):
@@ -92,7 +105,7 @@ class Writer:
         self.held = frozenset()
         # The arrays that loops run over. Mostly, nothing else changes them.
         self.looped = frozenset()
-        # The error type of the function being written, if it returns a result.
+        # What `try` can pass on in the function being written.
         self.fails = None
         self.names = 0
 
@@ -185,7 +198,8 @@ class Writer:
 
     def wrapped(self, ty, make):
         which = 0 if self.random.random() < 0.65 else 1
-        return "wrap", ("Ok", "Err")[which], ty, make(payloads(ty)[which])
+        payload = payloads(ty)[which]
+        return "wrap", sides(ty)[which], ty, payload and make(payload)
 
     def literal(self):
         return "text", "".join(self.random.choices(CHARACTERS, k=self.random.choice([0, 1, 1, 2, 3, 5])))
@@ -228,7 +242,8 @@ class Writer:
 
     def expression(self, scope, ty, depth):
         random, chance = self.random, self.random.random()
-        if depth > 0 and self.fails and random.random() < 0.4 and (wanted := f"Result<{ty}, {self.fails}>") in RESULTS:
+        wanted = f"Option<{ty}>" if self.fails == "None" else f"Result<{ty}, {self.fails}>"
+        if depth > 0 and wanted in SUMS and random.random() < 0.4:
             if attempted := self.attempted(scope, wanted, depth - 1):
                 return "try", attempted
         fitting = [name for name, function in self.functions.items() if function["returns"] == ty]
@@ -269,7 +284,7 @@ class Writer:
             return "list", ty, [self.expression(scope, element(ty), depth - 1) for _ in range(count)]
         if ty != "Int" and place and random.random() < 0.004 and len(place) == 1:
             return "move", place[0]
-        if ty in RESULTS:
+        if ty in SUMS:
             if place and chance < 0.6:
                 return "place", place
             return self.wrapped(ty, lambda inner: self.expression(scope, inner, depth - 1))
@@ -344,12 +359,12 @@ class Writer:
         """`returns` is the type of the function around it, if it returns something."""
         random, chance = self.random, self.random.random()
         if depth > 0 and random.random() < 0.12:
-            ty = random.choice(RESULTS)
+            ty = random.choice(SUMS)
             if subject := self.attempted(scope, ty, 1):
                 arms, before, after = [], set(self.gone), set()
-                for which, payload in zip(("Ok", "Err"), payloads(ty)):
+                for which, payload in zip(sides(ty), payloads(ty)):
                     self.gone, inner = set(before), dict(scope)
-                    name = self.new_name(inner, payload)
+                    name = payload and self.new_name(inner, payload)
                     arms.append((which, name, self.block(inner, returns, depth)))
                     after |= self.gone
                 self.gone = after
@@ -452,8 +467,8 @@ class Writer:
             name = random.choice(list(self.functions))
             if call := self.call(scope, name, 2):
                 ty = self.functions[name]["returns"]
-                if ty in RESULTS and random.random() < 0.95:
-                    if payloads(ty)[1] == self.fails:
+                if ty in SUMS and random.random() < (0.95 if ty in RESULTS else 0.5):
+                    if failure(ty) == self.fails:
                         return "call", ("try", call)
                     return "let", self.new_name(scope, ty), call, ty
                 return "call", call
@@ -464,8 +479,8 @@ class Writer:
         parameters = {f"p{n}": (random.choice(TYPES), random.choice(["", "&", "&mut ", "&mut "]))
                       for n in range(random.randint(1, 3))}
         self.gone = set()
-        scope, returns = dict(parameters), random.choice(RESULTS if random.random() < 0.4 else TYPES)
-        self.fails = payloads(returns)[1] if returns in RESULTS else None
+        scope, returns = dict(parameters), random.choice(SUMS if random.random() < 0.4 else TYPES)
+        self.fails = failure(returns)
         body = [self.statement(scope, returns) for _ in range(random.randint(1, 3))]
         result = self.expression(scope, returns, 1)
         self.functions[f"f{len(self.functions)}"] = {
@@ -585,7 +600,7 @@ class Writer:
             "parameters": parameters, "returns": "Label", "body": body, "result": some(), "hands": hands}
 
     def fresh(self, ty):
-        if ty in RESULTS:
+        if ty in SUMS:
             return self.wrapped(ty, self.fresh)
         if ty == "Int":
             return "int", self.random.randrange(50)
@@ -597,7 +612,7 @@ class Writer:
 
     def main(self):
         self.gone, self.fails = set(), None
-        scope = {f"m{n}": (ty, "") for n, ty in enumerate(["Int", "String", *STRUCTS, *ARRAYS, *RESULTS])}
+        scope = {f"m{n}": (ty, "") for n, ty in enumerate(["Int", "String", *STRUCTS, *ARRAYS, *SUMS])}
         body = [("let", name, self.fresh(ty), ty) for name, (ty, _) in scope.items()]
         start = list(scope.items())
         # Each chain runs a few times, with numbers that fail in different places.
@@ -624,10 +639,11 @@ def shown(name, ty, level=0):
         if found in ARRAYS or found.startswith("Array<"):
             lines += [f"print(Array#len(&{place}))", f"for e{level} in &{place} {{",
                       *shown(f"e{level}", element(found), level + 1), "}"]
-        if found in RESULTS:
+        if found in SUMS:
             lines.append(f"match {'move ' * (found in MOVE_ONLY)}{place} {{")
-            for which, payload in zip(("Ok", "Err"), payloads(found)):
-                lines += [f"{which}(e{level}) => {{", f'print("{which}")', *shown(f"e{level}", payload, level + 1), "}"]
+            for which, payload in zip(sides(found), payloads(found)):
+                inner = shown(f"e{level}", payload, level + 1) if payload else []
+                lines += [f"{which}(e{level}) => {{" if payload else "None => {", f'print("{which}")', *inner, "}"]
             lines.append("}")
     return lines
 
@@ -639,7 +655,7 @@ def written(e):
         case "text", characters:
             return f'"{characters}"'
         case "wrap", which, _, value:
-            return f"{which}({written(value)})"
+            return f"{which}({written(value)})" if value else which
         case "try", value:
             return f"(try {written(value)})"
         case "plus", left, right:
@@ -680,7 +696,7 @@ def line(statement):
             return f"print({', '.join(map(written, values))})"
         case "let", name, value, ty:
             # An empty array or one side of a result has no type of its own.
-            named = f": {ty}" if any(part in written(value) for part in ("[]", "Ok(", "Err(")) else ""
+            named = f": {ty}" if any(part in written(value) for part in ("[]", "Ok(", "Err(", "Some(", "None")) else ""
             return f"let {name}{named} = {written(value)}"
         case "store", array, index, path, value:
             return f"{written(('index', array, index, path))} = {written(value)}"
@@ -691,7 +707,7 @@ def line(statement):
             for which, name, body in arms:
                 short = len(body) == 1 and body[0][0] in ("print", "assign", "call", "return", "match", "if")
                 inner = "\n".join(map(line, body))
-                lines.append(f"{which}({name}) => " + (inner if short else f"{{\n{inner}\n}}"))
+                lines.append((f"{which}({name}) => " if name else "None => ") + (inner if short else f"{{\n{inner}\n}}"))
             return "\n".join([*lines, "}"])
         case "assign", place, value:
             return f"{'.'.join(place)} = {written(value)}"
@@ -746,7 +762,7 @@ class Rules:
         self.functions = functions
 
     def function(self, parameters, body, returns=None):
-        self.fails = payloads(returns)[1] if returns in RESULTS else None
+        self.fails = failure(returns)
         # For each variable its type and mode, and in `moved` where it was moved, if
         # any path to this point did that.
         self.types = {name: ty for name, (ty, _) in parameters.items()}
@@ -797,12 +813,13 @@ class Rules:
             case "text", _:
                 return "String"
             case "wrap", _, ty, value:
-                self.value(value, reserved)
+                if value:
+                    self.value(value, reserved)
                 return ty
             case "try", value:
-                success, error = payloads(self.value(value, reserved))
-                self.need(error == self.fails)
-                return success
+                ty = self.value(value, reserved)
+                self.need(failure(ty) == self.fails)
+                return payloads(ty)[0]
             case "plus", left, right:
                 self.need(self.value(left, reserved) == "String")
                 self.need(self.value(right, reserved) == "String")
@@ -909,9 +926,10 @@ class Rules:
                 before, after, ends = dict(self.moved), {}, []
                 for which, name, body in arms:
                     self.moved = dict(before)
-                    self.types[name] = payloads(ty)[which == "Err"]
+                    if name:
+                        self.types[name] = payloads(ty)[sides(ty).index(which)]
                     ends.append(self.block(body))
-                    del self.types[name]
+                    self.types.pop(name, None)
                     self.moved.pop(name, None)
                     # Only an arm that goes on decides what is left.
                     if not ends[-1]:
@@ -1000,7 +1018,7 @@ class Panic(Exception):
 
 
 class Failed(Exception):
-    """`try` found this error."""
+    """`try` found this result or option, which the function now returns."""
 
 
 class TooLong(Exception):
@@ -1054,12 +1072,12 @@ class Machine:
             case ("int" | "text"), literal:
                 return literal
             case "wrap", which, _, value:
-                return {which: self.value(value, scope)}
+                return {which: value and self.value(value, scope)}
             case "try", value:
-                result = self.value(value, scope)
-                if "Err" in result:
-                    raise Failed(result["Err"])
-                return result["Ok"]
+                (which, payload), = self.value(value, scope).items()
+                if which in ("Err", "None"):
+                    raise Failed({which: payload})
+                return payload
             case "plus", left, right:
                 return self.short(self.value(left, scope) + self.value(right, scope))
             case "minus", value, n:
@@ -1138,7 +1156,7 @@ class Machine:
                     returned = self.run(self.functions[name]["body"], inner)
                     return returned[0] if returned else self.value(self.functions[name]["result"], inner)
                 except Failed as failed:
-                    return {"Err": failed.args[0]}
+                    return failed.args[0]
 
     def show(self, value, ty):
         numbers, rest = [], []
@@ -1151,9 +1169,11 @@ class Machine:
             elif found.startswith("Array<"):
                 rest.append((None, len(part)))
                 rest += [(element(found), item) for item in part]
-            elif found in RESULTS:
+            elif found in SUMS:
                 (which, payload), = part.items()
-                rest += [(None, which), (payloads(found)[which == "Err"], payload)]
+                rest.append((None, which))
+                if which != "None":
+                    rest.append((payloads(found)[sides(found).index(which)], payload))
         self.printed += [" ".join(numbers)] * bool(numbers)
         for ty, part in rest:
             if ty:
