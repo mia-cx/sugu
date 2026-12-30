@@ -14,6 +14,8 @@ sugu check [--json] PATH        check a program; print nothing on success
                                 (--no-cache checks every module again)
 sugu run PATH [ARGUMENT]...     check, then interpret the program
 sugu PATH [ARGUMENT]...         the same, when PATH ends in .sg or has a slash
+sugu --read FOLDER PATH ...     the same, and let it read the files in FOLDER
+                                (also after `run`)
 sugu test [--json] PATH         run the tests in a file or package
 sugu test --faults [--json] PATH
                                 plant faults and list those that no test notices
@@ -758,7 +760,8 @@ type      = [ IDENT "::" ] IDENT | "Array" "<" type ">" | "Result" "<" type "," 
 
 block     = "{" { stmt END } "}" ;          (* END: a statement-ending newline, or before "}" *)
 stmt      = let | assign | if | while | for | match | provide | return | "break" | "continue" | expr ;
-provide   = "provide" "{" IDENT "=" expr "}" block ;        (* only in tests *)
+provide   = "provide" "{" given { "," given } [ "," ] "}" block ;  (* only in tests *)
+given     = IDENT "=" [ "&" ] expr ;
 match     = "match" [ "&" ] expr "{" arm END { arm END } "}" ;
 arm       = ( IDENT [ "(" IDENT ")" ] | "None" | "else" ) "=>" ( stmt | block ) ;
 let       = "let" IDENT [ ":" type ] "=" expr ;
@@ -906,7 +909,7 @@ fn main() {
 - `sugu interface std` prints everything the library offers, and `sugu interface std::math`
   one module of it.
 - `std::math` has `min`, `max`, `clamp` and `abs`.
-- `std::input` has [`line`](#reading-lines).
+- `std::input` has [`line`](#reading-lines), and `std::files` has [`read`](#reading-a-file).
 - `std::text` has `startsWith`, `endsWith`, `contains`, `find`, `findFrom`, `split`,
   `lines`, `trim`, `replaceAll` and `parseInt`. They compare exact bytes, like `==`.
 - No package can have a module called `std`, or a folder of that name with `.sg` files.
@@ -990,8 +993,8 @@ end, every further call gives `None`.
 
 #### What a function needs
 
-A service is something outside the program that a function uses. `Input` is the only one so
-far.
+A service is something outside the program that a function uses. There are two so far:
+`Input`, and `FileRead` for [files](#files).
 
 - `needs {Input}` after the result says that a function uses it, also through the functions
   it calls. `input#line` is declared as `fn line() -> Option<String> needs {Input}`.
@@ -1013,13 +1016,12 @@ far.
   block, as if it were the whole standard input. The text is evaluated once, before the
   block. What isn't read is dropped at the end, and an inner `provide` replaces an outer one
   until its own end. `provide` can only stand in a test.
-- A test that uses input outside `provide` is an error, so no test waits for a terminal.
+- A test that uses a service outside `provide` is an error, so no test waits for a terminal
+  or depends on files.
 - Under `--no-alloc`, `input#line()` and a `main` with arguments are refused, because the
   line and the array need storage.
 
-### Files (planned)
-
-The compiler still rejects `std::files`, the service `FileRead` and the option `--read`.
+### Files
 
 A program can read files in one folder that it was allowed to use. This one lists the
 errors that are in the second log and not in the first.
@@ -1094,7 +1096,7 @@ sugu --read logs compare.sg monday.log tuesday.log
 | `Failed` | anything else, such as a file that this user can't open |
 
 - A name is relative to the allowed folder and has one or more parts between `/`. A part
-  that is empty, `.` or `..` is disallowed, and so is a zero byte. So `/etc/hosts`, `a//b`,
+  that is empty, `.`, `..` or longer than 255 bytes is disallowed, and so is a zero byte. So `/etc/hosts`, `a//b`,
   `a/` and `../a` all give `Disallowed`, before anything is looked up.
 - The text has exactly the bytes of the file, with its line ends and zero bytes.
 - Every call reads again. A file that changes at the same time can give parts of both
@@ -1102,9 +1104,12 @@ sugu --read logs compare.sg monday.log tuesday.log
 - The size comes first. A file that is too large gives `TooLarge` even if it isn't UTF-8,
   and `NotText` means that the whole file was read.
 - The text counts toward the [memory limit](embedding.md#execution-limits) like a line of
-  input, whether it comes from a folder or from a host. When a file fits in the limit for
-  files but not in that one, the program panics with `out of memory`. In a test, the text
-  is the one in the map and takes nothing extra.
+  input, whether it comes from a folder or from a host. A script has 64 MiB for everything
+  it holds at once, and panics with `out of memory` beyond that. So a script that also
+  splits a file into lines can work with a few megabytes at a time. A native program is only
+  limited by the machine. In a test, the text is the one in the map and takes nothing extra.
+- Arguments are always UTF-8, so a program can't be given a file name that isn't. The `�`
+  that stands for wrong bytes only finds a file that has `�` in its name.
 
 #### Staying inside the folder
 
@@ -1122,8 +1127,11 @@ sugu --read logs compare.sg monday.log tuesday.log
 - `sugu --read FOLDER PATH` and `sugu run --read FOLDER PATH` allow one folder. The option
   comes before `PATH` and stands at most once. A folder that can't be opened stops the
   program before it starts, with status 2.
+- Nothing in a program can choose the folder, except its first line. `#!/usr/bin/env -S sugu
+  --read /` works when the file is started by its name, like any other command there. Look
+  at that line before you start a script from somebody else that way.
 - Without the option, a program whose `main` needs `FileRead` doesn't start. The message on
-  stderr has the command that allows it, and the status is 2.
+  stderr says how to allow it, and the status is 2.
 - A native program reads from the folder it was started in. All its arguments are its own,
   also `--read`. The rules above hold for `files#read`, but they don't confine a native
   program. Run one only if you trust it.

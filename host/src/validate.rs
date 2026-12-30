@@ -224,8 +224,15 @@ impl Checker<'_> {
                 )
             }
             Stmt::Call { callee, args, .. } => self.call(callee, args).map(|_| ()),
-            Stmt::Provide { text, body } => {
-                expect(Ty::String, self.operand(*text)?, "provided input")?;
+            Stmt::Provide { text, files, body } => {
+                if let Some(text) = text {
+                    expect(Ty::String, self.operand(*text)?, "provided input")?;
+                }
+                if let Some(files) = files
+                    && !self.place(files)?.maps_text()
+                {
+                    return Err("provided files must be a map of text".into());
+                }
                 self.block(body, loop_depth)
             }
             Stmt::Print { values, .. } => {
@@ -325,6 +332,16 @@ impl Checker<'_> {
                     }
                 }
                 Ok(op.result())
+            }
+            Rvalue::ReadFile(name, _) => {
+                expect(Ty::String, self.operand(*name)?, "file name")?;
+                Ok(Ty::Variant(
+                    Variants {
+                        value: Ty::String,
+                        error: Some(Ty::Int),
+                    }
+                    .into(),
+                ))
             }
             Rvalue::ReadLine(_) => Ok(Ty::Variant(
                 Variants {

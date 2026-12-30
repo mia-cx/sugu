@@ -1,0 +1,86 @@
+import std::text
+
+/// Why a file couldn't be read.
+export enum ReadError {
+    /// The name isn't allowed, or leads through a symbolic link.
+    Disallowed
+    /// Nothing has this name.
+    Missing
+    /// It is a folder, or something else that isn't a regular file.
+    NotAFile
+    /// It has more than 67,108,864 bytes.
+    TooLarge
+    /// It isn't valid UTF-8.
+    NotText
+    /// Anything else, such as a file that this user can't open.
+    Failed
+}
+
+/// The text of a file in the allowed folder. The name has parts between `/`, none of them
+/// empty, `.`, `..` or longer than 255 bytes.
+export fn read(name: String) -> Result<String, ReadError> needs {FileRead} {
+    if not allowed(name) {
+        return Err(ReadError#Disallowed)
+    }
+    match Files#read(name) {
+        Ok(text) => return Ok(text)
+        Err(code) => return Err(reason(code))
+    }
+}
+
+/// Every way to read a file asks this first, also a test and a host.
+fn allowed(name: String) -> Bool {
+    for i in 0..String#len(name) {
+        if String#byteAt(name, i) == 0 {
+            return false
+        }
+    }
+    let parts = text#split(name, "/")
+    for part in &parts {
+        if part == "" or part == "." or part == ".." or String#len(part) > 255 {
+            return false
+        }
+    }
+    return true
+}
+
+/// The numbers that the compiler's readers give.
+fn reason(code: Int) -> ReadError {
+    if code == 1 {
+        return ReadError#Disallowed
+    }
+    if code == 2 {
+        return ReadError#Missing
+    }
+    if code == 3 {
+        return ReadError#NotAFile
+    }
+    if code == 4 {
+        return ReadError#TooLarge
+    }
+    if code == 5 {
+        return ReadError#NotText
+    }
+    return ReadError#Failed
+}
+
+test "names stay below the folder" {
+    let files: Map<String, String> = Map()
+    files["a"] = "one"
+    files["b/c"] = "two"
+    files["../a"] = "never"
+    provide {FileRead = &files} {
+        expect(read("a"), Ok("one"))
+        expect(read("b/c"), Ok("two"))
+        expect(read("b"), Err(ReadError#Missing))
+        expect(read("..."), Err(ReadError#Missing))
+        expect(allowed("a/.b/c..d/ e"), true)
+        expect(read("../a"), Err(ReadError#Disallowed))
+        expect(read(""), Err(ReadError#Disallowed))
+        expect(read("/a"), Err(ReadError#Disallowed))
+        expect(read("a/"), Err(ReadError#Disallowed))
+        expect(read("b//c"), Err(ReadError#Disallowed))
+        expect(read("./a"), Err(ReadError#Disallowed))
+        expect(read("b/.."), Err(ReadError#Disallowed))
+    }
+}

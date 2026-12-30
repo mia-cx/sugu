@@ -328,8 +328,18 @@ fn settle_needs(
         let uses = &uses[test_name(&test.name).as_str()];
         let open = |used: &&Use| !used.services(functions).is_empty();
         if let Some(used) = uses.iter().find(open) {
+            let needed = used.services(functions);
+            let examples = [
+                (Services::INPUT, "Input = \"a line\\n\""),
+                (Services::FILE_READ, "FileRead = &files"),
+            ];
+            let examples = examples.iter().filter(|(service, _)| needed.has(*service));
+            let example = examples
+                .map(|(_, given)| *given)
+                .collect::<Vec<_>>()
+                .join(", ");
             let message = format!(
-                "`{}` needs {}, and a test has to provide it, as in `provide {{Input = \"a line\\n\"}} {{ ... }}`",
+                "`{}` needs {}, and a test has to provide it, as in `provide {{{example}}} {{ ... }}`",
                 used.name,
                 used.services(functions)
             );
@@ -392,7 +402,7 @@ pub(crate) fn signature(
 
 fn service_named((name, span): &(String, Span)) -> LResult<Services> {
     Services::named(name).ok_or_else(|| {
-        let message = format!("no service is called `{name}`. The only one so far is `Input`");
+        let message = format!("no service is called `{name}`. There are `Input` and `FileRead`");
         error(Code::UnknownService, *span, message)
     })
 }
@@ -661,12 +671,15 @@ fn checks_something(stmts: &[ast::Stmt]) -> bool {
     })
 }
 
-/// Only the library's own `std::input` reaches the input itself. No package can have a
-/// module of that name.
-fn reads_input(callee: &ast::Callee, module: &str) -> bool {
-    module == "std::input"
-        && matches!(&callee.qualifier, Some((name, _)) if name == "Input")
-        && callee.name == "readLine"
+/// Only the library's own modules reach a service itself. No package can have a module
+/// with their names.
+fn reaches(callee: &ast::Callee, module: &str) -> Option<Services> {
+    let (alias, _) = callee.qualifier.as_ref()?;
+    match (module, alias.as_str(), callee.name.as_str()) {
+        ("std::input", "Input", "readLine") => Some(Services::INPUT),
+        ("std::files", "Files", "read") => Some(Services::FILE_READ),
+        _ => None,
+    }
 }
 
 fn is_print(callee: &ast::Callee) -> bool {
@@ -739,6 +752,7 @@ enum Loan {
     Argument,
     Loop,
     Match,
+    Provide,
 }
 
 struct Reservation {
@@ -934,23 +948,7 @@ impl<'a> FnLower<'a> {
                 self.branches(cond, then_body, else_body, out)?;
             }
             ast::Stmt::Match { input, arms } => self.match_cases(input, arms, out)?,
-            ast::Stmt::Provide {
-                service,
-                value,
-                body,
-            } => {
-                let given = service_named(service)?;
-                if !self.test {
-                    let message = "only a test can provide a service. A program gets its input from whoever starts it";
-                    return Err(error(Code::ProvideOutsideTest, service.1, message));
-                }
-                let text = self.typed_operand(value, Ty::String, "the input", out)?;
-                let before = self.provided;
-                self.provided = before.with(given);
-                let body = self.block(body)?;
-                self.provided = before;
-                out.push(Stmt::Provide { text, body });
-            }
+            ast::Stmt::Provide { services, body } => self.provide(services, body, out)?,
             ast::Stmt::While { cond, body } => {
                 // The condition is lowered inside the loop so it reruns before
                 // every iteration.
@@ -1076,6 +1074,93 @@ impl<'a> FnLower<'a> {
             else_body,
         });
         Ok(())
+    }
+
+    /// `provide` in a test. Every value is evaluated before the block.
+    fn provide(
+        &mut self,
+        services: &[((String, Span), Arg)],
+        body: &[ast::Stmt],
+        out: &mut Vec<Stmt>,
+    ) -> LResult<()> {
+        let mut given = Services::default();
+        let (mut text, mut files) = (None, None);
+        let lent = self.reservations.len();
+        for (at, (service, arg)) in services.iter().enumerate() {
+            let found = service_named(service)?;
+            if !self.test {
+                let message =
+                    "only a test can provide a service. A program gets it from whoever starts it";
+                return Err(error(Code::ProvideOutsideTest, service.1, message));
+            }
+            if given.has(found) {
+                let message = format!("`{}` is provided twice", service.0);
+                return Err(error(Code::DuplicateName, service.1, message));
+            }
+            given = given.with(found);
+            if found == Services::INPUT {
+                Self::check_mode(arg, Mode::Value, "Input")?;
+                // What comes later may change the variable that this reads.
+                let later = at + 1 < services.len();
+                let (input, ty) = self.value_before(&arg.value, later, None, out)?;
+                if ty != Ty::String {
+                    let message = format!("the input is a String, found {ty}");
+                    return Err(error(Code::TypeMismatch, arg.value.span, message));
+                }
+                text = Some(input);
+                continue;
+            }
+            Self::check_mode(arg, Mode::Read, "FileRead")?;
+            let (place, ty, _) = self.borrow_place(arg, lent, out)?;
+            if !ty.maps_text() {
+                let message = format!("files are a Map<String, String>, found {ty}");
+                return Err(error(Code::TypeMismatch, arg.value.span, message));
+            }
+            self.reservations.push(Reservation {
+                place: place.clone(),
+                writes: false,
+                kind: Loan::Provide,
+            });
+            files = Some(place);
+        }
+        let before = self.provided;
+        self.provided = before.with(given);
+        let body = self.block(body)?;
+        self.provided = before;
+        self.reservations.truncate(lent);
+        out.push(Stmt::Provide { text, files, body });
+        Ok(())
+    }
+
+    /// Lowers what a library module calls to use a service.
+    fn reach(
+        &mut self,
+        services: Services,
+        callee: &ast::Callee,
+        args: &[Arg],
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<(Rvalue, Ty)> {
+        self.uses.push(Use {
+            name: callee.name.clone(),
+            local: None,
+            services,
+            provided: self.provided,
+            span,
+        });
+        let at = Offset::between(self.origin, span);
+        let result = |error| {
+            Ty::Variant(Rc::new(Variants {
+                value: Ty::String,
+                error,
+            }))
+        };
+        if services == Services::INPUT {
+            return Ok((Rvalue::ReadLine(at), result(None)));
+        }
+        let params = [("name".into(), Ty::String)];
+        let name = self.arguments(callee, &params, &[Mode::Value], args, span, out)?;
+        Ok((Rvalue::ReadFile(name[0].value(), at), result(Some(Ty::Int))))
     }
 
     fn match_cases(&mut self, input: &Arg, arms: &[ast::Arm], out: &mut Vec<Stmt>) -> LResult<()> {
@@ -1956,7 +2041,12 @@ impl<'a> FnLower<'a> {
                     format!("`{name}` cannot change while `match` borrows it"),
                 ));
             }
-            let message = format!("`{name}` can't change while a loop runs over it");
+            let during = if by.kind == Loan::Provide {
+                "`provide` lends it"
+            } else {
+                "a loop runs over it"
+            };
+            let message = format!("`{name}` can't change while {during}");
             return Err(error(Code::BorrowConflict, span, message));
         }
         Ok(())
@@ -2672,20 +2762,8 @@ impl<'a> FnLower<'a> {
                 if is_map_call(callee) {
                     return self.map_call(callee, args, span, out);
                 }
-                if reads_input(callee, self.scope.path) && args.is_empty() {
-                    self.uses.push(Use {
-                        name: "Input#readLine".into(),
-                        local: None,
-                        services: Services::INPUT,
-                        provided: self.provided,
-                        span,
-                    });
-                    let line = Rc::new(Variants {
-                        value: Ty::String,
-                        error: None,
-                    });
-                    let span = Offset::between(self.origin, span);
-                    return Ok((Rvalue::ReadLine(span), Ty::Variant(line)));
+                if let Some(services) = reaches(callee, self.scope.path) {
+                    return self.reach(services, callee, args, span, out);
                 }
                 if is_string_call(callee) {
                     return self.string_call(callee, args, span, out);

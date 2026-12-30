@@ -23,6 +23,7 @@ Usage:
   sugu check [--json] PATH    check a program
   sugu run PATH [ARGUMENT]... check, then interpret a program
   sugu PATH [ARGUMENT]...     the same, when PATH ends in .sg or has a slash
+  sugu --read FOLDER PATH ... the same, and let it read the files in FOLDER
   sugu test [--json] PATH     run the tests in a file or package
   sugu test --faults PATH     plant faults and list those that no test notices
   sugu fmt [--check] PATH     lay out a file or package, or list what isn't
@@ -64,6 +65,8 @@ enum Cli {
     },
     Run {
         source: PathBuf,
+        /// The folder whose files it may read.
+        read: Option<PathBuf>,
         /// Everything after the path belongs to the program.
         arguments: Vec<OsString>,
     },
@@ -141,8 +144,12 @@ fn execute(args: &[OsString]) -> ExitCode {
             (Err(error), false) => report(error),
             (Err(error), true) => report_json(error, "", ""),
         },
-        Cli::Run { source, arguments } => match package::compile(&source) {
-            Ok(program) => run(program, arguments, &source),
+        Cli::Run {
+            source,
+            read,
+            arguments,
+        } => match package::compile(&source) {
+            Ok(program) => run(program, arguments, &source, read.as_deref()),
             Err(error) => report(error),
         },
         Cli::Test {
@@ -217,13 +224,8 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
                 no_alloc: !no_alloc.is_empty(),
             })
         }
-        Some("run") => {
-            let (path, arguments) = rest.split_at(rest.len().min(1));
-            Ok(Cli::Run {
-                source: single_path("run", path)?,
-                arguments: arguments.iter().copied().cloned().collect(),
-            })
-        }
+        Some("run") => parse_run(&rest),
+        Some("--read") => parse_run(&args.iter().collect::<Vec<_>>()),
         Some("test") => {
             let (faults, args): (Vec<_>, Vec<_>) =
                 rest.into_iter().partition(|arg| *arg == "--faults");
@@ -263,10 +265,29 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
         // slash, whatever its extension.
         _ if is_program(command) => Ok(Cli::Run {
             source: command.into(),
+            read: None,
             arguments: rest.into_iter().cloned().collect(),
         }),
         _ => Err(format!("unknown command `{}`", command.to_string_lossy())),
     }
+}
+
+/// Accepts `[--read FOLDER] PATH [ARGUMENT]...`.
+fn parse_run(rest: &[&OsString]) -> Result<Cli, String> {
+    let (read, rest) = match rest {
+        [option, folder, rest @ ..] if *option == "--read" => (Some(PathBuf::from(folder)), rest),
+        [option] if *option == "--read" => return Err("`--read` needs a FOLDER".into()),
+        rest => (None, rest),
+    };
+    if read.is_some() && rest.first().is_some_and(|next| *next == "--read") {
+        return Err("`--read` is given more than once".into());
+    }
+    let (path, arguments) = rest.split_at(rest.len().min(1));
+    Ok(Cli::Run {
+        source: single_path("run", path)?,
+        read,
+        arguments: arguments.iter().copied().cloned().collect(),
+    })
 }
 
 fn single_path(command: &str, rest: &[&OsString]) -> Result<PathBuf, String> {
@@ -571,10 +592,30 @@ fn format_result(changed: &[PathBuf], problems: Vec<Problem>, write: bool) -> Ex
     }
 }
 
-fn run(program: ir::Program, arguments: Vec<OsString>, path: &Path) -> ExitCode {
+fn run(
+    program: ir::Program,
+    arguments: Vec<OsString>,
+    path: &Path,
+    read: Option<&Path>,
+) -> ExitCode {
     let main = program.main.as_ref().expect("a program has `main`");
-    let takes = &program.modules[&main.module].functions[&main.name].param_modes;
-    if takes.is_empty() && !arguments.is_empty() {
+    let main = &program.modules[&main.module].functions[&main.name];
+    let folder = match read.map(|folder| (folder, interp::Folder::open(folder))) {
+        None => None,
+        Some((_, Ok(folder))) => Some(folder),
+        Some((folder, Err(error))) => {
+            complain(&format!("cannot read in `{}`: {error}", folder.display()));
+            return ExitCode::from(USAGE_ERROR);
+        }
+    };
+    if main.needs.has(ir::Services::FILE_READ) && folder.is_none() {
+        let path = path.display();
+        complain(&format!(
+            "{path} reads files. To allow it the files in one folder, put `--read FOLDER` before its path"
+        ));
+        return ExitCode::from(USAGE_ERROR);
+    }
+    if main.param_modes.is_empty() && !arguments.is_empty() {
         complain("this program takes no arguments");
         return ExitCode::from(USAGE_ERROR);
     }
@@ -583,7 +624,15 @@ fn run(program: ir::Program, arguments: Vec<OsString>, path: &Path) -> ExitCode 
     let mut out = BufWriter::new(io::stdout().lock());
     let mut err = io::LineWriter::new(io::stderr().lock());
     let mut input = interp::Input::new(io::stdin());
-    let result = interp::run(program, arguments.collect(), &mut input, &mut out, &mut err);
+    let mut files = folder.map(|folder| move |name: &str| folder.read(name));
+    let result = interp::run(
+        program,
+        arguments.collect(),
+        &mut input,
+        files.as_mut().map(|files| files as _),
+        &mut out,
+        &mut err,
+    );
     drop(err);
     // Flush before reporting a panic so stdout output precedes it.
     let flushed = out.flush();

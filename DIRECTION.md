@@ -121,7 +121,8 @@ owned data, is under way.
   `std::text`.
 - **Scripts.** A program takes arguments, reads its input line by line and chooses its exit
   status, so [one](examples/errors.sg) can count the errors of a build in a pipe. Functions
-  say that they read with `needs {Input}`, the first of the
+  say that they read with `needs {Input}`. A script reads files only in one folder that
+  it was allowed to use, with `sugu --read FOLDER`. These are the first
   [permissions](docs/research/permissions.md).
 - **Tools.** One program checks, runs, builds, formats and tests, and gives agents errors
   and interfaces as data. `sugu test --faults` shows what tests miss.
@@ -130,15 +131,15 @@ owned data, is under way.
   Modules that only calculate run without the C library.
 - **Embedding.** Rust programs can run Sugu functions with limits on work and memory. It
   is a [prototype](docs/embedding.md) and not a sandbox.
-- **Not started:** Sugu's own code generator, JIT, files and other programs, plugins, web, Windows, and
+- **Not started:** Sugu's own code generator, JIT, writing files, starting programs, plugins, web, Windows, and
   Sugu written in Sugu.
 
 ## Immediate priority
 
 Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29.
 The language has what it needs for that. Two pieces come next, at the same time: the first
-proof of Sugu's own code generator, whose decision is overdue, and scripts that
-read files in one folder they were allowed to use. The standard library grows alongside.
+proof of Sugu's own code generator, whose decision is overdue, and what scripts still need
+after input and files. The standard library grows alongside.
 Measure again whether Sugu saves tokens, with changes to existing code.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.
