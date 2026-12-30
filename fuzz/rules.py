@@ -31,11 +31,12 @@ A place is a name with steps that lead inside: a field, or `("at", expression)` 
 element, which only a borrow may use. Reading an element is "index" instead. The value at a
 key of a map works the same way, with the key as its index.
 
-A mode is "", "&" or "&mut ". `replace` and the functions of `Array#`, `Map#` and `String#` are
-calls like others.
+A mode is "", "&" or "&mut ". The selector of `Map#sortBy` isn't a value, so it has its
+own statement ("sort", place, selector, optional direction). Other built-ins are ordinary calls.
 """
 
 from itertools import takewhile
+from operator import itemgetter
 
 STRUCTS = {
     "Point": [("x", "Int"), ("y", "Int")],
@@ -69,7 +70,7 @@ OPTIONS = ["Option<Token>", "Option<Int>", "Option<Label>", "Option<String>", "O
            "Option<Map<Int, String>>"]
 SUMS = [*RESULTS, *OPTIONS, *ENUMS]
 ARRAYS = ["Array<Token>", "Array<Result<Nothing, String>>", "Array<Batch>", "Array<Option<Int>>", "Array<Result<Label, String>>", "Array<Wide>", "Array<String>", "Array<Label>", "Array<Page>", "Array<Int>", "Array<Point>", "Array<Tile>", "Array<Bag>", "Array<Array<Int>>"]
-MAPS = ["Map<Int, Token>", "Map<String, Batch>", "Map<String, Int>", "Map<Int, String>", "Map<String, Label>", "Map<Int, Tile>", "Map<String, Array<Int>>",
+MAPS = ["Map<Int, Token>", "Map<String, Batch>", "Map<String, Int>", "Map<Int, String>", "Map<Int, Float>", "Map<String, Label>", "Map<Int, Tile>", "Map<String, Array<Int>>",
         "Map<String, Map<Int, String>>", "Map<Int, Wide>"]
 MOVE_ONLY = {"Tile", "Board", "Bag", "Page", "Book", "Crate", "State", "Batch", "Nest", "Option<Map<Int, String>>", *MAPS, "Result<Tile, String>", "Result<Array<Int>, String>", "Result<Int, Tile>",
              "Result<Nothing, Tile>", "Option<Tile>", "Option<Array<Int>>", *ARRAYS}
@@ -410,6 +411,8 @@ class Writer:
             if depth > 0 and random.random() < 0.6:
                 return self.text(scope, depth)
             return ("place", place) if place and chance < 0.8 else self.literal()
+        if ty == "Float":
+            return self.fresh(ty)
         if ty != "Int":
             if place and (chance < 0.8 or depth < -1):
                 return "place", place
@@ -630,6 +633,8 @@ class Writer:
             array = random.choice(ARRAYS + MAPS)
             if place := self.place(scope, array, lambda mode: mode != "&" or random.random() < 0.02, self.untouched()):
                 if array in MAPS:
+                    if random.random() < 0.3:
+                        return "sort", place, random.choice(["key", "value"]), None
                     if random.random() < 0.25:
                         return "call", self.built_in("Map#remove", ("map", "&mut ", place), ("key", "", self.key(scope, array)))
                     path, ty = (), element(array)
@@ -758,8 +763,7 @@ class Writer:
                                                      "result": ("wrap", "Ok", returns, value), "chain": True}
 
     def tally(self):
-        """A function that fills two maps with up to a hundred keys, in rising or mixed order,
-        and removes some on the way. The other functions rarely get beyond a few keys."""
+        """Fill, trim and sort maps with up to 97 keys. Other functions rarely get beyond a few."""
         random = self.random
         i, n = ("place", ("i",)), ("place", ("p0",))
         # 97 is a prime, so each step visits every key once before any comes back.
@@ -776,9 +780,19 @@ class Writer:
                 ("store", ("v0",), text(some(step())), (), ("math", i, n, "+")),
                 ("store", ("v1",), some(step()), (), text(i)),
                 ("if", ("and", ("less", some(step()), seldom), ("less", i, 200)), removes, [])]))
+            # Give several keys the same value. A second round changes a map after sorting.
+            table = random.choice(["v0", "v1"])
+            for k in random.sample(range(97), 5):
+                key, value = (text(("int", k)), n) if table == "v0" else (("int", k), text(n))
+                body.append(("store", (table,), key, (), value))
+            for by in ("key", "value"):
+                body.append(("sort", (table,), by, ("less", n, random.randrange(10))))
         for map in ("v0", "v1"):
             key = "place", ("k",)
             body.append(("each", "k", "&", (map,), [("print", [key, ("index", (map,), key, ())])]))
+            keys = self.built_in("Map#keys", ("map", "&", (map,)))
+            ty = "Array<String>" if map == "v0" else "Array<Int>"
+            body += [("let", map + "keys", keys, ty), ("show", map + "keys", ty)]
         size = lambda map: ("call", "Map#len", [("map", "&", (map,))], False)
         self.functions[f"f{len(self.functions)}"] = {
             "parameters": {"p0": ("Int", "")}, "returns": "Int", "body": body,
@@ -846,6 +860,8 @@ class Writer:
             return "int", self.random.randrange(50)
         if ty == "String":
             return self.literal()
+        if ty == "Float":
+            return "float", self.random.choice([-2.5, 0.0, 0.25, 10.0])
         if ty in MAPS:
             return "map", ty
         if ty in ARRAYS:
@@ -865,6 +881,11 @@ class Writer:
                     if value in MAPS:
                         body.append(("store", (name, *path, ("at", key)), self.common(key_of(value)), (),
                                      self.fresh(element(value))))
+                if map in MAPS and self.random.random() < 0.12:
+                    by = "value" if element(map) in ("Int", "String", "Float") else "key"
+                    if self.random.random() < 0.05:
+                        by = self.random.choice(["value", "value.n"])
+                    body.append(("sort", (name, *path), by, None))
         start = list(scope.items())
         # Each chain runs a few times, with numbers that fail in different places.
         log = next(name for name, (ty, _) in scope.items() if ty == "Array<String>")
@@ -885,7 +906,7 @@ class Writer:
 
 def shown(name, ty, level=0):
     """The lines that print everything inside a variable."""
-    values = [".".join([name, *path]) for path, found in inside(ty) if found in ("Int", "String")]
+    values = [".".join([name, *path]) for path, found in inside(ty) if found in ("Int", "String", "Float")]
     lines = [f"print({', '.join(values)})"] if values else []
     for path, found in inside(ty):
         place = ".".join([name, *path])
@@ -978,6 +999,9 @@ def line(statement):
             return f"{written(('index', array, index, path))} = {written(value)}"
         case "show", name, ty:
             return "\n".join(shown(name, ty))
+        case "sort", place, by, down:
+            direction = f", descending: {written(down)}" if down else ""
+            return f"Map#sortBy(&mut {text_of(place)}, by: .{by}{direction})"
         case ("match" | "look") as kind, subject, _, arms:
             subject = written(subject) if kind == "match" else "&" + text_of(subject)
             # `if let` is a match on an option with these arms, so either may stand here.
@@ -1204,6 +1228,8 @@ class Rules:
                         return "Int"
                     case "Map#has":
                         return "Bool"
+                    case "Map#keys":
+                        return f"Array<{key_of(ty)}>"
                     case "Map#get" | "Map#getOr":
                         self.need(element(ty) not in MOVE_ONLY)
                         return element(ty) if name == "Map#getOr" else f"Option<{element(ty)}>"
@@ -1277,6 +1303,14 @@ class Rules:
                 self.need(self.leap(call, word, ()) not in RESULTS)
             case "call", call:
                 self.need(self.value(call) not in RESULTS)
+            case "sort", place, by, down:
+                self.reach(place, ())
+                self.change(place)
+                ty = self.type_of(place)
+                self.need(ty in MAPS and by in ("key", "value"))
+                self.need(by == "key" or element(ty) in ("Int", "Float", "String"))
+                if down:
+                    self.need(self.value(down, (self.full(place),)) == "Bool")
             case ("match" | "look") as kind, subject, ty, arms:
                 names = [which for which, _, _ in arms]
                 if names and names[-1] == "else":
@@ -1423,7 +1457,7 @@ def displayed(value):
 class Machine:
     """Runs a program. A variable is a container and a key, so a borrow is the same pair
     in another scope. A struct is a dictionary that is copied when read as a value, and
-    handed over when moved. A map is one too, which keeps the order its keys came in."""
+    handed over when moved. A map is one too, in its current iteration order."""
 
     def __init__(self, functions):
         self.functions, self.printed, self.errors = functions, [], []
@@ -1568,6 +1602,8 @@ class Machine:
                             return len(map)
                         case "Map#has":
                             return at in map
+                        case "Map#keys":
+                            return list(map)
                         case "Map#getOr":
                             return self.copy(map[at]) if at in map else inner["fallback"][0][0]
                         case "Map#get":
@@ -1590,7 +1626,7 @@ class Machine:
             part = value
             for field in path:
                 part = part[field]
-            if found in ("Int", "String"):
+            if found in ("Int", "String", "Float"):
                 numbers.append(str(part))
             elif found.startswith("Array<"):
                 rest.append((None, len(part)))
@@ -1643,6 +1679,11 @@ class Machine:
                 case "show", name, ty:
                     container, key = scope[name]
                     self.show(container[key], ty)
+                case "sort", place, by, down:
+                    container, key = self.find(scope, place)
+                    reverse = self.value(down, scope) if down else False
+                    select = itemgetter(0 if by == "key" else 1)
+                    container[key] = dict(sorted(container[key].items(), key=select, reverse=reverse))
                 case "match", subject, _, arms:
                     (which, payload), = self.value(subject, scope).items()
                     name, body = next(arm[1:] for arm in arms if arm[0] in (which, "else"))
