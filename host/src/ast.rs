@@ -192,6 +192,8 @@ pub enum ExprKind {
     Array(Vec<Expr>),
     Index(Box<Expr>, Box<Expr>),
     Field(Box<Expr>, String),
+    /// `.age` or `.person.age` as an argument: a field of each element.
+    Selector(Vec<(String, Span)>),
     Try(Box<Expr>),
     Case {
         ty: Box<Callee>,

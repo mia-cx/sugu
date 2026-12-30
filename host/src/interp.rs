@@ -780,6 +780,22 @@ impl<'a> Interp<'a, '_> {
                     let b = locals.project(b, origin)?;
                     compare(a, b, ty, field, &mut self.env, span.at(origin))?;
                 }
+                Stmt::Swap { place, a, b, span } => {
+                    let index = |operand| match read(locals, operand) {
+                        Value::Int(index) => index as usize,
+                        _ => unreachable!("validated index"),
+                    };
+                    let (a, b) = (index(*a), index(*b));
+                    let path = locals.indices(place, origin)?;
+                    let root = slot_mut(&mut self.locals, base + place.root);
+                    let Value::Array(array) = root.project_mut(&path) else {
+                        unreachable!()
+                    };
+                    if a.max(b) >= array.items.len() {
+                        return Err(panic(PANIC_INDEX, span.at(origin)));
+                    }
+                    array.items.swap(a, b);
+                }
                 Stmt::Push { place, value, span } => {
                     copying(locals, [value], &mut self.env.fuel)?;
                     let path = locals.indices(place, origin)?;

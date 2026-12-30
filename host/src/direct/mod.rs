@@ -681,6 +681,7 @@ impl<'p> Body<'_, 'p> {
             TextOp::Fixed(n, digits) => (runtime::fixed as _, &[n, digits]),
             TextOp::Len(s) => (runtime::len as _, &[s]),
             TextOp::Equal(a, b, _) => (runtime::equal as _, &[a, b]),
+            TextOp::Less(..) => return Err(UNSUPPORTED),
             TextOp::Concat(a, b) => (runtime::concat as _, &[a, b]),
             TextOp::Slice(s, start, end) => (runtime::slice as _, &[s, start, end]),
             TextOp::ByteAt(s, index) => {
@@ -705,7 +706,7 @@ impl<'p> Body<'_, 'p> {
                 return Ok(());
             }
             TextOp::Equal(_, _, false) => self.code.invert_bool(),
-            TextOp::Equal(..) | TextOp::Len(_) => {}
+            TextOp::Equal(..) | TextOp::Less(..) | TextOp::Len(_) => {}
             _ => self.require(Branch::Nonzero, span, PANIC_MEMORY),
         }
         self.store(dst);
@@ -838,6 +839,7 @@ impl<'p> Body<'_, 'p> {
                 Stmt::CheckBorrow(place) => {
                     self.address(place)?;
                 }
+                Stmt::Swap { .. } => return Err(UNSUPPORTED),
                 Stmt::Push { place, value, span }
                 | Stmt::Insert {
                     place, value, span, ..

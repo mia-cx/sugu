@@ -934,7 +934,10 @@ impl Parser {
                 ));
             }
             let mode = self.mode();
-            let value = self.expr()?;
+            let value = match self.peek() {
+                Tok::Dot => self.selector()?,
+                _ => self.expr()?,
+            };
             args.push(Arg { name, value, mode });
             if !self.eat(&Tok::Comma) && *self.peek() != Tok::RParen {
                 return Err(self.unexpected("`,` or `)`"));
@@ -942,6 +945,15 @@ impl Parser {
         }
         self.bump();
         self.node(ExprKind::Call { callee, args }, span)
+    }
+
+    fn selector(&mut self) -> PResult<Expr> {
+        let span = self.span();
+        let mut fields = Vec::new();
+        while self.eat(&Tok::Dot) {
+            fields.push(self.ident("a field name after `.`")?);
+        }
+        self.node(ExprKind::Selector(fields), span)
     }
 
     fn callee(&mut self) -> PResult<Callee> {
@@ -1021,6 +1033,7 @@ impl Parser {
             | ExprKind::Bool(_)
             | ExprKind::None
             | ExprKind::Str(_)
+            | ExprKind::Selector(_)
             | ExprKind::Var(..) => (0, false),
             ExprKind::Move(_) => (0, true),
             ExprKind::Case { value, .. } => value

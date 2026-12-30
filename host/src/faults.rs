@@ -74,7 +74,8 @@ pub fn find(path: &Path) -> Result<Outcome, Error> {
         }
         for (function, code) in &module.functions {
             // Printing from `main` is seen by whoever runs the program.
-            if lower::test_in(function).is_none() && **function != *"main" {
+            let written = lower::test_in(function).is_none() && !lower::built_in(function);
+            if written && **function != *"main" {
                 functions.push((name.to_string(), function.to_string(), code.origin));
             }
         }

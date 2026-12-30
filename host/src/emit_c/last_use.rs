@@ -120,7 +120,7 @@ impl Transfers {
                             | TextOp::ByteAt(s, _)
                             | TextOp::Slice(s, ..)
                             | TextOp::Join(_, s) => read(state, s),
-                            TextOp::Concat(a, b) | TextOp::Equal(a, b, _) => {
+                            TextOp::Concat(a, b) | TextOp::Equal(a, b, _) | TextOp::Less(a, b, _) => {
                                 read(state, a);
                                 read(state, b);
                             }
@@ -156,7 +156,9 @@ impl Transfers {
                     state[place.root] = Use::Live;
                     self.values(f, stmt, state, [value]);
                 }
-                Stmt::CheckBorrow(place) => state[place.root] = Use::Live,
+                Stmt::Swap { place, .. } | Stmt::CheckBorrow(place) => {
+                    state[place.root] = Use::Live;
+                }
                 Stmt::CompareOwned { .. } => unreachable!("tests are interpreted"),
                 Stmt::Provide { .. } => unreachable!("tests are interpreted"),
                 Stmt::Print { values, .. } => {
