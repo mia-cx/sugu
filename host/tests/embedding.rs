@@ -897,6 +897,22 @@ fn looking_up_a_key_costs_no_more_than_promised() {
 }
 
 #[test]
+fn a_map_sorts_every_value_that_can_leave_it() {
+    let source = |floats: usize| {
+        let fields: String = (0..floats).map(|i| format!("f{i}: Float\n")).collect();
+        format!(
+            "struct Big {{\n{fields}}}\nfn sorted(map: &mut Map<Int, Big>) {{\n\
+             Map#sortBy(&mut map, by: .key)\n}}\nfn main() {{}}"
+        )
+    };
+    let runtime = Runtime::new();
+    runtime.compile(&source(511)).unwrap();
+    // An option of this struct is larger than any type may be.
+    let error = runtime.compile(&source(512)).unwrap_err().to_string();
+    assert!(error.contains("Option takes 4104 bytes here"), "{error}");
+}
+
+#[test]
 fn an_app_cannot_call_what_the_compiler_adds() {
     let mut runtime = Runtime::new();
     let source = "import std::json\nfn read(text: String) -> Result<Int, json::Error> {\n    \
