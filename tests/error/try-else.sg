@@ -1,0 +1,47 @@
+fn maybe() -> Option<Int> {
+    return Some(1)
+}
+
+fn attempt() -> Result<Int, String> {
+    return Ok(1)
+}
+
+fn nothingToName() -> Option<Int> {
+    let n = try maybe() else e => None
+    return Some(n)
+}
+
+fn wrongKind() -> Option<Int> {
+    let n = try attempt() else Err("no")
+    return Some(n)
+}
+
+fn wrongPayload() -> Result<Int, String> {
+    let n = try attempt() else e => Err(1)
+    return Ok(n)
+}
+
+fn otherError() -> Result<Int, Int> {
+    let n = try attempt()
+    return Ok(n)
+}
+
+fn fromNone() -> Result<Int, String> {
+    let n = try maybe()
+    return Ok(n)
+}
+
+fn fromErr() -> Option<Int> {
+    let n = try attempt()
+    return Some(n)
+}
+
+fn visible() -> Option<Int> {
+    let e = 1
+    let n = try attempt() else e => None
+    return Some(n + e)
+}
+
+fn main() {
+    let n = try maybe() else None
+}

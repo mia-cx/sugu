@@ -1,0 +1,6 @@
+status 1
+--- stderr
+{program}:10:15: error: a loop needs an array, a map or a range, found Int
+{program}:16:19: error: nobody could see changes to this array after the loop. Loop over it with `&`, or give it a name first
+{program}:23:19: error: cannot move `x` out of the array its loop runs over
+{program}:28:15: error: give an empty array a type, as in `let xs: Array<Int> = []`

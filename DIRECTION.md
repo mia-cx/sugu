@@ -144,10 +144,12 @@ owned data, is under way.
 ## Immediate priority
 
 Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29.
-The language has what it needs for that. Two pieces come next, at the same time: running an
-edited program within 25 ms, and the standard library, because most of the tokens that Sugu
+The language has what it needs for that, and an edited program of 50,000 lines runs within
+25 ms, as planned. The standard library comes next, because most of the tokens that Sugu
 costs more than Rust come from what it lacks there. Lists can be sorted, added up and
-searched, and a script can list a folder and take paths apart. JSON follows. HTTP belongs into a package.
+searched, and scripts can list a folder, take paths apart and read JSON. HTTP belongs into a
+package. What comes next is decided by [real scripts](docs/research/real-scripts.md) that get
+in our way, not by what other languages have.
 Measure again whether Sugu saves tokens, with changes to existing code.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.

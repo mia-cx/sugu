@@ -1,0 +1,47 @@
+// `descending` turns the order around, and equal rows still keep theirs.
+move struct Row {
+    name: String
+    count: Int
+    tags: Array<Int>
+}
+
+fn rows() -> Array<Row> {
+    let all: Array<Row> = []
+    for i in 0..40 {
+        Array#push(&mut all, Row(name: String#fromInt(i), count: i * 7 % 5, tags: [i]))
+    }
+    return move all
+}
+
+fn show(rows: &Array<Row>) {
+    let parts: Array<String> = []
+    for row in &rows {
+        Array#push(&mut parts, String#fromInt(row.count) + ":" + row.name)
+    }
+    print(String#join(&parts, " "))
+}
+
+fn yes(text: String) -> Bool {
+    print(text)
+    return true
+}
+
+fn main() {
+    let numbers = [3, 1, 2, 3]
+    Array#sort(&mut numbers, descending: true)
+    print(numbers[0], numbers[1], numbers[2], numbers[3])
+    Array#sort(&mut numbers, descending: Array#len(&numbers) > 9)
+    print(numbers[0], numbers[3])
+    let words = ["b", "é", "a", "ab"]
+    Array#sort(descending: yes("asked once"), array: &mut words)
+    print(String#join(&words, " "))
+    let all = rows()
+    Array#sortBy(&mut all, by: .count, descending: true)
+    show(&all)
+    Array#sortBy(&mut all, descending: false, by: .name)
+    Array#sortBy(&mut all, by: .count, descending: yes("again"))
+    show(&all)
+    let none: Array<Row> = []
+    Array#sortBy(&mut none, by: .name, descending: true)
+    show(&none)
+}

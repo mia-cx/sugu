@@ -1,0 +1,78 @@
+// A loop owns the result that it visits, and releases it at its end or on the way out.
+move struct Box {
+    name: String
+    parts: Array<Int>
+}
+
+fn numbers(n: Int) -> Array<Int> {
+    print("made", n)
+    let all: Array<Int> = []
+    for i in 0..n {
+        Array#push(&mut all, i * 10)
+    }
+    return move all
+}
+
+fn boxes() -> Array<Box> {
+    return [Box(name: "a", parts: [1, 2]), Box(name: "b", parts: [])]
+}
+
+fn some(there: Bool) -> Option<Array<Int>> {
+    if there {
+        return Some([5, 6])
+    }
+    return None
+}
+
+fn first(there: Bool) -> Option<Int> {
+    for x in &(try some(there)) {
+        return Some(x)
+    }
+    return Some(-1)
+}
+
+fn show(found: Option<Int>) {
+    match found {
+        Some(x) => print("found", x)
+        None => print("nothing")
+    }
+}
+
+fn main() {
+    for x in &numbers(3) {
+        print(x)
+    }
+    for x in &numbers(0) {
+        print("never", x)
+    }
+    for x in &[7, 8] {
+        for y in &numbers(2) {
+            if y == 10 {
+                break
+            }
+            print(x, y)
+        }
+    }
+    for box in &boxes() {
+        print(box.name, Array#len(&box.parts))
+        for part in &box.parts {
+            print(part)
+        }
+    }
+    show(first(true))
+    show(first(false))
+    let stock: Map<String, Int> = Map()
+    stock["pear"] = 2
+    stock["fig"] = 1
+    for name in &Map#keys(&stock) {
+        // The list is a copy, so the map is free.
+        stock[name] += 1
+    }
+    print(stock["pear"], stock["fig"])
+    for word in &["x", "y"] {
+        if word == "y" {
+            continue
+        }
+        print(word)
+    }
+}

@@ -17,7 +17,7 @@ meaning between versions; messages can change.
 | `unsupported-feature` | This version of Sugu doesn't have the feature yet. |
 | `word-operator` | Logic is written with the words `and`, `or` and `not`. |
 | `semicolon` | A newline ends a statement. Remove the semicolon. |
-| `misplaced-else` | `else` goes on the same line as the `}` before it. |
+| `misplaced-else` | `else` goes on the same line as the `}` before it. After a `try`, it is followed by `Err(...)` or `None`, and both stand in parentheses inside a larger expression. |
 | `chained-comparison` | `a < b < c` isn't allowed. Write `a < b and b < c`. |
 | `nesting-too-deep` | Blocks and expressions can nest 200 levels. Split the code into functions or variables. |
 | `stray-docs` | `///` documents the declaration below it. Use `//` for other comments. |
@@ -34,7 +34,7 @@ meaning between versions; messages can change.
 | `wrong-export-kind` | The module exports a different kind of declaration. Use `#` for functions and `::` for types. Construct an imported enum case with `module::Type#Case`. |
 | `needs-package` | In a single file, only modules of the standard library can be imported, such as `std::math`. For anything else, and for exports, make a folder with `main.sg` and pass that. |
 | `missing-main` | A program needs `fn main()`. |
-| `invalid-main` | `main` takes nothing or one `Array<String>`, and returns nothing or an Int. |
+| `invalid-main` | `main` takes nothing or one `Array<String>`, and returns nothing, an Int or a `Result<Nothing, String>`. |
 | `duplicate-name` | The name is already taken here. Choose another. |
 | `unknown-variable` | No variable with this name is visible here. |
 | `unknown-function` | This file has no function with this name. |
@@ -72,6 +72,6 @@ meaning between versions; messages can change.
 | `duplicate-argument` | The call gives one parameter two values. |
 | `positional-after-named` | Arguments without a name come before named ones. |
 | `argument-mode` | Match the parameter's `&` or `&mut` at the call. Pass ordinary values without either marker. |
-| `invalid-borrow` | Only parameters can have borrowed types. Pass a variable, field, array element or map entry at the call. |
+| `invalid-borrow` | Only parameters can have borrowed types. Pass a variable, field, array element or map entry at the call. With `&`, a value without a name works too. |
 | `read-only` | A parameter borrowed with `&` cannot be changed or passed on with `&mut`. |
 | `borrow-conflict` | A mutable borrow needs exclusive access during the call. Later arguments can read a reserved variable but cannot change it. |

@@ -1,0 +1,68 @@
+import std::files
+import std::json
+import std::path
+import std::process
+import std::text
+
+struct Counts {
+    passed: Int
+    failed: Int
+    errors: Int
+}
+
+fn report(doc: &json::Document, field: String, key: String, label: String) -> Option<Int> {
+    let rows = try json#arrayField(&doc, doc.root, field)
+    for row in &rows {
+        let name = try json#stringField(&doc, row, key)
+        let why = try json#stringField(&doc, row, "message")
+        print(label, name, why)
+    }
+    return Some(Array#len(&rows))
+}
+
+fn run(name: String, total: &mut Counts) -> Result<Nothing, String> {
+    let output = try process#run("sugu", ["test", "--json", name]) else Err(
+        "cannot run sugu on " + name,
+    )
+    let doc = try json#parse(output.stdout) else e => Err(
+        name + " invalid test output: " + e.reason,
+    )
+    let missing = name + " missing test results"
+    total.passed += try json#intField(&doc, doc.root, "passed") else Err(missing)
+    total.failed += try report(&doc, "failed", "test", "FAIL") else Err(missing)
+    total.errors += try report(&doc, "errors", "file", "ERROR") else Err(missing)
+    return Ok()
+}
+
+fn visit(folder: String, total: &mut Counts) -> Result<Nothing, String> {
+    let entries = try files#list(folder) else Err("cannot list " + folder)
+    for entry in &entries {
+        if entry.name == "main.sg" and entry.kind == files::Kind#File {
+            return run(folder, &mut total)
+        }
+    }
+    for entry in &entries {
+        let name = path#join(folder, entry.name)
+        if entry.kind == files::Kind#Folder {
+            try visit(name, &mut total)
+        } else if entry.kind == files::Kind#File and text#endsWith(name, ".sg") {
+            try run(name, &mut total)
+        }
+    }
+    return Ok()
+}
+
+fn main() -> Int {
+    let total = Counts(passed: 0, failed: 0, errors: 0)
+    match visit(".", &mut total) {
+        Ok => print(total.passed, "passed,", total.failed, "failed,", total.errors, "errors")
+        Err(e) => {
+            printError(e)
+            return 2
+        }
+    }
+    if total.failed + total.errors > 0 {
+        return 1
+    }
+    return 0
+}

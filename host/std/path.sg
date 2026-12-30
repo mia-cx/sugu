@@ -1,18 +1,20 @@
-/// Puts one `/` between the two parts, keeping any slashes already there.
-/// An empty folder gives just the name. Only `std::files` checks whether a path is allowed.
+/// Returns the name unchanged for `"."` or `""`. Otherwise puts one `/` between the parts
+/// as written. Only `std::files` checks whether a path is allowed.
 export fn join(folder: String, name: String) -> String {
-    if folder == "" {
+    if folder == "" or folder == "." {
         return name
     }
     return folder + "/" + name
 }
 
-test "join leaves the parts as written" {
+test "join leaves off the root and keeps other parts as written" {
     expect(join("a", "b"), "a/b")
     expect(join("", "b"), "b")
+    expect(join(".", "b"), "b")
+    expect(join(".", "../b"), "../b")
+    expect(join("a/.", "b"), "a/./b")
     expect(join("a", ""), "a/")
     expect(join("a", "/b"), "a//b")
-    expect(join(".", "../b"), "./../b")
 }
 
 fn nameStart(path: String) -> Int {

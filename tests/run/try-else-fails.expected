@@ -1,0 +1,10 @@
+status 0
+--- stdout
+ok aafine
+ok b!finec!
+error fine
+error inner1b!finez!
+error inner1
+error fine
+error inner2
+error inner1

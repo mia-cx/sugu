@@ -264,7 +264,8 @@ fn main() {
   The compiler cannot infer the other type from `let r = Ok(3)`.
 - `try e` evaluates `e` once. For `Ok(value)` it gives the value. For
   `Err(error)` it immediately returns `Err(error)` from the enclosing function.
-  Both result types must have exactly the same error type. Their success types
+  Both result types must have exactly the same error type, unless an
+  [`else`](#another-error-for-try) says what to return. Their success types
   may differ. Write `(try read()).field` to select a field of the success value.
 - A failed `try` skips the rest of the expression and function. Earlier writes
   stand. Earlier arguments and other live owners are released as on return.
@@ -285,6 +286,42 @@ fn main() {
 - Arrays, maps, results, options, structs and enums may nest up to 32 levels in total.
   A result or option holds a tag and space for its largest payload, with
   the same 4,096-byte limit as a struct.
+
+### Another error for `try`
+
+A function often calls others that fail in different ways. `else` after a `try` says what
+this function returns instead.
+
+```sugu
+import std::json
+import std::text
+
+fn port(config: String) -> Result<Int, String> {
+    let doc = try json#parse(config) else e => Err("not JSON at byte " + String#fromInt(e.at))
+    let word = try json#stringField(&doc, doc.root, "port") else Err("no port")
+    return Ok(try text#parseInt(word) else Err("the port is no number"))
+}
+
+test "says what is wrong" {
+    expect(port("{\"port\":\"80\"}"), Ok(80))
+    expect(port("{\"port\":\"x\"}"), Err("the port is no number"))
+    expect(port("{}"), Err("no port"))
+    expect(port("{"), Err("not JSON at byte 1"))
+}
+```
+
+- After `else` stands `Err(...)` or `None`, whichever the function returns. It is evaluated
+  only if the `try` fails, and the function returns it at once.
+- `else e => Err(...)` names the error of the failed `Result` first. `e` is a variable of its
+  own, by the same rules as in an arm of `match`. Without a name, the error is released.
+  A failed `Option` has nothing to name.
+- It isn't a value to go on with, so `else 0` is an error. Use `match` for that.
+- `else` stands on the line where the `try` ends, except inside parentheses, where line
+  breaks don't count. Inside a larger expression, put both in parentheses, as in
+  `1 + (try f() else None)`. An argument doesn't need them.
+- The value after `else` can fail as well, as in `Err(try reason())`. The function then
+  returns that failure.
+- What moves after `else` is only gone if the `try` failed, and then the function has ended.
 
 ### Success without a value
 
@@ -357,8 +394,8 @@ fn main() {
 - In a function returning `Option<U>`, `try` on an `Option<T>` gives the
   value of `Some` or immediately returns `None`. The two payload types may
   differ. Evaluation order, short-circuiting and cleanup follow the result
-  rules. To switch between an option and a result, use `match` and choose
-  the other outcome explicitly, for example `None => return Err("missing")`.
+  rules. To switch between an option and a result, say what to return
+  [after `else`](#another-error-for-try).
 - An option is move-only exactly when its payload type is, even when empty.
   Use `match move x` or `try move x` for a stored move-only option.
   Use [`match &x`](#copying-moving-and-borrowing) to keep it. An expression
@@ -806,9 +843,11 @@ test "print the keys of a map in order" {
 
 - **Order.** Numbers go by value. Text goes by its bytes, so `"Z"` comes before `"a"`, and
   `"10"` before `"9"`. `min` and `max` use the same order.
-- **Equal elements keep their order** in `sortBy`. To sort by two fields, sort by the less
-  important one first. To get the largest first, call `Array#reverse` afterwards. That also turns
-  around the order of equal elements.
+- **`descending: true`** turns the order of `sort` and `sortBy` around, as in
+  `Array#sortBy(&mut rows, by: .count, descending: true)`. It can be any `Bool`, and always
+  has its name.
+- **Equal elements keep their order** in `sortBy`, in both directions. To sort by two fields,
+  sort by the less important one first.
 - **`by:` takes a field** of the struct, or one inside it, such as `.person.age`. The dot
   stands for each element. The field must be an `Int`, `Float` or `String` that this module
   may read. The path can't lead through an array, a map or a payload. It is no value, so it
@@ -935,6 +974,10 @@ fn brighten(tiles: &mut Array<Tile>) -> Int {
 
 - The array can be a variable, a field or an element, as in any borrow. Its indices and
   its length are evaluated once, before the first round. An empty array runs zero times.
+- With `&`, it can also be a value without a name, as in `for word in &text#split(line, " ")`,
+  `for x in &(try f())` or `for n in &[1, 2, 3]`, or a part of one, as in
+  `for row in &load().rows`. It is evaluated once and belongs to the loop,
+  which releases it at the end, also after `break` or `return`. A map works in the same way.
 - In the body, `x` is another name for the current element. With `&`, it can only be read,
   like a `&` parameter. With `&mut`, the body may assign to it, change its fields, lend it
   with `&mut x` and replace it. Used as a value, a copyable `x` gives a copy. It can't be
@@ -981,7 +1024,7 @@ while     = "while" expr block ;
 for       = "for" IDENT "in" ( expr ".." expr | mode expr ) block ;
 return    = "return" [ expr ] ;
 
-expr      = or ;
+expr      = or [ "else" [ IDENT "=>" ] expr ] ;   (* `else` only after a "try" *)
 or        = and { "or" and } ;
 and       = not { "and" not } ;
 not       = "not" not | compare ;
@@ -1151,6 +1194,7 @@ empty. An empty separator or one that doesn't occur gives `None`.
 | Call | Result |
 | --- | --- |
 | `path#join("photos", "été.png")` | `"photos/été.png"` |
+| `path#join(".", "été.png")` | `"été.png"` |
 | `path#join("", "été.png")` | `"été.png"` |
 | `path#name("photos/été.png")` | `"été.png"` |
 | `path#parent("photos/été.png")` | `Some("photos")` |
@@ -1160,9 +1204,10 @@ empty. An empty separator or one that doesn't occur gives `None`.
 The last `/` separates the parent and name. The last dot in the name starts the
 extension. A name without a dot, or with its last dot at either end, has no extension.
 
-These functions work on text alone. `join` keeps both parts as written, so
-`path#join("photos", "/a")` gives `"photos//a"` and `path#join(".", "a")` gives
-`"./a"`. [File operations](#reading-a-file) refuse both.
+For `"."` (the [root of the allowed folder](#listing-a-folder)) or `""`, `join` returns the
+name unchanged. Otherwise it puts one `/` between the parts as written. Only
+[file operations](#reading-a-file) check the path. For example, `path#join("photos", "/a")`
+gives `"photos//a"`, which `files#read` refuses.
 
 #### Reading JSON
 
@@ -1176,8 +1221,7 @@ fn titles(doc: &json::Document) -> Option<Array<String>> {
     let rows = try json#items(&doc, doc.root)
     let found: Array<String> = []
     for row in &rows {
-        let title = try json#field(&doc, row, "title")
-        Array#push(&mut found, try json#string(title))
+        Array#push(&mut found, try json#stringField(&doc, row, "title"))
     }
     return Some(move found)
 }
@@ -1210,6 +1254,9 @@ whose value is `null` gives `Some(json::Value#Null)`.
 | Call | Result inside `Some` |
 | --- | --- |
 | `json#field(&doc, v, "title")` | the field as a `Value`. The last occurrence of a key wins. |
+| `json#stringField(&doc, v, "title")` | the decoded `String` in the field |
+| `json#intField(&doc, v, "count")` | the field as an `Int`, with the same rules as `int` |
+| `json#arrayField(&doc, v, "labels")` | an independent `Array<Value>` of the field's elements in order |
 | `json#keys(&doc, v)` | an `Array<String>` of distinct keys in order of first appearance |
 | `json#at(&doc, v, 0)` | the first element as a `Value` |
 | `json#items(&doc, v)` | an independent `Array<Value>` of the elements in order |
@@ -1276,6 +1323,10 @@ make 2>&1 | sugu errors.sg
   on stderr and status 2.
 - `main` returns nothing, which exits with 0, or an `Int` from 0 to 255 as the exit status.
   Any other number panics with `exit status out of range`.
+- `main` can also return `Result<Nothing, String>`. `Ok()` exits with 0. `Err(message)` writes
+  the message and a line end to stderr, like `printError`, and exits with 1. With
+  [`else`](#another-error-for-try), a script needs just one line for each step that can fail.
+  Only the start of the program does this. A call to `main` gives the result.
 - A test can call `main` like any other function. Its result is then an ordinary number,
   which may be out of that range.
 - `printError(…)` takes the same values as `print` and writes them to stderr. Everything
@@ -1521,30 +1572,18 @@ This script counts the files in the allowed folder and everything below it.
 import std::files
 import std::path
 
-fn main() -> Int {
-    match count(".") {
-        Ok(files) => print(files, "files")
-        Err(reason) => {
-            printError("cannot look into every folder")
-            return 1
-        }
-    }
-    return 0
+fn main() -> Result<Nothing, String> {
+    let files = try count(".") else Err("cannot look into every folder")
+    print(files, "files")
+    return Ok()
 }
 
 fn count(folder: String) -> Result<Int, files::ListError> {
     let total = 0
-    let entries = try files#list(folder)
-    for entry in &entries {
+    for entry in &(try files#list(folder)) {
         match entry.kind {
             File => total += 1
-            Folder => {
-                let inside = entry.name
-                if folder != "." {
-                    inside = path#join(folder, entry.name)
-                }
-                total += try count(inside)
-            }
+            Folder => total += try count(path#join(folder, entry.name))
             else => {}
         }
     }
@@ -1655,28 +1694,19 @@ This script says how many files changed since the last commit.
 import std::process
 import std::text
 
-fn main() -> Int {
-    match changed() {
-        Ok(count) => print(count, "changed")
-        Err(reason) => {
-            printError(reason)
-            return 1
-        }
-    }
-    return 0
+fn main() -> Result<Nothing, String> {
+    print(try changed(), "changed")
+    return Ok()
 }
 
 fn changed() -> Result<Int, String> {
-    match process#run("git", ["status", "--short", "--untracked-files=all"]) {
-        Ok(result) => {
-            if result.status != 0 {
-                return Err(result.stderr)
-            }
-            let lines = text#lines(result.stdout)
-            return Ok(Array#len(&lines))
-        }
-        Err(reason) => return Err("cannot start git")
+    let args = ["status", "--short", "--untracked-files=all"]
+    let result = try process#run("git", move args) else Err("cannot start git")
+    if result.status != 0 {
+        return Err(result.stderr)
     }
+    let lines = text#lines(result.stdout)
+    return Ok(Array#len(&lines))
 }
 
 test "counts the lines that git prints" {
@@ -1826,7 +1856,7 @@ use it at your keyboard.
 | `+ - * / %` | two `Int` or two `Float` | the same type |
 | `+` | `String`, `String` | `String` |
 | unary `-` | `Int` or `Float` | the same type |
-| `< <= > >=` | two `Int` or two `Float` | `Bool` |
+| `< <= > >=` | two `Int`, two `Float` or two `String` | `Bool` |
 | `== !=` | two `Int`, two `Float`, two `Bool`, two `String` or two values of the same copyable [enum](#enums) without payloads | `Bool` |
 | `and or` | `Bool`, `Bool` | `Bool` |
 | `not` | `Bool` | `Bool` |
@@ -1855,7 +1885,12 @@ The parameter and argument must agree on how to pass a value.
 | `p: &mut Pixel` | `&mut pixel` | Read, change or replace the caller's pixel. |
 
 Borrow a variable, field or indexed element, as in `invert(&mut pixels[i])` or
-`swap(&mut pixel.r, &mut pixel.b)`. A borrow lasts for one call. The function can
+`swap(&mut pixel.r, &mut pixel.b)`. With `&`, an argument can also be a value without a name, as
+in `String#join(&["a", "b"], "-")` or `Array#len(&text#split(line, ","))`, or a part of one, as in
+`Array#len(&load().rows)`. It is evaluated in its
+turn, and released when the statement ends, also if a later argument fails with `try`.
+For a function of `Array` or `Map`, such an array or map stands first.
+A borrow lasts for one call. The function can
 pass it on with the same or less access. Reading a borrowed parameter of
 copyable type as a value makes a copy. A borrow itself cannot be stored or returned.
 
@@ -1922,7 +1957,7 @@ the panic is written to stdout first.
 | `key not found` | a read, borrow or update through a map entry required an existing key |
 | `slice out of range` | the start was negative, the end was past the byte length or the start exceeded the end |
 | `slice splits a character` | either end of a slice fell inside a UTF-8 character |
-| `call depth limit exceeded` | a call would make more than 10000 calls active at once, counting `main` |
+| `call depth limit exceeded` | a call would make more than 10000 calls active at once, counting `main`, which counts twice if it returns a `Result` |
 | `out of stack space` | active calls with large variables would use more memory than there is for calls |
 | `out of memory` | an array, map or string exceeded its length or storage limit |
 | `cannot read input` | reading the standard input failed |

@@ -151,7 +151,7 @@ pub fn module(
                 if let Some(Some(sig)) = sigs.get("main")
                     && !starts_program(sig)
                 {
-                    let message = "`main` takes nothing or one `Array<String>`, and returns nothing or an Int";
+                    let message = "`main` takes nothing or one `Array<String>`, and returns nothing, an Int or a `Result<Nothing, String>`";
                     errors.push(Diagnostic::new(Code::InvalidMain, main.span, message));
                 }
             }
@@ -235,6 +235,19 @@ pub fn module(
             }
         }
     }
+    let main = scope.functions.get("main").and_then(Option::as_ref);
+    if let Some(main) =
+        main.filter(|main| require_main && complete && starts_program(main) && may_fail(main))
+    {
+        let span = decls
+            .iter()
+            .find(|f| f.name == "main")
+            .expect("it has a signature")
+            .span;
+        let (function, used) = lower_start(&scope, main, span, &mut strings, &mut built_ins);
+        functions.insert(START.into(), function);
+        uses.insert(START.into(), used);
+    }
     if complete {
         // A broken body hides what it uses, so the others would get false errors.
         errors.extend(settle_needs(file, tests, &uses, &mut functions));
@@ -260,7 +273,62 @@ pub fn module(
 fn starts_program(main: &Signature) -> bool {
     let arguments = matches!((main.params.as_slice(), main.modes.as_slice()),
         ([(_, Ty::Array(item))], [Mode::Value]) if **item == Ty::String);
-    (main.params.is_empty() || arguments) && matches!(main.ret, None | Some(Ty::Int))
+    let returns = matches!(main.ret, None | Some(Ty::Int)) || may_fail(main);
+    (main.params.is_empty() || arguments) && returns
+}
+
+/// Whether `main` returns `Result<Nothing, String>`.
+fn may_fail(main: &Signature) -> bool {
+    matches!(&main.ret, Some(Ty::Variant(types))
+        if types.value.is_none() && types.error == Some(Ty::String))
+}
+
+/// No source can write this name. A program whose `main` may fail starts here.
+pub(crate) const START: &str = "0main";
+
+/// The function that a program starts with, in its main module.
+pub(crate) fn entry(functions: &BTreeMap<Rc<str>, Function>) -> &'static str {
+    match functions.contains_key(START) {
+        true => START,
+        false => "main",
+    }
+}
+
+/// Calls `main`, says what went wrong and turns it into the exit status.
+fn lower_start(
+    scope: &Scope,
+    main: &Signature,
+    span: Span,
+    strings: &mut Vec<Rc<str>>,
+    built_ins: &mut Vec<BuiltIn>,
+) -> (Function, Vec<Use>) {
+    let (takes, gives) = match main.params.is_empty() {
+        true => ("", ""),
+        false => ("args: Array<String>", "move args"),
+    };
+    let source = format!(
+        "fn start({takes}) -> Int {{
+            match main({gives}) {{
+                Ok => return 0
+                Err(message) => {{
+                    printError(message)
+                    return 1
+                }}
+            }}
+        }}"
+    );
+    let mut tokens = crate::lexer::lex(&source);
+    for token in &mut tokens {
+        token.span = span;
+    }
+    let file = crate::parser::parse(tokens).expect("it parses");
+    let decl = &file.functions[0];
+    let sig = signature(decl, &[], &[], &scope.types);
+    let sig = sig.unwrap_or_else(|_| unreachable!("it has plain types"));
+    match lower_function(scope, decl, &sig, strings, built_ins, false) {
+        Ok(lowered) => lowered,
+        Err(error) => unreachable!("it fits every such `main`: {error:?}"),
+    }
 }
 
 /// One place in a function that may use a service.
@@ -766,6 +834,20 @@ fn float_hint(expected: &Ty, found: &Ty, expr: &Expr) -> String {
     }
 }
 
+/// `&f()` in a call: a value that no variable holds.
+fn lends_value(arg: &Arg) -> bool {
+    arg.mode == Mode::Read && !matches!(arg.value.projection().0.kind, ExprKind::Var(..))
+}
+
+/// A function that changes something needs a place where the change can be seen.
+fn seen(arg: &Arg) -> LResult<()> {
+    if arg.mode == Mode::Mut && !matches!(arg.value.projection().0.kind, ExprKind::Var(..)) {
+        let message = "nobody could see changes to this value after the call. Give it a name first";
+        return Err(error(Code::InvalidBorrow, arg.value.span, message));
+    }
+    Ok(())
+}
+
 fn is_print(callee: &ast::Callee) -> bool {
     callee.qualifier.is_none() && matches!(callee.name.as_str(), "print" | "printError")
 }
@@ -895,6 +977,10 @@ struct FnLower<'a> {
     discards: Vec<LocalId>,
     /// Temporary owners created in the current statement.
     temps: Vec<LocalId>,
+    /// The array or map that the call being lowered borrows, if it has no name.
+    ready: Option<(Place, Ty)>,
+    /// What owns the value that the next borrow is a part of, if the source has no name for it.
+    owner: Option<String>,
     /// A variable absent here is initialized on every path reaching this point.
     moved: BTreeMap<LocalId, Span>,
 }
@@ -927,6 +1013,8 @@ impl<'a> FnLower<'a> {
             reached: true,
             discards: Vec::new(),
             temps: Vec::new(),
+            ready: None,
+            owner: None,
             moved: BTreeMap::new(),
         }
     }
@@ -1024,6 +1112,11 @@ impl<'a> FnLower<'a> {
             self.reached &= !always_returns(std::slice::from_ref(stmt));
         }
         self.reached = reached;
+        self.leave_scope(&mut out);
+        Ok(out)
+    }
+
+    fn leave_scope(&mut self, out: &mut Vec<Stmt>) {
         for (_, named) in self.scopes.pop().unwrap().into_iter().rev() {
             let id = named.place.root;
             if !named.lent.is_empty() {
@@ -1034,7 +1127,28 @@ impl<'a> FnLower<'a> {
                 out.push(Stmt::Drop(id));
             }
         }
-        Ok(out)
+    }
+
+    /// `for x in &f()`. A variable that no source can name owns the result until the loop
+    /// ends.
+    fn visit_result(
+        &mut self,
+        name: &str,
+        span: Span,
+        (over, value): (&ast::Over, &Expr),
+        body: &[ast::Stmt],
+        out: &mut Vec<Stmt>,
+    ) -> LResult<()> {
+        self.scopes.push(Vec::new());
+        let owner = format!("0each{}x{}", span.line, span.col);
+        let (result, ty) = self.rvalue(value.projection().0, None, out)?;
+        let dst = self.declare(&owner, ty);
+        out.push(Stmt::Assign { dst, value: result });
+        self.finish_temps(out, None);
+        self.owner = Some(owner);
+        self.count(name, span, over, body, out)?;
+        self.leave_scope(out);
+        Ok(())
     }
 
     fn assign(
@@ -1209,7 +1323,18 @@ impl<'a> FnLower<'a> {
                 span,
                 over,
                 body,
-            } => self.count(name, *span, over, body, out)?,
+            } => match over {
+                ast::Over::Array(Arg { value, mode, .. })
+                    if !matches!(value.projection().0.kind, ExprKind::Var(..)) =>
+                {
+                    if *mode == Mode::Mut {
+                        let message = "nobody could see changes to this array after the loop. Loop over it with `&`, or give it a name first";
+                        return Err(error(Code::InvalidBorrow, value.span, message));
+                    }
+                    self.visit_result(name, *span, (over, value), body, out)?;
+                }
+                _ => self.count(name, *span, over, body, out)?,
+            },
             ast::Stmt::Break(span) | ast::Stmt::Continue(span) => {
                 let leaves = matches!(stmt, ast::Stmt::Break(_));
                 let word = if leaves { "break" } else { "continue" };
@@ -1232,46 +1357,7 @@ impl<'a> FnLower<'a> {
                     out.push(Stmt::Continue);
                 }
             }
-            ast::Stmt::Return { span, value } => {
-                let name = self.name;
-                let value = match (value, &self.sig.ret) {
-                    (None, None) => None,
-                    (Some(value), Some(ret)) => {
-                        let first_temp = self.locals.len();
-                        let (operand, ty) = self.value_before(value, false, Some(ret), out)?;
-                        if ty != *ret {
-                            let message =
-                                format!("`{name}` returns {}, but this value is {}", ret, ty);
-                            return Err(error(Code::TypeMismatch, value.span, message));
-                        }
-                        if let Some(Stmt::Assign {
-                            dst,
-                            value: Rvalue::Variant { tag, .. },
-                        }) = out.last()
-                            && *dst >= first_temp
-                            && operand == owned(*dst, &ty)
-                            && ty.split_return()
-                        {
-                            self.locals[*dst].return_failed = Some(*tag == 1);
-                        }
-                        Some(operand)
-                    }
-                    (Some(value), None) => {
-                        let message =
-                            format!("`{name}` returns no value, but this `return` has one");
-                        return Err(error(Code::ReturnValue, value.span, message));
-                    }
-                    (None, Some(ret)) => {
-                        let message =
-                            format!("`{name}` returns {}, so `return` needs a value", ret);
-                        return Err(error(Code::ReturnValue, *span, message));
-                    }
-                };
-                self.finish_temps(out, value);
-                // A returned local hands its reference to the caller.
-                self.release_owners(out, value);
-                out.push(Stmt::Return(value));
-            }
+            ast::Stmt::Return { span, value } => self.give_back(*span, value.as_ref(), out)?,
             ast::Stmt::Expr(expr) => match &expr.kind {
                 ExprKind::Call { callee, args }
                     if !self.scope.types.constructor(callee)
@@ -1279,8 +1365,10 @@ impl<'a> FnLower<'a> {
                 {
                     self.call_stmt(callee, args, expr.span, out)?
                 }
-                ExprKind::Try(inner) => {
-                    if let Some((_, ty)) = self.propagate(inner, expr.span, out)? {
+                ExprKind::Try(inner, instead) => {
+                    if let Some((_, ty)) =
+                        self.propagate(inner, instead.as_deref(), expr.span, out)?
+                    {
                         Self::discardable(&ty, expr.span)?;
                     }
                 }
@@ -1290,6 +1378,46 @@ impl<'a> FnLower<'a> {
                 }
             },
         }
+        Ok(())
+    }
+
+    /// Leaves the function with this value.
+    fn give_back(&mut self, span: Span, value: Option<&Expr>, out: &mut Vec<Stmt>) -> LResult<()> {
+        let name = self.name;
+        let value = match (value, &self.sig.ret) {
+            (None, None) => None,
+            (Some(value), Some(ret)) => {
+                let first_temp = self.locals.len();
+                let (operand, ty) = self.value_before(value, false, Some(ret), out)?;
+                if ty != *ret {
+                    let message = format!("`{name}` returns {}, but this value is {}", ret, ty);
+                    return Err(error(Code::TypeMismatch, value.span, message));
+                }
+                if let Some(Stmt::Assign {
+                    dst,
+                    value: Rvalue::Variant { tag, .. },
+                }) = out.last()
+                    && *dst >= first_temp
+                    && operand == owned(*dst, &ty)
+                    && ty.split_return()
+                {
+                    self.locals[*dst].return_failed = Some(*tag == 1);
+                }
+                Some(operand)
+            }
+            (Some(value), None) => {
+                let message = format!("`{name}` returns no value, but this `return` has one");
+                return Err(error(Code::ReturnValue, value.span, message));
+            }
+            (None, Some(ret)) => {
+                let message = format!("`{name}` returns {}, so `return` needs a value", ret);
+                return Err(error(Code::ReturnValue, span, message));
+            }
+        };
+        self.finish_temps(out, value);
+        // A returned local hands its reference to the caller.
+        self.release_owners(out, value);
+        out.push(Stmt::Return(value));
         Ok(())
     }
 
@@ -1612,6 +1740,7 @@ impl<'a> FnLower<'a> {
     fn propagate(
         &mut self,
         expr: &Expr,
+        instead: Option<&ast::Instead>,
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<Option<(Operand, Ty)>> {
@@ -1623,13 +1752,13 @@ impl<'a> FnLower<'a> {
             ));
         };
         let (value, types) = self.variant_operand(expr, "try", out)?;
-        if types.error != ret.error {
+        if instead.is_none() && types.error != ret.error {
             let message = match (&types.error, &ret.error) {
                 (Some(got), Some(want)) => format!(
-                    "`try` would return an error of type {got}, but `{}` expects {want}", self.name
+                    "`try` would return an error of type {got}, but `{}` expects {want}. Say what to return instead, as in `try f() else e => Err(...)`", self.name
                 ),
-                (None, Some(_)) => "`try` cannot return None from a Result function. Use `match` with `None => return Err(...)`".into(),
-                (Some(_), None) => "`try` cannot return Err from an Option function. Use `match` with `Err(reason) => return None`".into(),
+                (None, Some(_)) => "`try` cannot return None from a Result function. Say what to return instead, as in `try f() else Err(...)`".into(),
+                (Some(_), None) => "`try` cannot return Err from an Option function. Say what to return instead, as in `try f() else None`".into(),
                 _ => unreachable!(),
             };
             return Err(error(Code::TypeMismatch, span, message));
@@ -1640,6 +1769,11 @@ impl<'a> FnLower<'a> {
             .error
             .as_ref()
             .map(|ty| (self.push_local("error", ty.clone()), ty));
+        let reason = instead.and_then(|instead| instead.reason.as_ref());
+        if let (Some((_, span)), None) = (reason, err) {
+            let message = "`None` has no reason to name. Write `else Err(...)` or `else None`";
+            return Err(error(Code::TypeMismatch, *span, message));
+        }
         out.push(Stmt::Unpack {
             value,
             tag,
@@ -1648,6 +1782,16 @@ impl<'a> FnLower<'a> {
 
         // On failure only, return Err or None with the caller's success type.
         // Earlier argument temporaries still belong to the successful path.
+        if let Some(instead) = instead {
+            let err = err.map(|(id, _)| id);
+            let failure = self.give_instead(instead, err, span)?;
+            out.push(Stmt::If {
+                cond: Operand::Local(tag),
+                then_body: vec![],
+                else_body: failure,
+            });
+            return Ok(ok.map(|(id, ty)| (owned(id, &ty), ty)));
+        }
         let ty = Ty::Variant(ret.clone());
         let dst = self.push_local("failure", ty.clone());
         self.locals[dst].return_failed = ty.split_return().then_some(true);
@@ -1675,6 +1819,35 @@ impl<'a> FnLower<'a> {
             else_body: failure,
         });
         Ok(ok.map(|(id, ty)| (owned(id, &ty), ty)))
+    }
+
+    /// Everything that runs only if a `try … else` fails. It ends with a `return`, so nothing
+    /// that it moves is missing afterwards.
+    #[inline(never)]
+    fn give_instead(
+        &mut self,
+        instead: &ast::Instead,
+        err: Option<LocalId>,
+        span: Span,
+    ) -> LResult<Vec<Stmt>> {
+        let mut out = Vec::new();
+        let moved = self.moved.clone();
+        // They stay in view, so a `try` in here releases them as well if it fails.
+        let waiting = self.temps.clone();
+        self.scopes.push(Vec::new());
+        if let Some((name, span)) = &instead.reason {
+            self.unused(name, *span)?;
+            self.bind(name, err.expect("checked before"));
+        } else if let Some(id) = err
+            && self.locals[id].ty.needs_drop()
+        {
+            out.push(Stmt::Drop(id));
+        }
+        self.give_back(span, Some(&instead.value), &mut out)?;
+        self.scopes.pop();
+        self.temps = waiting;
+        self.moved = moved;
+        Ok(out)
     }
 
     fn discardable(ty: &Ty, span: Span) -> LResult<()> {
@@ -2491,9 +2664,64 @@ impl<'a> FnLower<'a> {
         Ok(ty)
     }
 
-    fn borrow(&mut self, arg: &Arg, start: usize, out: &mut Vec<Stmt>) -> LResult<(Argument, Ty)> {
-        let (place, ty, _) = self.borrow_place(arg, start, out)?;
+    /// The type of the array or map that a function of `Array` or `Map` works on. A value
+    /// without a name is evaluated for that, and `borrow` then finds it in `self.ready`.
+    fn collection(&mut self, args: &[Arg], arg: &Arg, out: &mut Vec<Stmt>) -> LResult<Ty> {
+        if !lends_value(arg) {
+            seen(arg)?;
+            return self.borrowed_type(&arg.value);
+        }
+        if !std::ptr::eq(&args[0], arg) {
+            let message = "write this argument first, or give its value a name";
+            return Err(error(Code::InvalidBorrow, arg.value.span, message));
+        }
+        let (place, ty) = self.fresh(&arg.value, None, out)?;
+        self.ready = Some((place, ty.clone()));
+        Ok(ty)
+    }
+
+    /// Puts a value without a name where a call can borrow it until the statement ends.
+    fn fresh(
+        &mut self,
+        value: &Expr,
+        expected: Option<&Ty>,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<(Place, Ty)> {
+        let (base, selectors) = value.projection();
+        let expected = expected.filter(|_| selectors.is_empty());
+        let (value, ty) = self.rvalue(base, expected, out)?;
+        let dst = self.temp(ty.clone());
+        out.push(Stmt::Assign { dst, value });
+        let part = self.select(whole(dst), ty, selectors, out)?;
+        let (place, ty) = part.resolve(self, out);
+        if place
+            .path
+            .iter()
+            .any(|step| matches!(step, Step::Index(..)))
+        {
+            out.push(Stmt::CheckBorrow(place.clone()));
+        }
+        Ok((place, ty))
+    }
+
+    fn borrow(
+        &mut self,
+        arg: &Arg,
+        start: usize,
+        expected: &Ty,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<(Argument, Ty)> {
+        if lends_value(arg) {
+            let (place, ty) = match self.ready.take() {
+                Some(ready) => ready,
+                None => self.fresh(&arg.value, Some(expected), out)?,
+            };
+            let mutable = false;
+            return Ok((Argument::Borrow { place, mutable }, ty));
+        }
         let mutable = arg.mode == Mode::Mut;
+        seen(arg)?;
+        let (place, ty, _) = self.borrow_place(arg, start, out)?;
         self.reservations.push(Reservation {
             place: place.clone(),
             writes: mutable,
@@ -2511,9 +2739,16 @@ impl<'a> FnLower<'a> {
         out: &mut Vec<Stmt>,
     ) -> LResult<(Place, Ty, Vec<usize>)> {
         let (base, selectors) = arg.value.projection();
-        let named = self.borrow_root(base)?;
-        let ExprKind::Var(name, _) = &base.kind else {
-            unreachable!("checked by borrow_root")
+        let owner = self.owner.take();
+        let (name, named) = match &owner {
+            Some(owner) => (owner, self.lookup(owner).expect("declared").clone()),
+            None => {
+                let named = self.borrow_root(base)?;
+                let ExprKind::Var(name, _) = &base.kind else {
+                    unreachable!("checked by borrow_root")
+                };
+                (name, named)
+            }
         };
         let (place, ty) = self
             .select(named.place.clone(), named.ty.clone(), selectors, out)?
@@ -2622,7 +2857,7 @@ impl<'a> FnLower<'a> {
                     self.value_before(&arg.value, position < last_write, Some(param_ty), out)?;
                 (Argument::Value(value), ty)
             } else {
-                self.borrow(arg, start, out)?
+                self.borrow(arg, start, param_ty, out)?
             };
             if ty != *param_ty {
                 let message = format!(
@@ -2845,7 +3080,7 @@ impl<'a> FnLower<'a> {
             return Err(error(Code::MissingArgument, span, "missing argument `map`"));
         };
         Self::check_mode(arg, mode, "map")?;
-        let ty = self.borrowed_type(&arg.value)?;
+        let ty = self.collection(args, arg, out)?;
         let Ty::Map(types) = &ty else {
             return Err(error(
                 Code::TypeMismatch,
@@ -2961,7 +3196,7 @@ impl<'a> FnLower<'a> {
             ));
         };
         Self::check_mode(arg, mode, "array")?;
-        let ty = self.borrowed_type(&arg.value)?;
+        let ty = self.collection(args, arg, out)?;
         let Ty::Array(item) = &ty else {
             return Err(error(
                 Code::TypeMismatch,
@@ -3078,6 +3313,15 @@ impl<'a> FnLower<'a> {
         if matches!(name, "contains" | "find") {
             params.push(("value".into(), item.clone()));
         }
+        let named = |arg: &&Arg| matches!(&arg.name, Some((name, _)) if name == "descending");
+        let function = match name {
+            "sort" if args.iter().any(named) => "sortDown",
+            "sortBy" if args.iter().any(named) => "sortByDown",
+            _ => name,
+        };
+        if function != name {
+            params.push(("descending".into(), Ty::Bool));
+        }
         let ret = match name {
             "sum" => Some(item.clone()),
             "min" | "max" => Some(Ty::Variant(Variants::option(item.clone()).into())),
@@ -3086,7 +3330,7 @@ impl<'a> FnLower<'a> {
             _ => None,
         };
         let function = BuiltIn {
-            name: name.into(),
+            name: function.into(),
             types: vec![("T", item.clone())],
             key,
             at: span,
@@ -3282,8 +3526,8 @@ impl<'a> FnLower<'a> {
             ExprKind::Case { ty, case, value } => {
                 return self.construct_case(ty, case, value.as_deref(), out);
             }
-            ExprKind::Try(inner) => {
-                let value = self.propagate(inner, span, out)?;
+            ExprKind::Try(inner, instead) => {
+                let value = self.propagate(inner, instead.as_deref(), span, out)?;
                 let Some((value, ty)) = value else {
                     let message = "this `try` gives no value. Write it as a statement of its own";
                     return Err(error(Code::NoValue, span, message));

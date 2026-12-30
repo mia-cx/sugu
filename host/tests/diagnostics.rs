@@ -168,22 +168,18 @@ fn option_patterns_and_constructors_must_match_their_context() {
 
 #[test]
 fn try_explains_how_to_convert_between_an_option_and_a_result() {
-    for (input, output, arm) in [
+    for (input, output, instead) in [
         (
             "Option<Int>",
             "Result<Int, String>",
-            "None => return Err(...)",
+            "try f() else Err(...)",
         ),
-        (
-            "Result<Int, String>",
-            "Option<Int>",
-            "Err(reason) => return None",
-        ),
+        ("Result<Int, String>", "Option<Int>", "try f() else None"),
     ] {
         let source =
             format!("fn read(x: {input}) -> {output} {{ try x\nreturn read(x) }}\nfn main() {{}}");
         let found = errors(&source);
-        assert!(found[0].message.contains(arm), "{}", found[0].message);
+        assert!(found[0].message.contains(instead), "{}", found[0].message);
     }
 }
 
@@ -474,7 +470,10 @@ fn every_code_names_the_mistake_it_describes() {
             Code::ArgumentMode,
             "struct P { x: Int }\nfn main() { let n = 1\nlet p = P(x: &n) }",
         ),
-        (Code::InvalidBorrow, "fn f(n: &Int) {}\nfn main() { f(&1) }"),
+        (
+            Code::InvalidBorrow,
+            "fn f(n: &mut Int) {}\nfn main() { f(&mut 1) }",
+        ),
         (
             Code::InvalidBorrow,
             "fn f(n: &Int) -> &Int { return n }\nfn main() {}",

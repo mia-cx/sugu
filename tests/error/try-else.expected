@@ -1,0 +1,10 @@
+status 1
+--- stderr
+{program}:10:30: error: `None` has no reason to name. Write `else Err(...)` or `else None`
+{program}:15:32: error: expected Option<Int>, but `Err` constructs a Result
+{program}:20:41: error: Err expects String, found Int
+{program}:25:13: error: `try` would return an error of type String, but `otherError` expects Int. Say what to return instead, as in `try f() else e => Err(...)`
+{program}:30:13: error: `try` cannot return None from a Result function. Say what to return instead, as in `try f() else Err(...)`
+{program}:35:13: error: `try` cannot return Err from an Option function. Say what to return instead, as in `try f() else None`
+{program}:41:32: error: a variable named `e` is already visible here
+{program}:46:13: error: `try` needs a function returning Result or Option. Handle both outcomes with `match` here

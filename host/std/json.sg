@@ -32,6 +32,21 @@ export fn field(doc: &Document, value: Value, name: String) -> Option<Value> {
     return None
 }
 
+/// The decoded string in a named field, or None if absent or of another kind.
+export fn stringField(doc: &Document, value: Value, name: String) -> Option<String> {
+    return string(try field(&doc, value, name))
+}
+
+/// A named field that fits in Int and has no fraction or exponent.
+export fn intField(doc: &Document, value: Value, name: String) -> Option<Int> {
+    return int(try field(&doc, value, name))
+}
+
+/// An independent copy of the list in a named field, in order.
+export fn arrayField(doc: &Document, value: Value, name: String) -> Option<Array<Value>> {
+    return items(&doc, try field(&doc, value, name))
+}
+
 /// The keys of an object in order of first appearance.
 export fn keys(doc: &Document, value: Value) -> Option<Array<String>> {
     let i = try objectIndex(&doc, value)
@@ -313,6 +328,8 @@ fn finish(out: &mut Fragments) -> String {
     if Array#len(&out.chunks) == 0 {
         return last
     }
+    // A long run in there would otherwise be in memory twice while the whole is made.
+    out.parts = []
     Array#push(&mut out.chunks, last)
     return String#join(&out.chunks, "")
 }
@@ -471,12 +488,9 @@ test "a repeated key keeps its place, null is present and empty containers exist
             expect(keys(&doc, doc.root), Some(["z", "a", "b", "yes"]))
             expect(field(&doc, doc.root, "z"), Some(Value#Null))
             expect(field(&doc, doc.root, "missing"), None)
-            let emptyList: Option<Array<Value>> = None
-            match field(&doc, doc.root, "a") {
-                Some(xs) => emptyList = items(&doc, xs)
-                None => {}
-            }
-            expect(emptyList, Some([]))
+            expect(arrayField(&doc, doc.root, "a"), Some([]))
+            expect(stringField(&doc, doc.root, "z"), None)
+            expect(stringField(&doc, doc.root, "missing"), None)
             let emptyObject: Option<Array<String>> = None
             match field(&doc, doc.root, "b") {
                 Some(obj) => emptyObject = keys(&doc, obj)
@@ -485,6 +499,24 @@ test "a repeated key keeps its place, null is present and empty containers exist
             expect(emptyObject, Some([]))
             expect(field(&doc, doc.root, "yes"), Some(Value#Boolean(true)))
             expect(items(&doc, doc.root), None)
+        }
+        Err(e) => expect(e.reason, "")
+    }
+}
+
+test "typed fields keep the original kinds and leave the document alone" {
+    match parse("{\"ids\":[1,2],\"n\":2147483648,\"price\":1.0,\"label\":\"3\"}") {
+        Ok(doc) => {
+            expect(intField(&doc, doc.root, "n"), None)
+            expect(intField(&doc, doc.root, "price"), None)
+            expect(intField(&doc, doc.root, "label"), None)
+            expect(arrayField(&doc, doc.root, "label"), None)
+            expect(stringField(&doc, Value#Null, "label"), None)
+            match arrayField(&doc, doc.root, "ids") {
+                Some(ids) => ids[0] = Value#Null
+                None => {}
+            }
+            expect(arrayField(&doc, doc.root, "ids"), Some([Value#Number("1"), Value#Number("2")]))
         }
         Err(e) => expect(e.reason, "")
     }

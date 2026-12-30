@@ -283,6 +283,8 @@ class Writer:
         if self.returns not in self.cases or self.returns[0] == "E" or self.nested > 2:
             return None
         optional = self.returns.startswith("Option<")
+        if self.random.random() < 0.4 and (turned := self.turned(scope, ty, optional)):
+            return turned
         wanted = f"Option<{ty}>" if optional else f"Result<{ty}, {self.cases[self.returns][1][1]}>"
         fits = lambda has: optional and has in self.maps and self.maps[has][1] == ty
         if not self.single(ty) and (some := self.pick(scope, fits)):
@@ -294,6 +296,28 @@ class Writer:
             return f"(try {call})"
         place = None if self.single(wanted) or wanted not in self.cases else self.pick(scope, lambda has: has == wanted)
         return f"(try {place[0]})" if place else None
+
+    def turned(self, scope, ty, optional):
+        """`try` on a call that fails in any way, and what this function returns then."""
+        kinds = [has for has in self.cases if has == f"Option<{ty}>" or has.startswith(f"Result<{ty}, ")]
+        kind = self.random.choice(kinds) if kinds else None
+        self.nested += 1
+        try:
+            if not kind or not (call := self.result(scope, kind)):
+                return None
+            name, error = "", self.cases[self.returns][1][1]
+            if kind.startswith("Result<") and self.random.random() < 0.6:
+                self.names += 1
+                name = f"r{self.names}"
+            if optional:
+                instead = "None"
+            elif name and self.cases[kind][1][1] == error:
+                instead = f"Err({'move ' * self.single(error)}{name})"
+            else:
+                instead = f"Err({self.fresh(scope, error)})"
+            return f"(try {call} else {f'{name} => ' * bool(name)}{instead})"
+        finally:
+            self.nested -= 1
 
     def new(self, scope, ty):
         self.names += 1
@@ -311,6 +335,11 @@ class Writer:
         # Text that has a name, so its length can say where it ends.
         if ty in ("Int", "String") and random.random() < 0.15 and (text := self.pick(scope, lambda has: has == "String")):
             return self.part(text[0], ty)
+        if ty == "Int" and self.nested < 3 and random.random() < 0.05:
+            kind = random.choice(["Int", "String"])
+            many = self.fresh(scope, f"Array<{kind}>")
+            if "[]" not in many:
+                return f"Array#{random.choice(['len', 'sum']) if kind == 'Int' else 'len'}(&({many}))"
         if ty == "Int" and random.random() < 0.15 and (some := self.pick(scope, lambda has: has.startswith(("Array<", "Map<")))):
             return f"{some[1].split('<')[0]}#len(&{some[0]})"
         if ty in ("Int", "Float") and random.random() < 0.08 and (some := self.pick(scope, lambda has: has == f"Array<{ty}>")):
@@ -390,9 +419,13 @@ class Writer:
         """One for each parameter, or None if this place can't lend what is needed. Values can
         still read what is lent. The same text often goes in twice."""
         free, seen, lent = dict(scope), dict(scope), {}
+        kinds = list(kinds)
         for at, kind in enumerate(kinds):
             mode, ty = borrowed(kind)
-            if mode:
+            if mode == "&" and ty != "Row" and self.nested < 3 and self.random.random() < 0.3:
+                # Something that belongs to nobody, made when it is its turn.
+                lent[at] = None
+            elif mode:
                 place = self.pick(free, lambda has: has == ty, writes=mode == "&mut ")
                 if not place:
                     return None
@@ -400,7 +433,16 @@ class Writer:
                 # Two may read the same.
                 free = self.beside(free, place[0]) | ({place[0]: kind} if mode == "&" else {})
                 seen = self.reading(seen, place[0])
-        return [lent.get(at) or self.value(seen, kind) for at, kind in enumerate(kinds)]
+        return [lent.get(at) or (f"&({self.unnamed(seen, kind[1:])})" if at in lent else self.value(seen, kind)) for at, kind in enumerate(kinds)]
+
+    def unnamed(self, scope, ty):
+        """A value that no variable holds, or a field of one."""
+        holders = [(name, field) for name, (fields, _) in self.structs.items() if name != "Row" for field, kind in fields if kind == ty]
+        if holders and self.random.random() < 0.4:
+            name, field = self.random.choice(holders)
+            return f"({self.unnamed(scope, name)}).{field}"
+        value = self.fresh(scope, ty)
+        return self.constant(ty) if re.match(r"[a-z]\w*(?![\w#(])", value) and not value.startswith("move ") else value
 
     def taken(self, scope, ty):
         """What a place held, with something else left there, or an element that goes."""
@@ -463,6 +505,8 @@ class Writer:
         place = self.pick(scope, some, writes=True)
         if random.random() < 0.15 and (lines := self.looked(scope)):
             return lines
+        if random.random() < 0.4 and (lines := self.attempt(scope)):
+            return lines
         rows = lambda ty: ty.startswith("Array<") and self.sortable(ty[6:-1])
         if random.random() < 0.15 and (some := self.pick(scope, rows, writes=True)):
             return [self.order(some[0], some[1][6:-1])]
@@ -490,6 +534,17 @@ class Writer:
             return [self.unused(scope, old, ty)]
         return self.assign(scope, text, ty)
 
+    def attempt(self, scope):
+        """A call that can fail, in a function that then returns something else."""
+        if self.returns not in self.cases or self.returns[0] == "E":
+            return None
+        fails = [gives for _, gives in self.results if gives.startswith(("Result<", "Option<"))]
+        if not fails:
+            return None
+        ty = self.cases[self.random.choice(fails)][0][1]
+        call = self.turned(scope, ty, self.returns.startswith("Option<")) if ty else None
+        return [f"let {self.new(scope, ty)}: {ty} = {call[1:-1]}"] if call else None
+
     def looked(self, scope):
         """What a list says about its elements, which is an option."""
         if self.random.random() < 0.5 and (some := self.pick(scope, self.compared)):
@@ -510,10 +565,11 @@ class Writer:
     def order(self, text, item):
         """A list that is sorted or turned around."""
         keys = self.sortable(item)
+        down = self.random.choice(["", "", ", descending: true", ", descending: false"])
         if keys and self.random.random() < 0.8:
-            return f"Array#sortBy(&mut {text}, by: .{self.random.choice(keys)})"
+            return f"Array#sortBy(&mut {text}, by: .{self.random.choice(keys)}{down})"
         if item in ("Int", "Float", "String") and self.random.random() < 0.7:
-            return f"Array#sort(&mut {text})"
+            return f"Array#sort(&mut {text}{down})"
         return f"Array#reverse(&mut {text})"
 
     def unused(self, scope, value, ty):
@@ -610,6 +666,8 @@ class Writer:
     def each(self, scope, depth):
         """A loop over a list, which can be a part of something."""
         random = self.random
+        if random.random() < 0.3 and (lines := self.visit(scope, depth)):
+            return lines
         writes = random.random() < 0.5
         place = self.pick(scope, lambda ty: ty.startswith("Array<"), writes)
         if not place:
@@ -627,6 +685,21 @@ class Writer:
             body[:0] = self.assign(inner, name, item)
         self.loops -= 1
         return [f"for {name} in &{'mut ' * writes}{text} {{", *body, "}"]
+
+    def visit(self, scope, depth):
+        """A loop over a list that has no name, which belongs to the loop."""
+        ty = self.random.choice([ty for ty in self.types if ty.startswith("Array<")])
+        value = self.unnamed(scope, ty) if self.random.random() < 0.5 else self.fresh(scope, ty)
+        # Nothing else says what an empty list could hold.
+        if "[]" in value or value.startswith("[") and ty[6:-1] not in KINDS:
+            return []
+        self.names += 1
+        name, item = f"e{self.names}", ty[6:-1]
+        self.origins[name] = name
+        self.loops += 1
+        body = self.block({**scope, name: f"&{item}"}, depth - 1)
+        self.loops -= 1
+        return [f"for {name} in &({value}) {{", *body, "}"]
 
     def lookup(self, scope, depth):
         """A loop over the keys of a map, or a block for a key that is there."""
@@ -773,14 +846,14 @@ class Writer:
         return [f"while Array#len(&{text}) > 9 {{", self.unused({}, f"Array#remove(&mut {text}, 0)", ty[6:-1]), "}",
                 *([f"for {name} in &mut {text} {{", *inner, "}"] if inner else [])]
 
-    def with_result(self):
+    def with_result(self, fails=False):
         random = self.random
-        kinds = self.kinds(random.randint(0, 7))
-        if random.random() < 0.4:
+        kinds = random.choices(KINDS, k=random.randint(0, 2)) if fails else self.kinds(random.randint(0, 7))
+        if not fails and random.random() < 0.4:
             kinds.insert(random.randint(0, len(kinds)), "&mut Row")
         # Only a function that gives an option or a result can use `try`.
         passing = [ty for ty in self.cases if ty[0] != "E"]
-        gives = random.choice(passing if passing and random.random() < 0.5 else KINDS + self.types)
+        gives = random.choice(passing if passing and (fails or random.random() < 0.5) else KINDS + self.types)
         parameters = {f"q{n}": kind for n, kind in enumerate(kinds)}
         self.returns = gives
         header = ", ".join(f"{name}: {ty}" for name, ty in parameters.items())
@@ -816,6 +889,10 @@ class Writer:
             lines += [f"fn m{n}() -> {ty} {{", f"let m: {ty} = Map()", *entries, "return move m", "}"]
         for _ in range(random.randint(0, 3)):
             lines += self.with_result()
+        # Functions that call each other and fail in different ways.
+        if random.random() < 0.35:
+            for _ in range(4):
+                lines += self.with_result(fails=True)
         self.functions = [self.parameters() for _ in range(random.randint(1, 4))]
         for n in range(len(self.functions)):
             lines += self.function(n)

@@ -1,0 +1,101 @@
+// What comes after `else` runs only on failure, and nothing is released twice or not at all.
+import std::json
+import std::text
+
+move struct Owned {
+    parts: Array<String>
+}
+
+fn owned(fails: Bool) -> Result<Int, Owned> {
+    if fails {
+        return Err(Owned(parts: ["x", "y"]))
+    }
+    return Ok(1)
+}
+
+fn say(text: String) -> String {
+    print("say", text)
+    return text
+}
+
+fn number(word: String) -> Option<Int> {
+    let n = try text#parseInt(word) else None
+    return Some(n * 2)
+}
+
+fn title(source: String) -> Result<String, String> {
+    let doc = try json#parse(source) else e => Err(
+        "invalid JSON at " + String#fromInt(e.at) + ": " + e.reason,
+    )
+    let field = try json#field(&doc, doc.root, "title") else Err(say("no title"))
+    return Ok(try json#string(field) else Err("the title is no text"))
+}
+
+fn kept(fails: Bool) -> Result<Int, Array<String>> {
+    let n = try owned(fails) else e => Err(Array#copy(&e.parts))
+    return Ok(n)
+}
+
+fn whole(fails: Bool) -> Result<Int, Owned> {
+    return Ok(1 + (try owned(fails) else e => Err(move e)))
+}
+
+fn ignored(fails: Bool) -> Option<Int> {
+    let list = ["kept"]
+    let n = try owned(fails) else None
+    print(list[0])
+    return Some(n)
+}
+
+fn passes(list: Array<String>, fails: Bool) -> Result<Nothing, Array<String>> {
+    try owned(fails) else Err(move list)
+    // The list is only gone if that failed.
+    print("still here", Array#len(&list))
+    return Ok()
+}
+
+fn both(a: String, b: String) -> Option<String> {
+    let made = [a + "!", b]
+    return Some(a + a + made[0] + String#fromInt(try text#parseInt(b) else None))
+}
+
+fn outcome(result: Result<String, String>) -> String {
+    match result {
+        Ok(value) => return value
+        Err(message) => return "error: " + message
+    }
+}
+
+fn main() {
+    for word in &["21", "x"] {
+        match number(word) {
+            Some(n) => print(n)
+            None => print("no number")
+        }
+        match both("a", word) {
+            Some(s) => print(s)
+            None => print("nothing")
+        }
+    }
+    for source in &["{\"title\":\"Hi\"}", "{\"title\":1}", "{}", "{"] {
+        print(outcome(title(source)))
+    }
+    for fails in &[false, true] {
+        match kept(fails) {
+            Ok(n) => print("ok", n)
+            Err(parts) => print(String#join(&parts, "+"))
+        }
+        match whole(fails) {
+            Ok(n) => print("ok", n)
+            Err(owned) => print(Array#len(&owned.parts))
+        }
+        match ignored(fails) {
+            Some(n) => print("ok", n)
+            None => print("gone")
+        }
+        match passes(["a", "b"], fails) {
+            Ok => print("ok")
+            Err(list) => print("back", Array#len(&list))
+        }
+    }
+}
