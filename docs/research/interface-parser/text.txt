@@ -1,0 +1,23 @@
+// std::text
+/// Whether `text` begins with `prefix`. Every text begins with `""`.
+fn startsWith(text: String, prefix: String) -> Bool
+
+/// Whether `text` finishes with `suffix`. Every text finishes with `""`.
+fn endsWith(text: String, suffix: String) -> Bool
+
+/// Whether `part` occurs anywhere in `text`. Every text contains `""`.
+fn contains(text: String, part: String) -> Bool
+
+/// The parts of `text` between separators, without them. There is always at least one
+/// part. An empty separator splits nothing.
+fn split(text: String, separator: String) -> Array<String>
+
+/// The lines of `text`, without their line ends. A line ends with `\n` or `\r\n`, and
+/// the last one may end with the text.
+fn lines(text: String) -> Array<String>
+
+/// `text` without the spaces, tabs and line ends around it.
+fn trim(text: String) -> String
+
+/// `text` with `new` in place of every `old`. An empty `old` replaces nothing.
+fn replaceAll(text: String, old: String, new: String) -> String
