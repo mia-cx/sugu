@@ -729,7 +729,7 @@ class Writer:
         return [f"for {name} in &({value}) {{", *body, "}"]
 
     def lookup(self, scope, depth):
-        """A loop over the keys of a map, or a block for a key that is there."""
+        """A loop over keys or entries, or a block for a key that is there."""
         place = self.pick(scope, lambda ty: ty in self.maps)
         if not place:
             return []
@@ -743,6 +743,11 @@ class Writer:
             name = f"k{self.names}"
             inner = {**self.beside(scope, text), text: f"&{ty}", name: f"&{self.maps[ty][0]}"}
             self.known[text] = name
+            if self.random.random() < 0.5:
+                value = f"v{self.names}"
+                self.origins[value] = self.root(text)
+                inner[value] = f"&{self.maps[ty][1]}"
+                name += f", {value}"
             self.loops += 1
             lines = [f"for {name} in &{text} {{", *self.block(inner, depth - 1), "}"]
             self.loops -= 1

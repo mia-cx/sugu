@@ -591,7 +591,7 @@ pub enum Step {
     Field(usize),
     /// An alias in the matching arm of a borrowed value.
     Payload(usize),
-    /// An array index or the slot already found by `MapOp::Index`.
+    /// An array index or the map slot already found by a lookup or loop.
     Index(Operand, Offset),
 }
 

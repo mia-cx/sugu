@@ -930,7 +930,8 @@ struct Named {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Loan {
     Argument,
-    Loop,
+    ArrayLoop,
+    MapLoop,
     Match,
     Provide,
 }
@@ -1328,7 +1329,7 @@ impl<'a> FnLower<'a> {
                 over,
                 body,
             } => match over {
-                ast::Over::Array(Arg { value, mode, .. })
+                ast::Over::Each(Arg { value, mode, .. }, _)
                     if !matches!(value.projection().0.kind, ExprKind::Var(..)) =>
                 {
                     if *mode == Mode::Mut {
@@ -1885,10 +1886,10 @@ impl<'a> FnLower<'a> {
                 });
                 None
             }
-            ast::Over::Array(array) => {
-                let writes = array.mode == Mode::Mut;
+            ast::Over::Each(collection, second) => {
+                let writes = collection.mode == Mode::Mut;
                 let start = self.reservations.len();
-                let (mut place, ty, lent) = self.borrow_place(array, start, out)?;
+                let (mut place, ty, mut lent) = self.borrow_place(collection, start, out)?;
                 // Every use of the element names the same one, also in `rows[0]`.
                 for step in &mut place.path {
                     if let Step::Index(at @ Operand::Int(_), _) = step {
@@ -1901,8 +1902,8 @@ impl<'a> FnLower<'a> {
                     if writes {
                         return Err(error(
                             Code::ReadOnly,
-                            array.value.span,
-                            "loop over a map with `&` to read its keys",
+                            collection.value.span,
+                            "loop over a map with `&` to read its entries",
                         ));
                     }
                     let at = Offset::between(self.origin, span);
@@ -1921,7 +1922,7 @@ impl<'a> FnLower<'a> {
                     self.reservations.push(Reservation {
                         place: place.clone(),
                         writes: false,
-                        kind: Loan::Loop,
+                        kind: Loan::MapLoop,
                     });
                     let key = self.push_local(name, types.key.clone());
                     self.scopes.push(vec![(
@@ -1954,20 +1955,44 @@ impl<'a> FnLower<'a> {
                             dst: key,
                             value: lookup(MapOp::Key(slot)),
                         },
-                        Stmt::Assign {
-                            dst: next,
-                            value: lookup(MapOp::Next(slot)),
-                        },
                     ];
+                    if let Some((value, span)) = second {
+                        self.unused(value, *span)?;
+                        // Keep this slot for reads in the body. Advancing before the
+                        // body makes `continue` work without another lookup.
+                        let current = self.temp(Ty::Int);
+                        looped.push(Stmt::Assign {
+                            dst: current,
+                            value: Rvalue::Use(slot),
+                        });
+                        let mut entry = place.clone();
+                        entry.path.push(Step::Index(Operand::Local(current), at));
+                        lent.push(start);
+                        let named = Named {
+                            place: entry,
+                            ty: types.value.clone(),
+                            writes: false,
+                            lent,
+                        };
+                        self.scopes.last_mut().unwrap().push((value.clone(), named));
+                    }
+                    looped.push(Stmt::Assign {
+                        dst: next,
+                        value: lookup(MapOp::Next(slot)),
+                    });
                     looped.extend(self.scoped(body)?);
                     self.reservations.pop();
                     self.leave_loop(entry, body)?;
                     out.push(Stmt::Loop(looped));
                     return Ok(());
                 }
+                if let Some((_, span)) = second {
+                    let message = format!("two names need a map, found {ty}");
+                    return Err(error(Code::TypeMismatch, *span, message));
+                }
                 let Ty::Array(item) = ty else {
                     let message = format!("a loop needs an array, a map or a range, found {ty}");
-                    return Err(error(Code::TypeMismatch, array.value.span, message));
+                    return Err(error(Code::TypeMismatch, collection.value.span, message));
                 };
                 end = self.temp(Ty::Int);
                 out.push(Stmt::Assign {
@@ -2002,7 +2027,7 @@ impl<'a> FnLower<'a> {
             self.reservations.push(Reservation {
                 place: place.clone(),
                 writes,
-                kind: Loan::Loop,
+                kind: Loan::ArrayLoop,
             });
             place.path.push(Step::Index(Operand::Local(own), at));
             let named = Named {
@@ -2038,7 +2063,7 @@ impl<'a> FnLower<'a> {
         ];
         looped.extend(self.block(body)?);
         self.scopes.pop();
-        if matches!(over, ast::Over::Array(_)) {
+        if matches!(over, ast::Over::Each(..)) {
             self.reservations.pop();
         }
         // There may be nothing to run over.
@@ -2569,23 +2594,26 @@ impl<'a> FnLower<'a> {
         Ok((Callee::Fn(index), sig))
     }
 
+    /// The innermost loop or match supplied this name, even in a loop over a payload.
+    fn lender(&self, named: &Named) -> Option<Loan> {
+        named.lent.last().map(|&i| self.reservations[i].kind)
+    }
+
     fn writable(&self, name: &str, named: &Named, span: Span) -> LResult<()> {
         if named.writes {
             return Ok(());
         }
-        let message = if named.lent.is_empty() && named.place.root >= self.sig.modes.len() {
-            format!("`{name}` is a read-only map key")
-        } else if named.lent.is_empty() {
-            format!("`{name}` is a read-only parameter")
-        } else if named
-            .place
-            .path
-            .iter()
-            .any(|s| matches!(s, Step::Payload(_)))
-        {
-            format!("`{name}` is a read-only match binding")
-        } else {
-            format!("`{name}` is read-only, because its loop runs over an array with `&`")
+        let message = match self.lender(named) {
+            Some(Loan::MapLoop) => format!("`{name}` is a read-only map value"),
+            Some(Loan::Match) => format!("`{name}` is a read-only match binding"),
+            Some(Loan::ArrayLoop) => {
+                format!("`{name}` is read-only, because its loop runs over an array with `&`")
+            }
+            None if named.place.root >= self.sig.modes.len() => {
+                format!("`{name}` is a read-only map key")
+            }
+            None => format!("`{name}` is a read-only parameter"),
+            _ => unreachable!("only loops and matches lend names"),
         };
         Err(error(Code::ReadOnly, span, message))
     }
@@ -2617,20 +2645,15 @@ impl<'a> FnLower<'a> {
 
     fn movable(&self, name: &str, named: &Named, span: Span) -> LResult<()> {
         let id = named.place.root;
-        if !named.lent.is_empty() {
-            if named
-                .place
-                .path
-                .iter()
-                .any(|s| matches!(s, Step::Payload(_)))
-            {
-                return Err(error(
-                    Code::InvalidMove,
-                    span,
-                    format!("cannot move the borrowed payload `{name}`"),
-                ));
-            }
-            let message = format!("cannot move `{name}` out of the array its loop runs over");
+        if let Some(loan) = self.lender(named) {
+            let message = match loan {
+                Loan::MapLoop => format!("cannot move the borrowed map value `{name}`"),
+                Loan::Match => format!("cannot move the borrowed payload `{name}`"),
+                Loan::ArrayLoop => {
+                    format!("cannot move `{name}` out of the array its loop runs over")
+                }
+                _ => unreachable!("only loops and matches lend names"),
+            };
             return Err(error(Code::InvalidMove, span, message));
         }
         if matches!(self.sig.modes.get(id), Some(Mode::Mut | Mode::Read)) {

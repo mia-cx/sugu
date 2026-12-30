@@ -191,8 +191,16 @@ pub enum Instead {
 pub enum Over {
     /// `from..to`, without `to` itself.
     Range(Expr, Expr),
-    /// The elements of a borrowed array.
-    Array(Arg),
+    /// A borrowed array or map, with an optional name for each map value.
+    Each(Arg, Option<(String, Span)>),
+}
+
+/// A string with values in it, as in `"\(n) files"`: the text before each value, the value,
+/// and the text after the last one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Holes<T> {
+    pub values: Vec<(String, T)>,
+    pub last: String,
 }
 
 /// A string with values in it, as in `"\(n) files"`: the text before each value, the value,
