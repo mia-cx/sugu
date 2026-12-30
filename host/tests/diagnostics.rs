@@ -300,6 +300,15 @@ fn every_code_names_the_mistake_it_describes() {
         (Code::NeedsPackage, "import lib\nfn main() { }"),
         (Code::MissingMain, "fn other() { }"),
         (Code::InvalidMain, "fn main(n: Int) { }"),
+        (Code::InvalidMain, "fn main(args: &Array<String>) { }"),
+        (Code::InvalidMain, "fn main() -> Bool { return true }"),
+        (Code::UnknownService, "fn main() needs {Network} { }"),
+        (Code::DuplicateName, "fn main() needs {Input, Input} { }"),
+        (Code::UnusedNeeds, "fn main() needs {Input} { }"),
+        (
+            Code::ProvideOutsideTest,
+            "fn main() { provide {Input = \"\"} { print(1) } }",
+        ),
         (Code::DuplicateName, "fn main() { }\nfn print() { }"),
         (Code::DuplicateName, "fn main() {\nlet a = 1\nlet a = 2\n}"),
         (Code::UnknownVariable, "fn main() { print(a) }"),
@@ -409,6 +418,13 @@ fn every_code_names_the_mistake_it_describes() {
         (
             Code::UselessTest,
             &[("main.sg", b"fn main() { }\ntest \"t\" { }")],
+        ),
+        (
+            Code::MissingNeeds,
+            &[
+                ("main.sg", b"fn main() { }"),
+                ("a.sg", b"import std::input\nexport fn f() { input#line() }"),
+            ],
         ),
         (Code::UnknownModule, &[main]),
         (Code::NotExported, &[main, ("lib.sg", b"fn go() { }")]),

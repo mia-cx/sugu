@@ -10,9 +10,10 @@ use std::collections::BTreeSet;
 use std::fmt::Write;
 
 use crate::ir::{
-    Argument, BinOp, Callee, Function, LocalId, MAX_CALL_DEPTH, MAX_FRAME, Mode, Module, Offset,
-    Operand, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_INPUT, PANIC_MEMORY, PANIC_OVERFLOW,
-    PANIC_STACK, PANIC_STATUS, Program, Rvalue, SMALL_CALL, SMALL_FRAME, Step, Stmt, TextOp, Ty,
+    Argument, BinOp, Callee, Function, LocalId, MAX_CALL_DEPTH, MAX_FRAME, MatchMode, Mode, Module,
+    Offset, Operand, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_INPUT, PANIC_MEMORY,
+    PANIC_OVERFLOW, PANIC_STACK, PANIC_STATUS, Program, Rvalue, SMALL_CALL, SMALL_FRAME, Step,
+    Stmt, TextOp, Ty,
 };
 use crate::lower::Interfaces;
 
@@ -816,12 +817,12 @@ impl Emitter<'_> {
 
     fn stmt(&mut self, stmt: &Stmt, depth: usize, cleared: &[LocalId]) {
         match stmt {
-            Stmt::Match {
-                source,
-                borrowed,
-                arms,
-            } => {
+            Stmt::Match { source, mode, arms } => {
                 let (slot, ty) = self.project(source);
+                // A single arm can skip both tag and payload, but indexing must still run.
+                if *mode == MatchMode::Copy && arms.len() == 1 && arms[0].binding.is_none() {
+                    self.line(depth, &format!("(void)&{slot};"));
+                }
                 // A switch would intercept a break intended for an enclosing loop.
                 for (i, arm) in arms.iter().enumerate() {
                     let prefix = if i == 0 { "" } else { "} else " };
@@ -835,10 +836,16 @@ impl Emitter<'_> {
                     }
                     if let Some(id) = arm.binding {
                         let tag = arm.tag.unwrap();
-                        self.line(depth + 1, &format!("l{id} = {slot}.f{tag};"));
+                        let field = format!("{slot}.f{tag}");
+                        let payload = if *mode == MatchMode::Copy {
+                            self.retain(field, &self.function.locals[id].ty)
+                        } else {
+                            field
+                        };
+                        self.line(depth + 1, &format!("l{id} = {payload};"));
                         self.written[id] = true;
                     }
-                    if !borrowed && managed(&ty, self.counted) {
+                    if *mode == MatchMode::Take && managed(&ty, self.counted) {
                         let name = c_type(&ty);
                         if arm.tag.is_none() {
                             self.line(depth + 1, &format!("drop_{name}(&{slot});"));

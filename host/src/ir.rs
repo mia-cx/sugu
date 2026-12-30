@@ -651,11 +651,22 @@ pub enum Rvalue {
     },
 }
 
+/// How the selected arm gets its payload before the body runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MatchMode {
+    /// Alias the payload in place, keeping the source read-only.
+    Borrow,
+    /// Copy the payload, leaving the source available for reassignment.
+    Copy,
+    /// Consume an owned temporary, including when a fallback ignores it.
+    Take,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct MatchArm {
     /// None is the last, fallback arm.
     pub tag: Option<usize>,
-    /// An owned payload is transferred here. A borrow uses Step::Payload.
+    /// The local for a copied or transferred payload. A borrow uses Step::Payload.
     pub binding: Option<LocalId>,
     pub body: Vec<Stmt>,
 }
@@ -664,7 +675,7 @@ pub struct MatchArm {
 pub enum Stmt {
     Match {
         source: Place,
-        borrowed: bool,
+        mode: MatchMode,
         arms: Vec<MatchArm>,
     },
     /// Evaluate the tag and bind only the active alternative to its fresh slot.

@@ -5,8 +5,8 @@
 //! they do not show that lowering preserved the source program's meaning.
 
 use crate::ir::{
-    Argument, BinOp, Callee, Function, MapOp, Mode, Module, Operand, Place, Program, Rvalue, Step,
-    Stmt, Symbol, TextOp, Ty, Variants,
+    Argument, BinOp, Callee, Function, MapOp, MatchMode, Mode, Module, Operand, Place, Program,
+    Rvalue, Step, Stmt, Symbol, TextOp, Ty, Variants,
 };
 use crate::lower::Interfaces;
 
@@ -90,15 +90,12 @@ impl Checker<'_> {
 
     fn stmt(&self, stmt: &Stmt, loop_depth: u32) -> Result<(), String> {
         match stmt {
-            Stmt::Match {
-                source,
-                borrowed,
-                arms,
-            } => {
+            Stmt::Match { source, mode, arms } => {
                 let ty = self.place(source)?;
                 let count = ty.case_count();
                 if count == 0
-                    || (!borrowed
+                    || (*mode == MatchMode::Copy && ty.move_only())
+                    || (*mode == MatchMode::Take
                         && (!source.path.is_empty()
                             || source.root < self.function.param_modes.len()))
                 {
@@ -123,13 +120,13 @@ impl Checker<'_> {
                     };
                     match (arm.binding, payload) {
                         (Some(dst), Some(payload))
-                            if !borrowed
+                            if *mode != MatchMode::Borrow
                                 && dst != source.root
                                 && dst >= self.function.param_modes.len() =>
                         {
                             expect(payload.clone(), self.local(dst)?, "match binding")?
                         }
-                        (None, _) if *borrowed || payload.is_none() => {}
+                        (None, _) if *mode == MatchMode::Borrow || payload.is_none() => {}
                         _ => return Err("invalid match binding".into()),
                     }
                     self.block(&arm.body, loop_depth)?;
