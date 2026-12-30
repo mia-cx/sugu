@@ -1342,6 +1342,7 @@ impl<'a> FnLower<'a> {
         out: &mut Vec<Stmt>,
     ) {
         let host = match ty {
+            Ty::Map(_) => unreachable!("a map has no written-out expected value"),
             Ty::Int => 0,
             Ty::Bool => 1,
             Ty::String => 2,
@@ -1470,7 +1471,10 @@ impl<'a> FnLower<'a> {
                 return Err(unsupported());
             }
             let (operand, ty) = self.value_before(&arg.value, position < last_write, None, out)?;
-            if matches!(ty, Ty::Struct(_) | Ty::Array(_) | Ty::Variant(_)) {
+            if matches!(
+                ty,
+                Ty::Struct(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_)
+            ) {
                 return Err(unsupported());
             }
             values.push(operand);

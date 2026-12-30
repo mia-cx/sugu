@@ -177,6 +177,7 @@ fn memory(ty: &Ty) -> usize {
     let inside = match ty {
         Ty::Struct(def) => def.fields.iter().map(|(_, ty)| memory(ty)).sum(),
         Ty::Array(_) => size_of::<Array>(),
+        Ty::Map(_) => unreachable!("maps"),
         Ty::Variant(types) => memory(&types.value).max(types.error.as_ref().map_or(0, memory)),
         Ty::Int | Ty::Bool | Ty::String => 0,
     };
@@ -422,7 +423,7 @@ impl<'a> Interp<'a, '_> {
                 Ty::Bool => Value::Bool(false),
                 Ty::String => Value::Str(Text::Empty),
                 Ty::Struct(_) => Value::Struct(Box::default()),
-                Ty::Array(_) | Ty::Variant(_) => Value::Moved,
+                Ty::Array(_) | Ty::Map(_) | Ty::Variant(_) => Value::Moved,
             }));
         self.calls.push(Call {
             function,
@@ -518,6 +519,7 @@ impl<'a> Interp<'a, '_> {
                     let b = locals.project(b, origin)?;
                     compare(a, b, ty, field, &mut self.env, span.at(origin))?;
                 }
+                Stmt::Insert { .. } => unreachable!("maps"),
                 Stmt::Push { place, value, span } => {
                     copying(locals, [value], &mut self.env.fuel)?;
                     let path = locals.indices(place, origin)?;
@@ -874,6 +876,8 @@ fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
         }
         Rvalue::Text(..)
         | Rvalue::EmptyArray(..)
+        | Rvalue::EmptyMap(..)
+        | Rvalue::Map { .. }
         | Rvalue::CopyArray { .. }
         | Rvalue::Remove { .. } => {
             unreachable!("handled during assignment")

@@ -5,8 +5,8 @@
 //! they do not show that lowering preserved the source program's meaning.
 
 use crate::ir::{
-    Argument, BinOp, Callee, Function, Mode, Module, Operand, Place, Program, Rvalue, Step, Stmt,
-    Symbol, TextOp, Ty,
+    Argument, BinOp, Callee, Function, MapOp, Mode, Module, Operand, Place, Program, Rvalue, Step,
+    Stmt, Symbol, TextOp, Ty, Variants,
 };
 use crate::lower::Interfaces;
 
@@ -110,6 +110,16 @@ impl Checker<'_> {
                 Ok(())
             }
             Stmt::CheckBorrow(place) => self.place(place).map(|_| ()),
+            Stmt::Insert {
+                place, key, value, ..
+            } => {
+                self.writable(place.root)?;
+                let Ty::Map(types) = self.place(place)? else {
+                    return Err("insertion requires a map".into());
+                };
+                expect(types.key.clone(), self.operand(*key)?, "map key")?;
+                expect(types.value.clone(), self.operand(*value)?, "map value")
+            }
             Stmt::CompareOwned { values, ty, .. } => {
                 if !matches!(ty, Ty::Array(_) | Ty::Variant(_))
                     || self.program.hosts.len() <= crate::lower::EXPECT_LENGTH
@@ -165,7 +175,7 @@ impl Checker<'_> {
                 for value in values {
                     if matches!(
                         self.operand(*value)?,
-                        Ty::Struct(_) | Ty::Array(_) | Ty::Variant(_)
+                        Ty::Struct(_) | Ty::Array(_) | Ty::Map(_) | Ty::Variant(_)
                     ) {
                         return Err("printing an entire struct".into());
                     }
@@ -201,6 +211,10 @@ impl Checker<'_> {
         let mut ty = self.local(place.root)?;
         for &step in &place.path {
             ty = match (step, ty) {
+                (Step::Index(index, _), Ty::Map(types)) => {
+                    expect(Ty::Int, self.operand(index)?, "map slot")?;
+                    types.value.clone()
+                }
                 (Step::Index(index, _), Ty::Array(item)) => {
                     expect(Ty::Int, self.operand(index)?, "array index")?;
                     (*item).clone()
@@ -252,7 +266,56 @@ impl Checker<'_> {
                 Ok(op.result())
             }
             Rvalue::EmptyArray(item, _) => Ok(Ty::Array(item.clone().into())),
-            Rvalue::Len(place) => self.item(place).map(|_| Ty::Int),
+            Rvalue::Len(place) => match self.place(place)? {
+                Ty::Array(_) | Ty::Map(_) => Ok(Ty::Int),
+                _ => Err("length requires a collection".into()),
+            },
+            Rvalue::EmptyMap(types, _) => Ok(Ty::Map(types.clone())),
+            Rvalue::Map { place, op, .. } => {
+                let Ty::Map(types) = self.place(place)? else {
+                    return Err("expected map".into());
+                };
+                match *op {
+                    MapOp::First => return Ok(Ty::Int),
+                    MapOp::Next(slot) | MapOp::Key(slot) => {
+                        expect(Ty::Int, self.operand(slot)?, "map slot")?;
+                        return Ok(if matches!(op, MapOp::Next(_)) {
+                            Ty::Int
+                        } else {
+                            types.key.clone()
+                        });
+                    }
+                    MapOp::Has(key)
+                    | MapOp::Get(key)
+                    | MapOp::GetOr(key, _)
+                    | MapOp::Remove(key)
+                    | MapOp::Index(key) => {
+                        expect(types.key.clone(), self.operand(key)?, "map key")?;
+                    }
+                }
+                if matches!(op, MapOp::Get(_) | MapOp::GetOr(..)) && types.value.move_only() {
+                    return Err("copy of a move-only map value".into());
+                }
+                if matches!(op, MapOp::Remove(_)) {
+                    self.writable(place.root)?;
+                }
+                Ok(match *op {
+                    MapOp::Has(_) => Ty::Bool,
+                    MapOp::Index(_) => Ty::Int,
+                    MapOp::GetOr(_, fallback) => {
+                        expect(types.value.clone(), self.operand(fallback)?, "map fallback")?;
+                        types.value.clone()
+                    }
+                    MapOp::Get(_) | MapOp::Remove(_) => Ty::Variant(
+                        Variants {
+                            value: types.value.clone(),
+                            error: None,
+                        }
+                        .into(),
+                    ),
+                    _ => unreachable!(),
+                })
+            }
             Rvalue::CopyArray { place, .. } => {
                 let item = self.item(place)?;
                 if item.move_only() {
@@ -476,6 +539,7 @@ fn returns(stmts: &[Stmt]) -> bool {
         | Stmt::Unpack { .. }
         | Stmt::CompareOwned { .. }
         | Stmt::Push { .. }
+        | Stmt::Insert { .. }
         | Stmt::Drop(_)
         | Stmt::Assign { .. }
         | Stmt::Replace { .. }

@@ -216,24 +216,17 @@ impl Runtime {
         let Some(func) = program.function("", name) else {
             return Err(CallError::UnknownFunction(name.into()));
         };
-        if matches!(func.code.ret, Some(Ty::Array(_))) {
-            return Err(CallError::Arguments(format!(
-                "`{name}` returns an array, but the host accepts only scalar results"
-            )));
-        }
-        if let Some(Ty::Variant(types)) = &func.code.ret {
-            let kind = if types.error.is_some() {
-                "a Result"
-            } else {
-                "an Option"
-            };
+        let aggregate = match &func.code.ret {
+            Some(Ty::Array(_)) => Some("an array"),
+            Some(Ty::Map(_)) => Some("a map"),
+            Some(Ty::Struct(_)) => Some("a struct"),
+            Some(Ty::Variant(types)) if types.error.is_some() => Some("a Result"),
+            Some(Ty::Variant(_)) => Some("an Option"),
+            _ => None,
+        };
+        if let Some(kind) = aggregate {
             return Err(CallError::Arguments(format!(
                 "`{name}` returns {kind}, but the host accepts only scalar results"
-            )));
-        }
-        if matches!(func.code.ret, Some(Ty::Struct(_))) {
-            return Err(CallError::Arguments(format!(
-                "`{name}` returns a struct, but the host accepts only scalar results"
             )));
         }
         if func
