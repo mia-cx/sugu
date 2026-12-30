@@ -456,7 +456,9 @@ impl Runtime {
         if script.runtime != self.id {
             return Err(CallError::ForeignScript);
         }
-        let found = script.program.function("", name);
+        // The compiler's own functions begin with a digit, which no source can write.
+        let hidden = name.starts_with(|c: char| c.is_ascii_digit());
+        let found = script.program.function("", name).filter(|_| !hidden);
         found.ok_or_else(|| CallError::UnknownFunction(name.into()))
     }
 
