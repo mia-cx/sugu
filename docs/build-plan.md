@@ -130,10 +130,14 @@ folder it was allowed to use, and other programs started with a list of argument
 system's own pipes connect scripts from the first day. Building pipelines inside Sugu waits
 until a real script needs it.
 
-- **On a terminal,** Sugu shows what a script wants to touch and offers "Allow once" and
-  "Remember for this script". Remembering holds for that path and the exact text of the
-  script and everything it imports. Any change asks again, so a downloaded script that is
-  swapped for a bad one can't use an old permission.
+- **Sugu never asks on every start.** Mia decided that on 2026-12-30. Limits on files and
+  programs are mostly the job of the operating system, and a question that comes each time
+  only teaches people to say yes. A script that starts itself can carry its permissions in
+  its first line, and a program from `sugu build` never asks.
+- **On a terminal,** a missing permission may become one question, whose answer is remembered.
+  Editing your own script must not bring it back, while a downloaded script that is swapped
+  for another must not inherit the answer. Until a design does both, the message that names
+  the missing option is enough.
 - **Without a terminal,** a script with a missing permission is refused, and the message
   shows the exact flags that allow it. The same flags avoid the question while editing. The
   question is never read from the script's own input.
