@@ -871,7 +871,109 @@ API.
 
 ## Not in this alpha
 
-User-defined enums, maps, explicit `panic`, default arguments, `I64`, `U8`,
+User-defined enums, [maps](#maps-planned), explicit `panic`, default arguments, `I64`, `U8`,
 floats, barrel modules, inline paths such as `net::http#listen()`, regions, resources,
 closures, generics, async, the JavaScript backend, and token, AST, or IR dumps.
 Each is rejected with a diagnostic where the lexer or parser can recognize it.
+
+### Maps (planned)
+
+**The compiler does not accept maps yet.**
+
+A `Map<K, V>` holds one value per key. This word count prints each word once,
+in the order it first appeared.
+
+```sugu
+fn main() {
+    let words = ["red", "blue", "red"]
+    let counts: Map<String, Int> = Map()
+    for word in &words {
+        counts[word] = Map#getOr(&counts, word, 0) + 1
+    }
+    for word in &counts {
+        print(word, counts[word])
+    }
+    match Map#get(&counts, "green") {
+        Some(n) => print(n)
+        None => print("missing")
+    }
+}
+```
+
+This prints `red 2`, `blue 1` and `missing` on separate lines.
+
+- `K` is `Int` or `String`. Keys compare as with `==`, including exact UTF-8 bytes
+  for strings. `V` can be any value type. A map counts as one of the 32
+  allowed levels of nesting.
+- `Map()` creates an empty map. It needs a type from its context, like an
+  [empty array](#arrays). The map has one owner even if the values can be
+  copied. A struct containing one must be a `move struct`.
+- `m[key] = value` inserts a missing key or replaces the value at an existing
+  key. Evaluate the key once, then the value, then write to the map as it
+  stands after both. Only assignment to the whole entry can insert a key.
+
+The built-ins need no import. An import named `Map` needs an alias. The
+table uses the parameter names for named arguments.
+
+| Call | Result | Requires copyable `V` |
+| --- | --- | --- |
+| `Map#len(&map)` | Number of entries as an `Int` | No |
+| `Map#has(&map, key)` | Whether the key is present, as a `Bool` | No |
+| `Map#get(&map, key)` | `Some(value)` or `None`, of type `Option<V>` | Yes |
+| `Map#getOr(&map, key, fallback)` | The value or the fallback, both of type `V` | Yes |
+| `Map#remove(&mut map, key)` | `Some(value)` from the removed entry or `None` if absent, of type `Option<V>` | No |
+
+Arguments follow the usual [evaluation order](#evaluation-order). Even
+when the key is present, `getOr` evaluates the fallback once before the call.
+
+#### Borrowing and removing values
+
+Reading `m[key]` copies the value. For a move-only value, borrow it for a
+call or remove it to take ownership. A copyable field can still be read
+on its own. Moving directly out of an entry is an error.
+
+```sugu
+fn main() {
+    let groups: Map<String, Array<Int>> = Map()
+    groups["even"] = [2]
+    Array#push(&mut groups["even"], 4)
+    match Map#remove(&mut groups, "even") {
+        Some(numbers) => print(Array#len(&numbers))
+        None => print("missing")
+    }
+}
+```
+
+- A missing key panics with `key not found` on a read, a borrow or a write
+  through the entry, such as `m[key].x = 1`. Use `Map#has` before borrowing
+  when the key might be missing. `replace(&mut m[key], next)` also needs an
+  existing key and gives back the old value.
+- As for indexed array borrows, check the key before evaluating the next
+  argument. Two borrows through the same map overlap even at different keys.
+  Two readers may overlap. A writer needs exclusive access.
+- Replacing a value releases the old one. Removing an entry releases the
+  key and transfers the value. Dropping the map releases every remaining
+  key and value, including on an early exit.
+
+#### Order and cost
+
+`for key in &m` visits the live keys in insertion order. Replacing a value
+keeps its place. Removing and reinserting a key puts it last. The loop
+borrows the map once for reading. The key is read-only. The body can read
+`m[key]`, but cannot change or move the map or any of its entries. There is
+no `for key in &mut m`.
+
+- With `n` entries, a lookup, insertion, replacement or removal compares at
+  most `2 × ceil(log2(n + 1))` keys, even when the input chooses every key.
+  Each comparison costs one extra unit of [fuel](embedding.md#execution-limits).
+  Compare string lengths first. Equal lengths cost a further unit per
+  started 64 bytes of one key. For example, a lookup among seven keys
+  comparing 100-byte strings costs at most 18 extra units for the search.
+- Length takes constant time. Visiting the keys takes time proportional to
+  the number still present. Visiting every key **and** reading its value
+  with `m[key]` adds one lookup per key.
+- Storage for entries and their index is bounded by the largest number of
+  entries live at once, regardless of how often keys are removed and added.
+  It counts toward the interpreter's heap limit. A map holds at most
+  2,147,483,647 entries. Exceeding that limit or failing to obtain storage
+  panics with `out of memory`.
