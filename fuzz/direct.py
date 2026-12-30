@@ -4,8 +4,8 @@
     python3 fuzz/direct.py --seed 1234      # a failure again
 
 Every program stays inside what the generator accepts today: functions that call each
-other and give a number, a boolean or nothing, structs of numbers, booleans and text,
-borrows, all operators, `String#fromInt`, `if`, loops, `return` and `print`. Status, output
+other and give a number, a boolean, text or nothing, structs of these, borrows, all
+operators, everything in `String` except `join`, `if`, loops, `return` and `print`. Status, output
 and the place of a panic must be the same. The generator itself reports text that is still alive at the end.
 
 Every program ends. Loops have few rounds, and a row counts the calls it went through.
@@ -30,6 +30,8 @@ REPO = Path(__file__).resolve().parent.parent
 NUMBERS = [0, 1, -1, 7, 2**31 - 1, -(2**31) + 1, "(-2147483647 - 1)"]
 # A function with very many variables is the only thing that it may refuse.
 TOO_LARGE = (1, b"", b"sugu: error: direct generator stack frame exceeds 4080 bytes\n")
+# Empty, short, longer than a word of memory, and with characters of several bytes.
+TEXTS = ["", "a", "b", "ab", "0", "seventeen letters", "é", "日本", "👍", 'say \\"hi\\"\\n']
 # A call beyond this many returns at once.
 CALLS = 200
 
@@ -52,6 +54,8 @@ class Writer:
             return str(self.random.choice(NUMBERS) if odd else self.random.randint(-1000, 1000))
         if ty == "Bool":
             return self.random.choice(["true", "false"])
+        if self.random.random() < 0.6:
+            return f'"{self.random.choice(TEXTS)}"'
         return f"String#fromInt({self.random.randint(-99, 99_999)})"
 
     def value(self, scope, ty):
@@ -59,7 +63,7 @@ class Writer:
         found = [name for name, has in scope.items() if has == ty]
         found += [f"{row}.{field}" for row, has in scope.items() if has.endswith("Row")
                   for field, kind in self.fields if kind == ty and field != "calls"]
-        if ty == "String" and (not found or self.random.random() < 0.3):
+        if ty == "String" and self.random.random() < 0.2:
             return f"String#fromInt({self.value(scope, 'Int')})"
         return self.random.choice(found) if found and self.random.random() < 0.85 else self.constant(ty)
 
@@ -76,6 +80,16 @@ class Writer:
         if chance < 0.4 and (call := self.result(scope, ty)):
             return call
         inner = lambda kind: self.expression(scope, kind, depth - 1)
+        # Text in a variable, so its length can say where it ends.
+        texts = [name for name, has in scope.items() if has == "String"]
+        if texts and ty != "Bool" and random.random() < 0.15:
+            return self.part(random.choice(texts), ty)
+        if ty == "String":
+            # Mostly something short, so text in a loop grows without doubling each time.
+            more = inner("String") if random.random() < 0.15 else self.constant("String")
+            return f"({inner('String')} + {more})" if chance < 0.8 else f"({more} + {inner('String')})"
+        if ty == "Int" and random.random() < 0.15:
+            return f"String#len({inner('String')})"
         if ty == "Int":
             sign = random.choice("++--*/%-")
             if chance > 0.95:
@@ -86,10 +100,22 @@ class Writer:
         if chance < 0.6:
             return f"({inner('Int')} {random.choice(['<', '<=', '>', '>=', '==', '!='])} {inner('Int')})"
         if chance < 0.7:
-            return f"({inner('Bool')} {random.choice(['==', '!='])} {inner('Bool')})"
+            kind = random.choice(["Bool", "String", "String"])
+            return f"({inner(kind)} {random.choice(['==', '!='])} {inner(kind)})"
         if chance < 0.8:
             return f"(not {inner('Bool')})"
         return f"({inner('Bool')} {random.choice(['and', 'or'])} {inner('Bool')})"
+
+    def part(self, text, ty):
+        """A byte or a slice. Some lie outside or cut a character in two, which is a panic."""
+        random, size = self.random, f"String#len({text})"
+        if ty == "Int":
+            # With a letter in front, even an empty text has a first and a last byte.
+            places = ["0", size] if random.random() < 0.9 else ["-1", "3", f"{size} + 1"]
+            return f'String#byteAt("x" + {text}, {random.choice(places)})'
+        if random.random() < 0.9:
+            return f"String#slice({text}, {random.choice(['0', size])}, {size})"
+        return f"String#slice({text}, {random.choice(['0', '1', '-1'])}, {random.choice(['1', '2', f'{size} + 1', '0'])})"
 
     def result(self, scope, ty):
         """A call that gives this type, or nothing."""
@@ -98,8 +124,9 @@ class Writer:
         if not known:
             return None
         n = self.random.choice(known)
-        # The other arguments can't read the row that is lent.
-        plain = {name: has for name, has in scope.items() if has in ("Int", "Bool")}
+        # The other arguments can't read the row that is lent. The same text often goes in
+        # twice.
+        plain = {name: has for name, has in scope.items() if has in ("Int", "Bool", "String")}
         arguments = []
         for has in self.results[n][0].values():
             if has == "&mut Row" and not rows:
@@ -143,14 +170,19 @@ class Writer:
             chance, rows = random.random(), [name for name, ty in scope.items() if ty in ("Row", "&mut Row")]
             if chance < 0.35 and rows:
                 field, ty = random.choice([known for known in self.fields if known[0] != "calls"])
-                value = self.value(scope, ty) if ty == "String" else self.expression(scope, ty)
+                value = self.expression(scope, ty)
                 lines.append(f"{random.choice(rows)}.{field} = {value}")
             elif chance < 0.5:
                 ty = random.choice(["Int", "Int", "Bool"])
                 value = self.expression(scope, ty)
                 lines.append(f"let {self.new(scope, ty)} = {value}")
             elif chance < 0.6:
-                text = self.value(scope, "String")
+                # Replace a variable while others may still have its text.
+                known = [name for name, ty in scope.items() if ty == "String"]
+                if known and random.random() < 0.4:
+                    lines.append(f"{random.choice(known)} = {self.expression(scope, 'String')}")
+                    continue
+                text = self.expression(scope, "String")
                 lines.append(f"let {self.new(scope, 'String')} = {text}")
             elif chance < 0.72 and depth:
                 lines += [f"if {self.expression(scope, 'Bool')} {{", *self.block(scope, depth - 1), "}"]
@@ -158,11 +190,13 @@ class Writer:
                     lines[-1:] = ["} else {", *self.block(scope, depth - 1), "}"]
             elif chance < 0.82 and depth:
                 lines += self.loop(scope, depth)
+            elif chance < 0.84 and (unused := self.result(scope, random.choice(["Int", "Bool", "String"]))):
+                lines.append(unused)
             elif chance < 0.88 and self.functions and "calls" in scope:
                 lines += self.call(scope, random.randrange(len(self.functions)))
             else:
                 kinds = random.choices(["Int", "Bool", "String"], k=random.randint(1, 4))
-                values = [self.value(scope, ty) if ty == "String" else self.expression(scope, ty, 1) for ty in kinds]
+                values = [self.expression(scope, ty, 1) for ty in kinds]
                 lines.append(f"print({', '.join(values)})")
         if self.loops and random.random() < 0.15:
             lines.append(random.choice(["break", "continue"]))
@@ -179,21 +213,27 @@ class Writer:
     def parameters(self):
         """Up to 15, so some travel on the stack on both processors. A row that can be
         written is the only row."""
-        kinds = [self.random.choice(["Int", "Int", "Bool", "&Row"]) for _ in range(self.random.randint(0, 15))]
+        kinds = [self.random.choice(["Int", "Int", "Bool", "String", "&Row"]) for _ in range(self.random.randint(0, 15))]
         if kinds and self.random.random() < 0.6:
             kinds = ["Int" if kind == "&Row" else kind for kind in kinds]
             kinds[self.random.randrange(len(kinds))] = "&mut Row"
         return {f"p{n}": kind for n, kind in enumerate(kinds)}
 
+    def shorten(self, row):
+        """Text that grows in every call would soon fill the output."""
+        return [line for field, ty in self.fields if ty == "String"
+                for line in (f"if String#len({row}.{field}) > 500 {{", f'{row}.{field} = ""', "}")]
+
     def with_result(self):
         random = self.random
-        kinds = random.choices(["Int", "Int", "Bool"], k=random.randint(0, 9))
+        kinds = random.choices(["Int", "Int", "Bool", "String", "String"], k=random.randint(0, 9))
         if random.random() < 0.4:
             kinds.insert(random.randint(0, len(kinds)), "&mut Row")
-        parameters, gives = {f"q{n}": kind for n, kind in enumerate(kinds)}, random.choice(["Int", "Bool"])
+        parameters, gives = {f"q{n}": kind for n, kind in enumerate(kinds)}, random.choice(["Int", "Bool", "String", "String"])
         self.returns = gives
         header = ", ".join(f"{name}: {ty}" for name, ty in parameters.items())
-        body = [*self.block(parameters, 2), self.leave(parameters)]
+        written = [line for name, ty in parameters.items() if ty == "&mut Row" for line in self.shorten(name)]
+        body = [*written, *self.block(parameters, 2), self.leave(parameters)]
         self.returns = None
         self.results.append((parameters, gives))
         return [f"fn g{len(self.results) - 1}({header}) -> {gives} {{", *body, "}"]
@@ -205,6 +245,7 @@ class Writer:
         count, scope = [], dict(parameters)
         if written:
             count = [f"{written}.calls = {written}.calls + 1", f"if {written}.calls > {CALLS} {{", "return", "}"]
+            count += self.shorten(written)
             # Only a function that counts may call others.
             scope["calls"] = "none"
         return [f"fn f{n}({header}) {{", *count, *self.block(scope, 2), "}"]
@@ -232,6 +273,11 @@ class Writer:
         if random.random() < 0.1:
             # Text that is replaced this often must not pile up.
             lines += ["for i in 0..3000 {", "r0.s = String#fromInt(i)", "}"]
+        if random.random() < 0.03:
+            # Doubles until the memory for text is used up, unless it stops before.
+            rounds = random.choice([5, 12, 40])
+            lines += ['let long = "0123456789"', f"for i in 0..{rounds} {{", "long = long + long", "}",
+                      "print(String#len(long))"]
         if random.random() < 0.1:
             lines.append(f"deep({random.choice([9000, 9998, 9999, 20_000])})")
         lines += ["print(r0.n, r0.s, r1.n, r1.s)", *([self.leave(rows)] if self.returns else []), "}"]
