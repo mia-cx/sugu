@@ -498,19 +498,29 @@ impl Parser {
             Tok::For => {
                 self.bump();
                 let (name, span) = self.ident("a variable name")?;
+                let second = if self.eat(&Tok::Comma) {
+                    Some(self.ident("a name for the map value")?)
+                } else {
+                    None
+                };
                 self.expect(Tok::In, "`in`")?;
                 let mode = self.mode();
+                if second.is_some() && mode != Mode::Read {
+                    let code = if mode == Mode::Mut {
+                        Code::ReadOnly
+                    } else {
+                        Code::InvalidBorrow
+                    };
+                    return Err(self.error(code, "use `for key, value in &map` to read entries"));
+                }
                 let value = self.expr()?;
                 let over = if mode == Mode::Value {
                     let or = "`..`, as in `0..10`, or `&` before an array, as in `for x in &xs`";
                     self.expect(Tok::DotDot, or)?;
                     Over::Range(value, self.expr()?)
                 } else {
-                    Over::Array(Arg {
-                        name: None,
-                        value,
-                        mode,
-                    })
+                    let collection = Arg { name: None, value, mode };
+                    Over::Each(collection, second)
                 };
                 Ok(Stmt::For {
                     name,

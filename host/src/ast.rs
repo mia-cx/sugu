@@ -191,8 +191,8 @@ pub enum Instead {
 pub enum Over {
     /// `from..to`, without `to` itself.
     Range(Expr, Expr),
-    /// The elements of a borrowed array.
-    Array(Arg),
+    /// A borrowed array or map, with an optional name for each map value.
+    Each(Arg, Option<(String, Span)>),
 }
 
 pub enum ExprKind {
