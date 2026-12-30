@@ -1,5 +1,4 @@
 import std::files
-import std::path
 import std::text
 
 // None if the header is there already.
@@ -27,26 +26,6 @@ fn insert(source: String, header: String) -> Option<String> {
     return Some(prefix + header + newline + body)
 }
 
-fn visit(folder: String, header: String, apply: Bool) -> Result<Nothing, String> {
-    for entry in &(try files#list(folder) else Err("cannot list " + folder)) {
-        let name = path#join(folder, entry.name)
-        if entry.kind == files::Kind#Folder {
-            try visit(name, header, apply)
-            continue
-        }
-        if entry.kind != files::Kind#File or not text#endsWith(name, ".sg") {
-            continue
-        }
-        let source = try files#read(name) else Err("cannot read " + name)
-        let next = try insert(source, header) else continue
-        if apply {
-            try files#overwrite(name, next) else Err("cannot write " + name)
-        }
-        print(name)
-    }
-    return Ok()
-}
-
 fn main(args: Array<String>) -> Result<Nothing, String> {
     let n = Array#len(&args)
     if n < 1 or n > 2 or (n == 2 and args[1] != "--apply") {
@@ -55,5 +34,16 @@ fn main(args: Array<String>) -> Result<Nothing, String> {
     if text#trim(args[0]) == "" or text#contains(args[0], "\r") or text#contains(args[0], "\n") {
         return Err("give one line of header text")
     }
-    return visit(".", "// " + args[0], n == 2)
+    for found in &(try files#walk(".", skip: &[]) else e => Err("cannot list " + e.folder)) {
+        if found.kind != files::Kind#File or not text#endsWith(found.name, ".sg") {
+            continue
+        }
+        let source = try files#read(found.name) else Err("cannot read " + found.name)
+        let next = try insert(source, "// " + args[0]) else continue
+        if n == 2 {
+            try files#overwrite(found.name, next) else Err("cannot write " + found.name)
+        }
+        print(found.name)
+    }
+    return Ok()
 }

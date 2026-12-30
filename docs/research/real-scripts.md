@@ -1,8 +1,8 @@
 # What real scripts still cost in Sugu
 
-**Answer.** What got in the way in five scripts led to ten changes in the language and its library.
-The scripts are 11% to 32% shorter than when we first wrote them. Four of them now take about twice
-as many lines as in Python, between 1.8 and 2.6 times. `issues` still takes 7 times as many.
+**Answer.** What got in the way in five scripts led to eleven changes in the language and its library.
+The scripts are 19% to 32% shorter than when we first wrote them. Four of them now take about twice
+as many lines as in Python, between 1.5 and 2.4 times. `issues` still takes 7 times as many.
 
 Claude Opus 5.6 wrote `issues` and `compare`, and GPT-6.3 Astra wrote `summary`, `headers` and
 `links`. For `issues` and `summary`, and again for `compare` and `links`, each noted what got
@@ -13,9 +13,9 @@ the library well because we built it, so another agent may stumble over more.
 | --- | ---: | ---: | ---: |
 | [issues](real-scripts/issues.sg) counts open issues and labels, and lists the oldest | 100 lines, 2,797 bytes | 79 lines, 2,280 bytes | [11 lines](real-scripts/issues.py), 497 bytes |
 | [summary](real-scripts/summary.sg) adds up `sugu test --json` over a folder tree | 93 lines, 2,941 bytes | 63 lines, 2,062 bytes | [29 lines](real-scripts/summary.py), 948 bytes |
-| [headers](real-scripts/headers.sg) adds a missing comment to each `.sg` file in a tree | 66 lines, 2,037 bytes | 59 lines, 1,941 bytes | [32 lines](real-scripts/headers.py), 1,068 bytes |
+| [headers](real-scripts/headers.sg) adds a missing comment to each `.sg` file in a tree | 66 lines, 2,037 bytes | 49 lines, 1,683 bytes | [32 lines](real-scripts/headers.py), 1,068 bytes |
 | [compare](real-scripts/compare.sg) lists which named tests changed between two logs of `go test -json` | 87 lines, 2,668 bytes | 70 lines, 2,289 bytes | [32 lines](real-scripts/compare.py), 1,062 bytes |
-| [links](real-scripts/links.sg) lists broken relative links in the Markdown files of a tree: plain inline links, and headings in ASCII | 155 lines, 4,352 bytes | 138 lines, 3,990 bytes | [53 lines](real-scripts/links.py), 1,607 bytes |
+| [links](real-scripts/links.sg) lists broken relative links in the Markdown files of a tree: plain inline links, and headings in ASCII | 155 lines, 4,352 bytes | 126 lines, 3,662 bytes | [53 lines](real-scripts/links.py), 1,607 bytes |
 
 Start `summary` in the folder it should inspect. In Sugu, run
 `sugu --read . --run sugu PATH/summary.sg`. The child process inherits the script's
@@ -66,6 +66,7 @@ Python script writes in place. Neither undoes earlier writes if a later one fail
 | Skipping an item without a value took a `match` | both | `try f() else continue` |
 | So did a step that only runs with a value | both | `if let Some(x) = f()` |
 | A status of its own and an error took a second function or a `match` in `main` | both | `main` can return `Result<Int, String>` |
+| Visiting a tree of folders took a function that calls itself | both | `files#walk(".", skip: &[".git"])` |
 
 ## What is left
 
@@ -85,7 +86,7 @@ The 23 lines of `insert` preserve the `#!` line and line endings and check for t
 exact comment. Python's `partition` gives the whole input as the first part when there is
 no newline. Sugu's `text#splitOnce` gives `None`, so we handled that case separately.
 
-We also repeated the folder walk from `summary`. A read error names the file but
+A read error names the file but
 loses the reason, so invalid UTF-8 produces only `cannot read bad.sg`.
 
 ## `compare` and `links`
@@ -102,11 +103,11 @@ sugu --read . docs/research/real-scripts/compare.sg before.jsonl after.jsonl
 Both do what we needed, in both languages. `compare` doesn't see a package that no longer builds,
 except that its tests are gone. `links` skips reference links and doesn't know titles after a target.
 
-Three things in them led to changes, which the table above lists last. These are left:
+What they led to stands last in the table above. This is left:
 
 | What gets in the way | Where | What it costs |
 | --- | --- | --- |
-| Visiting a tree of folders | `summary`, `headers`, `links` | 15 to 20 lines each, and each skips other things |
+| Stopping at a folder because of what is in it, which `files#walk` can't do | `summary` | 17 lines |
 | Resolving `../name` inside the allowed folder | `links` | 35 lines |
 | Putting numbers into text with `String#fromInt` | `compare`, `links`, `issues` | no lines, but noise |
 | No loop over keys and values together | `compare` | one line |
