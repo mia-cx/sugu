@@ -121,6 +121,27 @@ fn succeeded(output: &Output) {
 }
 
 #[test]
+fn cached_callers_switch_modes_with_the_first_and_last_computed_string() {
+    let project = Project::new("text");
+    project.write(
+        "main.sg",
+        "import lib\nfn main() { let a = [lib#label()]\nlet b = Array#copy(&a)\na = []\nprint(b[0]) }",
+    );
+    let literal = "export fn label() -> String { return \"old\" }";
+    project.write("lib.sg", literal);
+    assert_eq!(project.build(|_| ()), (2, "old\n".into()));
+    project.write(
+        "lib.sg",
+        "export fn label() -> String { return \"ne\" + \"w\" }",
+    );
+    assert_eq!(project.build(|_| ()).1, "new\n");
+    // A fully cached build must remember that lib creates text.
+    assert_eq!(project.build(|_| ()), (0, "new\n".into()));
+    project.write("lib.sg", literal);
+    assert_eq!(project.build(|_| ()), (0, "old\n".into()));
+}
+
+#[test]
 fn only_the_changed_module_is_compiled_again() {
     let project = Project::new("edit");
     assert_eq!(project.build(|_| ()), (2, "1\n".into()));

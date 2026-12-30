@@ -44,6 +44,23 @@ impl Drop for Folder {
 }
 
 #[test]
+fn comparing_text_inside_arrays_spends_the_test_budget() {
+    let source = r#"
+test "repeated text" {
+    let word = "a"
+    for i in 0..16 { word = word + word }
+    let xs = [word]
+    for i in 0..10000 { expect(xs, ["LONG"]) }
+}
+"#
+    .replace("LONG", &"a".repeat(65536));
+    let dir = Folder::new("text-work", &[("a.sg", &source)]);
+    let (status, report) = dir.stdout(&["test", "a.sg"]);
+    assert_eq!(status, Some(1), "{report}");
+    assert!(report.contains("stopped after 10000000 steps"), "{report}");
+}
+
+#[test]
 fn arrays_compare_lengths_first_then_name_the_first_difference_without_consuming() {
     let dir = Folder::new(
         "arrays",

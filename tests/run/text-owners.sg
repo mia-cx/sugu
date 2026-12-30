@@ -1,0 +1,52 @@
+struct Label {
+    name: String
+}
+
+move struct Row {
+    title: String
+    labels: Array<Label>
+}
+
+fn first(labels: Array<Label>) -> String {
+    for label in &labels {
+        return label.name
+    }
+    return ""
+}
+
+fn renamed(label: Label) -> Label {
+    label.name = label.name + "!"
+    return label
+}
+
+fn read(s: &String) -> String {
+    return s
+}
+
+fn edit(row: &mut Row) -> String {
+    let old = replace(&mut row.labels[0].name, row.title)
+    row.title = old
+    return old
+}
+
+fn main() {
+    let row = Row(title: "row" + " 1", labels: [Label(name: "label " + String#fromInt(2))])
+    let copy = Array#copy(&row.labels)
+    let changed = renamed(copy[0])
+    changed = changed
+    let saved = edit(&mut row)
+    let old = read(&saved)
+    saved = ""
+    let name = first(move copy)
+    let removed = Array#remove(&mut row.labels, 0)
+    print(old, row.title, name, changed.name, removed.name)
+    let words = [name, changed.name]
+    let more = Array#copy(&words)
+    words = []
+    for word in &mut more {
+        word = word + "."
+    }
+    print(String#join(&more, " / "))
+    first([changed])
+    String#join(&more, "")
+}

@@ -2,7 +2,7 @@
 
 > **Status:** prototype on the `0.1.0-alpha.1` language. The API may
 > change in any release. It runs trusted host code with untrusted-script
-> limits on fuel and call depth only; it is not a sandbox.
+> limits on fuel, stack use and heap storage. It is not a sandbox.
 
 The `sugu` crate in `host/` is a library as well as the CLI. A Rust
 application compiles Sugu source in memory, registers host functions that
@@ -41,7 +41,7 @@ successful call afterwards. Run it from `host/` with
 | `runtime.compile(source)` | Checks source into a `Script`, or returns `CompileError`. |
 | `runtime.call(&script, name, &args)` | Calls a script function; returns `Option<Value>` or `CallError`. |
 | `runtime.set_fuel(n)` | Sets the fuel each later call starts with. |
-| `runtime.set_heap_limit(bytes)` | Sets the array storage budget for each later call. |
+| `runtime.set_heap_limit(bytes)` | Sets the shared budget for arrays and computed text for each later call. |
 | `runtime.take_output()` | Returns and clears the text `print` has written. |
 
 `Value` is `Int(i32)`, `Bool(bool)`, or `String(String)`, with `From`
@@ -91,9 +91,9 @@ when there is one certain edit. `CompileError::Internal` reports a compiler bug.
 | Variant | Meaning | Did anything run? |
 | --- | --- | --- |
 | `UnknownFunction` | The script has no function by that name. | No |
-| `Arguments` | Wrong argument count or types, or a struct result. | No |
+| `Arguments` | Wrong argument count or types, a string over 2,147,483,647 bytes, or a non-scalar result. | No |
 | `ForeignScript` | Another runtime compiled the script. | No |
-| `Panic { message, span, module }` | `integer overflow`, `division by zero`, `index out of range`, `call depth limit exceeded`, `out of memory` or `out of stack space`. | Yes |
+| `Panic { message, span, module }` | `integer overflow`, `division by zero`, `index out of range`, `slice out of range`, `slice splits a character`, `call depth limit exceeded`, `out of memory` or `out of stack space`. | Yes |
 | `OutOfFuel` | The call used up its fuel. | Yes |
 | `Host { function, message, span }` | A host function returned `Err`. | Yes |
 
@@ -116,7 +116,7 @@ fuel bounds how many lines one call can print.
 | Fuel | 1,000,000 per call | One unit per IR statement executed and per loop iteration. Removing an element costs one extra unit for each group of up to 64 elements shifted. Copying an array costs one extra unit per element and per field, including nested fields. Configurable. |
 | Call depth | 10,000 active calls | The language's limit, counting the entry call and host calls. Not configurable. |
 | Call memory | 64 MB | What the variables of all active calls take together. Not configurable. |
-| Array storage | 64 MiB per call | Capacity of all live arrays, including nested arrays. Configurable. |
+| Heap storage | 64 MiB per call | Capacity of all live arrays and bytes of computed text. Configurable. |
 
 - **Fuel** is deterministic: the same script, arguments, and host results use
   the same fuel and fail at the same point, including loops whose conditions
@@ -125,11 +125,20 @@ fuel bounds how many lines one call can print.
   host callback runs. `set_fuel(0)` fails any call that executes a statement;
   `set_fuel(u64::MAX)` is effectively unlimited, so an infinite loop runs
   until it exhausts that budget or execution is terminated externally.
-- **Array storage** counts capacity in interpreter bytes, including space for
+- **Text** costs one extra unit of fuel per started 64 bytes when created,
+  printed, passed to a host function or returned to Rust. Comparing strings
+  of equal length costs the same for one string. Joining a list also costs
+  one unit per part, even for empty parts. Host callbacks that return a
+  string over 2,147,483,647 bytes fail with `CallError::Host`.
+- **Heap storage** counts each non-empty computed string once until the
+  last copy goes away. It costs its UTF-8 length plus 96 bytes for the
+  buffer and reference counts. Empty, literal and host-provided strings
+  use no heap budget.
+  Arrays count capacity in interpreter bytes, including space for
   each element's fields. Removing an element keeps the outer capacity.
   Replacing an array needs room for both versions until the new one is ready.
   Growth beyond the budget fails with `CallError::Panic` and `out of memory`.
-  The interpreter frees all arrays even if the call fails or runs out of fuel.
+  The interpreter frees the storage even if the call fails or runs out of fuel.
 - **Call depth** past the limit is `CallError::Panic` with
   `call depth limit exceeded`, as in the CLI.
 - **Host stack.** The interpreter keeps calls and nested blocks in heap

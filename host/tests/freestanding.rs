@@ -44,6 +44,10 @@ export fn divide(a: Int, b: Int) -> Int {
 export fn first(xs: &Array<Int>) -> Int {
     return xs[0]
 }
+
+export fn echo(s: String) -> String {
+    return s
+}
 ";
 
 /// What a target supplies: the end of a program, the end of its stack, and the four
@@ -111,7 +115,10 @@ fn numbers_and_borrows_run_without_the_c_library() {
     fs::write(dir.join("package/main.sg"), "import lib\nfn main() {}\n").unwrap();
     let units = sugu::package::build_inputs(&dir.join("package"), false, true);
     let units = units.unwrap_or_else(|_| panic!("the package is correct"));
-    let lib = units.iter().find(|(path, _)| path.ends_with("lib.sg"));
+    let lib = units
+        .units
+        .iter()
+        .find(|(path, _)| path.ends_with("lib.sg"));
     let Some((_, Unit::Source(c))) = lib else {
         panic!("every module has C")
     };
