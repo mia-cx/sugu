@@ -1,7 +1,7 @@
 /* Loaded into a finished program with LD_PRELOAD. Counts what it allocates and frees,
    and writes to the file `live` how many allocations are still in use. The last 65,536
-   freed ones are filled with a pattern and kept, so writing to one of those is noticed
-   as well. Needs glibc. */
+   freed ones are filled with a pattern and kept, so writing to one of those or freeing
+   it again is noticed as well. Needs glibc. */
 #include <fcntl.h>
 #include <malloc.h>
 #include <stdio.h>
@@ -47,6 +47,11 @@ static long wrong;
 
 void free(void *p) {
     if (!p) return;
+    for (size_t i = 0; i < KEPT && kept[i]; i++)
+        if (kept[i] == p) {
+            wrong++;
+            return;
+        }
     live--;
     memset(p, PATTERN, malloc_usable_size(p));
     /* The oldest makes room. */
@@ -76,7 +81,7 @@ void *realloc(void *p, size_t n) {
 __attribute__((destructor)) static void report(void) {
     for (size_t i = 0; i < KEPT && kept[i]; i++) wrong += changed(kept[i]);
     if (wrong)
-        finish("%ld freed allocations were changed", wrong);
+        finish("%ld times, freed memory was changed or freed again", wrong);
     else if (live)
         finish("%ld allocations are still in use", live);
     else
