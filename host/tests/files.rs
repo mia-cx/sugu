@@ -428,6 +428,7 @@ fn swapping_a_folder_for_a_link_never_writes_outside() {
     let (real, link) = (program.inside("real"), program.inside("link"));
     let place = program.inside("sub");
     symlink(&outside, &link).unwrap();
+    let mut seen = Vec::new();
     let done = AtomicBool::new(false);
     std::thread::scope(|scope| {
         scope.spawn(|| {
@@ -439,20 +440,31 @@ fn swapping_a_folder_for_a_link_never_writes_outside() {
             }
         });
         let args = ["+sub/file", "text"].repeat(4_000);
-        let outputs = [program.script(), program.native()]
-            .map(|mut command| command.args(&args).output().unwrap());
-        done.store(true, Ordering::Relaxed);
-        for output in outputs {
-            let printed = text(&output.stdout);
-            for wanted in ["Ok", "Disallowed"] {
-                let mut counts = std::collections::BTreeMap::new();
-                printed
-                    .lines()
-                    .for_each(|line| *counts.entry(line).or_insert(0) += 1);
-                assert!(counts.contains_key(wanted), "no {wanted}: {counts:?}");
+        for native in [false, true] {
+            let mut counts = std::collections::BTreeMap::new();
+            // A slow machine can miss one of the moments for a while.
+            for _ in 0..25 {
+                let mut command = match native {
+                    true => program.native(),
+                    false => program.script(),
+                };
+                let printed = text(&command.args(&args).output().unwrap().stdout);
+                for line in printed.lines() {
+                    *counts.entry(line.to_owned()).or_insert(0) += 1;
+                }
+                if counts.contains_key("Ok") && counts.contains_key("Disallowed") {
+                    break;
+                }
             }
+            seen.push(counts);
         }
+        done.store(true, Ordering::Relaxed);
     });
+    for counts in seen {
+        for wanted in ["Ok", "Disallowed"] {
+            assert!(counts.contains_key(wanted), "no {wanted}: {counts:?}");
+        }
+    }
     assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
 }
 

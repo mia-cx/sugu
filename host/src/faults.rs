@@ -345,6 +345,16 @@ fn instead(tok: &Tok, after_operand: bool) -> Option<String> {
         Tok::Str(text) if !text.is_empty() => "\"\"",
         Tok::Int(n) if *n >= i32::MAX as u32 => return Some((n - 1).to_string()),
         Tok::Int(n) => return Some((n + 1).to_string()),
+        Tok::Float(bits) => {
+            let value = f64::from_bits(*bits);
+            // One more makes no difference to a very large number.
+            let other = if value < 1e15 {
+                value + 1.0
+            } else {
+                value / 2.0
+            };
+            return Some(crate::float::text(other));
+        }
         _ => return None,
     };
     Some(now.into())

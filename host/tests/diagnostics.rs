@@ -188,6 +188,87 @@ fn try_explains_how_to_convert_between_an_option_and_a_result() {
 }
 
 #[test]
+fn a_decimal_number_says_how_to_write_it() {
+    let shape = "is too small to differ from zero";
+    for (literal, wanted) in [
+        ("1E5", "invalid decimal number `1E5`. Write it like"),
+        ("1e+5", "invalid decimal number `1e+5`"),
+        ("1e05", "invalid decimal number `1e05`"),
+        ("01.5", "invalid decimal number `01.5`"),
+        ("1.5f", "invalid decimal number `1.5f`"),
+        ("1e", "invalid decimal number `1e`"),
+        ("1_0.5", "invalid integer literal `1_0.5`"),
+        ("1e309", "`1e309` is out of range for Float"),
+        ("1e-400", shape),
+        ("0x1p3", "invalid integer literal `0x1p3`"),
+    ] {
+        let found = errors(&format!("fn main() {{ print({literal}) }}"));
+        assert!(found[0].message.contains(wanted), "{literal}: {found:?}");
+    }
+    for literal in [
+        "1.7976931348623158e308",
+        "5e-324",
+        "0e5",
+        "0.0e-400",
+        "1e0",
+        "-1.5e-7",
+    ] {
+        let source = format!("fn main() {{\nlet x = {literal}\nprint(x) }}");
+        assert_eq!(errors(&source), [], "{literal}");
+    }
+    for (body, wanted) in [
+        ("print(x * 2)", "`*` never mixes Int and Float. Write `2.0`"),
+        (
+            "print(-3 < x)",
+            "`<` never mixes Int and Float. Write `-3.0`",
+        ),
+        (
+            "print(n == x)",
+            "`==` never mixes Int and Float. Turn the Int into a Float with `Float#fromInt`",
+        ),
+        (
+            "print(\"a\" + x)",
+            "use `String#fromFloat` to turn the Float into a String",
+        ),
+        (
+            "x = 2",
+            "cannot assign Int to `x`, which is Float. Write `2.0`",
+        ),
+        (
+            "let y: Float = n",
+            "is declared as Float, but its value is Int. Turn the Int",
+        ),
+        (
+            "take(7)",
+            "argument `a` of `take` expects Float, found Int. Write `7.0`",
+        ),
+        (
+            "let xs = [1.5, 2]",
+            "array element expects Float, found Int. Write `2.0`",
+        ),
+        (
+            "let m: Map<Float, Int> = Map()",
+            "a map key must be Int or String, found Float",
+        ),
+        ("print(Float#abs(x))", "no float function named `abs`"),
+        ("print(-true)", "unary `-` expects Int or Float, found Bool"),
+        ("for i in 0.0..3.0 { }", "a range expects Int, found Float"),
+        (
+            "print(Floats#read(\"1\"))",
+            "no import names a module `Floats`",
+        ),
+    ] {
+        let source =
+            format!("fn take(a: Float) {{}}\nfn main() {{\nlet x = 1.5\nlet n = 1\n{body}\n}}");
+        let found = errors(&source);
+        assert!(
+            found.iter().any(|e| e.message.contains(wanted)),
+            "{body}: {found:?}"
+        );
+    }
+}
+
+#[test]
 fn a_result_without_a_value_says_what_to_write() {
     let nothing = "`Nothing` stands only for the success of a Result";
     for (body, message) in [
@@ -343,6 +424,8 @@ fn every_code_names_the_mistake_it_describes() {
         (Code::StrayDocs, "/// Nothing below."),
         (Code::InvalidInteger, "fn main() { print(007) }"),
         (Code::IntegerRange, "fn main() { print(2147483648) }"),
+        (Code::InvalidFloat, "fn main() { print(1E5) }"),
+        (Code::FloatRange, "fn main() { print(1e309) }"),
         (Code::UnterminatedString, "fn main() { print(\"open) }"),
         (Code::InvalidString, "fn main() { print(\"\\q\") }"),
         (Code::LateImport, "fn main() { }\nimport lib"),

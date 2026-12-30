@@ -196,6 +196,7 @@ fn run_one(
 fn written(value: &Value) -> String {
     match value {
         Value::Int(n) => n.to_string(),
+        Value::Float(n) => crate::float::text(n.get()),
         Value::Bool(b) => b.to_string(),
         Value::Str(text) => {
             let mut out = String::from("\"");

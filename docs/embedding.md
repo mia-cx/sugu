@@ -50,8 +50,8 @@ successful call afterwards. Run it from `host/` with
 | `runtime.take_output()` | Returns and clears the text `print` has written. |
 | `runtime.take_errors()` | The same for `printError`. |
 
-`Value` is `Int(i32)`, `Bool(bool)`, or `String(String)`, with `From`
-conversions from `i32`, `bool`, `String`, and `&str`. A function without a
+`Value` is `Int(i32)`, `Float(f64)`, `Bool(bool)`, or `String(String)`, with `From`
+conversions from `i32`, `f64`, `bool`, `String`, and `&str`. A function without a
 return type returns `None`. Returned strings are owned by the caller.
 
 ### Libraries
@@ -66,12 +66,14 @@ taking a borrow, or with a type that the host can't pass or receive, fails with 
 ### Host functions
 
 A host function's Rust signature sets its Sugu signature. Parameters are
-`i32` (Int), `bool` (Bool), or `String`, up to four of them. The closure
+`i32` (Int), `f64` (Float), `bool` (Bool), or `String`, up to four of them. The closure
 returns `Result<R, String>`, where `R` is one of those types or `()` for no
 value. The compiler checks every script call against that signature, so a
 callback only ever receives arguments of its declared types, and its result
 type is fixed by Rust.
 
+- An `f64` that is infinite or "not a number" is refused, as an argument and as the result of
+  a host function. Every [`Float`](alpha.md#decimal-numbers) in a script is finite.
 - Scripts call host functions by bare name, positionally. Host parameters
   have no names; diagnostics call them `#1`, `#2`, and so on.
 - `register` rejects names that are not identifiers or are keywords or
@@ -244,7 +246,7 @@ cargo run --release -- photo.jpg poster.png
 - Everything else follows the rules for a [struct that can only be moved](alpha.md#move-only-structs). A
   script can lend it, move it, replace it and keep it in its own structs, lists, maps,
   options and results. It can't copy it.
-- Functions can take and give `Int`, `Bool`, `String`, these types, and enums whose cases
+- Functions can take and give `Int`, `Float`, `Bool`, `String`, these types, and enums whose cases
   carry nothing. They can take the types that belong to the host as `&T`, `&mut T` or a
   whole value, and everything else only as a whole value. They can give
   an `Option` or a `Result` of what they can give. `Result<(), E>` is `Result<Nothing, E>`. They have at most four parameters.

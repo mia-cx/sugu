@@ -168,6 +168,8 @@ codes! {
 
     InvalidInteger "invalid-integer" "Whole numbers are written with digits only, without a leading zero."
     IntegerRange "integer-range" "Int holds -2147483648 to 2147483647."
+    InvalidFloat "invalid-float" "Decimal numbers are written like `1.5`, `2e10` or `1.5e-7`."
+    FloatRange "float-range" "Float holds numbers up to about 1.8e308, and the smallest above zero is about 5e-324."
     UnterminatedString "unterminated-string" "A string ends with `\"` on the line where it starts."
     InvalidString "invalid-string" "The string has an unknown escape or a NUL character."
 

@@ -1,0 +1,6 @@
+status 101
+--- stdout
+before
+--- stderr
+panic: square root of a negative number
+  at {program}:6:11

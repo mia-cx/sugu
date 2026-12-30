@@ -193,8 +193,8 @@ export fn show(p: P) { print(p.r) }";
 #[test]
 fn mistakes_in_exported_declarations_and_documentation_are_reported() {
     assert_eq!(
-        error("export fn f(a: Float) {\n}\nexport fn g(a: Int, a: Int) {\n}\n"),
-        "1:16: error: unknown type `Float`\n\
+        error("export fn f(a: Real) {\n}\nexport fn g(a: Int, a: Int) {\n}\n"),
+        "1:16: error: unknown type `Real`\n\
          3:21: error: parameter `a` is declared twice"
     );
     assert_eq!(
