@@ -107,9 +107,10 @@ pub(super) fn build<'p>(plan: &'p Plan, runtime: &mut Runtime<'p>) -> Result<Ima
     let fixed = runtime.layouts.len();
     let sizes = store::reachable(plan, cache.as_ref(), &mut runtime.stack)?;
     let check = runtime.stack.needs_check();
-    for (module, names) in &sizes {
+    let lookups = store::lookup(plan, cache.as_ref(), &sizes, check);
+    for ((module, names), lookup) in sizes.iter().zip(lookups) {
         let base = code.bytes.len();
-        let object = store::object(plan, cache.as_ref(), module, names, check, MAX_CODE - base)?;
+        let object = lookup.object(plan, module, names, check, MAX_CODE - base)?;
         let first = runtime.literals(object.strings);
         let extra = runtime.layouts.len() - fixed;
         runtime
