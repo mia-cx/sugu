@@ -20,9 +20,13 @@ use sugu::ir::{
     Place, Program, Rvalue, Step, Stmt, Symbol, TextOp, Ty,
 };
 
+// Leave space for the saved frame pointer and return address in 4 KiB.
+// The frame size and every local address fit in ARM64's 12-bit immediate.
+const ALIGNMENT: usize = 16;
+const WORD: usize = 8;
+const MAX_FRAME: usize = 4096 - 2 * WORD;
+const FRAME_TOO_LARGE: &str = "direct generator stack frame exceeds 4080 bytes";
 // SP points at outgoing stack arguments. Three private words follow them.
-// Fixed frames keep every addressing displacement in range on both targets.
-const FRAME: u32 = 2048;
 const CONTEXT: usize = 16;
 const DEPTH: usize = CONTEXT + 1;
 const STATUS: usize = DEPTH + 1;
@@ -103,8 +107,8 @@ pub(super) fn run(
     let start = targets[&(&entry.module, &entry.name)];
     let mut runtime = Runtime::new(output);
     // SAFETY: all calls target complete procedures. Main takes only the
-    // two hidden arguments. At MAX_CALL_DEPTH the fixed frames use less
-    // than 20 MiB of the CLI worker's 512 MiB stack.
+    // two hidden arguments. At MAX_CALL_DEPTH, 10,000 calls of at most
+    // 4 KiB use less than 40 MiB of the CLI worker's 512 MiB stack.
     let status = unsafe { memory::execute(&generator.code.0, start, &mut runtime) }
         .map_err(|error| format!("cannot run generated code: {error}"))?;
     if !runtime.all_released() {
@@ -136,7 +140,9 @@ impl<'p> Generator<'p> {
                 (Ty::String, None) => owned.push(next),
                 (Ty::Named(def), None | Some(Mode::Read | Mode::Mut)) => {
                     let fields = def.members.fields();
-                    if fields.is_empty() || fields.len() > FRAME as usize / 8 {
+                    // A borrowed row takes one word. Its field offsets still
+                    // need to fit even in a procedure with no callers.
+                    if fields.is_empty() || (mode.is_some() && fields.len() > MAX_FRAME / WORD) {
                         return Err(UNSUPPORTED);
                     }
                     for (index, (_, ty)) in fields.iter().enumerate() {
@@ -153,13 +159,15 @@ impl<'p> Generator<'p> {
                 _ => return Err(UNSUPPORTED),
             }
             next += 1;
-            if next > FRAME as usize / 8 {
-                return Err(UNSUPPORTED);
+            if next > MAX_FRAME / WORD {
+                return Err(FRAME_TOO_LARGE);
             }
         }
 
         let start = self.code.0.len();
-        self.code.enter();
+        let frame = (next * WORD).next_multiple_of(ALIGNMENT);
+        self.code.enter(frame as u32);
+        // Touch the new frame immediately so calls cannot skip a guard page.
         self.code.store(ARGS[0], SP, CONTEXT);
         self.code.store(ARGS[1], SP, DEPTH);
         for (i, &slot) in locals.iter().take(f.param_modes.len()).enumerate() {
