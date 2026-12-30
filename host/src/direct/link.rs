@@ -1,12 +1,21 @@
 //! A module has its own numbering until it joins the program. Only calls
 //! between Sugu functions need to wait for the last module.
+mod store;
 use super::stack::{Loan, Summary};
 use super::{Code, Helper, Layout, Layouts, MAX_CODE, Result, Runtime, Site, UNSUPPORTED};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use sugu::Span;
+use sugu::cache::Cache;
 use sugu::ir::{Module, Symbol};
 use sugu::package::Plan;
+
+const CACHE_LIMIT: u64 = 256 << 20;
+
+fn load<'p>(plan: &'p Plan, name: &str) -> Result<&'p Module> {
+    plan.module(name)
+        .map_err(|_| "module changed since checking")
+}
 
 pub(super) enum Reference {
     Literal(usize),
@@ -84,10 +93,9 @@ pub(super) struct Image {
 
 pub(super) fn build<'p>(plan: &'p Plan, runtime: &mut Runtime<'p>) -> Result<Image> {
     let entry = plan.main();
-    let load = |name: &str| {
-        plan.module(name)
-            .map_err(|_| "module changed since checking")
-    };
+    let cache = plan
+        .identity(&entry.module)
+        .and_then(|_| Cache::open("code", CACHE_LIMIT));
     let mut code = Code::default();
     let mut patch = Code::default();
     let mut targets = BTreeMap::new();
@@ -96,12 +104,12 @@ pub(super) fn build<'p>(plan: &'p Plan, runtime: &mut Runtime<'p>) -> Result<Ima
     runtime.layouts = Layouts::new().entries;
     // The runtime uses the same fixed indices for primitive kinds everywhere.
     let fixed = runtime.layouts.len();
-    let sizes = runtime.stack.plan(entry, |symbol| {
-        let module = load(&symbol.module)?;
-        Ok(Summary::of(&module.functions[&symbol.name]))
-    })?;
+    let sizes = store::reachable(plan, cache.as_ref(), &mut runtime.stack)?;
+    if let Some(cache) = &cache {
+        cache.trim();
+    }
     for (module, names) in &sizes {
-        let file = load(module)?;
+        let file = load(plan, module)?;
         let base = code.bytes.len();
         let object = Object::generate(file, names, runtime.stack.needs_check(), MAX_CODE - base)?;
         let first = runtime.literals(&file.strings);
