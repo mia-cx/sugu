@@ -7,6 +7,7 @@ mod arch;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "arm64.rs"]
 mod arch;
+mod float;
 mod layout;
 mod memory;
 mod runtime;
@@ -71,9 +72,10 @@ enum Branch {
     Always,
     Zero,
     Nonzero,
-    Address,
+    Nonzero64,
     NoOverflow,
     Equal,
+    NotEqual,
 }
 
 #[derive(Default)]
@@ -215,8 +217,7 @@ pub(super) fn run<'a>(
         Err((entry.module.clone(), Trap::Output(error)))
     } else if let Some(id) = status.checked_sub(1) {
         let (module, span, message) = generator.traps[id].clone();
-        // A slice can fail on its bounds or a character boundary before
-        // reaching the allocation checked at this same source position.
+        // A helper can report a more specific error than the allocation at this site.
         let message = runtime.message.unwrap_or(message);
         Err((module, Trap::Panic { message, span }))
     } else {
@@ -253,12 +254,26 @@ impl<'p> Generator<'p> {
         }
         let mut locals = Vec::new();
         let mut owned = Vec::new();
+        let mut temporaries = Vec::<usize>::new();
         let mut next = FIRST_LOCAL;
         for (id, local) in f.locals.iter().enumerate() {
-            locals.push(next);
             let mode = f.param_modes.get(id);
             layouts.check(&local.ty)?;
             let layout = layouts.get(&local.ty);
+            if local.reusable_from != usize::MAX {
+                // Cleanup visits each physical word once, whatever path
+                // through the function reached it. Its kind must never change.
+                if let Some(previous) = temporaries.iter_mut().find(|prev| {
+                    let old = &f.locals[**prev];
+                    old.reusable_from <= id && layouts.get(&old.ty).words == layout.words
+                }) {
+                    locals.push(locals[*previous]);
+                    *previous = id;
+                    continue;
+                }
+                temporaries.push(id);
+            }
+            locals.push(next);
             if matches!(mode, Some(Mode::Read | Mode::Mut)) {
                 next += 1;
             } else {
@@ -408,6 +423,7 @@ impl<'p> Body<'_, 'p> {
     fn operand(&mut self, value: Operand) -> Result<()> {
         match value {
             Operand::Int(n) => self.code.constant(n as u32),
+            Operand::Float(bits) => self.code.float_bits(bits),
             Operand::Bool(b) => self.code.constant(b.into()),
             Operand::Str(id) => self
                 .code
@@ -460,7 +476,7 @@ impl<'p> Body<'_, 'p> {
                     // A map subscript has already checked the key and saved its slot.
                     let item = match ty {
                         Ty::Array(item) => {
-                            self.require(Branch::Address, span, PANIC_INDEX);
+                            self.require(Branch::Nonzero64, span, PANIC_INDEX);
                             item.as_ref()
                         }
                         Ty::Map(types) => &types.value,
@@ -559,7 +575,7 @@ impl<'p> Body<'_, 'p> {
                 self.code.store(ARGS[1], SP, REMOVE_LIST);
                 self.code.store(ARGS[2], SP, REMOVE_INDEX);
                 self.code.helper(runtime::element as *const () as usize);
-                self.require(Branch::Address, *span, PANIC_INDEX);
+                self.require(Branch::Nonzero64, *span, PANIC_INDEX);
                 self.code.argument(2);
                 self.pointer(ARGS[1], dst);
                 self.code.transfer(self.layouts.get(ty), true);
@@ -586,6 +602,20 @@ impl<'p> Body<'_, 'p> {
             } => {
                 return self.call(*id, args, *span, Some(dst));
             }
+            Rvalue::ReadFloat(text, _) => {
+                self.operand(*text)?;
+                self.code.argument(1);
+                self.pointer(ARGS[2], dst);
+                self.code.helper(runtime::read_float as *const () as usize);
+                return Ok(());
+            }
+            Rvalue::Float(op, value, span) => return self.float(dst, *op, *value, *span),
+            Rvalue::Neg { operand, .. } if *ty == Ty::Float => {
+                self.operand(*operand)?;
+                self.code.copy(B, A);
+                self.code.constant(0);
+                self.code.float_binary(BinOp::Sub);
+            }
             Rvalue::Neg { operand, span } => {
                 self.operand(*operand)?;
                 self.code.negate();
@@ -594,6 +624,9 @@ impl<'p> Body<'_, 'p> {
             Rvalue::Not(operand) => {
                 self.operand(*operand)?;
                 self.code.invert_bool();
+            }
+            Rvalue::Binary { op, lhs, rhs, span } if self.f.operand_ty(*lhs) == Ty::Float => {
+                self.float_binary(*op, *lhs, *rhs, *span)?;
             }
             Rvalue::Binary { op, lhs, rhs, span } => {
                 self.operand(*rhs)?;
@@ -653,7 +686,7 @@ impl<'p> Body<'_, 'p> {
         match op {
             MapOp::Index(_) => self.require(Branch::Nonzero, span, PANIC_KEY),
             MapOp::Get(_) | MapOp::Remove(_) | MapOp::GetOr(..) => {
-                let found = self.code.branch(Branch::Address);
+                let found = self.code.branch(Branch::Nonzero64);
                 if let MapOp::GetOr(_, fallback) = op {
                     self.pointer(ARGS[1], dst);
                     self.write(fallback)?;
@@ -684,7 +717,8 @@ impl<'p> Body<'_, 'p> {
     fn text(&mut self, dst: usize, op: &TextOp, span: Offset) -> Result<()> {
         let (helper, args): (*const (), &[_]) = match *op {
             TextOp::FromInt(n) => (runtime::from_int as _, &[n]),
-            TextOp::FromFloat(_) | TextOp::Fixed(..) => return Err(UNSUPPORTED),
+            TextOp::FromFloat(n) => (runtime::from_float as _, &[n]),
+            TextOp::Fixed(n, digits) => (runtime::fixed as _, &[n, digits]),
             TextOp::Len(s) => (runtime::len as _, &[s]),
             TextOp::Equal(a, b, _) => (runtime::equal as _, &[a, b]),
             TextOp::Concat(a, b) => (runtime::concat as _, &[a, b]),
@@ -792,10 +826,39 @@ impl<'p> Body<'_, 'p> {
         }
     }
 
+    // At the start of a temporary's lifetime, its previous occupant
+    // must already have released or transferred every owned word.
+    #[cfg(debug_assertions)]
+    fn check_empty(&mut self, id: usize) {
+        extern "C" fn empty(handle: usize) {
+            assert_eq!(handle, 0, "temporary still owns a value");
+        }
+        let local = &self.f.locals[id];
+        if local.reusable_from == usize::MAX {
+            return;
+        }
+        for (i, &kind) in self.layouts.get(&local.ty).words.iter().enumerate() {
+            if kind != Kind::Word {
+                self.code.load(ARGS[0], SP, self.locals[id] + i);
+                self.code.host(empty as *const () as usize);
+            }
+        }
+    }
+
     fn statements(&mut self, body: &'p [Stmt], mut enclosing: Option<&mut Loop>) -> Result<()> {
         for stmt in body {
             if self.code.0.len() - self.start > MAX_FUNCTION {
                 return Err("direct generator function limit exceeded");
+            }
+            #[cfg(debug_assertions)]
+            match stmt {
+                Stmt::Assign { dst, .. } | Stmt::Replace { dst, .. } => self.check_empty(*dst),
+                Stmt::Unpack { payloads, .. } => {
+                    for &dst in payloads.iter().flatten() {
+                        self.check_empty(dst);
+                    }
+                }
+                _ => {}
             }
             match stmt {
                 Stmt::Assign { dst, value } => self.assign(*dst, value)?,
@@ -822,7 +885,7 @@ impl<'p> Body<'_, 'p> {
                     } else {
                         self.code.helper(runtime::push as *const () as usize);
                     }
-                    self.require(Branch::Address, *span, PANIC_MEMORY);
+                    self.require(Branch::Nonzero64, *span, PANIC_MEMORY);
                     self.code.argument(1);
                     self.write(*value)?;
                 }
@@ -910,6 +973,7 @@ impl<'p> Body<'_, 'p> {
                     for (i, &op) in values.iter().enumerate() {
                         let kind = match self.f.operand_ty(op) {
                             Ty::Int => runtime::INT,
+                            Ty::Float => runtime::FLOAT,
                             Ty::String => runtime::TEXT,
                             Ty::Bool => runtime::BOOL,
                             _ => return Err(UNSUPPORTED),

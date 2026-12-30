@@ -250,88 +250,19 @@ fn check_all<T: Sync>(items: &[T], check: impl Fn(&T) -> Result<(), String> + Sy
 
 #[test]
 #[cfg(feature = "direct")]
-fn direct_matches_the_written_scalar_results() {
-    // Keep this list explicit until the generator can run the entire suite.
-    // A refusal, a missing case or a missing answer must fail the job.
-    let programs = [
-        "run/argument-order.sg",
-        "run/arithmetic.sg",
-        "run/array-cleanup.sg",
-        "run/array-copy.sg",
-        "run/array.sg",
-        "run/bare-return.sg",
-        "run/bayer.sg",
-        "run/borrow-element.sg",
-        "run/borrow-order.sg",
-        "run/break-continue.sg",
-        "run/break-unreached.sg",
-        "run/comparisons.sg",
-        "run/deepest-recursion.sg",
-        "run/enums.sg",
-        "run/for-array-fields.sg",
-        "run/for-array-indices.sg",
-        "run/for-array.sg",
-        "run/for.sg",
-        "run/import-names.sg",
-        "run/integer-boundaries.sg",
-        "run/map-values.sg",
-        "run/maps.sg",
-        "run/move.sg",
-        "run/mutable-loop.sg",
-        "run/nested-structs.sg",
-        "run/nothing-results.sg",
-        "run/operand-order.sg",
-        "run/options.sg",
-        "run/print.sg",
-        "run/reborrow.sg",
-        "run/recursive-factorial.sg",
-        "run/result-assignment.sg",
-        "run/result-owners.sg",
-        "run/results.sg",
-        "run/row.sg",
-        "run/scopes.sg",
-        "run/short-circuit.sg",
-        "run/statement-ends.sg",
-        "run/strings.sg",
-        "run/struct.sg",
-        "run/text-calls",
-        "run/text-ops.sg",
-        "run/text-owners.sg",
-        "run/variant-lists.sg",
-        "panic/add-overflow.sg",
-        "panic/array-remove.sg",
-        "panic/array-store.sg",
-        "panic/borrow-element.sg",
-        "panic/call-depth.sg",
-        "panic/divide-by-zero.sg",
-        "panic/divide-overflow.sg",
-        "panic/enum-entry.sg",
-        "panic/enum-index.sg",
-        "panic/map-borrow.sg",
-        "panic/multiply-overflow.sg",
-        "panic/negate-overflow.sg",
-        "panic/output-first.sg",
-        "panic/print-arguments.sg",
-        "panic/remainder-by-zero.sg",
-        "panic/string-byte.sg",
-        "panic/string-range.sg",
-        "panic/string-size.sg",
-        "panic/string-slice.sg",
-        "panic/subtract-overflow.sg",
-    ];
-    let cases = cases();
-    check_all(&programs, |program| {
-        let case = cases
-            .iter()
-            .find(|case| case.program == *program)
-            .ok_or_else(|| format!("missing direct case {program}"))?;
-        let actual = sugu(&["direct", program]);
+fn direct_matches_every_run_and_panic() {
+    let cases: Vec<_> = cases()
+        .into_iter()
+        .filter(|case| case.program.starts_with("run/") || case.program.starts_with("panic/"))
+        .collect();
+    check_all(&cases, |case| {
+        let actual = sugu(&["direct", &case.program]);
         if case.accepts(&actual) {
             return Ok(());
         }
         Err(format!(
-            "{program}\n=== expected\n{}=== got\n{actual}",
-            case.expected
+            "{}\n=== expected\n{}=== got\n{actual}",
+            case.program, case.expected
         ))
     });
 }
