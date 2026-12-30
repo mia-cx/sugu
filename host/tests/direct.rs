@@ -86,6 +86,42 @@ fn main() {
 
 #[cfg(feature = "direct")]
 #[test]
+fn a_full_frame_runs_and_one_more_word_refuses_the_whole_program() {
+    let path =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("frame-{}.sg", std::process::id()));
+    // 19 private and outgoing words plus 490 integers leave the last
+    // word for text, whose address is also used during cleanup.
+    let mut source = String::from("fn main() {\nprint(7)\nfill()\n}\nfn fill() {\n");
+    for i in 0..490 {
+        source.push_str(&format!("let v{i} = {i}\n"));
+    }
+    let run = |extra: &str| {
+        fs::write(
+            &path,
+            format!("{source}{extra}let value = String#fromInt(42)\nprint(value)\n}}\n"),
+        )
+        .unwrap();
+        Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .arg("direct")
+            .arg(&path)
+            .output()
+            .unwrap()
+    };
+    let full = run("");
+    let larger = run("let extra = 1\n");
+    fs::remove_file(path).unwrap();
+    assert!(full.status.success(), "{full:?}");
+    assert_eq!(full.stdout, b"7\n42\n");
+    assert_eq!(larger.status.code(), Some(1));
+    assert!(larger.stdout.is_empty());
+    assert_eq!(
+        larger.stderr,
+        b"sugu: error: direct generator stack frame exceeds 4080 bytes\n"
+    );
+}
+
+#[cfg(feature = "direct")]
+#[test]
 fn an_unsupported_operation_refuses_the_program_before_any_output() {
     let path =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("skip-{}.sg", std::process::id()));

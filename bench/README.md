@@ -47,7 +47,9 @@ when each of the three text buffers loses its last owner.
 The experimental command generates machine code in memory from checked Sugu.
 Start with a parameterless `main`. Procedures can call each other recursively
 and pass borrowed flat structs on to other procedures. The same 10,000-call
-limit applies as in the interpreter.
+limit applies as in the interpreter. Each procedure gets a stack frame sized
+for its arguments, locals and temporaries. The generator refuses a program
+before it starts if any frame needs more than 4,080 bytes.
 
 Try a range or `while` loop with `break`, `continue`, `if`/`else` and early
 `return`. The generator supports checked addition, integer comparisons, boolean

@@ -1,5 +1,5 @@
 //! Apple silicon. All arguments occupy one 64-bit word, including stack arguments.
-use super::{BinOp, Branch, Code, FRAME};
+use super::{BinOp, Branch, Code};
 
 const BL: u32 = 0x94000000;
 
@@ -14,10 +14,10 @@ impl Code {
         self.0.extend(word.to_le_bytes());
     }
 
-    pub fn enter(&mut self) {
+    pub fn enter(&mut self, frame: u32) {
         self.emit(0xa9bf7bfd); // stp fp,lr,[sp,#-16]!
         self.emit(0x910003fd); // mov fp,sp
-        self.emit(0xd10003ff | FRAME << 10); // sub sp,sp,#frame
+        self.emit(0xd10003ff | frame << 10); // sub sp,sp,#frame
     }
 
     pub fn leave(&mut self) {
