@@ -717,6 +717,14 @@ fn a_script_gets_512_mib_or_what_the_command_line_allows() {
             done
         );
     }
+    // A text has a longest length of its own, which more memory doesn't change.
+    let joined = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/panic/string-size.sg");
+    for lane in [&[][..], &["--interpret"]] {
+        let (status, _, err) =
+            run(&[lane, &["--memory", "9000", joined.to_str().unwrap()]].concat());
+        assert_eq!(status, Some(101), "{err}");
+        assert!(err.starts_with("panic: out of memory\n"), "{err}");
+    }
     for (args, message) in [
         (&["--memory"][..], "needs a number of MiB"),
         (&["--memory", "0", "a.sg"], "and not `0`"),

@@ -101,7 +101,9 @@ impl<'a> Runtime<'a> {
 
     // Check the budget before copying, while the old destination is still live.
     fn allocate(&self, len: usize) -> Option<String> {
-        self.remaining.get().checked_sub(cost(len))?;
+        if len > self.longest() {
+            return None;
+        }
         let mut value = String::new();
         value.try_reserve_exact(len).ok()?;
         Some(value)
