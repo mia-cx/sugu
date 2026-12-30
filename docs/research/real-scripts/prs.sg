@@ -1,0 +1,103 @@
+//! Shows each open pull request of a repository, and its checks that are pending or failed.
+import std::json
+import std::process
+import std::text
+
+struct Check {
+    started: String
+    result: String
+}
+
+struct Row {
+    number: Int
+    pr: json::Value
+}
+
+fn report(doc: &json::Document, pr: json::Value) -> Option<Bool> {
+    // A check that ran again is in the list twice.
+    let newest: Map<String, Check> = Map()
+    for check in &(try json#arrayField(&doc, pr, "statusCheckRollup")) {
+        let name = try either(&doc, check, "name", "context")
+        let started = try json#stringField(&doc, check, "startedAt")
+        if let Some(earlier) = Map#get(&newest, name) {
+            if started < earlier.started {
+                continue
+            }
+        }
+        newest[name] = Check(started: started, result: try result(&doc, check))
+    }
+    let number = try json#intField(&doc, pr, "number")
+    print("#\(number) \(try json#stringField(&doc, pr, "title"))")
+    let commit = String#slice(try json#stringField(&doc, pr, "headRefOid"), 0, 7)
+    print(
+        " ",
+        commit,
+        try json#stringField(&doc, pr, "mergeable"),
+        try json#stringField(&doc, pr, "mergeStateStatus"),
+    )
+    let bad = ["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"]
+    let pending: Array<String> = []
+    let failed: Array<String> = []
+    for name, check in &newest {
+        if check.result == "PENDING" {
+            Array#push(&mut pending, name)
+        } else if Array#contains(&bad, check.result) {
+            Array#push(&mut failed, name)
+        }
+    }
+    if Array#len(&pending) > 0 {
+        print("  pending:", String#join(&pending, ", "))
+    }
+    if Array#len(&failed) > 0 {
+        print("  failed:", String#join(&failed, ", "))
+    }
+    return Some(Array#len(&failed) == 0)
+}
+
+fn either(
+    doc: &json::Document,
+    value: json::Value,
+    first: String,
+    second: String,
+) -> Option<String> {
+    if let Some(found) = json#stringField(&doc, value, first) {
+        return Some(found)
+    }
+    return json#stringField(&doc, value, second)
+}
+
+fn result(doc: &json::Document, check: json::Value) -> Option<String> {
+    for field in &["conclusion", "state"] {
+        if let Some(found) = json#stringField(&doc, check, field) {
+            if found != "" {
+                return Some(found)
+            }
+        }
+    }
+    return Some("PENDING")
+}
+
+fn main(args: Array<String>) -> Result<Int, String> {
+    let fields = "number,title,headRefOid,mergeable,mergeStateStatus,statusCheckRollup"
+    let gh = try process#run("gh", ["pr", "list", "--repo", args[0], "--json", fields]) else Err(
+        "cannot run gh",
+    )
+    if gh.status != 0 {
+        return Err(text#trim(gh.stderr))
+    }
+    let doc = try json#parse(gh.stdout) else e => Err("gh gave invalid JSON: " + e.reason)
+    let all = try json#items(&doc, doc.root) else Err("gh gave no list")
+    let rows: Array<Row> = []
+    for pr in &all {
+        let number = try json#intField(&doc, pr, "number") else Err("a pull request has no number")
+        Array#push(&mut rows, Row(number: number, pr: pr))
+    }
+    Array#sortBy(&mut rows, by: .number)
+    let status = 0
+    for row in &rows {
+        if not (try report(&doc, row.pr) else Err("a field is missing")) {
+            status = 1
+        }
+    }
+    return Ok(status)
+}
