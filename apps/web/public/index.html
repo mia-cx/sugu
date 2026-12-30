@@ -242,9 +242,10 @@ fn wings(bird: Int, t: Int) -> Int {
 // Swings from 0 to by, to -by and back once every `every` steps.
 fn wave(t: Int, every: Int, by: Int) -> Int {
   let half = every / 2
-  let x = t % half
+  let step = t % every
+  let x = step % half
   let arc = x * (half - x) * 4 / half * by / half
-  if t % every < half {
+  if step < half {
     return arc
   }
   return -arc

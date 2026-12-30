@@ -16,6 +16,15 @@ test('everything in the picture moves', () => {
     assert.notDeepEqual(sugu.call(name, count, 0), sugu.call(name, count, 47), name)
 })
 
+test('a wave with an odd length repeats without a jump', () => {
+  sugu.compile(lake.replace('every: 80', 'every: 81'))
+  const rows = t => [...sugu.call('water', 1, t)][0]
+  for (let t = 0; t < 200; t++) {
+    assert.equal(rows(t), rows(t + 81))
+    assert.ok(Math.abs(rows(t + 1) - rows(t)) <= 5, `jumps at ${t}`)
+  }
+})
+
 test('a mistake is reported with its line and column', () => {
   const source = 'fn boat(t: Int) -> Int {\n  return tt\n}'
   assert.throws(() => sugu.compile(source), /^Error: 2:10: .*`tt`/)
