@@ -15,15 +15,9 @@ export fn parse(content: String, name: String) -> Parsed {
     for at in 0..Array#len(&lines) {
         let line = lines[at]
         if line != "" and not text#startsWith(line, prefix: ";") {
-            if isColor(line) {
-                let color = palette::Color(
-                    red: pair(line, 1),
-                    green: pair(line, 3),
-                    blue: pair(line, 5),
-                )
-                palette#add(&mut result.palette, color)
-            } else {
-                Array#push(&mut result.badLines, at + 1)
+            match colorOf(line) {
+                Some(color) => palette#add(&mut result.palette, color)
+                None => Array#push(&mut result.badLines, at + 1)
             }
         }
     }
@@ -39,35 +33,32 @@ export fn format(colors: &palette::Palette) -> String {
     return String#join(&lines, separator: "")
 }
 
-fn isColor(line: String) -> Bool {
+fn colorOf(line: String) -> Option<palette::Color> {
     if String#len(line) != 7 or not text#startsWith(line, prefix: "#") {
-        return false
+        return None
     }
-    for at in 1..7 {
-        if digit(line, at) < 0 {
-            return false
-        }
-    }
-    return true
+    return Some(
+        palette::Color(red: try pair(line, 1), green: try pair(line, 3), blue: try pair(line, 5)),
+    )
 }
 
-fn pair(line: String, at: Int) -> Int {
-    return digit(line, at) * 16 + digit(line, at + 1)
+fn pair(line: String, at: Int) -> Option<Int> {
+    return Some(try digit(line, at) * 16 + try digit(line, at + 1))
 }
 
-// The value of the hexadecimal digit at a position, or -1.
-fn digit(line: String, at: Int) -> Int {
+// The value of the hexadecimal digit at a position.
+fn digit(line: String, at: Int) -> Option<Int> {
     let byte = String#byteAt(line, at)
     if byte >= 48 and byte <= 57 {
-        return byte - 48
+        return Some(byte - 48)
     }
     if byte >= 97 and byte <= 102 {
-        return byte - 87
+        return Some(byte - 87)
     }
     if byte >= 65 and byte <= 70 {
-        return byte - 55
+        return Some(byte - 55)
     }
-    return -1
+    return None
 }
 
 fn hex(value: Int) -> String {

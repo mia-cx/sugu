@@ -19,31 +19,30 @@ export fn standard() -> Palette {
 
 /// Adds a colour unless the palette already has it. Returns whether it was added.
 export fn add(palette: &mut Palette, color: Color) -> Bool {
-    if indexOf(&palette, color) >= 0 {
-        return false
+    match indexOf(&palette, color) {
+        Some(at) => return false
+        None => Array#push(&mut palette.colors, color)
     }
-    Array#push(&mut palette.colors, color)
     return true
 }
 
 /// Removes a colour and keeps the others in order. Returns whether it was there.
 export fn remove(palette: &mut Palette, color: Color) -> Bool {
-    let at = indexOf(&palette, color)
-    if at < 0 {
-        return false
+    match indexOf(&palette, color) {
+        Some(at) => Array#remove(&mut palette.colors, at)
+        None => return false
     }
-    Array#remove(&mut palette.colors, at)
     return true
 }
 
-/// The index of the closest colour as the eye sees it, or -1 for an empty palette. Ties go to the first.
-export fn nearest(palette: &Palette, color: Color) -> Int {
-    let best = -1
+/// The index of the closest colour as the eye sees it, or `None` for an empty palette. Ties go to the first.
+export fn nearest(palette: &Palette, color: Color) -> Option<Int> {
+    let best: Option<Int> = None
     let shortest = 0
     for at in 0..Array#len(&palette.colors) {
         let distance = distanceBetween(palette.colors[at], color)
-        if best < 0 or distance < shortest {
-            best = at
+        if at == 0 or distance < shortest {
+            best = Some(at)
             shortest = distance
         }
     }
@@ -63,14 +62,14 @@ export fn sortByLightness(palette: &mut Palette) {
     }
 }
 
-fn indexOf(palette: &Palette, color: Color) -> Int {
+fn indexOf(palette: &Palette, color: Color) -> Option<Int> {
     for at in 0..Array#len(&palette.colors) {
         let other = palette.colors[at]
         if other.red == color.red and other.green == color.green and other.blue == color.blue {
-            return at
+            return Some(at)
         }
     }
-    return -1
+    return None
 }
 
 // Red and blue count for less than green, and shift with how red the pair is.

@@ -7,7 +7,7 @@ A small, statically typed language. It looks like Rust without lifetimes, method
 - Types: `Int` (32-bit signed; overflow stops the program), `Bool`, `String`, `Array<T>`, structs. Nothing converts by itself.
 - `fn add(a: Int, b: Int) -> Int { return a + b }`. The result needs `return`, on every path. Without `->` there is no result.
 - `let x = 1` declares and `x = x + 1` assigns. A variable from `let` can always be changed; there is no `let mut` and no `+=`. A name cannot be declared again while it is visible.
-- `if a { } else if b { } else { }`, `while a { }`, `for i in 0..n { }` without `n` itself, `for x in &xs { }` to read each `x`, and `for x in &mut xs { }` to change it. There is no `break`, `continue` or `match`, and `if` gives no value.
+- `if a { } else if b { } else { }`, `while a { }`, `for i in 0..n { }` without `n` itself, `for x in &xs { }` to read each `x`, and `for x in &mut xs { }` to change it. There is no `break` or `continue`, and `if` gives no value.
 - `+ - * / %` on `Int`; `/` drops the fraction. `< <= > >=` on `Int`; `== !=` on `Int`, `Bool` and `String`; `and or not`.
 - A line end finishes a statement; there are no semicolons. Break a long line inside parentheses or after an operator. Comments start with `//`.
 - `print(a, b)` writes numbers, booleans and strings with spaces between them.
@@ -35,6 +35,21 @@ A small, statically typed language. It looks like Rust without lifetimes, method
 - An array has one owner, and so does a struct that holds one, which must be declared `move struct`. Hand over a whole variable with `move x`, also in `return move x`; it is gone until assigned again. A new value needs no `move`.
 - A field or element cannot move out. `replace(&mut slot, next)` puts `next` there and gives back the old value.
 - One call cannot take `&mut x` and also lend or move `x`. While a loop runs over a list, nothing else can change that list.
+
+## Failures
+
+- `Result<T, E>` is `Ok(value)` or `Err(error)`. `Option<T>` is `Some(value)` or `None`. They take their type from where they stand: a return, an argument, a field, or `let at: Option<Int> = None`.
+- `try f()` gives the value, or returns the `Err` or `None` from this function at once. The function must return a `Result` with the same error type, or an `Option`.
+- `match` looks at both sides. It is a statement and gives no value. An arm is one statement or a block:
+
+  ```
+  match text#find(line, part: "=") {
+      Some(at) => print(at)
+      None => return Err("no key")
+  }
+  ```
+
+- A `Result` cannot be ignored. An index outside an array, an overflow or a division by zero stops the program and cannot be caught.
 
 ## Modules
 
