@@ -140,33 +140,78 @@ const TRAPS: &[&str] = &[
     ir::PANIC_MEMORY,
 ];
 
-pub(super) fn object(
+pub(super) struct Lookup<'a> {
+    entry: Option<(&'a Cache, Digest)>,
+    bytes: Option<Vec<u8>>,
+}
+
+// Each worker verifies its own objects. Only bytes and keys cross threads,
+// so all names and layouts can still share ordinary reference counts.
+pub(super) fn lookup<'a>(
     plan: &Plan,
-    cache: Option<&Cache>,
-    module: &str,
-    names: &BTreeMap<Rc<str>, usize>,
+    cache: Option<&'a Cache>,
+    sizes: &Sizes,
     check: bool,
-    remaining: usize,
-) -> Result<Object> {
-    let generate = || Object::generate(load(plan, module)?, names, check, remaining);
-    let Some((cache, identity)) = cache.zip(plan.identity(module)) else {
-        return generate();
+) -> Vec<Lookup<'a>> {
+    let mut lookups = Vec::with_capacity(sizes.len());
+    for (module, names) in sizes {
+        let entry = cache.zip(plan.identity(module)).map(|(cache, identity)| {
+            let mut list = Vec::new();
+            for name in names.keys() {
+                text(&mut list, name);
+            }
+            (cache, sha256(&[identity, &[u8::from(check)], &list]))
+        });
+        lookups.push(Lookup { entry, bytes: None });
+    }
+    let fill = |chunk: &mut [Lookup]| {
+        for item in chunk {
+            if let Some((cache, key)) = item.entry {
+                item.bytes = cache.load(&key);
+            }
+        }
     };
-    let mut list = Vec::new();
-    for name in names.keys() {
-        text(&mut list, name);
+    if cache.is_some() && lookups.len() >= 8 {
+        let workers = std::thread::available_parallelism()
+            .map_or(1, usize::from)
+            .min(8);
+        let per_worker = lookups.len().div_ceil(workers);
+        std::thread::scope(|scope| {
+            let mut chunks = lookups.chunks_mut(per_worker);
+            let first = chunks.next().unwrap();
+            for chunk in chunks {
+                scope.spawn(|| fill(chunk));
+            }
+            fill(first);
+        });
+    } else {
+        fill(&mut lookups);
     }
-    let key = sha256(&[identity, &[u8::from(check)], &list]);
-    if let Some(bytes) = cache.load(&key)
-        && let Some(object) = decode(&bytes, names, check, remaining)
-    {
-        return Ok(object);
+    lookups
+}
+
+impl Lookup<'_> {
+    pub(super) fn object(
+        self,
+        plan: &Plan,
+        module: &str,
+        names: &BTreeMap<Rc<str>, usize>,
+        check: bool,
+        remaining: usize,
+    ) -> Result<Object> {
+        if let Some(bytes) = self.bytes
+            && let Some(object) = decode(&bytes, names, check, remaining)
+        {
+            return Ok(object);
+        }
+        let object = Object::generate(load(plan, module)?, names, check, remaining)?;
+        if let Some((cache, key)) = self.entry
+            && let Some(bytes) = save(&object)
+        {
+            cache.store(&key, &bytes);
+        }
+        Ok(object)
     }
-    let object = generate()?;
-    if let Some(bytes) = save(&object) {
-        cache.store(&key, &bytes);
-    }
-    Ok(object)
 }
 
 // Function names are already in the key, in definition order. Layout
