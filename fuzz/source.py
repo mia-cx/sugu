@@ -109,8 +109,8 @@ def attack(random, sugu, failure):
             once = file.read_bytes()
             if check() != correct:
                 raise failure(f"formatting changes the verdict\n{data[:1500]!r}")
-            run("fmt")
-            if file.read_bytes() != once:
+            again = run("fmt")
+            if again is None or again.returncode or file.read_bytes() != once:
                 raise failure(f"formatting twice differs\n{data[:1500]!r}")
         if correct:
             counts["correct"] = 1
