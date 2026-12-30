@@ -10,6 +10,9 @@ mod files;
 mod held;
 mod input;
 mod map;
+#[cfg(unix)]
+mod processes;
+mod programs;
 mod text;
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -18,11 +21,14 @@ use std::rc::Rc;
 
 #[cfg(unix)]
 pub use disk::Folder;
-use files::Provided;
+use files::{Expected, Provided};
 pub use files::{FileError, LARGEST_FILE, WriteError, WriteMode};
 pub use held::Held;
 pub use input::{Input, ReadError, text as valid_text};
 use map::Map;
+#[cfg(unix)]
+pub use processes::{Programs, find as find_program, runs as is_program};
+pub use programs::{LARGEST_OUTPUT, Ran, RunError};
 use text::Text;
 pub use text::longest_text;
 
@@ -185,6 +191,9 @@ pub type ReadFile<'f> = dyn FnMut(&str) -> Result<String, FileError> + 'f;
 /// Gives the file with this name a text.
 pub type WriteFile<'f> = dyn FnMut(&str, &str, WriteMode) -> Result<(), WriteError> + 'f;
 
+/// Runs a program to its end.
+pub type RunProgram<'f> = dyn FnMut(&str, &[&str]) -> Result<Ran, RunError> + 'f;
+
 /// Runs a host function. Arguments match its signature; the result must too.
 pub type HostCall<'h> = dyn FnMut(HostId, Vec<Value>) -> Result<Option<Value>, String> + 'h;
 
@@ -200,6 +209,8 @@ pub struct Env<'e> {
     pub files: Option<&'e mut ReadFile<'e>>,
     /// Who writes a file for `files#create()` and `files#overwrite()`.
     pub writer: Option<&'e mut WriteFile<'e>>,
+    /// Who starts the programs for `process#run()`.
+    pub programs: Option<&'e mut RunProgram<'e>>,
     pub host: &'e mut HostCall<'e>,
     /// Work budget for statements, loops, text, array copies and shifts
     /// during removal. `None` is unlimited.
@@ -372,18 +383,21 @@ impl Executable {
     }
 }
 
+/// What whoever starts a program lets it use, and where its output goes.
+pub struct World<'a> {
+    pub arguments: &'a [Rc<str>],
+    pub input: &'a mut Input,
+    pub files: Option<&'a mut ReadFile<'a>>,
+    pub writer: Option<&'a mut WriteFile<'a>>,
+    pub programs: Option<&'a mut RunProgram<'a>>,
+    pub out: &'a mut dyn Write,
+    pub err: &'a mut dyn Write,
+}
+
 /// Runs `main` with unlimited fuel and no hosts, and gives its exit status. A failure
 /// identifies the active module so the caller can report the correct source file.
 /// A `main` without parameters gets no `arguments`.
-pub fn run(
-    mut program: Program,
-    arguments: Vec<String>,
-    input: &mut Input,
-    files: Option<&mut ReadFile>,
-    writer: Option<&mut WriteFile>,
-    out: &mut dyn Write,
-    err: &mut dyn Write,
-) -> Result<u8, (Rc<str>, Trap)> {
+pub fn run(mut program: Program, world: World) -> Result<u8, (Rc<str>, Trap)> {
     let main = program
         .main
         .take()
@@ -394,11 +408,12 @@ pub fn run(
         .expect("validated main");
     let mut no_hosts = |_, _| unreachable!("the CLI registers no host functions");
     let env = Env {
-        out,
-        err: Some(err),
-        input: Some(input),
-        files: files.map(|files| files as _),
-        writer: writer.map(|writer| writer as _),
+        out: world.out,
+        err: Some(world.err),
+        input: Some(world.input),
+        files: world.files.map(|files| files as _),
+        writer: world.writer.map(|writer| writer as _),
+        programs: world.programs.map(|programs| programs as _),
         host: &mut no_hosts,
         fuel: None,
         heap_limit: DEFAULT_HEAP_LIMIT,
@@ -413,8 +428,8 @@ pub fn run(
             remaining: remaining.clone(),
             item_bytes: memory(&Ty::String),
         };
-        for argument in arguments {
-            array.push(Value::Str(argument.into()), origin)?;
+        for argument in world.arguments {
+            array.push(Value::Str(Text::Shared(argument.clone())), origin)?;
         }
         Ok(vec![Value::Array(Box::new(array))])
     });
@@ -483,6 +498,7 @@ fn trace_with(
         calls: Vec::new(),
         control: Vec::new(),
         provided: Vec::new(),
+        wrote: Default::default(),
         ran: vec![false; if watch { program.functions.len() } else { 0 }],
         stack: 0,
     };
@@ -559,6 +575,8 @@ struct Interp<'a, 'e> {
     control: Vec<Block<'a>>,
     /// What `provide` blocks around the current statement give, innermost last.
     provided: Vec<Provided>,
+    /// What the last program wrote to both its outputs, until the library takes it.
+    wrote: [String; 2],
     /// Which functions were called, by their number in the program.
     ran: Vec<bool>,
     /// The memory of all active calls, by `LinkedFunction::size`.
@@ -626,6 +644,7 @@ impl<'a> Interp<'a, '_> {
                     spend(&mut self.env.fuel, 1)?;
                     block.next = 0;
                 } else {
+                    all_started(&self.provided, &self.locals, self.control.len() - 1)?;
                     self.control.pop();
                     self.end_provided();
                     if self.control.len() == control_base {
@@ -708,7 +727,9 @@ impl<'a> Interp<'a, '_> {
                     text,
                     files,
                     written,
+                    calls,
                     body,
+                    span,
                 } => {
                     let input = text.map(|text| {
                         let Value::Str(text) = read(locals, text) else {
@@ -723,6 +744,11 @@ impl<'a> Interp<'a, '_> {
                             .transpose()
                     };
                     let (files, written) = (owner(files)?, owner(written)?);
+                    let calls = owner(calls)?.map(|list| Expected {
+                        list,
+                        started: 0,
+                        span: span.at(origin),
+                    });
                     self.control.push(Block {
                         stmts: body,
                         next: 0,
@@ -733,6 +759,7 @@ impl<'a> Interp<'a, '_> {
                         input,
                         files,
                         written,
+                        calls,
                     });
                 }
                 Stmt::CompareOwned {
@@ -789,6 +816,36 @@ impl<'a> Interp<'a, '_> {
                             &mut self.env.fuel,
                             &self.remaining,
                         )?,
+                        Rvalue::RunProgram { name, args, span } => {
+                            let Value::Str(name) = read(locals, *name) else {
+                                unreachable!("validated text")
+                            };
+                            let Value::Array(args) = locals.project(args, origin)? else {
+                                unreachable!("validated list")
+                            };
+                            let args = args.items.iter().map(|arg| match arg {
+                                Value::Str(text) => text.clone(),
+                                _ => unreachable!("validated text"),
+                            });
+                            let args: Vec<Text> = args.collect();
+                            let (tag, number) =
+                                match self.run_program(&name, &args, span.at(origin))? {
+                                    Ok(ran) => {
+                                        self.wrote = [ran.stdout, ran.stderr];
+                                        (0, ran.status)
+                                    }
+                                    Err(error) => (1, error as i32),
+                                };
+                            Value::Variant {
+                                tag,
+                                value: Some(Box::new(Value::Int(number))),
+                            }
+                        }
+                        Rvalue::ProgramText { errors, span } => {
+                            let text = std::mem::take(&mut self.wrote[usize::from(*errors)]);
+                            let (fuel, span) = (&mut self.env.fuel, span.at(origin));
+                            Value::Str(text::received(text, span, fuel, &self.remaining)?)
+                        }
                         Rvalue::WriteFile {
                             name,
                             text,
@@ -1014,7 +1071,9 @@ impl<'a> Interp<'a, '_> {
                         .iter()
                         .rposition(|block| block.repeat)
                         .expect("the validator rejects both outside a loop");
-                    self.control.truncate(control_base + innermost + 1);
+                    let left = control_base + innermost + 1;
+                    all_started(&self.provided, &self.locals, left)?;
+                    self.control.truncate(left);
                     self.end_provided();
                     if matches!(stmt, Stmt::Break) {
                         self.control.pop();
@@ -1026,6 +1085,7 @@ impl<'a> Interp<'a, '_> {
                     }
                 }
                 Stmt::Return(value) => {
+                    all_started(&self.provided, &self.locals, control_base)?;
                     copying(locals, value, &mut self.env.fuel)?;
                     let value = value.map(|operand| {
                         consume(&mut self.locals, base, &call.function.strings, operand)
@@ -1100,6 +1160,48 @@ impl<'a> Interp<'a, '_> {
             Ok(text) => text::received(text, span, &mut self.env.fuel, &self.remaining).map(Ok),
             Err(error) => Ok(Err(error)),
         }
+    }
+
+    fn run_program(
+        &mut self,
+        name: &Text,
+        args: &[Text],
+        span: Span,
+    ) -> Result<Result<Ran, RunError>, Trap> {
+        for arg in args {
+            text::charge(&mut self.env.fuel, arg.len())?;
+        }
+        if args.iter().any(|arg| arg.contains('\0')) {
+            return Ok(Err(RunError::BadArgument));
+        }
+        let mut provided = self.provided.iter_mut().rev();
+        if let Some(expected) = provided.find_map(|p| p.calls.as_mut()) {
+            let list = calls(&self.locals, &expected.list);
+            let given = shown(
+                &Value::Str(name.clone()),
+                args.iter().cloned().map(Value::Str),
+            );
+            let Some(call) = list.get(expected.started) else {
+                let message = format!("no more programs were expected, got {given}");
+                return Err(unexpected(message, span));
+            };
+            let (wanted, result) = call_parts(call);
+            if wanted != given {
+                let message = format!("expected the program {wanted}, got {given}");
+                return Err(unexpected(message, span));
+            }
+            expected.started += 1;
+            return Ok(result);
+        }
+        // Whoever watches sees what was printed before the program does anything.
+        self.env.out.flush().map_err(Trap::Output)?;
+        if let Some(err) = &mut self.env.err {
+            err.flush().map_err(Trap::Output)?;
+        }
+        let args: Vec<&str> = args.iter().map(|arg| &**arg).collect();
+        let programs = self.env.programs.as_mut();
+        let programs = programs.expect("the caller checked what the function needs");
+        Ok(programs(name, &args))
     }
 
     fn write_file(
@@ -1241,6 +1343,78 @@ fn spend(fuel: &mut Option<u64>, cost: u64) -> Result<(), Trap> {
     Ok(())
 }
 
+/// The list that a test expects its programs from.
+fn calls<'l>(locals: &'l [Value], list: &Place) -> &'l [Value] {
+    let Value::Array(list) = locals[list.root].project(&list.path) else {
+        unreachable!("validated list")
+    };
+    &list.items
+}
+
+/// A call as a test would write it.
+fn shown(name: &Value, args: impl Iterator<Item = Value>) -> String {
+    let args: Vec<String> = args.map(|arg| crate::testing::written(&arg)).collect();
+    format!("{} [{}]", crate::testing::written(name), args.join(", "))
+}
+
+/// What a `process::Call` expects, and what it gives. The library declares its fields.
+fn call_parts(call: &Value) -> (String, Result<Ran, RunError>) {
+    let Value::Struct(fields) = call else {
+        unreachable!("validated call")
+    };
+    let [
+        name,
+        Value::Array(args),
+        Value::Variant { value: result, .. },
+    ] = &**fields
+    else {
+        unreachable!("declared in `std::process`")
+    };
+    let result = match result.as_deref() {
+        Some(Value::Struct(output)) => {
+            let [Value::Int(status), Value::Str(stdout), Value::Str(stderr)] = &**output else {
+                unreachable!("declared in `std::process`")
+            };
+            Ok(Ran {
+                status: *status,
+                stdout: stdout.to_string(),
+                stderr: stderr.to_string(),
+            })
+        }
+        Some(Value::Variant { tag, .. }) => Err(match tag {
+            0 => RunError::NotAllowed,
+            1 => RunError::BadArgument,
+            2 => RunError::TooLarge,
+            _ => RunError::Failed,
+        }),
+        _ => unreachable!("declared in `std::process`"),
+    };
+    (shown(name, args.items.iter().cloned()), result)
+}
+
+/// Fails a test like an `expect` does.
+fn unexpected(message: String, span: Span) -> Trap {
+    Trap::Host {
+        host: 0,
+        message,
+        span,
+    }
+}
+
+/// Fails if a `provide` block that ends expected programs which never started. `left` is
+/// how many blocks stay open.
+#[inline]
+fn all_started(provided: &[Provided], locals: &[Value], left: usize) -> Result<(), Trap> {
+    let ending = provided.iter().rev().take_while(|p| p.blocks > left);
+    for expected in ending.filter_map(|p| p.calls.as_ref()) {
+        if let Some(call) = calls(locals, &expected.list).get(expected.started) {
+            let message = format!("the program {} never started", call_parts(call).0);
+            return Err(unexpected(message, expected.span));
+        }
+    }
+    Ok(())
+}
+
 /// How many values one unit of fuel copies or passes on. The statement itself pays for the
 /// first group, so small structs and short lists of arguments cost nothing extra.
 const COPIED: u64 = 8;
@@ -1308,6 +1482,8 @@ fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
         | Rvalue::ReadFloat(..)
         | Rvalue::ReadFile(..)
         | Rvalue::WriteFile { .. }
+        | Rvalue::RunProgram { .. }
+        | Rvalue::ProgramText { .. }
         | Rvalue::EmptyArray(..)
         | Rvalue::EmptyMap(..)
         | Rvalue::Map { .. }

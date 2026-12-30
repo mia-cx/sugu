@@ -228,7 +228,9 @@ impl Checker<'_> {
                 text,
                 files,
                 written,
+                calls,
                 body,
+                ..
             } => {
                 if let Some(text) = text {
                     expect(Ty::String, self.operand(*text)?, "provided input")?;
@@ -237,6 +239,11 @@ impl Checker<'_> {
                     if !self.place(files)?.maps_text() {
                         return Err("provided files must be a map of text".into());
                     }
+                }
+                if let Some(calls) = calls
+                    && !self.place(calls)?.lists_calls()
+                {
+                    return Err("provided programs must be a list of calls".into());
                 }
                 if let Some(written) = written {
                     self.writable(written.root)?;
@@ -368,6 +375,12 @@ impl Checker<'_> {
                     Variants::result(Some(Ty::String), Ty::Int).into(),
                 ))
             }
+            Rvalue::RunProgram { name, args, .. } => {
+                expect(Ty::String, self.operand(*name)?, "program name")?;
+                expect(Ty::String, self.item(args)?, "program argument")?;
+                Ok(Ty::Variant(Variants::result(Some(Ty::Int), Ty::Int).into()))
+            }
+            Rvalue::ProgramText { .. } => Ok(Ty::String),
             Rvalue::ReadLine(_) => Ok(Ty::Variant(Variants::option(Ty::String).into())),
             Rvalue::EmptyArray(item, _) => Ok(Ty::Array(item.clone().into())),
             Rvalue::Len(place) => match self.place(place)? {

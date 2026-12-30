@@ -40,15 +40,16 @@ fn moving_a_function_changes_reported_locations_but_preserves_its_body() {
 /// Runs a program without arguments or input.
 fn start(program: Program, out: &mut Vec<u8>) -> Result<u8, (std::rc::Rc<str>, interp::Trap)> {
     let mut input = interp::Input::new(std::io::empty());
-    interp::run(
-        program,
-        Vec::new(),
-        &mut input,
-        None,
-        None,
+    let world = interp::World {
+        arguments: &[],
+        input: &mut input,
+        files: None,
+        writer: None,
+        programs: None,
         out,
-        &mut Vec::new(),
-    )
+        err: &mut std::io::sink(),
+    };
+    interp::run(program, world)
 }
 
 /// A package on disk, removed when dropped.

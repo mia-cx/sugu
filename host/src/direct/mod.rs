@@ -548,6 +548,11 @@ impl<'p> Body<'_, 'p> {
                 return Ok(());
             }
             Rvalue::ReadFile(name, span) => return self.read_file(dst, *name, *span),
+            Rvalue::RunProgram { name, args, .. } => return self.run_program(dst, *name, args),
+            Rvalue::ProgramText { errors, span } => {
+                self.program_text(dst, *errors, *span);
+                return Ok(());
+            }
             Rvalue::WriteFile {
                 name,
                 text,
@@ -1010,6 +1015,7 @@ fn replacement_and_both_exits_release_each_buffer_at_its_last_owner() {
             input: &mut sugu::interp::Input::new(std::io::empty()),
             files: None,
             writer: None,
+            programs: None,
             out: &mut std::io::sink(),
             err: &mut std::io::sink(),
         };

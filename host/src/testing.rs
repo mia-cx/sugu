@@ -157,6 +157,7 @@ fn run_one(
         input: None,
         files: None,
         writer: None,
+        programs: None,
         host: &mut expect,
         fuel: Some(limit),
         heap_limit: interp::DEFAULT_HEAP_LIMIT,
@@ -193,7 +194,7 @@ fn run_one(
 }
 
 /// A value as it would stand in Sugu source.
-fn written(value: &Value) -> String {
+pub(crate) fn written(value: &Value) -> String {
     match value {
         Value::Int(n) => n.to_string(),
         Value::Float(n) => crate::float::text(n.get()),

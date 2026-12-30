@@ -48,6 +48,15 @@ pub enum WriteMode {
     Overwrite,
 }
 
+/// The programs that a test expects to start, in a list of `process::Call`.
+pub(super) struct Expected {
+    pub list: super::Place,
+    /// How many of them have started.
+    pub started: usize,
+    /// Where the block stands, for those that never did.
+    pub span: super::Span,
+}
+
 /// What a `provide` block gives a test, up to the end of the block.
 pub(super) struct Provided {
     /// How many blocks were open when it began.
@@ -56,4 +65,5 @@ pub(super) struct Provided {
     /// The maps of files to read and to write, from the start of all locals.
     pub files: Option<super::Place>,
     pub written: Option<super::Place>,
+    pub calls: Option<Expected>,
 }

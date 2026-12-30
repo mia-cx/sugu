@@ -93,6 +93,10 @@ impl Transfers {
                         Rvalue::ReadFile(name, _) | Rvalue::ReadFloat(name, _) => {
                             read(state, name);
                         }
+                        Rvalue::RunProgram { name, args, .. } => {
+                            read(state, name);
+                            state[args.root] = Use::Live;
+                        }
                         Rvalue::WriteFile { name, text, .. } => {
                             read(state, name);
                             read(state, text);
@@ -125,6 +129,7 @@ impl Transfers {
                         // Numbers, indices and array owners cannot be text copies.
                         Rvalue::Variant { value: None, .. }
                         | Rvalue::ReadLine(_)
+                        | Rvalue::ProgramText { .. }
                         | Rvalue::Float(..)
                         | Rvalue::EmptyArray(..)
                         | Rvalue::EmptyMap(..)

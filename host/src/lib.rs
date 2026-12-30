@@ -44,9 +44,9 @@ pub use embed::{
     Arguments, Binds, CallError, CompileError, Crosses, HostFn, HostKind, HostReturn, HostType,
     Module, Receives, RegisterError, Returns, Runtime, Script, ScriptType, Stop, Value,
 };
+pub use interp::{FileError, Ran, RunError, WriteError, WriteMode};
 #[cfg(unix)]
-pub use interp::Folder;
-pub use interp::{FileError, WriteError, WriteMode};
+pub use interp::{Folder, Programs};
 
 /// Checks and lowers source text. `hosts` are the host functions it may call;
 /// `require_main` applies the CLI's program contract.

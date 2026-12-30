@@ -1,19 +1,7 @@
 //! What the command line hands to the direct generator, and what comes back.
-use std::io::Write;
 use std::rc::Rc;
-use sugu::interp::{Input, ReadFile, Trap, WriteFile};
-
-/// What the command line lets a program use.
-// Nobody reads it on a system without the generator.
-#[allow(dead_code)]
-pub struct World<'a> {
-    pub arguments: &'a [Rc<str>],
-    pub input: &'a mut Input,
-    pub files: Option<&'a mut ReadFile<'a>>,
-    pub writer: Option<&'a mut WriteFile<'a>>,
-    pub out: &'a mut dyn Write,
-    pub err: &'a mut dyn Write,
-}
+use sugu::interp::Trap;
+pub use sugu::interp::World;
 
 /// Why a program didn't start. Nothing of it ran, so something else can still run it.
 #[derive(Debug)]
