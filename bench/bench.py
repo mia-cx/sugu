@@ -107,8 +107,7 @@ def measure_sugu(work):
     run(build(REPO / "examples/hello.sg", hello), work, env)
     got |= footprint(work, hello)
     for name, source, expected in SPEED:
-        run(build(source, output), work, env)
-        got[name] = speed(output, expected)
+        run(build(source, speed_program(work, "sugu", name)), work, env)
 
     package = work / "sugu-tests"
     package.mkdir()
@@ -167,7 +166,7 @@ def measure_blood(work):
     got |= footprint(work, output)
     for name, source, expected in SPEED:
         compile_program(source.stem)
-        got[name] = speed(output, expected)
+        shutil.copy(output, speed_program(work, "blood", name))
 
     package = work / "blood-tests"
     package.mkdir()
@@ -228,10 +227,33 @@ def footprint(work, program):
             "resident": scale(resident, KB), "private": scale(private, KB)}
 
 
-def speed(program, expected):
-    if answer(program) != expected:
-        sys.exit(f"{program} printed {answer(program)}, expected {expected}")
-    return repeat([program], REPO, runs=30)[0]
+def speed_program(work, language, name):
+    return work / f"{language}-{name.lower().replace(' ', '-')}"
+
+
+# With 40 values, the median lies between these with 95% certainty.
+TURNS, LOW, HIGH = 40, 13, 26
+
+
+def compare_speed(work, sugu, blood):
+    """Runs the programs of both languages in turns, so load on the machine meets both.
+    Adds their medians, and to `sugu` the range of how much of Blood's time it takes."""
+    for name, _, expected in SPEED:
+        programs = [speed_program(work, "sugu", name)]
+        if blood:
+            programs.append(speed_program(work, "blood", name))
+        for program in programs:
+            if answer(program) != expected:
+                sys.exit(f"{program} printed {answer(program)}, expected {expected}")
+        times = {program: [] for program in programs}
+        for turn in range(TURNS):
+            for program in programs[::-1] if turn % 2 else programs:
+                times[program].append(run([program], REPO)[0])
+        sugu[name] = statistics.median(times[programs[0]])
+        if blood:
+            blood[name] = statistics.median(times[programs[1]])
+            ratios = sorted(ours / theirs for ours, theirs in zip(*times.values()))
+            sugu[f"{name} range"] = ratios[LOW], ratios[HIGH]
 
 
 def seconds(value):
@@ -271,6 +293,10 @@ def print_table(sugu, blood):
         ours, theirs = sugu.get(key), blood.get(key)
         show = lambda value: "unavailable" if value is None else unit(value)
         result = "unavailable" if ours is None or limit is None else "pass" if ours <= limit else "miss"
+        if between := sugu.get(f"{key} range"):
+            low, high = between
+            # A difference that comes and goes with the turns says nothing.
+            result = "miss" if low > 1 else "pass" if high <= 1 else "even"
         shown_limit = show(limit) if (name, key) not in AGAINST_BLOOD else "Blood"
         rows.append((name, shown_limit, show(ours), show(theirs), result))
     widths = [max(len(row[i]) for row in rows) for i in range(5)]
@@ -296,6 +322,7 @@ def main():
         run([sys.executable, RESEARCH / "codegen/gen.py", work / "big"], work)
         sugu = measure_sugu(work)
         blood = measure_blood(work) if has_blood else {}
+        compare_speed(work, sugu, blood)
     if sugu["answer"] == sugu["edited answer"]:
         sys.exit("the edit did not change the large program's answer, so a stale build would go unnoticed")
     for key in ("answer", "edited answer"):
@@ -305,6 +332,10 @@ def main():
     print(f"\nLoad average {load:.1f} before and {os.getloadavg()[0]:.1f} after, on {os.cpu_count()} processors. "
           f"Took {time.perf_counter() - started:.0f} s.")
     print("Compiler memory isn't like for like yet: Sugu's is for checking and emitting C, Blood's for a development build.")
+    if blood:
+        ranges = [(name.lower(), *sugu[f"{name} range"]) for name, _, _ in SPEED]
+        print("Sugu's time as a share of Blood's: " + ", ".join(
+            f"{name} {low:.1%} to {high:.1%}" for name, low, high in ranges) + ".")
     print(f"Sugu checks the unchanged package in {seconds(sugu['check again'])}.")
     print(f"Sugu's release builds use {sugu['release compiler']}, and take {seconds(sugu['release again'])} when nothing changed. The largest compiler process took {size(sugu['release memory'])}.")
     print("Sugu is unavailable where it has no development build yet.")

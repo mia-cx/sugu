@@ -219,6 +219,13 @@ impl Parser {
             self.bump();
             (name, name_span) = self.ident("a name after `as`")?;
         }
+        if name == "Array" {
+            return Err(error_at(
+                Code::DuplicateName,
+                name_span,
+                "`Array` names the built-in array functions. Choose another import name with `as`",
+            ));
+        }
         if let Some(earlier) = self.imports.iter().find(|import| import.name == name) {
             let message = format!(
                 "`{name}` already names the import on line {}; choose another name with `as`",
@@ -306,21 +313,27 @@ impl Parser {
                 "only parameters can have a borrowed type",
             ));
         }
-        let (name, span) = self.ident("a type")?;
+        let mut arrays = 0;
+        while self.peek_at(1) == &Tok::ArrayOpen {
+            self.bump();
+            self.bump();
+            arrays += 1;
+            self.check_nesting(self.depth + arrays)?;
+        }
+        let (mut name, mut span) = self.ident("a type")?;
+        let mut qualifier = None;
         if self.eat(&Tok::ColonColon) {
-            let qualifier = Some((name, span));
-            let (name, span) = self.ident("a type name after `::`")?;
-            return Ok(TypeName {
-                name,
-                span,
-                qualifier,
-                is_type: true,
-            });
+            qualifier = Some((name, span));
+            (name, span) = self.ident("a type name after `::`")?;
+        }
+        for _ in 0..arrays {
+            self.expect(Tok::ArrayClose, "`>`")?;
         }
         Ok(TypeName {
+            arrays: arrays as usize,
             name,
             span,
-            qualifier: None,
+            qualifier,
             is_type: true,
         })
     }
@@ -392,9 +405,11 @@ impl Parser {
                 }
                 // Parentheses disappear from the expression tree.
                 let first = &self.tokens[start];
-                if !matches!(first.tok, Tok::Ident(_))
-                    || !matches!(target.projection().0.kind, ExprKind::Var(..))
-                {
+                let mut base = &target;
+                while let ExprKind::Field(inner, _) | ExprKind::Index(inner, _) = &base.kind {
+                    base = inner;
+                }
+                if !matches!(first.tok, Tok::Ident(_)) || !matches!(base.kind, ExprKind::Var(..)) {
                     return Err(error_at(
                         Code::UnexpectedToken,
                         first.span,
@@ -528,7 +543,7 @@ impl Parser {
             let (name, _) = self.ident("the variable to move")?;
             if matches!(
                 self.peek(),
-                Tok::Dot | Tok::LParen | Tok::Hash | Tok::ColonColon
+                Tok::Dot | Tok::LParen | Tok::LBracket | Tok::Hash | Tok::ColonColon
             ) {
                 return Err(error_at(
                     Code::InvalidMove,
@@ -540,9 +555,18 @@ impl Parser {
         }
         if *self.peek() != Tok::Minus {
             let mut expr = self.primary()?;
-            while self.eat(&Tok::Dot) {
-                let (name, span) = self.ident("a field name")?;
-                expr = self.node(ExprKind::Field(Box::new(expr), name), span)?;
+            loop {
+                let at = self.span();
+                if self.eat(&Tok::Dot) {
+                    let (name, span) = self.ident("a field name")?;
+                    expr = self.node(ExprKind::Field(Box::new(expr), name), span)?;
+                } else if self.eat(&Tok::LBracket) {
+                    let index = self.expr()?;
+                    self.expect(Tok::RBracket, "`]`")?;
+                    expr = self.node(ExprKind::Index(Box::new(expr), Box::new(index)), at)?;
+                } else {
+                    break;
+                }
             }
             return Ok(expr);
         }
@@ -589,6 +613,18 @@ impl Parser {
                 return self.call();
             }
             Tok::Ident(name) => ExprKind::Var(name, self.tokens[self.pos].byte),
+            Tok::LBracket => {
+                self.bump();
+                let mut values = Vec::new();
+                while !self.eat(&Tok::RBracket) {
+                    values.push(self.expr()?);
+                    if !self.eat(&Tok::Comma) {
+                        self.expect(Tok::RBracket, "`]`")?;
+                        break;
+                    }
+                }
+                return self.node(ExprKind::Array(values), span);
+            }
             Tok::LParen => {
                 self.bump();
                 let mut inner = self.expr()?;
@@ -644,6 +680,7 @@ impl Parser {
             self.bump();
             let (name, span) = self.ident("a type name after `::`")?;
             return Ok(Callee {
+                arrays: 0,
                 is_type: true,
                 qualifier: Some((first, first_span)),
                 name,
@@ -657,6 +694,7 @@ impl Parser {
         }
         if !self.eat(&Tok::Hash) {
             return Ok(Callee {
+                arrays: 0,
                 is_type: false,
                 qualifier: None,
                 name: first,
@@ -665,6 +703,7 @@ impl Parser {
         }
         let (name, span) = self.ident("a function name after `#`")?;
         Ok(Callee {
+            arrays: 0,
             is_type: false,
             qualifier: Some((first, first_span)),
             name,
@@ -717,7 +756,11 @@ impl Parser {
             ExprKind::Field(operand, _) | ExprKind::Neg(operand) | ExprKind::Not(operand) => {
                 (operand.height + 1, operand.may_write)
             }
-            ExprKind::Binary(_, lhs, rhs) => (
+            ExprKind::Array(values) => (
+                values.iter().map(|v| v.height + 1).max().unwrap_or(0),
+                values.iter().any(|v| v.may_write),
+            ),
+            ExprKind::Binary(_, lhs, rhs) | ExprKind::Index(lhs, rhs) => (
                 lhs.height.max(rhs.height) + 1,
                 lhs.may_write || rhs.may_write,
             ),
@@ -837,6 +880,10 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::Mut => "mut",
         Tok::LParen => "(",
         Tok::RParen => ")",
+        Tok::LBracket => "[",
+        Tok::RBracket => "]",
+        Tok::ArrayOpen => "<",
+        Tok::ArrayClose => ">",
         Tok::LBrace => "{",
         Tok::RBrace => "}",
         Tok::Comma => ",",

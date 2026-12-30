@@ -1,0 +1,4 @@
+fn main() {
+    let xs = [7]
+    Array#remove(&mut xs, -1)
+}

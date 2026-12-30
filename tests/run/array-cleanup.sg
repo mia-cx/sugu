@@ -1,0 +1,26 @@
+move struct Tile {
+    rows: Array<Array<Int>>
+}
+
+fn edit() -> Tile {
+    let rows = [[1], [2]]
+    rows[0] = [3]
+    let row = Array#remove(&mut rows, 0)
+    if row[0] == 3 {
+        let spare = [move row]
+        return Tile(rows: move rows)
+    }
+    return Tile(rows: [])
+}
+
+fn main() {
+    let tile = Tile(rows: [])
+    let i = 0
+    while i < 2000 {
+        tile = edit()
+        edit()
+        let spare = replace(&mut tile.rows, [[4]])
+        i = i + spare[0][0]
+    }
+    print(i, tile.rows[0][0])
+}

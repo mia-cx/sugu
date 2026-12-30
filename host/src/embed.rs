@@ -9,8 +9,7 @@ use crate::interp::{self, Env, Trap};
 use crate::ir::{HostSig, Mode, Ty};
 use crate::lexer::is_identifier;
 
-/// Fuel for each call unless the host sets a budget: one unit per IR
-/// statement executed and per loop iteration.
+/// Fuel for each call unless the host sets a budget.
 const DEFAULT_FUEL: u64 = 1_000_000;
 
 static NEXT_RUNTIME: AtomicU64 = AtomicU64::new(0);
@@ -42,7 +41,10 @@ impl Value {
 
     fn from_interp(value: interp::Value) -> Self {
         match value {
-            interp::Value::Moved | interp::Value::Struct(_) | interp::Value::Ref(_) => {
+            interp::Value::Moved
+            | interp::Value::Struct(_)
+            | interp::Value::Array(_)
+            | interp::Value::Ref(_) => {
                 unreachable!("the embedding boundary accepts only scalars")
             }
             interp::Value::Int(n) => Value::Int(n),
@@ -90,6 +92,7 @@ pub struct Runtime {
     hosts: Vec<Host>,
     output: Vec<u8>,
     fuel: u64,
+    heap_limit: usize,
 }
 
 type Callback = Box<dyn FnMut(Vec<interp::Value>) -> Result<Option<interp::Value>, String>>;
@@ -113,6 +116,7 @@ impl Default for Runtime {
             hosts: Vec::new(),
             output: Vec::new(),
             fuel: DEFAULT_FUEL,
+            heap_limit: interp::DEFAULT_HEAP_LIMIT,
         }
     }
 }
@@ -124,10 +128,16 @@ impl Runtime {
     }
 
     /// Sets the fuel each later call starts with. A call fails with
-    /// [`CallError::OutOfFuel`] when it would execute an IR statement or
-    /// start a loop iteration with none left.
+    /// [`CallError::OutOfFuel`] before a step it cannot afford. Each IR
+    /// statement and loop iteration costs one unit. Removing an element
+    /// costs one more per group of up to 64 elements shifted.
     pub fn set_fuel(&mut self, fuel: u64) {
         self.fuel = fuel;
+    }
+
+    /// Bounds the bytes of live array storage in each subsequent call.
+    pub fn set_heap_limit(&mut self, bytes: usize) {
+        self.heap_limit = bytes;
     }
 
     /// Makes `function` callable by `name` from scripts compiled afterwards.
@@ -194,6 +204,11 @@ impl Runtime {
         let Some(func) = program.function("", name) else {
             return Err(CallError::UnknownFunction(name.into()));
         };
+        if matches!(func.code.ret, Some(Ty::Array(_))) {
+            return Err(CallError::Arguments(format!(
+                "`{name}` returns an array, but the host accepts only scalar results"
+            )));
+        }
         if matches!(func.code.ret, Some(Ty::Struct(_))) {
             return Err(CallError::Arguments(format!(
                 "`{name}` returns a struct, but the host accepts only scalar results"
@@ -235,22 +250,30 @@ impl Runtime {
             out: &mut self.output,
             host: &mut host,
             fuel: Some(self.fuel),
+            heap_limit: self.heap_limit,
         };
-        match interp::call(program, func, args, env).map_err(|(_, trap)| trap) {
-            Ok(value) => Ok(value.map(Value::from_interp)),
-            Err(Trap::Panic { message, span }) => Err(CallError::Panic { message, span }),
-            Err(Trap::OutOfFuel) => Err(CallError::OutOfFuel),
-            Err(Trap::Host {
+        let (module, trap) = match interp::call(program, func, args, env) {
+            Ok(value) => return Ok(value.map(Value::from_interp)),
+            Err(trap) => trap,
+        };
+        Err(match trap {
+            Trap::Panic { message, span } => CallError::Panic {
+                message,
+                span,
+                module: module.to_string(),
+            },
+            Trap::OutOfFuel => CallError::OutOfFuel,
+            Trap::Host {
                 host,
                 message,
                 span,
-            }) => Err(CallError::Host {
+            } => CallError::Host {
                 function: program.hosts[host].name.clone(),
                 message,
                 span,
-            }),
-            Err(Trap::Output(_)) => unreachable!("writing to a Vec cannot fail"),
-        }
+            },
+            Trap::Output(_) => unreachable!("writing to a Vec cannot fail"),
+        })
     }
 
     /// Returns the text `print` has written since the last call to this
@@ -410,9 +433,15 @@ pub enum CallError {
     Arguments(String),
     /// The script was compiled by a different runtime. Nothing ran.
     ForeignScript,
-    /// A Sugu panic: `integer overflow`, `division by zero`, or
-    /// `call depth limit exceeded`, at the operation or call that caused it.
-    Panic { message: &'static str, span: Span },
+    /// A Sugu panic at the operation or call that caused it, including
+    /// an index out of range or a request beyond the heap limit.
+    Panic {
+        message: &'static str,
+        span: Span,
+        /// The library module that `span` belongs to, such as `std::math`. Empty
+        /// for the script itself.
+        module: String,
+    },
     /// The call used up its fuel.
     OutOfFuel,
     /// The host function called at `span` returned an error.
@@ -453,8 +482,14 @@ impl fmt::Display for CallError {
             CallError::UnknownFunction(name) => write!(f, "the script has no function `{name}`"),
             CallError::Arguments(message) => f.write_str(message),
             CallError::ForeignScript => f.write_str("the script was compiled by another runtime"),
-            CallError::Panic { message, span } => {
-                write!(f, "panic: {message} at {}:{}", span.line, span.col)
+            CallError::Panic {
+                message,
+                span,
+                module,
+            } => {
+                let place = if module.is_empty() { "" } else { ":" };
+                let (line, col) = (span.line, span.col);
+                write!(f, "panic: {message} at {module}{place}{line}:{col}")
             }
             CallError::OutOfFuel => f.write_str("the call ran out of fuel"),
             CallError::Host {

@@ -9,6 +9,16 @@ use crate::lower::{Interfaces, PRELUDE, scalar};
 use crate::{Code, Diagnostic};
 
 const MAX_DEPTH: usize = 32;
+
+pub fn arrays(mut ty: Ty, count: usize, span: crate::Span) -> Result<Ty, Diagnostic> {
+    if count > 0 && ty.depth() + count > MAX_DEPTH {
+        return Err(too_deep(span));
+    }
+    for _ in 0..count {
+        ty = Ty::Array(Rc::new(ty));
+    }
+    Ok(ty)
+}
 pub type Definitions = BTreeMap<String, Rc<Struct>>;
 type Name = (Rc<str>, String);
 type ResultMap = BTreeMap<Rc<str>, Result<Definitions, Vec<Diagnostic>>>;
@@ -36,7 +46,8 @@ pub fn resolve<'a>(
             }
             let name = &decl.name;
             let key = (path.clone(), name.clone());
-            if scalar(name).is_some()
+            if name == "Array"
+                || scalar(name).is_some()
                 || PRELUDE.contains(&name.as_str())
                 || group.declarations.contains_key(&key)
                 || (public
@@ -132,6 +143,7 @@ impl Group<'_> {
                 )));
             }
             let ty = self.field(path, file, &field.ty)?;
+            let ty = arrays(ty, field.ty.arrays, field.ty.span).map_err(Some)?;
             if ty.move_only() && !decl.move_only {
                 return Err(Some(Diagnostic::needs_move(
                     decl.span,
@@ -248,6 +260,6 @@ fn too_deep(span: crate::Span) -> Diagnostic {
     Diagnostic::new(
         Code::StructDepth,
         span,
-        format!("structs can nest at most {MAX_DEPTH} levels deep"),
+        format!("structs and arrays can nest at most {MAX_DEPTH} levels deep"),
     )
 }

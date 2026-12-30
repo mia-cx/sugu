@@ -24,6 +24,7 @@ Usage:
   sugu test --faults PATH     plant faults and list those that no test notices
   sugu fmt [--check] PATH     lay out a file or package, or list what isn't
   sugu interface PATH         print what a file or package exports
+  sugu interface std          print what the standard library offers
   sugu emit c PATH            print the generated C to stdout
   sugu build PATH -o OUTPUT   compile a program to a native executable
   sugu help                   show this help
@@ -33,6 +34,7 @@ PATH is a .sg file, or a folder with main.sg.
 `interface --no-docs` leaves out the documentation.
 `build` runs the C compiler named by $CC, or `cc`, without a shell. It reuses
 modules it compiled before. Pass `--no-cache` to `check` or `build` for a fresh run.
+Pass `--no-alloc` to either command to reject code that needs an allocator.
 
 Exit status: 0 success, 1 program or build error, 2 usage error,
 70 internal compiler error, 101 runtime panic.";
@@ -51,6 +53,7 @@ enum Cli {
         source: PathBuf,
         json: bool,
         reuse: bool,
+        no_alloc: bool,
     },
     Run(PathBuf),
     Test {
@@ -71,6 +74,7 @@ enum Cli {
         source: PathBuf,
         output: PathBuf,
         reuse: bool,
+        no_alloc: bool,
     },
     Help,
     Version,
@@ -102,7 +106,8 @@ fn execute(args: &[OsString]) -> ExitCode {
             source,
             json,
             reuse,
-        } => match (package::check(&source, reuse), json) {
+            no_alloc,
+        } => match (package::check(&source, reuse, no_alloc), json) {
             (Ok(()), false) => ExitCode::SUCCESS,
             (Ok(()), true) => write_stdout(b"[]\n"),
             (Err(error), false) => report(error),
@@ -152,7 +157,8 @@ fn execute(args: &[OsString]) -> ExitCode {
             source,
             output,
             reuse,
-        } => build(&source, &output, reuse),
+            no_alloc,
+        } => build(&source, &output, reuse, no_alloc),
     }
 }
 
@@ -171,11 +177,14 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
         Some("check") => {
             let (off, args): (Vec<_>, Vec<_>) =
                 rest.into_iter().partition(|arg| *arg == "--no-cache");
+            let (no_alloc, args): (Vec<_>, Vec<_>) =
+                args.into_iter().partition(|arg| *arg == "--no-alloc");
             let (json, source) = flag_and_path("check", "--json", &args)?;
             Ok(Cli::Check {
                 source,
                 json,
                 reuse: off.is_empty(),
+                no_alloc: !no_alloc.is_empty(),
             })
         }
         Some("run") => Ok(Cli::Run(single_path("run", &rest)?)),
@@ -243,11 +252,12 @@ fn flag_and_path(command: &str, flag: &str, rest: &[&OsString]) -> Result<(bool,
     Ok((!flags.is_empty(), single_path(command, &paths)?))
 }
 
-/// Accepts `PATH -o OUTPUT [--no-cache]` in any order.
+/// Accepts `PATH -o OUTPUT [--no-cache] [--no-alloc]` in any order.
 fn parse_build(rest: &[&OsString]) -> Result<Cli, String> {
     let mut source = None;
     let mut output = None;
     let mut reuse = true;
+    let mut no_alloc = false;
     let mut args = rest.iter();
     while let Some(arg) = args.next() {
         if arg.to_str() == Some("-o") {
@@ -259,6 +269,8 @@ fn parse_build(rest: &[&OsString]) -> Result<Cli, String> {
             }
         } else if arg.to_str() == Some("--no-cache") {
             reuse = false;
+        } else if arg.to_str() == Some("--no-alloc") {
+            no_alloc = true;
         } else if is_option(arg) {
             return Err(format!(
                 "unknown option `{}` for `build`",
@@ -273,6 +285,7 @@ fn parse_build(rest: &[&OsString]) -> Result<Cli, String> {
             source,
             output,
             reuse,
+            no_alloc,
         }),
         (None, _) => Err("`build` needs a PATH".into()),
         (Some(_), None) => Err("`build` needs `-o OUTPUT`".into()),
@@ -309,10 +322,10 @@ fn units(program: &ir::Program, root: &Path) -> Vec<String> {
     })
 }
 
-fn build(root: &Path, output: &Path, reuse: bool) -> ExitCode {
+fn build(root: &Path, output: &Path, reuse: bool, no_alloc: bool) -> ExitCode {
     let mut hints = reuse;
     loop {
-        let inputs = match package::build_inputs(root, hints) {
+        let inputs = match package::build_inputs(root, hints, no_alloc) {
             Ok(inputs) => inputs,
             Err(error) => return report(error),
         };
