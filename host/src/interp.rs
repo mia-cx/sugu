@@ -50,7 +50,7 @@ pub enum Value {
     Moved,
 }
 
-/// Default array backing budget per call, independent of the call stack.
+/// Default budget for arrays and computed text per call, separate from the stack.
 pub const DEFAULT_HEAP_LIMIT: usize = 64 << 20;
 
 #[derive(PartialEq, Eq)]
@@ -125,10 +125,26 @@ pub struct Env<'e> {
     /// Receives `print` output.
     pub out: &'e mut dyn Write,
     pub host: &'e mut HostCall<'e>,
-    /// Work budget for statements, loops, array copies and shifts during
-    /// removal. `None` is unlimited.
+    /// Work budget for statements, loops, text, array copies and shifts
+    /// during removal. `None` is unlimited.
     pub fuel: Option<u64>,
     pub heap_limit: usize,
+}
+
+impl Env<'_> {
+    /// Test assertions and embedded calls both send scalars to the host.
+    fn send(&mut self, host: HostId, args: Vec<Value>, span: Span) -> Result<Option<Value>, Trap> {
+        for arg in &args {
+            if let Value::Str(s) = arg {
+                text::charge(&mut self.fuel, s.len())?;
+            }
+        }
+        (self.host)(host, args).map_err(|message| Trap::Host {
+            host,
+            message,
+            span,
+        })
+    }
 }
 
 /// Resolves symbolic calls once, including cycles. Only the interpreter
@@ -478,11 +494,7 @@ impl<'a> Interp<'a, '_> {
                 } => {
                     let a = locals.project(a, origin)?;
                     let b = locals.project(b, origin)?;
-                    compare(a, b, ty, field, self.env.host).map_err(|message| Trap::Host {
-                        host: 0,
-                        message,
-                        span: span.at(origin),
-                    })?;
+                    compare(a, b, ty, field, &mut self.env, span.at(origin))?;
                 }
                 Stmt::Push { place, value, span } => {
                     let path = locals.indices(place, origin)?;
@@ -711,17 +723,8 @@ impl<'a> Interp<'a, '_> {
                     base: caller_base,
                     strings,
                 };
-                let args: Vec<_> = args.iter().map(|arg| read(caller, arg.value())).collect();
-                for arg in &args {
-                    if let Value::Str(s) = arg {
-                        text::charge(&mut self.env.fuel, s.len())?;
-                    }
-                }
-                let result = (self.env.host)(*host, args).map_err(|message| Trap::Host {
-                    host: *host,
-                    message,
-                    span,
-                })?;
+                let args = args.iter().map(|arg| read(caller, arg.value())).collect();
+                let result = self.env.send(*host, args, span)?;
                 if let Some(dst) = dst {
                     *slot_mut(&mut self.locals, dst) =
                         result.expect("the host returns its declared type");
@@ -923,9 +926,16 @@ fn int(value: &Value) -> i32 {
     }
 }
 
-/// Tests compare lengths before looking at elements. Only a scalar difference
+/// Tests compare lengths before looking at elements. Only scalar data
 /// crosses the host boundary, so neither array is cloned.
-fn compare(a: &Value, b: &Value, ty: &Ty, path: &str, host: &mut HostCall) -> Result<(), String> {
+fn compare(
+    a: &Value,
+    b: &Value,
+    ty: &Ty,
+    path: &str,
+    env: &mut Env<'_>,
+    span: Span,
+) -> Result<(), Trap> {
     let field = |name: &str| {
         if path.is_empty() {
             name.to_owned()
@@ -936,17 +946,18 @@ fn compare(a: &Value, b: &Value, ty: &Ty, path: &str, host: &mut HostCall) -> Re
     match (a, b, ty) {
         (Value::Array(a), Value::Array(b), Ty::Array(item)) => {
             let len = |array: &Array| Value::Int(array.items.len() as i32);
-            host(
+            env.send(
                 crate::lower::EXPECT_LENGTH,
                 vec![len(a), len(b), Value::Str(path.into())],
+                span,
             )?;
             for (i, (a, b)) in a.items.iter().zip(&b.items).enumerate() {
-                compare(a, b, item, &format!("{path}[{i}]"), host)?;
+                compare(a, b, item, &format!("{path}[{i}]"), env, span)?;
             }
         }
         (Value::Struct(a), Value::Struct(b), Ty::Struct(def)) => {
             for ((a, b), (name, ty)) in a.iter().zip(b).zip(&def.fields) {
-                compare(a, b, ty, &field(name), host)?;
+                compare(a, b, ty, &field(name), env, span)?;
             }
         }
         _ => {
@@ -956,7 +967,11 @@ fn compare(a: &Value, b: &Value, ty: &Ty, path: &str, host: &mut HostCall) -> Re
                 Ty::String => 2,
                 _ => unreachable!(),
             };
-            host(id, vec![a.clone(), b.clone(), Value::Str(path.into())])?;
+            env.send(
+                id,
+                vec![a.clone(), b.clone(), Value::Str(path.into())],
+                span,
+            )?;
         }
     }
     Ok(())
