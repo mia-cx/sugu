@@ -574,8 +574,19 @@ fn trace_with(
     for (slot, arg) in interp.locals[base..].iter_mut().zip(args) {
         *slot = arg;
     }
-    let returned = interp.execute().map_err(|error| {
+    let returned = interp.execute().map_err(|mut error| {
         let active = interp.calls.last().expect("a trap has an active call");
+        if let Trap::Panic { span, .. } = &mut error
+            && span.line == 0
+        {
+            let mut calls = interp.calls.iter().rev();
+            let caller = calls.find(|call| call.function.code.stands_for_readers);
+            *span = caller
+                .expect("only a decoder calls them")
+                .function
+                .code
+                .origin;
+        }
         (active.function.path.clone(), error)
     });
     interp.locals.clear();

@@ -897,6 +897,22 @@ fn looking_up_a_key_costs_no_more_than_promised() {
 }
 
 #[test]
+fn an_app_cannot_call_what_the_compiler_adds() {
+    let mut runtime = Runtime::new();
+    let source = "import std::json\nfn read(text: String) -> Result<Int, json::Error> {\n    \
+        let all: Array<Int> = try json#decode(text)\n    \
+        return Ok(Array#sum(&all))\n}";
+    let script = runtime.compile(source).unwrap();
+    for name in ["0peek", "0skipSpace", "0read0"] {
+        let error = runtime.call(&script, name, &[]).unwrap_err();
+        assert!(
+            matches!(&error, CallError::UnknownFunction(found) if found == name),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
 fn rejected_json_values_release_their_storage_before_the_next_key() {
     let mut runtime = Runtime::new();
     let script = runtime

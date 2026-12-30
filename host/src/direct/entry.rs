@@ -168,10 +168,10 @@ impl Entry {
             if status == OUT_OF_FUEL as usize {
                 return Err(CallError::OutOfFuel);
             }
-            let (module, span, message) = &self.traps[status - 1];
+            let (module, span, message) = rt.trap(&self.traps, status);
             return Err(CallError::Panic {
                 message,
-                span: *span,
+                span,
                 module: module.to_string(),
             });
         }
