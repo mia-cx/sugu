@@ -126,7 +126,7 @@ fn lowered(
 /// The standard library with its own tests, as one program.
 #[doc(hidden)]
 pub fn library_tests() -> Result<ir::Program, CompileError> {
-    let files = library::files();
+    let files = library::files(library::WITH_TESTS);
     let interfaces = library::publish(&files);
     let hosts = lower::expectations();
     let mut modules = std::collections::BTreeMap::new();
