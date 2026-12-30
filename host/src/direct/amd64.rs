@@ -58,6 +58,37 @@ impl Code {
         self.0.extend([0x44, 0x01, 0xd0]); // add eax,r10d
     }
 
+    pub fn subtract(&mut self) {
+        self.0.extend([0x44, 0x29, 0xd0]); // sub eax,r10d
+    }
+
+    pub fn negate(&mut self) {
+        self.0.extend([0xf7, 0xd8]); // neg eax
+    }
+
+    pub fn invert_bool(&mut self) {
+        self.0.extend([0x83, 0xf0, 0x01]); // xor eax,1
+    }
+
+    pub fn multiply(&mut self) -> Branch {
+        self.0.extend([0x41, 0x0f, 0xaf, 0xc2]); // imul eax,r10d
+        Branch::NoOverflow
+    }
+
+    pub fn divide(&mut self, remainder: bool) {
+        // Widen first so MIN / -1 produces 2147483648 instead of a CPU trap.
+        self.0.extend([0x48, 0x98]); // cdqe
+        self.0.extend([0x4d, 0x63, 0xd2]); // movsxd r10,r10d
+        self.0.extend([0x48, 0x99]); // cqo
+        self.0.extend([0x49, 0xf7, 0xfa]); // idiv r10
+        if remainder {
+            self.0.extend([0x89, 0xd0]); // mov eax,edx
+        } else {
+            self.0.extend([0x4c, 0x63, 0xd0]); // movsxd r10,eax
+            self.0.extend([0x4c, 0x39, 0xd0]); // cmp rax,r10
+        }
+    }
+
     pub fn compare(&mut self, op: BinOp) {
         let set = match op {
             BinOp::Eq => 0x94,
@@ -77,6 +108,7 @@ impl Code {
             Branch::Call => self.0.push(0xe8),
             Branch::Always => self.0.push(0xe9),
             Branch::NoOverflow => self.0.extend([0x0f, 0x81]),
+            Branch::Equal => self.0.extend([0x0f, 0x84]),
             Branch::Zero => self.0.extend([0x85, 0xc0, 0x0f, 0x84]),
             Branch::Nonzero => self.0.extend([0x85, 0xc0, 0x0f, 0x85]),
         }

@@ -51,6 +51,36 @@ impl Code {
         self.emit(0x2b090000); // adds w0,w0,w9
     }
 
+    pub fn subtract(&mut self) {
+        self.emit(0x6b090000); // subs w0,w0,w9
+    }
+
+    pub fn negate(&mut self) {
+        self.emit(0x6b0003e0); // negs w0,w0
+    }
+
+    pub fn invert_bool(&mut self) {
+        self.emit(0x52000000); // eor w0,w0,#1
+    }
+
+    pub fn multiply(&mut self) -> Branch {
+        self.emit(0x9b297c00); // smull x0,w0,w9
+        self.emit(0xeb20c01f); // cmp x0,w0,sxtw
+        Branch::Equal
+    }
+
+    pub fn divide(&mut self, remainder: bool) {
+        self.emit(0x93407c00); // sxtw x0,w0
+        self.emit(0x93407d29); // sxtw x9,w9
+        self.emit(0x9ac90c0a); // sdiv x10,x0,x9
+        if remainder {
+            self.emit(0x1b098140); // msub w0,w10,w9,w0
+        } else {
+            self.emit(0xaa0a03e0); // mov x0,x10
+            self.emit(0xeb20c01f); // cmp x0,w0,sxtw
+        }
+    }
+
     pub fn compare(&mut self, op: BinOp) {
         let cond = match op {
             BinOp::Eq => 0,
@@ -71,6 +101,7 @@ impl Code {
             Branch::Call => BL,
             Branch::Always => 0x5400000e,     // b.al
             Branch::NoOverflow => 0x54000007, // b.vc
+            Branch::Equal => 0x54000000,      // b.eq
             Branch::Zero => 0x34000000,       // cbz w0
             Branch::Nonzero => 0x35000000,    // cbnz w0
         });
