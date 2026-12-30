@@ -7,6 +7,9 @@ resolver = "3"
 # its functions, it is a third smaller. Ending at once after a crash of its own saves the
 # tables for cleaning up. An app that embeds the library chooses that for itself.
 [profile.release]
+# Level 3 takes 90 KB more and runs scripts 1% to 4% faster. "s" saves another 330 KB, but
+# makes them 20% to 35% slower, because the helpers for lists, maps and text are in here.
+opt-level = 2
 lto = "fat"
 codegen-units = 1
 strip = true
