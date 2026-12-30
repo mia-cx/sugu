@@ -28,7 +28,7 @@ use crate::ir::{
 };
 use crate::package::Plan;
 pub use crate::world::{Outcome, Refused, World};
-use arch::{A, ARGS, B, FP, SP};
+use arch::{A, ARGS, B, FP, FUEL, SP};
 use helper::Helper;
 use layout::{Kind, Layout, Layouts};
 use link::{Call, Object, Reference};
@@ -53,6 +53,7 @@ const CONTEXT: usize = RESULT + 1;
 const DEPTH: usize = CONTEXT + 1;
 const STATUS: usize = DEPTH + 1;
 const FIRST_LOCAL: usize = STATUS + 1;
+const RUNTIME_FUEL: usize = std::mem::offset_of!(Runtime<'static>, fuel) / WORD;
 // Transfers use two scratch words. Removing an element and replacing a
 // field keep their operands across a transfer in separate outgoing slots.
 const TRANSFER_DST: usize = 0;
@@ -76,6 +77,7 @@ fn indirect(ty: &Ty) -> bool {
 enum Branch {
     Call,
     Always,
+    Borrow,
     Zero,
     Nonzero,
     Nonzero64,
@@ -199,8 +201,15 @@ pub fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<Outcome,
     })
 }
 
+#[derive(PartialEq)]
+enum Fuel {
+    Unmetered,
+    Entry,
+    Shared,
+}
+
 impl Object {
-    fn function(&mut self, f: &Function, layouts: &mut Layouts, metered: bool) -> Result<usize> {
+    fn function(&mut self, f: &Function, layouts: &mut Layouts, fuel: Fuel) -> Result<usize> {
         if let Some(ty) = &f.ret {
             layouts.check(ty)?;
         }
@@ -210,7 +219,7 @@ impl Object {
         let mut locals = Vec::new();
         let mut owned = Vec::new();
         let mut temporaries = Vec::<usize>::new();
-        let mut next = FIRST_LOCAL;
+        let mut next = FIRST_LOCAL + usize::from(fuel == Fuel::Entry);
         for (id, local) in f.locals.iter().enumerate() {
             let mode = f.param_modes.get(id);
             layouts.check(&local.ty)?;
@@ -250,6 +259,12 @@ impl Object {
         // Touch the new frame immediately so calls cannot skip a guard page.
         self.code.store(ARGS[0], SP, CONTEXT);
         self.code.store(ARGS[1], SP, DEPTH);
+        // Rust helpers preserve this register. Generated callees share it, so
+        // only the entry saves the host's register and reads the initial budget.
+        if fuel == Fuel::Entry {
+            self.code.store(FUEL, SP, FIRST_LOCAL);
+            self.code.load(FUEL, ARGS[0], RUNTIME_FUEL);
+        }
         if f.ret.is_some() {
             self.code.store(ARGS[2], SP, RESULT);
         }
@@ -301,7 +316,8 @@ impl Object {
             }
         }
         let mut body = Body {
-            metered,
+            metered: fuel != Fuel::Unmetered,
+            exhausted: Vec::new(),
             layouts,
             check_stack: self.check_stack,
             start,
@@ -313,6 +329,13 @@ impl Object {
         };
         body.statements(&f.body, None)?;
         body.code.constant(0);
+        if !body.exhausted.is_empty() {
+            body.exits.push(body.code.branch(Branch::Always));
+            for at in body.exhausted {
+                body.code.patch(at);
+            }
+            body.code.constant(entry::OUT_OF_FUEL);
+        }
         for at in body.exits {
             body.code.patch(at);
         }
@@ -324,6 +347,12 @@ impl Object {
             self.code.put(SP, slot, kind, false);
         }
         self.code.load(A, SP, STATUS);
+        if fuel == Fuel::Entry {
+            // Export pays for the returned list from the remaining budget.
+            self.code.load(B, SP, CONTEXT);
+            self.code.store(FUEL, B, RUNTIME_FUEL);
+            self.code.load(FUEL, SP, FIRST_LOCAL);
+        }
         self.code.leave();
         if self.code.bytes.len() - start > MAX_FUNCTION {
             return Err("direct generator function limit exceeded");
@@ -339,6 +368,7 @@ struct Loop {
 
 struct Body<'a, 'p> {
     metered: bool,
+    exhausted: Vec<usize>,
     layouts: &'a Layouts,
     check_stack: bool,
     start: usize,
@@ -807,18 +837,9 @@ impl<'p> Body<'_, 'p> {
 
     // Each debit precedes its operation, even if the operation itself would panic.
     fn charge(&mut self) {
-        if !self.metered {
-            return;
+        if self.metered {
+            self.exhausted.push(self.code.charge());
         }
-        const FUEL: usize = std::mem::offset_of!(Runtime<'static>, fuel) / WORD;
-        self.code.load(B, SP, CONTEXT);
-        self.code.load(A, B, FUEL);
-        let ready = self.code.branch(Branch::Nonzero64);
-        self.code.constant(entry::OUT_OF_FUEL);
-        self.exits.push(self.code.branch(Branch::Always));
-        self.code.patch(ready);
-        self.code.decrement_word();
-        self.code.store(A, B, FUEL);
     }
 
     fn statements(&mut self, body: &[Stmt], mut enclosing: Option<&mut Loop>) -> Result<()> {
