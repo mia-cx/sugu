@@ -975,7 +975,8 @@ fn brighten(tiles: &mut Array<Tile>) -> Int {
 - The array can be a variable, a field or an element, as in any borrow. Its indices and
   its length are evaluated once, before the first round. An empty array runs zero times.
 - With `&`, it can also be a value without a name, as in `for word in &text#split(line, " ")`,
-  `for x in &(try f())` or `for n in &[1, 2, 3]`. It is evaluated once and belongs to the loop,
+  `for x in &(try f())` or `for n in &[1, 2, 3]`, or a part of one, as in
+  `for row in &load().rows`. It is evaluated once and belongs to the loop,
   which releases it at the end, also after `break` or `return`. A map works in the same way.
 - In the body, `x` is another name for the current element. With `&`, it can only be read,
   like a `&` parameter. With `&mut`, the body may assign to it, change its fields, lend it
@@ -1885,7 +1886,8 @@ The parameter and argument must agree on how to pass a value.
 
 Borrow a variable, field or indexed element, as in `invert(&mut pixels[i])` or
 `swap(&mut pixel.r, &mut pixel.b)`. With `&`, an argument can also be a value without a name, as
-in `String#join(&["a", "b"], "-")` or `Array#len(&text#split(line, ","))`. It is evaluated in its
+in `String#join(&["a", "b"], "-")` or `Array#len(&text#split(line, ","))`, or a part of one, as in
+`Array#len(&load().rows)`. It is evaluated in its
 turn, and released when the statement ends, also if a later argument fails with `try`.
 For a function of `Array` or `Map`, such an array or map stands first.
 A borrow lasts for one call. The function can
@@ -1955,7 +1957,7 @@ the panic is written to stdout first.
 | `key not found` | a read, borrow or update through a map entry required an existing key |
 | `slice out of range` | the start was negative, the end was past the byte length or the start exceeded the end |
 | `slice splits a character` | either end of a slice fell inside a UTF-8 character |
-| `call depth limit exceeded` | a call would make more than 10000 calls active at once, counting `main` |
+| `call depth limit exceeded` | a call would make more than 10000 calls active at once, counting `main`, which counts twice if it returns a `Result` |
 | `out of stack space` | active calls with large variables would use more memory than there is for calls |
 | `out of memory` | an array, map or string exceeded its length or storage limit |
 | `cannot read input` | reading the standard input failed |

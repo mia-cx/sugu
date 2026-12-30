@@ -1,0 +1,52 @@
+// A loop or a call can also read just a part of a value without a name.
+move struct Box {
+    name: String
+    parts: Array<String>
+    inner: Array<Inner>
+}
+
+move struct Inner {
+    ids: Array<Int>
+}
+
+fn box(n: Int) -> Box {
+    print("made", n)
+    let parts: Array<String> = []
+    for i in 0..n {
+        Array#push(&mut parts, "p" + String#fromInt(i))
+    }
+    return Box(name: "b", parts: move parts, inner: [Inner(ids: [n, n + 1]), Inner(ids: [])])
+}
+
+fn at(n: Int) -> Int {
+    print("at", n)
+    return n
+}
+
+fn stock() -> Map<String, Array<Int>> {
+    let all: Map<String, Array<Int>> = Map()
+    all["fig"] = [4, 5]
+    return move all
+}
+
+fn first(ids: &Array<Int>, other: Int) -> Int {
+    return ids[0] + other
+}
+
+fn main() {
+    for part in &box(2).parts {
+        print(part)
+    }
+    for id in &box(3).inner[at(0)].ids {
+        if id == 4 {
+            break
+        }
+        print(id)
+    }
+    print(Array#len(&box(1).parts), first(&box(5).inner[at(0)].ids, at(7)))
+    print(String#join(&box(2).parts, "+"), Array#contains(&box(1).inner[1].ids, 1))
+    for n in &stock()["fig"] {
+        print(n)
+    }
+    print(Array#len(&stock()["fig"]))
+}

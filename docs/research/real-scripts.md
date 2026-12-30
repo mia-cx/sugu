@@ -13,6 +13,10 @@ built it, so another agent may stumble over more.
 | [issues](real-scripts/issues.sg) counts open issues and labels, and lists the oldest | 100 lines, 2,797 bytes | 79 lines, 2,280 bytes | [11 lines](real-scripts/issues.py), 497 bytes |
 | [summary](real-scripts/summary.sg) adds up `sugu test --json` over a folder tree | 93 lines, 2,941 bytes | 68 lines, 2,135 bytes | [29 lines](real-scripts/summary.py), 948 bytes |
 
+Start `summary` in the folder that it should look at, in both languages:
+`sugu --read . --run sugu PATH/summary.sg`. `sugu` starts where the script was started, and not
+in the folder of `--read`.
+
 The programs find the same numbers and names. The Python version of `issues` also lines up the
 counts and cuts long titles. The comparison isn't fair to Sugu: the Python scripts end with a
 traceback when something is missing, while the Sugu ones say what is wrong. And lines are only
