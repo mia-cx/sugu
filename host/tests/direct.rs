@@ -37,11 +37,7 @@ fn borrowed_row_survives_a_stack_argument_and_reports_overflow_in_the_callee() {
         ),
     ] {
         fs::write(root.join("main.sg"), main.replace("false", flag)).unwrap();
-        for command in [
-            "run",
-            #[cfg(feature = "direct")]
-            "direct",
-        ] {
+        let check = |command: &str| {
             let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
                 .current_dir(&root)
                 .args([command, "."])
@@ -50,7 +46,10 @@ fn borrowed_row_survives_a_stack_argument_and_reports_overflow_in_the_callee() {
             assert_eq!(output.status.code(), Some(status), "{command}: {output:?}");
             assert_eq!(output.stdout, stdout.as_bytes());
             assert_eq!(output.stderr, stderr.as_bytes());
-        }
+        };
+        check("run");
+        #[cfg(feature = "direct")]
+        check("direct");
     }
     fs::remove_dir_all(root).unwrap();
 }
