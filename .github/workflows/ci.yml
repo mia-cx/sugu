@@ -27,6 +27,15 @@ permissions:
   contents: read
 
 jobs:
+  # The photo host has its own workspace so the compiler can build without Ditherette.
+  photo:
+    name: Photo
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@807c3e19403fc1e274490ad35856ac39b69c19a1 # 1.97.0
+      - run: cargo test --locked --manifest-path examples/photo/Cargo.toml
+
   direct:
     name: Direct (${{ matrix.os }})
     strategy:
