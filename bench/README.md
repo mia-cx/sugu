@@ -93,4 +93,5 @@ in any of them stops the build before execution. Use only trusted inputs.
 `--no-default-features` builds a compiler without it.
 
 On Linux amd64, `sh bench/direct-size.sh` builds the same revision twice.
-The enabled compiler must fit in 2 MiB and the difference in 128 KiB.
+The compiler must fit in 2 MiB. The build without the generator proves that it still works,
+and the difference shows what the generator adds.
