@@ -547,13 +547,20 @@ class Writer:
                 each = key_of(array) if array in MAPS else element(array)
                 name = self.new_name(inner, each)
                 inner[name] = each, mode
+                # Only a map has a second name to give. Now and then an array is asked for one.
+                value = None
+                if random.random() < (0.5 if array in MAPS else 0.005):
+                    value = self.new_name(inner, element(array))
+                    inner[value] = element(array), mode
                 self.looped = looped | {tuple(takewhile(lambda step: isinstance(step, str), place))}
                 body = self.round(inner, returns, depth)
                 paths = [path for path, found in inside(element(array)) if found in ("Int", "String")]
                 if array in MAPS and paths and all(isinstance(step, str) for step in place) and random.random() < 0.6:
                     # The usual way to visit the values as well.
                     key = "place", (name,)
-                    body.insert(0, ("print", [key, ("index", place, key, random.choice(paths))]))
+                    path = random.choice(paths)
+                    read = ("place", (value, *path)) if value and random.random() < 0.8 else ("index", place, key, path)
+                    body.insert(0, ("print", [key, read]))
                 if beside and random.random() < 0.7:
                     whole = random.random() < 0.1
                     body.insert(0, ("assign", beside[:1], self.fresh("Bag")) if whole else (
@@ -564,6 +571,8 @@ class Writer:
                         self.gone.discard(lost)
                         body.insert(len(body) - (body[-1][0] in ("return", "break", "continue")), (
                             "assign", (lost,), self.fresh(scope[lost][0])))
+                if value:
+                    return "pairs", name, value, mode, place, body
                 return "each", name, mode, place, body
         if depth > 0 and chance < 0.25:
             # Often empty or reversed. The body may use and change its counter.
@@ -852,8 +861,10 @@ def shown(name, ty, level=0):
             lines += [f"print(Array#len(&{place}))", f"for e{level} in &{place} {{",
                       *shown(f"e{level}", element(found), level + 1), "}"]
         if found in MAPS:
-            lines += [f"print(Map#len(&{place}))", f"for e{level} in &{place} {{", f"print(e{level})",
-                      *shown(f"{place}[e{level}]", element(found), level + 1), "}"]
+            # Both ways to visit everything show the same.
+            pairs = len(place) % 2
+            lines += [f"print(Map#len(&{place}))", f"for e{level}{f', x{level}' * pairs} in &{place} {{", f"print(e{level})",
+                      *shown(f"x{level}" if pairs else f"{place}[e{level}]", element(found), level + 1), "}"]
         if found in SUMS:
             lines.append(f"match {'&' * (found in MOVE_ONLY)}{place} {{")
             for which, payload in zip(sides(found), payloads(found)):
@@ -956,6 +967,8 @@ def line(statement):
             return word
         case "if", condition, yes, no:
             return "\n".join([f"if {written(condition)} {{", *map(line, yes), otherwise(no)])
+        case "pairs", name, value, mode, table, body:
+            return "\n".join([f"for {name}, {value} in {mode}{text_of(table)} {{", *map(line, body), "}"])
         case "each", name, mode, array, body:
             return "\n".join([f"for {name} in {mode}{text_of(array)} {{", *map(line, body), "}"])
         case "for", counter, start, end, body:
@@ -1304,6 +1317,20 @@ class Rules:
                 self.round(body, before, before)
                 self.loops.pop()
                 del self.stands_for[name], self.types[name], self.modes[name]
+            case "pairs", name, value, mode, table, body:
+                self.reach(table, ())
+                ty = self.type_of(table)
+                self.need(ty in MAPS and mode == "&")
+                before = dict(self.moved)
+                lent = self.stands_for.get(table[0], ((), ()))[1]
+                for one, kind in (name, key_of(ty)), (value, element(ty)):
+                    self.stands_for[one] = (*self.full(table), ("each", one)), (*lent, len(self.loops))
+                    self.types[one], self.modes[one] = kind, mode
+                self.loops.append(self.full(table))
+                self.round(body, before, before)
+                self.loops.pop()
+                for one in name, value:
+                    del self.stands_for[one], self.types[one], self.modes[one]
             case "for", counter, start, end, body:
                 self.value(start)
                 self.value(end)
@@ -1594,6 +1621,14 @@ class Machine:
                         (array, index) for index in range(len(array))]
                     for this in rounds:
                         goes_on, returned = self.round(body, scope | {name: this})
+                        if not goes_on:
+                            break
+                case "pairs", name, value, _, table, body:
+                    container, key = self.find(scope, table)
+                    table = container[key]
+                    for at in table:
+                        # The second name stands for the entry where it is.
+                        goes_on, returned = self.round(body, scope | {name: ([at], 0), value: (table, at)})
                         if not goes_on:
                             break
                 case "for", counter, start, end, body:
