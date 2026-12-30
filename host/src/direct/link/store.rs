@@ -1,12 +1,14 @@
 //! A module summary describes all its functions. The caller chooses which
 //! ones need code, and whether calls must check their stack usage.
-use super::{Result, Summary, load};
+use super::{Call, Code, Helper, Layout, Loan, Object, Reference, Result, Summary, load};
+use crate::direct::layout::Kind;
 use crate::direct::stack::{Sizes, Stack};
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::rc::Rc;
-use sugu::cache::{Cache, Digest};
-use sugu::ir::Symbol;
+use sugu::Span;
+use sugu::cache::{Cache, Digest, sha256};
+use sugu::ir::{self, Symbol};
 use sugu::package::Plan;
 
 type Summaries = BTreeMap<Rc<str>, Summary>;
@@ -91,6 +93,16 @@ fn text(bytes: &mut Vec<u8>, value: &str) {
 struct Reader<'a>(&'a [u8]);
 
 impl Reader<'_> {
+    fn byte(&mut self) -> Option<u8> {
+        self.0.split_off_first().copied()
+    }
+
+    fn word(&mut self) -> Option<u32> {
+        let (bytes, rest) = self.0.split_first_chunk()?;
+        self.0 = rest;
+        Some(u32::from_le_bytes(*bytes))
+    }
+
     fn number(&mut self) -> Option<usize> {
         let (bytes, rest) = self.0.split_first_chunk()?;
         self.0 = rest;
@@ -112,4 +124,193 @@ impl Reader<'_> {
             name: self.text()?,
         })
     }
+}
+
+// Only these messages occur in the code itself. The runtime can replace
+// one with a more specific reason when a helper fails.
+const TRAPS: &[&str] = &[
+    ir::PANIC_OVERFLOW,
+    ir::PANIC_DIVIDE_BY_ZERO,
+    ir::PANIC_FLOAT,
+    ir::PANIC_ROOT,
+    ir::PANIC_CALL_DEPTH,
+    ir::PANIC_STACK,
+    ir::PANIC_INDEX,
+    ir::PANIC_KEY,
+    ir::PANIC_MEMORY,
+];
+
+pub(super) fn object(
+    plan: &Plan,
+    cache: Option<&Cache>,
+    module: &str,
+    names: &BTreeMap<Rc<str>, usize>,
+    check: bool,
+    remaining: usize,
+) -> Result<Object> {
+    let generate = || Object::generate(load(plan, module)?, names, check, remaining);
+    let Some((cache, identity)) = cache.zip(plan.identity(module)) else {
+        return generate();
+    };
+    let mut list = Vec::new();
+    for name in names.keys() {
+        text(&mut list, name);
+    }
+    let key = sha256(&[identity, &[u8::from(check)], &list]);
+    if let Some(bytes) = cache.load(&key)
+        && let Some(object) = decode(&bytes, names, check, remaining)
+    {
+        return Ok(object);
+    }
+    let object = generate()?;
+    if let Some(bytes) = save(&object) {
+        cache.store(&key, &bytes);
+    }
+    Ok(object)
+}
+
+// Function names are already in the key, in definition order. Layout
+// offsets are needed only while generating code. Keep the runtime fields.
+fn save(object: &Object) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(object.code.bytes.len());
+    out.extend(object.code.bytes.len().to_le_bytes());
+    out.extend(&object.code.bytes);
+    for (_, start) in &object.definitions {
+        out.extend((*start as u32).to_le_bytes());
+    }
+    out.extend(object.strings.len().to_le_bytes());
+    for s in &object.strings {
+        text(&mut out, s);
+    }
+    out.extend(object.layouts.len().to_le_bytes());
+    for layout in &object.layouts {
+        out.extend(layout.bytes.to_le_bytes());
+        out.extend(layout.words.len().to_le_bytes());
+        out.extend(layout.words.iter().map(|&kind| kind as u8));
+    }
+    out.extend(object.calls.len().to_le_bytes());
+    for call in &object.calls {
+        out.extend((call.at as u32).to_le_bytes());
+        text(&mut out, &call.target.module);
+        text(&mut out, &call.target.name);
+        if let Some((at, loans)) = &call.check {
+            out.extend((*at as u32).to_le_bytes());
+            out.push(loans.len() as u8);
+            for loan in loans {
+                out.extend([loan.parameter, loan.root, loan.steps]);
+            }
+        }
+    }
+    for (at, reference) in &object.code.references {
+        out.extend((*at as u32).to_le_bytes());
+        match reference {
+            Reference::Host(helper) => out.extend([0, *helper as u8]),
+            Reference::Literal(id) => {
+                out.push(1);
+                out.extend(id.to_le_bytes());
+            }
+            Reference::Layout(id) => {
+                out.push(2);
+                out.extend(id.to_le_bytes());
+            }
+            Reference::Trap(span, reason) => {
+                let id = TRAPS.iter().position(|msg| msg == reason)?;
+                out.push(3 + id as u8);
+                out.extend(span.line.to_le_bytes());
+                out.extend(span.col.to_le_bytes());
+            }
+        }
+    }
+    Some(out)
+}
+
+fn decode(
+    bytes: &[u8],
+    names: &BTreeMap<Rc<str>, usize>,
+    check_stack: bool,
+    remaining: usize,
+) -> Option<Object> {
+    let mut input = Reader(bytes);
+    let length = input.number()?;
+    if length > remaining {
+        return None;
+    }
+    let mut code = Code {
+        bytes: input.0.split_off(..length)?.to_vec(),
+        references: Vec::new(),
+    };
+    let mut definitions = Vec::new();
+    for name in names.keys() {
+        let start = input.word()? as usize;
+        if start >= length {
+            return None;
+        }
+        definitions.push((name.clone(), start));
+    }
+    let mut strings = Vec::new();
+    for _ in 0..input.number()? {
+        strings.push(input.text()?);
+    }
+    let mut layouts = Vec::new();
+    for _ in 0..input.number()? {
+        let bytes = input.number()?;
+        let count = input.number()?;
+        let kinds = [Kind::Word, Kind::Text, Kind::List, Kind::Map];
+        let words = input
+            .0
+            .split_off(..count)?
+            .iter()
+            .map(|&id| kinds.get(id as usize).copied())
+            .collect::<Option<_>>()?;
+        layouts.push(Layout {
+            bytes,
+            words,
+            offsets: Vec::new(),
+        });
+    }
+    let mut calls = Vec::new();
+    for _ in 0..input.number()? {
+        let at = input.word()? as usize;
+        code.bytes.get(at..at + 4)?;
+        let target = input.symbol()?;
+        let check = if check_stack {
+            let place = input.word()? as usize;
+            let mut loans = Vec::new();
+            for _ in 0..input.byte()? {
+                loans.push(Loan {
+                    parameter: input.byte()?,
+                    root: input.byte()?,
+                    steps: input.byte()?,
+                });
+            }
+            Some((place, loans.into_boxed_slice()))
+        } else {
+            None
+        };
+        calls.push(Call { at, target, check });
+    }
+    while !input.0.is_empty() {
+        let at = input.word()? as usize;
+        let reference = match input.byte()? {
+            0 => Reference::Host(Helper::from_id(input.byte()?)?),
+            1 => Reference::Literal(input.number()?),
+            2 => Reference::Layout(input.number()?),
+            tag => Reference::Trap(
+                Span {
+                    line: input.word()?,
+                    col: input.word()?,
+                },
+                TRAPS.get((tag - 3) as usize)?,
+            ),
+        };
+        code.references.push((at, reference));
+    }
+    Some(Object {
+        code,
+        definitions,
+        calls,
+        check_stack,
+        layouts,
+        strings,
+    })
 }

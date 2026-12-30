@@ -13,8 +13,7 @@ use sugu::package::Plan;
 const CACHE_LIMIT: u64 = 256 << 20;
 
 fn load<'p>(plan: &'p Plan, name: &str) -> Result<&'p Module> {
-    plan.module(name)
-        .map_err(|_| "module changed since checking")
+    plan.module(name).map_err(|_| "cannot lower checked module")
 }
 
 pub(super) enum Reference {
@@ -59,6 +58,7 @@ pub(super) struct Object {
     pub calls: Vec<Call>,
     definitions: Vec<(Rc<str>, usize)>,
     layouts: Vec<Layout>,
+    strings: Vec<Rc<str>>,
 }
 
 impl Object {
@@ -70,6 +70,7 @@ impl Object {
     ) -> Result<Self> {
         let mut object = Self {
             check_stack,
+            strings: file.strings.clone(),
             ..Self::default()
         };
         let mut layouts = Layouts::new();
@@ -95,7 +96,7 @@ pub(super) fn build<'p>(plan: &'p Plan, runtime: &mut Runtime<'p>) -> Result<Ima
     let entry = plan.main();
     let cache = plan
         .identity(&entry.module)
-        .and_then(|_| Cache::open("code", CACHE_LIMIT));
+        .and_then(|_| Cache::open("code-1", CACHE_LIMIT));
     let mut code = Code::default();
     let mut patch = Code::default();
     let mut targets = BTreeMap::new();
@@ -105,14 +106,11 @@ pub(super) fn build<'p>(plan: &'p Plan, runtime: &mut Runtime<'p>) -> Result<Ima
     // The runtime uses the same fixed indices for primitive kinds everywhere.
     let fixed = runtime.layouts.len();
     let sizes = store::reachable(plan, cache.as_ref(), &mut runtime.stack)?;
-    if let Some(cache) = &cache {
-        cache.trim();
-    }
+    let check = runtime.stack.needs_check();
     for (module, names) in &sizes {
-        let file = load(plan, module)?;
         let base = code.bytes.len();
-        let object = Object::generate(file, names, runtime.stack.needs_check(), MAX_CODE - base)?;
-        let first = runtime.literals(&file.strings);
+        let object = store::object(plan, cache.as_ref(), module, names, check, MAX_CODE - base)?;
+        let first = runtime.literals(object.strings);
         let extra = runtime.layouts.len() - fixed;
         runtime
             .layouts
@@ -145,6 +143,9 @@ pub(super) fn build<'p>(plan: &'p Plan, runtime: &mut Runtime<'p>) -> Result<Ima
             }
             calls.push((base + call.at, call.target));
         }
+    }
+    if let Some(cache) = &cache {
+        cache.trim();
     }
     for (at, symbol) in calls {
         code.patch_to(at, targets[&(symbol.module, symbol.name)]);
