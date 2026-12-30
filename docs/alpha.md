@@ -273,8 +273,7 @@ fn main() {
 An `Array<T>` has one owner even when `T` can be copied. An element can be
 an `Int`, `Bool`, `String`, ordinary or move-only struct, or another array.
 A struct containing an array must say `move struct`. The nesting limit of
-32 counts arrays and structs together. There is no operation to copy an
-entire array yet.
+32 counts arrays and structs together.
 
 ```sugu
 test "keep the last two" {
@@ -309,13 +308,20 @@ test "keep the last two" {
   Reading `xs[i]` copies a copyable element, including a whole struct.
   You may read a copyable field such as `tiles[i].spot.x` even if the tile
   itself cannot be copied. To take ownership of an element, remove it.
-  You cannot borrow an element or move it out by index.
+  `&xs[i]` reads an element for one call and `&mut xs[i]` permits a write.
+  `replace(&mut xs[i], next)` gives back the old element and leaves the
+  other elements in place. You cannot move an element out by index.
   A read uses the array as it stands after evaluating the indices.
 - In `xs[i] = value`, evaluate the index once, then the new value. Check the
   index and write to the array as it stands after both, even if it grew or
   shrank through a call such as `xs[i()] = f(&mut xs)`. The new value
   replaces the old one before its storage is freed. The same order applies
   when writing a field, as in `tiles[i].spot.x = 3`.
+- `Array#copy(&xs)` gives a new array with independent copies of the live
+  elements. Assigning to the copy leaves the original unchanged. Only a
+  copyable element type works, even for an empty array. To copy a row in
+  an array of arrays, write `Array#copy(&rows[i])`. Copying the outer array
+  is an error. A copy needs an allocator and pays for its own storage.
 - `expect(xs, [1, 2])` reads the array without taking it. If there are three
   elements, the message is `length: expected 2, got 3`. When the
   lengths match, the first difference names the index, such as `[1].spot.x`.
@@ -552,7 +558,7 @@ The parameter and argument must agree on how to pass a value.
 | `p: &Pixel` | `&pixel` | Read the caller's pixel. |
 | `p: &mut Pixel` | `&mut pixel` | Read, change or replace the caller's pixel. |
 
-Borrow a variable or one of its fields, as in `invert(&mut pixel)` or
+Borrow a variable, field or indexed element, as in `invert(&mut pixels[i])` or
 `swap(&mut pixel.r, &mut pixel.b)`. A borrow lasts for one call. The function can
 pass it on with the same or less access. Reading a borrowed parameter of
 copyable type as a value makes a copy. A borrow itself cannot be stored or returned.
@@ -566,6 +572,15 @@ when the call starts. Only two readers may overlap. Separate fields are
 disjoint, and the whole struct overlaps every field. For example, a call can borrow
 `&mut line.from.x` and `&mut line.to.x` together. Borrowing `&line.to` alongside
 `&mut line.to.x` would overlap.
+
+For an indexed borrow, evaluate its indices once from left to right, then
+check bounds before evaluating the next argument. That includes the first
+argument of `replace(&mut xs[i], next)`. Later arguments can read `xs`, but
+cannot grow, replace or move it. Two borrows through indices of the same
+array count as overlapping, even at different indices or into different
+fields of those elements. `read(&xs[0], &xs[1])` works with two readers.
+`swap(&mut xs[0], &mut xs[1])` is refused. Two arrays in separate fields
+of a struct are disjoint.
 
 `print` takes one or more positional arguments
 of type `Int`, `Bool`, or `String`. A single argument may be named `value`.
