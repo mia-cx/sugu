@@ -53,6 +53,7 @@ fn run() -> Result<(), Box<dyn Error>> {
     match made {
         Ok(picture) => picture.save(output)?,
         Err(OpenError::Missing) => return Err(format!("there is no `{input}`").into()),
+        Err(OpenError::TooLarge) => return Err(format!("`{input}` is too large").into()),
         Err(OpenError::NotAnImage) => return Err(format!("`{input}` isn't a picture").into()),
     }
     Ok(())
@@ -102,14 +103,20 @@ fn edit(photo: image::Image) -> image::Image {
     fn a_script_handles_what_it_cannot_open() {
         let mut runtime = runtime().unwrap();
         let script = runtime.compile(include_str!("../poster.sg")).unwrap();
+        // One color, so the file is small.
+        let large = std::env::temp_dir().join(format!("large-{}.png", std::process::id()));
+        image::GrayImage::new(16_385, 1).save(&large).unwrap();
+        let large = large.to_str().unwrap();
         for (name, wanted) in [
             ("nowhere.png", OpenError::Missing),
             ("Cargo.toml", OpenError::NotAnImage),
+            (large, OpenError::TooLarge),
         ] {
             let made: Result<Picture, OpenError> = runtime
                 .call_as(&script, "poster", (name.to_string(),))
                 .unwrap();
             assert!(made.err() == Some(wanted), "{name}");
         }
+        std::fs::remove_file(large).unwrap();
     }
 }

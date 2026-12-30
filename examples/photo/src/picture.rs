@@ -1,15 +1,18 @@
 //! The app's own picture, and what the Ditherette engine does to it.
 
-use std::io::ErrorKind;
+use std::io::{Cursor, ErrorKind};
 
 use ditherette_wasm::image::{ImageDimensions, contracts::PaletteEntry};
 use ditherette_wasm::prod::contract::failure::Failure;
-use ditherette_wasm::prod::contract::request::{MAX_MEMORY_LIMIT_BYTES, RecipeV1, decode_recipe};
+use ditherette_wasm::prod::contract::request::{
+    MAX_MEMORY_LIMIT_BYTES, MAX_OUTPUT_SIDE, MAX_PIXELS, RecipeV1, decode_recipe,
+};
 use ditherette_wasm::prod::pipeline::process::ProcessRequest;
 use ditherette_wasm::prod::pipeline::processor::{
     Boundary, InputBoundary, Processor, ResizeRequest,
 };
 use ditherette_wasm::prod::pipeline::quantize::{IndexedMetadataRef, QuantizeBoundary};
+use image::ImageReader;
 use sugu::{HostKind, HostType};
 
 pub struct Picture {
@@ -27,12 +30,17 @@ impl HostType for Picture {
 pub enum OpenError {
     Missing,
     NotAnImage,
+    TooLarge,
 }
 
 impl HostType for OpenError {
     const KIND: HostKind<Self> = HostKind::cases(
         "OpenError",
-        &[("Missing", Self::Missing), ("NotAnImage", Self::NotAnImage)],
+        &[
+            ("Missing", Self::Missing),
+            ("NotAnImage", Self::NotAnImage),
+            ("TooLarge", Self::TooLarge),
+        ],
     );
 }
 
@@ -71,6 +79,16 @@ impl Picture {
             ErrorKind::NotFound => OpenError::Missing,
             _ => OpenError::NotAnImage,
         })?;
+        // The size comes first, so a picture that is too large takes no memory.
+        let reader = || ImageReader::new(Cursor::new(&bytes)).with_guessed_format();
+        let size = reader()
+            .ok()
+            .and_then(|reader| reader.into_dimensions().ok());
+        let (width, height) = size.ok_or(OpenError::NotAnImage)?;
+        let pixels = u64::from(width) * u64::from(height);
+        if width.max(height) > MAX_OUTPUT_SIDE || pixels > MAX_PIXELS {
+            return Err(OpenError::TooLarge);
+        }
         let image = image::load_from_memory(&bytes).map_err(|_| OpenError::NotAnImage)?;
         let image = image.into_rgba8();
         Ok(Self::new(image.width(), image.height(), image.into_raw()))
@@ -122,7 +140,7 @@ fn engine() -> Processor {
     Processor::new(MAX_MEMORY_LIMIT_BYTES, 4096).unwrap_or_else(failed)
 }
 
-/// The size and settings are always valid here, so only a mistake in this app gets here.
+/// `open` checks the size, and the settings are always valid, so only a mistake in this app gets here.
 fn failed<T>(failure: Failure) -> T {
     panic!("the engine refused: {failure:?}")
 }

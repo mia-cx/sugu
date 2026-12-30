@@ -5,6 +5,8 @@ move struct Image
 enum OpenError {
     Missing
     NotAnImage
+    /// It has more than 67,108,864 pixels, or a side of more than 16,384.
+    TooLarge
 }
 
 /// Opens a PNG or JPEG file.

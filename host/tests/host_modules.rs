@@ -595,3 +595,51 @@ fn text_inside_an_option_or_result_costs_fuel_too() {
         assert_eq!(back.is_ok(), fits, "{back:?}");
     }
 }
+
+#[test]
+fn a_value_is_dropped_where_its_owner_ends_and_not_later() {
+    let mut app = App::new();
+    let log = app.dropped.clone();
+    app.runtime
+        .module("host::log", "fn gone() -> Int")
+        .bind("gone", move || log.borrow().len() as i32)
+        .register()
+        .unwrap();
+    // Each part gives how many are gone right after it.
+    for (part, gone) in [
+        ("if true { let a = new() }", 1),
+        ("for i in 0..3 { let a = new() }", 3),
+        ("let a = new()\na = new()", 1),
+        ("new()", 1),
+        ("if true { let a: Option<image::Image> = Some(new()) }", 1),
+        ("if true { let a = Pair(a: new(), b: new()) }", 2),
+        ("if true { let a = [new(), new()] }", 2),
+        ("let a = [new(), new()]\nArray#remove(&mut a, 0)", 1),
+        ("image#close(new())", 1),
+        ("take(new())", 1),
+        (
+            "match image#open(\"x\") {\nOk(photo) => {}\nErr(reason) => {}\n}",
+            1,
+        ),
+        ("let a = new()\nif true { let b = move a }", 1),
+        ("let a = new()\nwhile true {\nlet b = new()\nbreak\n}", 1),
+    ] {
+        let source = format!(
+            "import host::log
+            move struct Pair {{ a: image::Image
+                b: image::Image }}
+            fn new() -> image::Image {{
+                match image#open(\"x\") {{
+                    Ok(photo) => return move photo
+                    Err(reason) => return new()
+                }}
+            }}
+            fn take(photo: image::Image) {{}}
+            fn go() -> Int {{\n{part}\nreturn log#gone()\n}}"
+        );
+        let script = app.compile(&source);
+        let found = app.runtime.call_as::<i32>(&script, "go", ()).unwrap();
+        assert_eq!(found, gone, "{part}");
+        app.dropped();
+    }
+}
