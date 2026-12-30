@@ -1,0 +1,19 @@
+status 0
+--- stdout
+made 2
+p0
+p1
+made 3
+at 0
+3
+made 1
+made 5
+at 0
+at 7
+1 12
+made 2
+made 1
+p0+p1 false
+4
+5
+2

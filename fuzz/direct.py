@@ -436,7 +436,11 @@ class Writer:
         return [lent.get(at) or (f"&({self.unnamed(seen, kind[1:])})" if at in lent else self.value(seen, kind)) for at, kind in enumerate(kinds)]
 
     def unnamed(self, scope, ty):
-        """A value that no variable holds, not even as one of its parts."""
+        """A value that no variable holds, or a field of one."""
+        holders = [(name, field) for name, (fields, _) in self.structs.items() if name != "Row" for field, kind in fields if kind == ty]
+        if holders and self.random.random() < 0.4:
+            name, field = self.random.choice(holders)
+            return f"({self.unnamed(scope, name)}).{field}"
         value = self.fresh(scope, ty)
         return self.constant(ty) if re.match(r"[a-z]\w*(?![\w#(])", value) and not value.startswith("move ") else value
 
@@ -685,7 +689,7 @@ class Writer:
     def visit(self, scope, depth):
         """A loop over a list that has no name, which belongs to the loop."""
         ty = self.random.choice([ty for ty in self.types if ty.startswith("Array<")])
-        value = self.fresh(scope, ty)
+        value = self.unnamed(scope, ty) if self.random.random() < 0.5 else self.fresh(scope, ty)
         # Nothing else says what an empty list could hold.
         if "[]" in value or value.startswith("[") and ty[6:-1] not in KINDS:
             return []

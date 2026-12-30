@@ -979,6 +979,8 @@ struct FnLower<'a> {
     temps: Vec<LocalId>,
     /// The array or map that the call being lowered borrows, if it has no name.
     ready: Option<(Place, Ty)>,
+    /// What owns the value that the next borrow is a part of, if the source has no name for it.
+    owner: Option<String>,
     /// A variable absent here is initialized on every path reaching this point.
     moved: BTreeMap<LocalId, Span>,
 }
@@ -1012,6 +1014,7 @@ impl<'a> FnLower<'a> {
             discards: Vec::new(),
             temps: Vec::new(),
             ready: None,
+            owner: None,
             moved: BTreeMap::new(),
         }
     }
@@ -1132,27 +1135,18 @@ impl<'a> FnLower<'a> {
         &mut self,
         name: &str,
         span: Span,
-        value: &Expr,
+        (over, value): (&ast::Over, &Expr),
         body: &[ast::Stmt],
         out: &mut Vec<Stmt>,
     ) -> LResult<()> {
         self.scopes.push(Vec::new());
         let owner = format!("0each{}x{}", span.line, span.col);
-        let (result, ty) = self.rvalue(value, None, out)?;
+        let (result, ty) = self.rvalue(value.projection().0, None, out)?;
         let dst = self.declare(&owner, ty);
         out.push(Stmt::Assign { dst, value: result });
         self.finish_temps(out, None);
-        let over = ast::Over::Array(Arg {
-            mode: Mode::Read,
-            name: None,
-            value: Expr {
-                kind: ExprKind::Var(owner, 0),
-                span: value.span,
-                height: 0,
-                may_write: false,
-            },
-        });
-        self.count(name, span, &over, body, out)?;
+        self.owner = Some(owner);
+        self.count(name, span, over, body, out)?;
         self.leave_scope(out);
         Ok(())
     }
@@ -1337,7 +1331,7 @@ impl<'a> FnLower<'a> {
                         let message = "nobody could see changes to this array after the loop. Loop over it with `&`, or give it a name first";
                         return Err(error(Code::InvalidBorrow, value.span, message));
                     }
-                    self.visit_result(name, *span, value, body, out)?;
+                    self.visit_result(name, *span, (over, value), body, out)?;
                 }
                 _ => self.count(name, *span, over, body, out)?,
             },
@@ -2693,10 +2687,21 @@ impl<'a> FnLower<'a> {
         expected: Option<&Ty>,
         out: &mut Vec<Stmt>,
     ) -> LResult<(Place, Ty)> {
-        let (value, ty) = self.rvalue(value, expected, out)?;
+        let (base, selectors) = value.projection();
+        let expected = expected.filter(|_| selectors.is_empty());
+        let (value, ty) = self.rvalue(base, expected, out)?;
         let dst = self.temp(ty.clone());
         out.push(Stmt::Assign { dst, value });
-        Ok((whole(dst), ty))
+        let part = self.select(whole(dst), ty, selectors, out)?;
+        let (place, ty) = part.resolve(self, out);
+        if place
+            .path
+            .iter()
+            .any(|step| matches!(step, Step::Index(..)))
+        {
+            out.push(Stmt::CheckBorrow(place.clone()));
+        }
+        Ok((place, ty))
     }
 
     fn borrow(
@@ -2734,9 +2739,16 @@ impl<'a> FnLower<'a> {
         out: &mut Vec<Stmt>,
     ) -> LResult<(Place, Ty, Vec<usize>)> {
         let (base, selectors) = arg.value.projection();
-        let named = self.borrow_root(base)?;
-        let ExprKind::Var(name, _) = &base.kind else {
-            unreachable!("checked by borrow_root")
+        let owner = self.owner.take();
+        let (name, named) = match &owner {
+            Some(owner) => (owner, self.lookup(owner).expect("declared").clone()),
+            None => {
+                let named = self.borrow_root(base)?;
+                let ExprKind::Var(name, _) = &base.kind else {
+                    unreachable!("checked by borrow_root")
+                };
+                (name, named)
+            }
         };
         let (place, ty) = self
             .select(named.place.clone(), named.ty.clone(), selectors, out)?

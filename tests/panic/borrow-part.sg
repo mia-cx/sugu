@@ -1,0 +1,17 @@
+// The place is checked before the next argument runs, as with a variable.
+fn rows() -> Array<Array<Int>> {
+    return [[1]]
+}
+
+fn at(n: Int) -> Int {
+    print("at", n)
+    return n
+}
+
+fn first(ids: &Array<Int>, other: Int) -> Int {
+    return ids[0] + other
+}
+
+fn main() {
+    print(first(&rows()[at(2)], at(9)))
+}
