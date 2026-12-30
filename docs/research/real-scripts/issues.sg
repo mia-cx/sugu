@@ -46,8 +46,8 @@ fn report(all: &mut Array<Issue>) {
     }
     print(Array#len(&all), "issues,", open, "open")
     let rows: Array<Count> = []
-    for name in &Map#keys(&counts) {
-        Array#push(&mut rows, Count(name: name, count: counts[name]))
+    for name, count in &counts {
+        Array#push(&mut rows, Count(name: name, count: count))
     }
     Array#sortBy(&mut rows, by: .name)
     Array#sortBy(&mut rows, by: .count, descending: true)
@@ -59,20 +59,14 @@ fn report(all: &mut Array<Issue>) {
     for issue in &all {
         if issue.open and shown < 5 {
             shown += 1
-            print(
-                "#" + String#fromInt(issue.number),
-                String#slice(issue.created, 0, 10),
-                issue.title,
-            )
+            print("#\(issue.number) \(String#slice(issue.created, 0, 10)) \(issue.title)")
         }
     }
 }
 
 fn main(args: Array<String>) -> Result<Nothing, String> {
-    let text = try files#read(args[0]) else Err("cannot read " + args[0])
-    let doc = try json#parse(text) else e => Err(
-        "invalid JSON at " + String#fromInt(e.at) + ": " + e.reason,
-    )
+    let text = try files#read(args[0]) else Err("cannot read \(args[0])")
+    let doc = try json#parse(text) else e => Err("invalid JSON at \(e.at): \(e.reason)")
     let all = try issues(&doc) else Err("not a list of issues")
     report(&mut all)
     return Ok()
