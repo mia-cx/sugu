@@ -332,9 +332,12 @@ def line(statement):
             return f"{written(('index', array, index, path))} = {written(value)}"
         case "show", array, ty:
             array = ".".join(array)
-            lists = element(ty) in ARRAYS
-            values = [f"Array#len(&{array})"] if lists else [
-                ".".join([f"{array}[at]", *path]) for path, found in inside(element(ty)) if found == "Int"]
+            if element(ty) in ARRAYS:
+                # An element can't be borrowed, so each inner array is taken out.
+                return "\n".join([f"while Array#len(&{array}) > 0 {{", f"let inner = Array#remove(&mut {array}, 0)",
+                                  "print(Array#len(&inner))", "let at = 0", "while at < Array#len(&inner) {",
+                                  "print(inner[at])", "at = at + 1", "}", "}"])
+            values = [".".join([f"{array}[at]", *path]) for path, found in inside(element(ty)) if found == "Int"]
             return "\n".join(["if true {", "let at = 0", f"while at < Array#len(&{array}) {{",
                               f"print({', '.join(values)})", "at = at + 1", "}", "}"])
         case "assign", place, value:
@@ -643,7 +646,7 @@ class Machine:
                     container, key = self.find(scope, place)
                     for value in container[key]:
                         if isinstance(value, list):
-                            self.printed.append(str(len(value)))
+                            self.printed += map(str, [len(value), *value])
                             continue
                         numbers = []
                         for path, found in inside(element(ty)):
