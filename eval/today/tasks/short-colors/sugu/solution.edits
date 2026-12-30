@@ -1,0 +1,37 @@
+FILE palette_text.sg
+<<<<<<< SEARCH
+                let color = palette::Color(
+                    red: pair(line, 1),
+                    green: pair(line, 3),
+                    blue: pair(line, 5),
+                )
+                palette#add(&mut result.palette, color)
+=======
+                palette#add(&mut result.palette, colorOf(line))
+>>>>>>> REPLACE
+FILE palette_text.sg
+<<<<<<< SEARCH
+    if String#len(line) != 7 or not text#startsWith(line, prefix: "#") {
+        return false
+    }
+    for at in 1..7 {
+=======
+    let size = String#len(line)
+    if size != 4 and size != 7 or not text#startsWith(line, prefix: "#") {
+        return false
+    }
+    for at in 1..size {
+>>>>>>> REPLACE
+FILE palette_text.sg
+<<<<<<< SEARCH
+fn pair(line: String, at: Int) -> Int {
+=======
+fn colorOf(line: String) -> palette::Color {
+    if String#len(line) == 4 {
+        return palette::Color(red: digit(line, 1) * 17, green: digit(line, 2) * 17, blue: digit(line, 3) * 17)
+    }
+    return palette::Color(red: pair(line, 1), green: pair(line, 3), blue: pair(line, 5))
+}
+
+fn pair(line: String, at: Int) -> Int {
+>>>>>>> REPLACE

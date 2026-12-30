@@ -1,0 +1,46 @@
+import history
+import pixels
+
+fn tile(red: Int) -> pixels::Pixels {
+    return pixels#create(pixels::Size(width: 2, height: 1), red, 0, 0, 255)
+}
+
+fn paint(steps: &mut history::History, tiles: &mut Array<pixels::Pixels>, red: Int) {
+    let before = replace(&mut tiles[0], tile(red))
+    history#record(&mut steps, history::Change(tile: 0, before: move before))
+}
+
+fn show(steps: &history::History, tiles: &Array<pixels::Pixels>) {
+    print(pixels#read(&tiles[0], 1, 0, 0))
+    print(history#canUndo(&steps))
+    print(history#canRedo(&steps))
+    print(history#storedPixels(&steps))
+}
+
+fn exercise(edits: Int, undone: Int, limit: Int) {
+    let steps = history#create(4)
+    let tiles = [tile(0)]
+    for edit in 1..edits + 1 {
+        paint(&mut steps, &mut tiles, edit * 10)
+    }
+    for time in 0..undone {
+        history#undo(&mut steps, &mut tiles)
+    }
+    history#setLimit(&mut steps, limit)
+    show(&steps, &tiles)
+    for edit in 6..9 {
+        paint(&mut steps, &mut tiles, edit * 10)
+    }
+    show(&steps, &tiles)
+    for time in 0..6 {
+        history#undo(&mut steps, &mut tiles)
+        show(&steps, &tiles)
+    }
+}
+
+fn main() {
+    exercise(5, 0, 2)
+    exercise(4, 1, 6)
+    exercise(3, 2, 0)
+    exercise(0, 0, 3)
+}

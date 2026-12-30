@@ -1,0 +1,13 @@
+FILE src/history.rs
+<<<<<<< SEARCH
+    pub fn can_undo(&self) -> bool {
+=======
+    /// Changes how many steps are kept. Forgets the oldest ones beyond it, and every step that could be redone.
+    pub fn set_limit(&mut self, limit: usize) {
+        self.limit = limit.max(1);
+        self.undone.clear();
+        self.done.drain(..self.done.len().saturating_sub(self.limit));
+    }
+
+    pub fn can_undo(&self) -> bool {
+>>>>>>> REPLACE

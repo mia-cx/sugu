@@ -1,0 +1,6 @@
+FILE history.sg
+<<<<<<< SEARCH
+        Array#remove(&mut history.done, 0)
+=======
+        Array#remove(&mut history.done, Array#len(&history.done) - 1)
+>>>>>>> REPLACE

@@ -1,0 +1,10 @@
+FILE src/dither.rs
+<<<<<<< SEARCH
+            nudge(image, x - ahead, y + 1, channel, error * 3 / 16);
+            nudge(image, x, y + 1, channel, error * 5 / 16);
+            nudge(image, x + ahead, y + 1, channel, error / 16);
+=======
+            nudge(image, x - 1, y + 1, channel, error * 3 / 16);
+            nudge(image, x, y + 1, channel, error * 5 / 16);
+            nudge(image, x + 1, y + 1, channel, error / 16);
+>>>>>>> REPLACE

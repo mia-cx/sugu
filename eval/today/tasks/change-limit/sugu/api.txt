@@ -1,0 +1,1 @@
+`setLimit(history, limit)`

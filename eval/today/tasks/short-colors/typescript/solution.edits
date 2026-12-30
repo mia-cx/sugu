@@ -1,0 +1,9 @@
+FILE src/palette_text.ts
+<<<<<<< SEARCH
+  if (!/^#[0-9a-f]{6}$/i.test(line)) return undefined;
+  const pair = (at: number) => Number.parseInt(line.slice(at, at + 2), 16);
+=======
+  if (/^#[0-9a-f]{3}$/i.test(line)) line = line.replace(/[0-9a-f]/gi, "$&$&");
+  if (!/^#[0-9a-f]{6}$/i.test(line)) return undefined;
+  const pair = (at: number) => Number.parseInt(line.slice(at, at + 2), 16);
+>>>>>>> REPLACE

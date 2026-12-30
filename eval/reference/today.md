@@ -1,0 +1,36 @@
+# Sugu
+
+A small, statically typed language. It looks like Rust without lifetimes, methods, traits or macros. Use only what is described here; nothing else exists.
+
+## Basics
+
+- Types: `Int` (32-bit signed; overflow stops the program), `Bool`, `String`, `Array<T>`, structs. Nothing converts by itself.
+- `fn add(a: Int, b: Int) -> Int { return a + b }`. The result needs `return`, on every path. Without `->` there is no result.
+- `let x = 1` declares and `x = x + 1` assigns. Every variable can be changed; there is no `mut` for them and no `+=`. A name cannot be declared again while it is visible.
+- `if a { } else if b { } else { }`, `while a { }`, `for i in 0..n { }` without `n` itself, `for x in &xs { }`, and `for x in &mut xs { }` to change each `x`. There is no `break`, `continue` or `match`, and `if` gives no value.
+- `+ - * / %` on `Int`; `/` drops the fraction. `< <= > >=` on `Int`; `== !=` on `Int`, `Bool` and `String`; `and or not`.
+- A line end finishes a statement; there are no semicolons. Break a long line inside parentheses or after an operator. Comments start with `//`.
+- `print(a, b)` writes numbers, booleans and strings with spaces between them.
+
+## Data
+
+- `struct Size {`, one `width: Int` per line, `}`. Build it with `Size(width: 2, height: 1)`, giving every field. Read and assign `size.width`.
+- `let xs: Array<Int> = []` or `[1, 2]`, `xs[i]`, `xs[i] = 3`. `Array#len(&xs)`, `Array#push(&mut xs, item)`, `Array#remove(&mut xs, index)` gives back the item, `Array#copy(&xs)`.
+- Strings are UTF-8 and copy freely. `a + b` joins. `String#len(s)` and positions count bytes. `String#byteAt(s, i)` gives 0 to 255, `String#slice(s, start, end)` leaves out `end`, `String#join(&parts, separator)`, `String#fromInt(n)`.
+- There are no methods and no closures. Arguments go by position, then by name: `clamp(x, low: 0, high: 9)`.
+
+## Ownership
+
+- A parameter `x: T` gets its own copy, `x: &T` reads the caller's value and `x: &mut T` changes it. The caller writes the same mark: `f(x)`, `f(&x)`, `f(&mut x)`. Write it again when passing a borrowed parameter on: `g(&x)`.
+- `&` and `&mut` lend a variable, field or element, never the result of a call. They appear only on parameters, arguments and after `in`.
+- An array has one owner, and so does a struct that holds one, which must be declared `move struct`. Hand over a whole variable with `move x`, also in `return move x`; it is gone until assigned again. A new value needs no `move`.
+- A field or element cannot move out. `replace(&mut slot, next)` puts `next` there and gives back the old value.
+- One call cannot take `&mut x` and also lend or move `x`. While a loop runs over a list, nothing else can change that list.
+
+## Modules
+
+- `shape.sg` is module `shape`. After `import shape`, write `shape#area(s)` for a function and `shape::Shape` for a type. `import shape as s` renames it. A variable cannot have the name of an imported module.
+- `export` makes a function or struct public. The order is `export move struct`.
+
+The standard library, after `import std::math` or `import std::text`:
+
