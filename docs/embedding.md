@@ -113,8 +113,9 @@ The function gets machine code if all of this holds:
   lists that they make, read, change, append to and measure. Copying a list or removing an
   item from one isn't included yet.
 - They use no text, input, files or programs, and no functions or types of the host.
-- The app builds the crate with its feature `direct`, which is on by default and covers Linux on x86-64 and macOS on Apple silicon, and
-  the system allows new executable memory.
+- The app builds the crate with its feature `direct`, which is on by default. It covers Linux
+  on x86-64 and macOS on Apple silicon.
+- The system allows new executable memory.
 
 Functions that it never calls don't matter. In every other case, also if no function has that
 name, the script compiles as usual and the interpreter runs it. Results, fuel, limits and
