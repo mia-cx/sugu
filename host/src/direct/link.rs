@@ -1,6 +1,6 @@
 //! A module has its own numbering until it joins the program. Only calls
 //! between Sugu functions need to wait for the last module.
-use super::stack::Loan;
+use super::stack::{Loan, Summary};
 use super::{Code, Helper, Layout, Layouts, MAX_CODE, Result, Runtime, Site, UNSUPPORTED};
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -54,7 +54,7 @@ pub(super) struct Object {
 impl Object {
     fn generate(
         file: &Module,
-        names: Vec<&Rc<str>>,
+        names: &BTreeMap<Rc<str>, usize>,
         check_stack: bool,
         remaining: usize,
     ) -> Result<Self> {
@@ -63,7 +63,7 @@ impl Object {
             ..Self::default()
         };
         let mut layouts = Layouts::new();
-        for name in names {
+        for name in names.keys() {
             let start = object.function(&file.functions[name], &mut layouts)?;
             if object.code.bytes.len() > remaining {
                 return Err("direct generator code limit exceeded");
@@ -94,7 +94,11 @@ pub(super) fn build<'p>(
     runtime.layouts = Layouts::new().entries;
     // The runtime uses the same fixed indices for primitive kinds everywhere.
     let fixed = runtime.layouts.len();
-    for (module, names) in runtime.stack.plan(program, entry) {
+    let sizes = runtime.stack.plan(entry, |symbol| {
+        let module = &program.modules[&symbol.module];
+        Ok(Summary::of(&module.functions[&symbol.name]))
+    })?;
+    for (module, names) in &sizes {
         let file = &program.modules[module];
         let base = code.bytes.len();
         let object = Object::generate(file, names, runtime.stack.needs_check(), MAX_CODE - base)?;
@@ -125,7 +129,8 @@ pub(super) fn build<'p>(
         }
         for call in object.calls {
             if let Some((at, loans)) = call.check {
-                patch.constant(runtime.stack.site(&call.target, loans));
+                let size = sizes[&call.target.module][&call.target.name];
+                patch.constant(runtime.stack.site(size, loans));
                 code.replace(base + at, &mut patch);
             }
             calls.push((base + call.at, call.target));
