@@ -3,13 +3,16 @@
 //! what gets linked. The folder can be deleted at any time.
 
 use std::env;
-use std::fs::{self, File};
 #[cfg(unix)]
-use std::io;
-use std::io::{Read, Write};
+use std::ffi::OsString;
+use std::fs::{self, File};
+use std::hash::{BuildHasher, RandomState};
+use std::io::{self, Read, Write};
+#[cfg(unix)]
+use std::path::Component;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 /// SHA-256, because untrusted source decides what is hashed. With a weaker hash,
 /// a plugin could be written to take the place of another module's entry.
@@ -25,19 +28,12 @@ pub struct Cache {
 impl Cache {
     /// The cache for one kind of result, or `None` when it can't be used.
     pub fn open(kind: &str, limit: u64) -> Option<Self> {
-        let root = root()?;
-        create(&root)?;
-        #[cfg(unix)]
-        out_of_reach(&root).then_some(())?;
+        let root = safe_root()?;
         Self::at(root.join(kind), limit)
     }
 
     pub(crate) fn at(dir: PathBuf, limit: u64) -> Option<Self> {
         create(&dir)?;
-        #[cfg(unix)]
-        let about = fs::symlink_metadata(&dir).ok()?;
-        #[cfg(unix)]
-        (about.is_dir() && only_ours(&about)).then_some(())?;
         Some(Cache {
             dir,
             limit,
@@ -128,12 +124,61 @@ impl Cache {
     }
 }
 
+/// Makes a folder that only we can use. `None` if there is one that others can change.
 fn create(folder: &Path) -> Option<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(folder).ok()
+    builder.create(folder).ok()?;
+    #[cfg(unix)]
+    {
+        let about = fs::symlink_metadata(folder).ok()?;
+        (about.is_dir() && only_ours(&about)).then_some(())?;
+    }
+    Some(())
+}
+
+/// The folder for everything that Sugu keeps, if nobody else can change what is in it or
+/// put another one in its place. What lies there gets linked and run.
+fn safe_root() -> Option<PathBuf> {
+    let root = root()?;
+    #[cfg(unix)]
+    let root = follow(&root)?;
+    create(&root)?;
+    Some(root)
+}
+
+/// A new folder for the unfinished parts of one build. They get linked too, so they lie
+/// where no script writes. Without a safe place, nobody can guess the name.
+pub(crate) fn workspace() -> io::Result<PathBuf> {
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+    let builds = safe_root().map(|root| root.join("builds"));
+    let builds = builds.filter(|builds| create(builds).is_some());
+    // A build that was stopped leaves its folder behind.
+    for entry in builds.iter().filter_map(|builds| fs::read_dir(builds).ok()) {
+        for entry in entry.flatten() {
+            let changed = entry.metadata().and_then(|about| about.modified());
+            let age = changed.ok().and_then(|changed| changed.elapsed().ok());
+            if age.is_some_and(|age| age > DAY) {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+    let parent = builds.unwrap_or_else(env::temp_dir);
+    loop {
+        // The system gives every thread a secret of its own for its hash maps.
+        let [a, b] = [0, 1].map(|_| RandomState::new().hash_one(std::process::id()));
+        let folder = parent.join(format!("sugu-{a:016x}{b:016x}"));
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        match builder.create(&folder) {
+            Ok(()) => return Ok(folder),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -144,49 +189,88 @@ fn user() -> u32 {
     geteuid()
 }
 
-/// Whether nobody else can change this. What lies in the cache gets linked and run.
+/// Whether nobody else can change this.
 #[cfg(unix)]
 fn only_ours(about: &fs::Metadata) -> bool {
     use std::os::unix::fs::MetadataExt;
     about.uid() == user() && about.mode() & 0o022 == 0
 }
 
-/// Whether nobody else can change this folder or put another one in its place. It may be a
-/// link, if we made that ourselves.
+/// Whether nobody else can replace what lies in this folder. Its path has no links.
 #[cfg(unix)]
 fn out_of_reach(folder: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
-    let ours = |about: io::Result<fs::Metadata>| about.is_ok_and(|about| about.uid() == user());
-    let (Ok(real), Some(Ok(parent))) = (
-        folder.canonicalize(),
-        folder.parent().map(Path::canonicalize),
-    ) else {
-        return false;
-    };
+    let mut above: Vec<_> = folder.ancestors().collect();
     // From the top, because nobody else gets below a folder that is closed to them.
-    let safe = |path: &Path| {
-        let mut above: Vec<_> = path.ancestors().collect();
-        above.reverse();
-        for path in above {
-            let Ok(about) = path.metadata() else {
-                return false;
-            };
-            let (mode, owner) = (about.mode(), about.uid());
-            if owner == user() && mode & 0o011 == 0 {
-                return true;
-            }
-            // In a sticky folder such as `/tmp`, only the owner of something replaces it.
-            let shared = mode & 0o022 != 0 && mode & 0o1000 == 0;
-            if shared || (owner != 0 && owner != user()) {
-                return false;
-            }
+    above.reverse();
+    for path in above {
+        let Ok(about) = path.symlink_metadata() else {
+            return false;
+        };
+        let (mode, owner) = (about.mode(), about.uid());
+        if owner == user() && mode & 0o011 == 0 {
+            return true;
         }
-        true
+        // In a sticky folder such as `/tmp`, only the owner of something replaces it.
+        let shared = mode & 0o022 != 0 && mode & 0o1000 == 0;
+        if shared || (owner != 0 && owner != user()) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Where a path leads, part by part. `None` if somebody else decides about one of them. What
+/// doesn't exist yet stays as it is.
+#[cfg(unix)]
+fn follow(path: &Path) -> Option<PathBuf> {
+    use std::os::unix::fs::MetadataExt;
+    let mut rest: Vec<OsString> = Vec::new();
+    let add = |rest: &mut Vec<OsString>, path: &Path| {
+        let parts = path.components().rev();
+        rest.extend(parts.filter_map(|part| match part {
+            Component::Normal(_) | Component::ParentDir => Some(part.as_os_str().to_owned()),
+            _ => None,
+        }));
     };
-    ours(folder.symlink_metadata())
-        && real.metadata().is_ok_and(|about| only_ours(&about))
-        && safe(&parent)
-        && real.parent().is_some_and(safe)
+    add(&mut rest, path);
+    let mut real = PathBuf::from("/");
+    let mut links = 0;
+    while let Some(part) = rest.pop() {
+        if part == ".." {
+            real.pop();
+            continue;
+        }
+        if !out_of_reach(&real) {
+            return None;
+        }
+        let next = real.join(&part);
+        match next.symlink_metadata() {
+            Ok(about) if about.is_symlink() => {
+                links += 1;
+                // As many as Linux follows.
+                if links > 40 || (about.uid() != 0 && about.uid() != user()) {
+                    return None;
+                }
+                let target = fs::read_link(&next).ok()?;
+                if target.is_absolute() {
+                    real = PathBuf::from("/");
+                }
+                add(&mut rest, &target);
+            }
+            Ok(about) if about.is_dir() => real = next,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if rest.iter().any(|part| part == "..") {
+                    return None;
+                }
+                real = next;
+                real.extend(rest.into_iter().rev());
+                return Some(real);
+            }
+            _ => return None,
+        }
+    }
+    Some(real)
 }
 
 /// The numbers of the folders that hold results, by which the system knows them under any

@@ -3,14 +3,14 @@
 use std::env;
 use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
-use crate::cache::{Cache, Digest, sha256};
+use crate::cache::{self, Cache, Digest, sha256};
 use crate::emit_c;
 
 /// Functions start on a cache line of their own. Elsewhere, the same code can be a
@@ -77,11 +77,12 @@ pub fn build(inputs: &Inputs, output: &Path, reuse: bool) -> Result<bool, String
             source.display()
         ));
     }
-    let objects = TempDir::new().map_err(|error| format!("cannot store object files: {error}"))?;
+    let objects = cache::workspace().map(TempDir);
+    let objects = objects.map_err(|error| format!("cannot store object files: {error}"))?;
     let paths: Vec<PathBuf> = (0..units.len())
         .map(|index| objects.0.join(format!("{index}.o")))
         .collect();
-    let compiler = Compiler::from_env(inputs.counted);
+    let compiler = Compiler::from_env(inputs.counted, &objects.0);
     let program = reuse.then(|| compiler.cacheable_program()).flatten();
     let open = || ObjectCache::open(&compiler, program.as_deref()?);
     // Start the driver for a lone changed module while asking about the
@@ -153,11 +154,13 @@ impl ObjectCache {
 
 struct Compiler {
     program: OsString,
+    /// Where it keeps its own unfinished files.
+    folder: PathBuf,
     text_mode: &'static str,
 }
 
 impl Compiler {
-    fn from_env(counted: bool) -> Self {
+    fn from_env(counted: bool, folder: &Path) -> Self {
         let program = env::var_os("CC")
             .filter(|cc| !cc.is_empty())
             .unwrap_or_else(|| OsString::from("cc"));
@@ -166,7 +169,11 @@ impl Compiler {
         } else {
             "-DSUGU_COUNTED=0"
         };
-        Compiler { program, text_mode }
+        Compiler {
+            program,
+            folder: folder.into(),
+            text_mode,
+        }
     }
 
     /// A script may call anything. Never start one speculatively.
@@ -369,6 +376,7 @@ impl Compiler {
 
     fn spawn(&self, command: &mut Command) -> Result<Child, String> {
         command
+            .env("TMPDIR", &self.folder)
             .spawn()
             .map_err(|error| format!("cannot run the C compiler `{self}`: {error}"))
     }
@@ -451,35 +459,12 @@ fn resolve(program: &OsStr) -> Option<PathBuf> {
         .and_then(|file| fs::canonicalize(file).ok())
 }
 
-/// A new, private folder that is removed when dropped.
+/// The folder of one build, removed when dropped.
 struct TempDir(PathBuf);
-
-impl TempDir {
-    fn new() -> io::Result<Self> {
-        static NEXT: AtomicU32 = AtomicU32::new(0);
-        loop {
-            let name = format!(
-                "sugu-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            );
-            let path = env::temp_dir().join(name);
-            let mut builder = fs::DirBuilder::new();
-            // Other users could otherwise replace an object before it is linked.
-            #[cfg(unix)]
-            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-            match builder.create(&path) {
-                Ok(()) => return Ok(TempDir(path)),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error),
-            }
-        }
-    }
-}
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        // Leftovers in the system's temporary folder do no harm.
+        // A later build removes what is left.
         let _ = fs::remove_dir_all(&self.0);
     }
 }

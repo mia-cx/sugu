@@ -797,11 +797,13 @@ fn main(args: Array<String>) {
     )
     .unwrap();
     fs::create_dir_all(cache.join("objects-2/deeper")).unwrap();
+    fs::create_dir_all(cache.join("builds/sugu-1")).unwrap();
     symlink(program.dir.join("caches"), program.dir.join("link")).unwrap();
     for (write, name) in [
         (".", "caches/sugu/x"),
         (".", "caches/sugu/objects-2/x"),
         (".", "caches/sugu/objects-2/deeper/x"),
+        (".", "caches/sugu/builds/sugu-1/x"),
         ("caches", "sugu/objects-2/x"),
         ("caches/sugu", "x"),
         ("caches/sugu", "objects-2/x"),

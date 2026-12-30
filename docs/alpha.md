@@ -91,7 +91,12 @@ Sugu links what lies in its cache, so it uses one only if nobody else can change
 folder, its entries and every folder above must belong to you or the system, and not be
 writable by others or a group. Folders like `/tmp`, where only the owner of something can
 replace it, are fine, and so is everything below a folder that is closed to others. Without
-a safe cache, Sugu works as with `--no-cache` and doesn't say so.
+a safe cache, Sugu works as with `--no-cache` and doesn't say so. The usual reason is a
+`~/.cache` that a group can write to, in a home that others can enter. `chmod g-w ~/.cache`
+helps.
+
+The unfinished parts of a build lie in the cache as well, also with `--no-cache`. A build
+that was stopped can leave some, and a build on a later day removes them.
 
 A `CC` that is a script gets no cache. If yours is another kind of wrapper that changes
 its own options, pass `--no-cache`.

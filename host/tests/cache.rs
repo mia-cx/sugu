@@ -549,9 +549,57 @@ fn a_cache_that_others_can_replace_is_not_used() {
         set(folder, 0o755);
         assert_eq!(build(), 0);
     }
+    // Whoever can replace a link decides where it leads.
+    let link = shared.join("link");
+    std::os::unix::fs::symlink(&caches, &link).unwrap();
+    let through = || {
+        let counted = project.build(|command| {
+            command.env("XDG_CACHE_HOME", &link);
+        });
+        counted.0
+    };
+    assert_eq!(through(), 0);
+    set(&shared, 0o777);
+    assert_eq!(through(), 2);
+    // Nothing is made where it won't be used.
+    let refused = shared.join("refused");
+    fs::create_dir(&refused).unwrap();
+    let counted = project.build(|command| {
+        command.env("XDG_CACHE_HOME", &refused);
+    });
+    assert_eq!(counted.0, 2);
+    assert_eq!(fs::read_dir(&refused).unwrap().count(), 0);
     // Nobody else gets below a folder that is closed to them.
     set(&shared, 0o700);
     set(&caches, 0o777);
     assert_eq!(build(), 0);
     fs::remove_dir_all(shared).unwrap();
+}
+
+#[test]
+fn unfinished_parts_lie_in_the_cache_and_never_stay() {
+    let project = Project::new("workspace");
+    let builds = project.0.join("caches/sugu/builds");
+    let [old, new] = ["old", "new"].map(|name| builds.join(name));
+    for folder in [&old, &new] {
+        fs::create_dir_all(folder).unwrap();
+        fs::write(folder.join("0.o"), "").unwrap();
+    }
+    let two_days = SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
+    fs::File::open(&old)
+        .unwrap()
+        .set_modified(two_days)
+        .unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    for folder in [&builds, builds.parent().unwrap()] {
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    // Neither Sugu nor the C compiler needs the folder that a script might reach.
+    let counted = project.build(|command| {
+        command.env("TMPDIR", project.0.join("missing"));
+    });
+    assert_eq!(counted.0, 2);
+    let left: Vec<_> = fs::read_dir(&builds).unwrap().flatten().collect();
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].path(), new);
 }
