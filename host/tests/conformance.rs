@@ -249,7 +249,7 @@ fn check_all<T: Sync>(items: &[T], check: impl Fn(&T) -> Result<(), String> + Sy
 }
 
 #[test]
-#[cfg(feature = "direct")]
+#[cfg(generator)]
 fn direct_matches_every_run_and_panic() {
     let cases: Vec<_> = cases()
         .into_iter()

@@ -1,5 +1,7 @@
 //! The interpreter and the direct backend must agree on output and panic locations.
 
+#![cfg(generator)]
+
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -494,4 +496,15 @@ fn main(args: Array<String>) {
         }
     }
     fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn direct_never_uses_the_interpreter() {
+    let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .args(["direct", "--interpret", "a.sg"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let message = String::from_utf8(output.stderr).unwrap();
+    assert!(message.contains("`--interpret` doesn't go with `direct`"));
 }

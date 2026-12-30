@@ -112,7 +112,7 @@ impl Program {
     /// The interpreter, the native program and, if this build has it, the direct generator.
     fn lanes(&self) -> Vec<Command> {
         let mut lanes = vec![self.script(), self.native()];
-        if cfg!(feature = "direct") {
+        if cfg!(generator) {
             let mut direct = Command::new(env!("CARGO_BIN_EXE_sugu"));
             direct
                 .current_dir(&self.dir)

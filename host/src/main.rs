@@ -15,21 +15,9 @@ use sugu::package::{self, Problem};
 use sugu::testing::{self, Failure};
 use sugu::{emit_c, ir, native};
 
-#[cfg(all(
-    feature = "direct",
-    any(
-        all(target_os = "linux", target_arch = "x86_64"),
-        all(target_os = "macos", target_arch = "aarch64")
-    )
-))]
+#[cfg(generator)]
 mod direct;
-#[cfg(not(all(
-    feature = "direct",
-    any(
-        all(target_os = "linux", target_arch = "x86_64"),
-        all(target_os = "macos", target_arch = "aarch64")
-    )
-)))]
+#[cfg(not(generator))]
 #[path = "no_direct.rs"]
 mod direct;
 mod world;
@@ -302,6 +290,9 @@ fn parse_run(mut rest: &[&OsString], mut lane: Lane) -> Result<Cli, String> {
         let (name, folder) = match option.to_str() {
             Some("--read") => ("--read", &mut grants.read),
             Some("--write") => ("--write", &mut grants.write),
+            Some("--interpret") if lane == Lane::Direct => {
+                return Err("`--interpret` doesn't go with `direct`".into());
+            }
             Some("--interpret") => {
                 lane = Lane::Interpreter;
                 rest = after;

@@ -32,6 +32,6 @@ pub struct Outcome {
     /// generator, which only `sugu direct` reports.
     pub leaked: bool,
     #[cfg(test)]
-    #[cfg_attr(not(feature = "direct"), expect(unused))]
+    #[cfg_attr(not(generator), expect(unused))]
     pub releases: Vec<(String, usize)>,
 }

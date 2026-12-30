@@ -36,7 +36,7 @@ impl Program {
         let mut script = self.sugu();
         script.args(["--interpret", "./a.sg"]);
         let mut lanes = vec![script, Command::new(self.0.join("a"))];
-        if cfg!(feature = "direct") {
+        if cfg!(generator) {
             let mut direct = self.sugu();
             direct.args(["direct", "./a.sg"]);
             lanes.push(direct);
