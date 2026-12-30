@@ -433,6 +433,8 @@ fn trace_with(
         (active.function.path.clone(), error)
     });
     interp.locals.clear();
+    // A panic leaves the blocks around it open.
+    interp.provided.clear();
     // A computed string can outlive the stack when returned to the host.
     let returned_bytes = match &returned {
         Ok(Some(Value::Str(s @ Text::Computed(_)))) => s.len() + text::BUFFER_OVERHEAD,

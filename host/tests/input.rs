@@ -270,6 +270,17 @@ fn a_reader_that_leaves_ends_the_program_quietly() {
 }
 
 #[test]
+fn a_test_that_fails_inside_provide_says_why() {
+    let source = "import std::input\ntest \"t\" {\nlet a = \"a\"\nprovide {Input = a + \"b\"} {\nexpect(input#line(), Some(\"x\"))\n}\n}\nfn main() {}\n";
+    let program = Program::new("fails", source);
+    let output = program.sugu().args(["test", "a.sg"]).output().unwrap();
+    assert_eq!(
+        text(&output.stdout),
+        "a.sg:5:1: failed: \"t\": field `Some`: expected \"x\", got \"ab\"\n0 passed, 1 failed\n"
+    );
+}
+
+#[test]
 fn a_test_reads_what_the_nearest_block_provides() {
     let source = r#"
 import std::input
