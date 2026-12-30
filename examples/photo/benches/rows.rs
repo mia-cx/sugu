@@ -1,26 +1,58 @@
-//! Time one megapixel through the same path with and without Bayer, and down to half its size.
+//! Times one megapixel through each plugin, interpreted and as machine code. Each time has one
+//! compilation, all conversions and all checks in it.
 #[path = "../src/plugin.rs"]
 mod plugin;
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
+use plugin::Run;
+
+const SIDE: u32 = 1000;
 const IDENTITY: &str =
     "fn apply(row: Array<Int>, y: Int, strength: Int) -> Array<Int> { return move row }";
+const BAYER: &str = include_str!("../bayer.sg");
+const HALF: &str = include_str!("../half.sg");
+
+/// The middle one of five runs, and what they gave.
+fn median<T: PartialEq>(run: impl Fn() -> T) -> (Duration, T) {
+    let mut runs: Vec<_> = (0..5)
+        .map(|_| {
+            let start = Instant::now();
+            let result = run();
+            (start.elapsed(), result)
+        })
+        .collect();
+    runs.sort_by_key(|(time, _)| *time);
+    let (time, result) = runs.swap_remove(2);
+    assert!(runs.iter().all(|(_, other)| *other == result));
+    (time, result)
+}
+
+fn compare<T: PartialEq>(name: &str, source: &str, entry: &str, run: impl Fn(Run) -> T) {
+    let (slow, expected) = median(|| run(Run::Interpreted));
+    let script = sugu::Runtime::new().compile_entry(source, entry).unwrap();
+    if !script.generated() {
+        println!("{name}: {slow:.1?} interpreted, no machine code here");
+        // Falling back without a word would look like a slow generator.
+        let supported = cfg!(all(target_os = "linux", target_arch = "x86_64"))
+            || cfg!(all(target_os = "macos", target_arch = "aarch64"));
+        assert!(!supported, "{name} should have machine code on this system");
+        return;
+    }
+    let (fast, got) = median(|| run(Run::Generated));
+    assert!(got == expected, "{name} differs");
+    println!("{name}: {slow:.1?} interpreted, {fast:.1?} as machine code");
+}
 
 fn main() {
-    const SIDE: u32 = 1000;
     let pixels: Vec<u8> = (0..SIDE * SIDE * 4).map(|i| (i * 73) as u8).collect();
-    for (name, source) in [
-        ("identity", IDENTITY),
-        ("Bayer", include_str!("../bayer.sg")),
-    ] {
-        let start = Instant::now();
-        let result = plugin::apply(source, &pixels, SIDE, 1000).unwrap();
-        println!("{name}: {:.3?}", start.elapsed());
-        assert_eq!(result == pixels, name == "identity");
+    let pixels = &pixels;
+    for (name, source) in [("identity", IDENTITY), ("Bayer", BAYER)] {
+        compare(name, source, "apply", |run| {
+            plugin::apply(source, pixels, SIDE, 1000, run).unwrap()
+        });
     }
-    let start = Instant::now();
-    let half = plugin::shrink(include_str!("../half.sg"), &pixels, SIDE).unwrap();
-    println!("half size: {:.3?}", start.elapsed());
-    assert_eq!((half.0, half.1), (SIDE / 2, SIDE / 2));
+    compare("half size", HALF, "shrink", |run| {
+        plugin::shrink(HALF, pixels, SIDE, run).unwrap()
+    });
 }

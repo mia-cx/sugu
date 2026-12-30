@@ -276,6 +276,9 @@ Each pixel takes four integers in red, green, blue and alpha order. The first
 row has `y = 0`. Strength runs from 0 to 1000. At zero, Bayer leaves the pixels
 alone. Rust still matches them to the same 16 colours and writes the PNG.
 
+The app runs a plugin as machine code where it can. `--interpret` at the end of the command
+uses the interpreter, which gives the same picture.
+
 The plugin has no host modules or services. Each row gets fuel for its width and
 the default heap limit. This colour operation expects a row of the same width, with
 every channel in 0 to 255. If the plugin fails or gives an invalid row, the

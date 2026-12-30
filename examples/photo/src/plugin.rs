@@ -3,7 +3,22 @@
 //! its width. If any row fails, the whole output is discarded.
 use std::error::Error;
 
-use sugu::Runtime;
+use sugu::{CompileError, Runtime, Script};
+
+/// How the plugin runs. Both give the same bytes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Run {
+    Interpreted,
+    /// As machine code, where this system and the plugin allow it.
+    Generated,
+}
+
+fn compile(runtime: &Runtime, source: &str, entry: &str, run: Run) -> Result<Script, CompileError> {
+    match run {
+        Run::Interpreted => runtime.compile(source),
+        Run::Generated => runtime.compile_entry(source, entry),
+    }
+}
 
 /// Many times what the plugins here need, and still an end to a loop that has none.
 const FUEL_PER_PIXEL: u64 = 500;
@@ -14,12 +29,13 @@ pub fn apply(
     pixels: &[u8],
     width: u32,
     strength: i32,
+    run: Run,
 ) -> Result<Vec<u8>, Box<dyn Error>> {
     if !(0..=1000).contains(&strength) {
         return Err("give a strength from 0 to 1000".into());
     }
     let mut runtime = Runtime::new();
-    let script = runtime.compile(source)?;
+    let script = compile(&runtime, source, "apply", run)?;
     runtime.set_fuel(FUEL_PER_PIXEL * u64::from(width.max(100)));
     let stride = width as usize * 4;
     let mut output = Vec::with_capacity(pixels.len());
@@ -36,9 +52,10 @@ pub fn shrink(
     source: &str,
     pixels: &[u8],
     width: u32,
+    run: Run,
 ) -> Result<(u32, u32, Vec<u8>), Box<dyn Error>> {
     let mut runtime = Runtime::new();
-    let script = runtime.compile(source)?;
+    let script = compile(&runtime, source, "shrink", run)?;
     runtime.set_fuel(FUEL_PER_PIXEL * u64::from(width.max(100)));
     let mut output = Vec::with_capacity(pixels.len() / 4);
     let (mut stride, mut height) = (0, 0);
