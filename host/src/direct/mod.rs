@@ -10,14 +10,15 @@ mod arch;
 mod layout;
 mod memory;
 mod runtime;
+mod services;
 mod stack;
 mod variant;
 
 use arch::{A, ARGS, B, FP, SP};
 use layout::{Kind, Layout, Layouts};
 use runtime::Runtime;
+pub use runtime::World;
 use std::collections::BTreeMap;
-use std::io::Write;
 use std::rc::Rc;
 use sugu::Span;
 use sugu::interp::Trap;
@@ -147,19 +148,17 @@ pub(super) struct Outcome {
 }
 
 /// Accepts the validated program from package::compile. Check every
-/// reachable function before mapping any executable memory.
-pub(super) fn run(
-    program: &Program,
-    output: &mut dyn Write,
+/// reachable function before mapping any executable memory. `world` has
+/// what `main` needs, and arguments only if it takes them.
+pub(super) fn run<'a>(
+    program: &'a Program,
+    world: World<'a>,
 ) -> std::result::Result<Outcome, String> {
     let entry = program.main.as_ref().unwrap();
     let main = &program.modules[&entry.module].functions[&entry.name];
-    if !main.param_modes.is_empty() {
-        return Err(UNSUPPORTED.into());
-    }
     let mut generator = Generator::default();
     let mut targets = BTreeMap::new();
-    let mut runtime = Runtime::new(output);
+    let mut runtime = Runtime::new(world);
     let mut literals = BTreeMap::new();
     let mut layouts = Layouts::new();
     for symbol in generator.stack.plan(program, entry) {
@@ -183,12 +182,32 @@ pub(super) fn run(
             .patch_to(at, targets[&(&symbol.module, &symbol.name)]);
     }
     let start = targets[&(&entry.module, &entry.name)];
+    let argument = match main.param_modes.is_empty() {
+        true => 0,
+        false => runtime.arguments(),
+    };
+    if argument == 0 && !main.param_modes.is_empty() {
+        let (message, span) = (PANIC_MEMORY, main.origin);
+        return Ok(Outcome {
+            result: Err((entry.module.clone(), Trap::Panic { message, span })),
+            #[cfg(test)]
+            releases: runtime.releases,
+        });
+    }
     let mut result = 0;
-    // SAFETY: all calls target complete procedures. Main takes only the
-    // three hidden arguments. At MAX_CALL_DEPTH, 10,000 calls of at most
+    // SAFETY: all calls target complete procedures. Main takes the
+    // three hidden arguments and at most one list, which it owns from then on. At MAX_CALL_DEPTH, 10,000 calls of at most
     // 4 KiB use less than 40 MiB of the CLI worker's 512 MiB stack.
-    let status = unsafe { memory::execute(&generator.code.0, start, &mut runtime, &mut result) }
-        .map_err(|error| format!("cannot run generated code: {error}"))?;
+    let status = unsafe {
+        memory::execute(
+            &generator.code.0,
+            start,
+            &mut runtime,
+            &mut result,
+            argument,
+        )
+    }
+    .map_err(|error| format!("cannot run generated code: {error}"))?;
     if !runtime.all_released() {
         return Err("direct generator left owned storage alive".into());
     }
@@ -198,7 +217,7 @@ pub(super) fn run(
         let (module, span, message) = generator.traps[id].clone();
         // A slice can fail on its bounds or a character boundary before
         // reaching the allocation checked at this same source position.
-        let message = runtime.slice_error.unwrap_or(message);
+        let message = runtime.message.unwrap_or(message);
         Err((module, Trap::Panic { message, span }))
     } else {
         u8::try_from(result as i32).map_err(|_| {
@@ -513,6 +532,17 @@ impl<'p> Body<'_, 'p> {
                 self.code.helper(runtime::empty_map as *const () as usize);
             }
             Rvalue::Map { place, op, span } => return self.map(dst, place, *op, *span),
+            Rvalue::ReadLine(span) => {
+                self.read_line(dst, *span);
+                return Ok(());
+            }
+            Rvalue::ReadFile(name, span) => return self.read_file(dst, *name, *span),
+            Rvalue::WriteFile {
+                name,
+                text,
+                overwrite,
+                ..
+            } => return self.write_file(dst, *name, *text, *overwrite),
             Rvalue::Len(place) => {
                 self.buffer(place)?;
                 self.code.helper(runtime::length as *const () as usize);
@@ -875,10 +905,7 @@ impl<'p> Body<'_, 'p> {
                     self.code.constant(0);
                     self.exits.push(self.code.branch(Branch::Always));
                 }
-                Stmt::Print {
-                    values,
-                    error: false,
-                } if !values.is_empty() => {
+                Stmt::Print { values, error } if !values.is_empty() => {
                     for (i, &op) in values.iter().enumerate() {
                         let kind = match self.f.operand_ty(op) {
                             Ty::Int => runtime::INT,
@@ -888,7 +915,8 @@ impl<'p> Body<'_, 'p> {
                         };
                         self.code.constant((i + 1 == values.len()).into());
                         self.code.argument(3);
-                        self.code.constant(kind);
+                        let error = if *error { runtime::ERROR } else { 0 };
+                        self.code.constant(kind | error);
                         self.code.argument(2);
                         self.operand(op)?;
                         self.code.argument(1);
@@ -917,7 +945,15 @@ fn replacement_and_both_exits_release_each_buffer_at_its_last_owner() {
     for (flag, printed) in [("false", 2), ("true", 1)] {
         fs::write(root.join("main.sg"), main.replace("false", flag)).unwrap();
         let program = sugu::package::compile(&root).unwrap();
-        let outcome = run(&program, &mut std::io::sink()).unwrap();
+        let world = World {
+            arguments: &[],
+            input: &mut sugu::interp::Input::new(std::io::empty()),
+            files: None,
+            writer: None,
+            out: &mut std::io::sink(),
+            err: &mut std::io::sink(),
+        };
+        let outcome = run(&program, world).unwrap();
         // The old label dies before printing. The temporary dies after
         // the first line. Only the normal return prints a second line.
         assert_eq!(

@@ -2,18 +2,20 @@
 //! slots for computed strings and live as long as the program.
 mod array;
 mod map;
+mod services;
 pub(super) use array::*;
 pub(super) use map::*;
+pub use services::*;
 use std::cell::Cell;
-use std::io::{self, Write};
+use std::io;
 use std::rc::Rc;
 use sugu::interp::{DEFAULT_HEAP_LIMIT, TEXT_BUFFER_OVERHEAD};
 use sugu::ir::{PANIC_BOUNDARY, PANIC_SLICE};
 
 pub(super) struct Runtime<'a> {
-    output: &'a mut dyn Write,
+    world: World<'a>,
     pub error: Option<io::Error>,
-    pub slice_error: Option<&'static str>,
+    pub message: Option<&'static str>,
     pool: Pool<'a>,
     free: Vec<usize>,
     arrays: Vec<array::Array>,
@@ -52,11 +54,11 @@ struct Text {
 }
 
 impl<'a> Runtime<'a> {
-    pub fn new(output: &'a mut dyn Write) -> Self {
+    pub fn new(world: World<'a>) -> Self {
         Self {
-            output,
+            world,
             error: None,
-            slice_error: None,
+            message: None,
             pool: Pool::default(),
             free: Vec::new(),
             arrays: Vec::new(),
@@ -81,6 +83,12 @@ impl<'a> Runtime<'a> {
         let first = self.pool.literals.len() + 1;
         self.pool.literals.extend(strings.iter().map(AsRef::as_ref));
         first
+    }
+
+    /// How long a new text may be now.
+    fn longest(&self) -> usize {
+        let free = self.remaining.get().saturating_sub(TEXT_BUFFER_OVERHEAD);
+        free.min(i32::MAX as usize)
     }
 
     // Check the budget before copying, while the old destination is still live.
@@ -191,7 +199,7 @@ pub(super) extern "C" fn byte_at(
 pub(super) extern "C" fn slice(rt: &mut Runtime, s: usize, start: usize, end: usize) -> usize {
     let text = rt.pool.get(s);
     let Some(part) = text.get(start..end) else {
-        rt.slice_error = Some(if start > end || end > text.len() {
+        rt.message = Some(if start > end || end > text.len() {
             PANIC_SLICE
         } else {
             PANIC_BOUNDARY
@@ -208,19 +216,25 @@ pub(super) extern "C" fn slice(rt: &mut Runtime, s: usize, start: usize, end: us
 pub(super) const INT: u32 = 0;
 pub(super) const TEXT: u32 = 1;
 pub(super) const BOOL: u32 = 2;
+/// Added to the kind for `printError`.
+pub(super) const ERROR: u32 = 4;
 
 /// A failed write uses the same cleanup path as a panic.
 pub(super) extern "C" fn print(rt: &mut Runtime, value: usize, kind: u32, last: usize) -> usize {
-    let result = match kind {
-        INT => write!(rt.output, "{}", value as i32),
-        TEXT => rt.output.write_all(rt.pool.get(value).as_bytes()),
-        BOOL => rt
-            .output
-            .write_all(if value == 0 { b"false" } else { b"true" }),
-        _ => unreachable!(),
+    let World { out, err, .. } = &mut rt.world;
+    // What was printed before stands first, whoever reads both.
+    let (to, ready) = match kind & ERROR {
+        0 => (out, Ok(())),
+        _ => (err, out.flush()),
     };
+    let result = ready.and_then(|()| match kind & !ERROR {
+        INT => write!(to, "{}", value as i32),
+        TEXT => to.write_all(rt.pool.get(value).as_bytes()),
+        BOOL => to.write_all(if value == 0 { b"false" } else { b"true" }),
+        _ => unreachable!(),
+    });
     let separator = if last == 0 { b' ' } else { b'\n' };
-    if let Err(error) = result.and_then(|()| rt.output.write_all(&[separator])) {
+    if let Err(error) = result.and_then(|()| to.write_all(&[separator])) {
         rt.error = Some(error);
         return 1;
     }
