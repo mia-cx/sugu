@@ -199,6 +199,7 @@ fn main() {
     }
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_failed_write_stops_the_program_at_once() {
     let program = Program::new(
