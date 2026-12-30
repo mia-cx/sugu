@@ -24,7 +24,7 @@ mod map;
 /// Every unit includes these. GCC would silently use a
 /// precompiled copy of the first header, which may be out of date, unless a
 /// declaration comes before it.
-pub const HEADERS: &str = "\
+const HEADERS: &str = "\
 struct sugu_no_precompiled_headers;
 #include <stdbool.h>
 #include <stddef.h>
@@ -32,7 +32,7 @@ struct sugu_no_precompiled_headers;
 ";
 
 /// For the main module and those that print or manage heap storage.
-pub const HOST_HEADERS: &str = "\
+const HOST_HEADERS: &str = "\
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,8 +85,7 @@ pub(crate) fn unit(
     let files = used.has(Services::FILE_READ.with(Services::FILE_WRITE));
     let programs = used.has(Services::PROGRAMS);
     if files || programs || main.is_some_and(|main| opens_folder(&module.functions[&main.name])) {
-        // C11 alone hides what opens a file below a folder.
-        c.push_str("#define _GNU_SOURCE\n#define _DARWIN_C_SOURCE\n");
+        c.push_str(EXTENDED);
     }
     c.push_str(HEADERS);
     let counted = counted
@@ -131,7 +130,7 @@ pub(crate) fn unit(
     if files {
         let _ = writeln!(
             c,
-            "#include <errno.h>\n#include <fcntl.h>\n#include <strings.h>\n#include <sys/stat.h>\n#ifdef __APPLE__\n#include <sys/acl.h>\n#else\n#include <sys/xattr.h>\n#endif\n#define SUGU_LARGEST_FILE {}",
+            "{FILE_HEADERS}#define SUGU_LARGEST_FILE {}",
             crate::interp::LARGEST_FILE
         );
         c.push_str(include_str!("folder.c"));
@@ -278,6 +277,28 @@ static inline {written} sugu_write_file(sugu_str name, sugu_str text, bool overw
     }
     c
 }
+
+/// C11 alone hides what opens a file below a folder. Before the first header.
+pub const EXTENDED: &str = "#define _GNU_SOURCE\n#define _DARWIN_C_SOURCE\n";
+
+/// Every header that generated C can include. An object depends on what they say, which
+/// `EXTENDED` changes.
+pub fn headers() -> String {
+    let more = "#include <locale.h>\n";
+    [HEADERS, HOST_HEADERS, FILE_HEADERS, PROCESS_HEADERS, more].concat()
+}
+
+const FILE_HEADERS: &str = "\
+#include <errno.h>
+#include <fcntl.h>
+#include <strings.h>
+#include <sys/stat.h>
+#ifdef __APPLE__
+#include <sys/acl.h>
+#else
+#include <sys/xattr.h>
+#endif
+";
 
 const PROCESS_HEADERS: &str = "\
 #include <errno.h>
@@ -1670,4 +1691,33 @@ fn string_literal(bytes: &[u8]) -> String {
     }
     literal.push('"');
     literal
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_cache_knows_every_header() {
+        let known = super::headers();
+        let sources = [
+            // Without this test.
+            include_str!("emit_c.rs")
+                .rsplit_once("mod tests")
+                .unwrap()
+                .0,
+            include_str!("float_text.c"),
+            include_str!("folder.c"),
+            include_str!("input.c"),
+            include_str!("line.c"),
+            include_str!("process.c"),
+        ];
+        let mut found = 0;
+        for source in sources {
+            for part in source.split("#include <").skip(1) {
+                let (name, _) = part.split_once('>').unwrap();
+                assert!(known.contains(&format!("#include <{name}>\n")), "{name}");
+                found += 1;
+            }
+        }
+        assert!(found > 20);
+    }
 }

@@ -760,3 +760,101 @@ fn list(file: &Path) -> Vec<u8> {
     bytes.truncate(size.max(0) as usize);
     bytes
 }
+
+#[test]
+fn no_script_writes_into_the_cache_that_sugu_runs() {
+    let program = Program::new("cache");
+    let cache = program.dir.join("caches/sugu");
+    let planted = |folder: &Path| -> Vec<_> {
+        let files = fs::read_dir(folder).unwrap().flatten();
+        let files = files.filter(|entry| entry.path().is_file());
+        files.map(|entry| entry.file_name()).collect()
+    };
+    let run = |write: &str, name: &str| {
+        let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .current_dir(&program.dir)
+            .env("XDG_CACHE_HOME", program.dir.join("caches"))
+            .env("HOME", program.dir.join("home"))
+            .args(["--write", write, "put.sg", name])
+            .output()
+            .unwrap();
+        text(&output.stdout) + &text(&output.stderr)
+    };
+    fs::write(
+        program.dir.join("put.sg"),
+        r#"
+import std::files
+fn main(args: Array<String>) {
+    match files#create(args[0], "planted") {
+        Ok => print("written")
+        Err(reason) => match reason {
+            Disallowed => print("closed")
+            else => print("another reason")
+        }
+    }
+}
+"#,
+    )
+    .unwrap();
+    fs::create_dir_all(cache.join("objects-2/deeper")).unwrap();
+    fs::create_dir_all(cache.join("builds/sugu-1")).unwrap();
+    symlink(program.dir.join("caches"), program.dir.join("link")).unwrap();
+    for (write, name) in [
+        (".", "caches/sugu/x"),
+        (".", "caches/sugu/objects-2/x"),
+        (".", "caches/sugu/objects-2/deeper/x"),
+        (".", "caches/sugu/builds/sugu-1/x"),
+        ("caches", "sugu/objects-2/x"),
+        ("caches/sugu", "x"),
+        ("caches/sugu", "objects-2/x"),
+        ("caches/sugu/objects-2", "x"),
+        ("caches/sugu/objects-2/deeper", "x"),
+        ("link", "sugu/x"),
+        ("link/sugu/objects-2", "x"),
+    ] {
+        assert_eq!(run(write, name), "closed\n", "{write} {name}");
+    }
+    for folder in ["", "objects-2", "objects-2/deeper"] {
+        assert!(planted(&cache.join(folder)).is_empty(), "{folder}");
+    }
+    // Such a folder belongs to a build that has no safe cache.
+    let build = format!("sugu-{}", "0123456789abcdef".repeat(2));
+    fs::create_dir(program.dir.join(&build)).unwrap();
+    assert_eq!(run(".", &format!("{build}/x")), "closed\n");
+    assert_eq!(run(&build, "x"), "closed\n");
+    assert_eq!(run(".", &format!("{}/x", build.to_uppercase())), "closed\n");
+    // The default place stays closed even if this start keeps its cache elsewhere.
+    let default = match cfg!(target_os = "macos") {
+        true => "home/Library/Caches",
+        false => "home/.cache",
+    };
+    let below = format!("{default}/sugu/objects-2");
+    fs::create_dir_all(program.dir.join(&below)).unwrap();
+    assert_eq!(run(".", &format!("{below}/x")), "closed\n");
+    assert_eq!(run(&below, "x"), "closed\n");
+    assert_eq!(run(".", &format!("{default}/x")), "written\n");
+    // Everything beside it stays open.
+    assert_eq!(run(".", "caches/x"), "written\n");
+    assert_eq!(run("caches", "y"), "written\n");
+}
+
+#[test]
+fn reading_works_below_a_folder_that_is_closed() {
+    let program = Program::new("below");
+    let inner = program.dir.join("closed/inner");
+    fs::create_dir_all(&inner).unwrap();
+    fs::write(inner.join("file"), "text").unwrap();
+    fs::write(
+        inner.join("show.sg"),
+        "import std::files\nfn main() {\nmatch files#read(\"file\") {\n\
+         Ok(text) => print(text)\nErr(reason) => print(\"no\")\n}\n}\n",
+    )
+    .unwrap();
+    let script = "chmod 000 .. && \"$0\" --read . show.sg; chmod 700 ..";
+    let output = Command::new("sh")
+        .args(["-c", script, env!("CARGO_BIN_EXE_sugu")])
+        .current_dir(&inner)
+        .output()
+        .unwrap();
+    assert_eq!(text(&output.stdout), "text\n", "{output:?}");
+}

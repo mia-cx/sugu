@@ -21,12 +21,12 @@ pub(super) struct Runtime<'a> {
     wrote: [String; 2],
     pub error: Option<io::Error>,
     pub message: Option<&'static str>,
-    pool: Pool<'a>,
+    pool: Pool,
     free: Vec<usize>,
     arrays: Vec<array::Array>,
     free_arrays: Vec<usize>,
     pub layouts: Vec<super::layout::Layout>,
-    pub stack: super::stack::Stack<'a>,
+    pub stack: super::stack::Stack,
     remaining: Rc<Cell<usize>>,
     #[cfg(test)]
     lines: usize,
@@ -35,15 +35,15 @@ pub(super) struct Runtime<'a> {
 }
 
 #[derive(Default)]
-struct Pool<'a> {
-    literals: Vec<&'a str>,
+struct Pool {
+    literals: Vec<Rc<str>>,
     strings: Vec<Text>,
 }
 
-impl Pool<'_> {
+impl Pool {
     fn get(&self, handle: usize) -> &str {
         if handle <= self.literals.len() {
-            return self.literals[handle - 1];
+            return &self.literals[handle - 1];
         }
         &self.strings[handle - self.literals.len() - 1].value
     }
@@ -85,9 +85,9 @@ impl<'a> Runtime<'a> {
             && self.remaining.get() == DEFAULT_HEAP_LIMIT
     }
 
-    pub fn literals(&mut self, strings: &'a [std::rc::Rc<str>]) -> usize {
+    pub fn literals(&mut self, strings: impl IntoIterator<Item = Rc<str>>) -> usize {
         let first = self.pool.literals.len() + 1;
-        self.pool.literals.extend(strings.iter().map(AsRef::as_ref));
+        self.pool.literals.extend(strings);
         first
     }
 
