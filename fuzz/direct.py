@@ -180,7 +180,9 @@ class Writer:
                 walk(name, f"{text}[{self.element(text)}]", ty[6:-1], writes)
             elif ty in self.maps and (text in self.known or self.random.random() < 0.03):
                 kind, value = self.maps[ty]
-                walk(name, f"{text}[{self.known.get(text) or self.random.choice(KEYS[kind])}]", value, writes)
+                # A key that is there is a rare chance to use what is under it.
+                for _ in range(4 if text in self.known else 1):
+                    walk(name, f"{text}[{self.known.get(text) or self.random.choice(KEYS[kind])}]", value, writes)
 
         for name, has in scope.items():
             if has != "none" and self.root(name) not in self.moved:
