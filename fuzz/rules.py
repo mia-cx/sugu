@@ -17,6 +17,7 @@ An expression is a tuple that starts with its kind:
     ("wrap", case, type, expression) with None instead of an expression for a case without a
                                      value. Results, options and enums share this form.
     ("try", expression)
+    ("leap", expression, word)       `try` with `else break` or `else continue`
     ("call", function, [(parameter, mode, expression or place)], named)
     ("move", name)
     ("list", type, [expression])
@@ -328,6 +329,11 @@ class Writer:
         if depth > 0 and wanted in SUMS and random.random() < 0.4:
             if attempted := self.attempted(scope, wanted, depth - 1):
                 return "try", attempted
+        if depth > 0 and random.random() < (0.12 if self.inside else 0.001):
+            # In a loop, any failure can skip the round, whatever this function returns.
+            wanted = [whole for whole in [*OPTIONS, *RESULTS] if payloads(whole)[0] == ty]
+            if wanted and (attempted := self.attempted(scope, random.choice(wanted), depth - 1)):
+                return "leap", attempted, random.choice(["break", "continue"])
         fitting = [name for name, function in self.functions.items() if function["returns"] == ty]
         if depth > 0 and fitting and chance < 0.38:
             if call := self.call(scope, random.choice(fitting), depth):
@@ -512,7 +518,10 @@ class Writer:
             counter = f"i{self.names}"
             self.names += 1
             first = random.random() < 0.5
+            # A jump can't stand in here, even if a loop is around this one.
+            around, self.inside = self.inside, 0
             test = "less", self.expression(scope, "Int", 1), 200
+            self.inside = around
             body = self.round(scope, returns, depth)
             for name in sorted(self.gone & set(scope)):
                 if random.random() < 0.9:
@@ -612,6 +621,8 @@ class Writer:
             name = random.choice(list(self.functions))
             if call := self.call(scope, name, 2):
                 ty = self.functions[name]["returns"]
+                if ty in SUMS and ty not in ENUMS and self.inside and random.random() < 0.3:
+                    return "call", ("leap", call, random.choice(["break", "continue"]))
                 if ty in SUMS and random.random() < (0.95 if ty in RESULTS else 0.5):
                     if failure(ty) == self.fails and (ty not in ENUMS or random.random() < 0.01):
                         if payloads(ty)[0] is None and random.random() < 0.05:
@@ -863,6 +874,8 @@ def written(e):
             return f"{which}({written(value)})" if value else which + "()" * (which == "Ok")
         case "try", value:
             return f"(try {written(value)})"
+        case "leap", value, word:
+            return f"(try {written(value)} else {word})"
         case "plus", left, right:
             return f"({written(left)} + {written(right)})"
         case "minus", value, n:
@@ -933,6 +946,8 @@ def line(statement):
             return f"{'.'.join(place)} = {written(value)}"
         case "call", ("try", call):
             return f"try {written(call)}"
+        case "call", ("leap", call, word):
+            return f"try {written(call)} else {word}"
         case "call", call:
             return written(call)
         case "return", value:
@@ -999,6 +1014,7 @@ class Rules:
         # For each loop around this point: the variables from before it, what was moved
         # when it began, and what was moved at any `break`.
         self.rounds = []
+        self.testing = False
         self.reached = True
         self.block(body)
 
@@ -1047,6 +1063,10 @@ class Rules:
             case "try", value:
                 got = self.attempt(value, reserved)
                 # `Nothing` can't be used, only a statement of its own can stand here.
+                self.need(got is not None)
+                return got
+            case "leap", value, word:
+                got = self.leap(value, word, reserved)
                 self.need(got is not None)
                 return got
             case "plus", left, right:
@@ -1170,6 +1190,24 @@ class Rules:
         self.need(ty not in ENUMS and failure(ty) == self.fails)
         return payloads(ty)[0]
 
+    def leap(self, value, word, reserved):
+        """The same for `try` with `else break` or `else continue`."""
+        ty = self.value(value, reserved)
+        self.need(ty in OPTIONS or ty in RESULTS)
+        self.need(not self.testing)
+        self.jump(word)
+        return payloads(ty)[0]
+
+    def jump(self, word):
+        """Leaves this round with what is moved by now."""
+        self.need(self.rounds)
+        names, before, broken = self.rounds[-1]
+        moved = {name: at for name, at in self.moved.items() if name in names}
+        if word == "break":
+            broken |= moved if self.reached else {}
+        elif self.reached:
+            self.need(all(name in before for name in moved))
+
     def statement(self, statement):
         match statement:
             case "print", values:
@@ -1177,6 +1215,8 @@ class Rules:
                     self.value(value)
             case "call", ("try", call):
                 self.need(self.attempt(call, ()) not in RESULTS)
+            case "call", ("leap", call, word):
+                self.need(self.leap(call, word, ()) not in RESULTS)
             case "call", call:
                 self.need(self.value(call) not in RESULTS)
             case ("match" | "look") as kind, subject, ty, arms:
@@ -1230,13 +1270,7 @@ class Rules:
                 self.value(value)
                 return True
             case ("break" | "continue") as word,:
-                self.need(self.rounds)
-                names, before, broken = self.rounds[-1]
-                moved = {name: at for name, at in self.moved.items() if name in names}
-                if word == "break":
-                    broken |= moved if self.reached else {}
-                elif self.reached:
-                    self.need(all(name in before for name in moved))
+                self.jump(word)
                 return True
             case "if", condition, yes, no:
                 self.value(condition)
@@ -1252,7 +1286,9 @@ class Rules:
                 return first and second
             case "while", _, _, _, test, body:
                 before = dict(self.moved)
+                self.testing = True
                 self.value(test)
+                self.testing = False
                 self.round(body, before, dict(self.moved))
             case "each", name, mode, array, body:
                 self.reach(array, ())
@@ -1361,6 +1397,11 @@ class Machine:
                 (which, payload), = self.value(value, scope).items()
                 if which in ("Err", "None"):
                     raise Failed({which: payload})
+                return payload
+            case "leap", value, word:
+                (which, payload), = self.value(value, scope).items()
+                if which in ("Err", "None"):
+                    raise Left(word)
                 return payload
             case "plus", left, right:
                 return self.short(self.value(left, scope) + self.value(right, scope))

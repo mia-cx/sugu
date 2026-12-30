@@ -136,10 +136,7 @@ pub enum Stmt {
         services: Vec<((String, Span), Arg)>,
         body: Vec<Stmt>,
     },
-    /// Leaves the innermost loop.
-    Break(Span),
-    /// Goes on with the next round of the innermost loop.
-    Continue(Span),
+    Jump(Jump),
     Return {
         span: Span,
         value: Option<Expr>,
@@ -174,10 +171,20 @@ impl Expr {
     }
 }
 
-/// `else reason => Err(…)` after a `try`: what the function returns if it fails.
-pub struct Instead {
-    pub reason: Option<(String, Span)>,
-    pub value: Expr,
+/// A loop jump, on its own or after `try … else`.
+#[derive(Clone, Copy)]
+pub enum Jump {
+    Break(Span),
+    Continue(Span),
+}
+
+/// What to do if a `try` fails.
+pub enum Instead {
+    Return {
+        reason: Option<(String, Span)>,
+        value: Expr,
+    },
+    Jump(Jump),
 }
 
 /// What a `for` loop runs over.

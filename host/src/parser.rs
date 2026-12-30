@@ -1,8 +1,8 @@
 //! Recursive-descent parser. Stops at the first syntax error.
 
 use crate::ast::{
-    Arg, Arm, BinOp, Callee, Expr, ExprKind, File, FnDecl, Import, Instead, Over, Param, Stmt,
-    TypeDecl, TypeName,
+    Arg, Arm, BinOp, Callee, Expr, ExprKind, File, FnDecl, Import, Instead, Jump, Over, Param,
+    Stmt, TypeDecl, TypeName,
 };
 use crate::diag::{Code, Diagnostic, Span};
 use crate::ir::Mode;
@@ -35,6 +35,7 @@ struct Parser {
     tokens: Vec<Token>,
     pos: usize,
     depth: u32,
+    in_while_condition: bool,
     /// Complete before the first function, so every later name can be checked
     /// against it.
     imports: Vec<Import>,
@@ -56,6 +57,7 @@ impl Parser {
             tokens,
             pos: 0,
             depth: 0,
+            in_while_condition: false,
             imports: Vec::new(),
         }
     }
@@ -487,7 +489,9 @@ impl Parser {
             Tok::Ident(_) if self.names_block("provide") => self.provide_stmt(),
             Tok::While => {
                 self.bump();
+                self.in_while_condition = true;
                 let cond = self.expr()?;
+                self.in_while_condition = false;
                 let body = self.block()?;
                 Ok(Stmt::While { cond, body })
             }
@@ -515,16 +519,7 @@ impl Parser {
                     body: self.block()?,
                 })
             }
-            Tok::Break | Tok::Continue => {
-                let span = self.span();
-                let leaves = *self.peek() == Tok::Break;
-                self.bump();
-                Ok(if leaves {
-                    Stmt::Break(span)
-                } else {
-                    Stmt::Continue(span)
-                })
-            }
+            Tok::Break | Tok::Continue => Ok(Stmt::Jump(self.jump())),
             Tok::Return => {
                 let span = self.span();
                 self.bump();
@@ -734,7 +729,18 @@ impl Parser {
         self.node(expr.kind, expr.span)
     }
 
-    /// What a function returns if its `try` fails.
+    fn jump(&mut self) -> Jump {
+        let span = self.span();
+        let jump = match self.peek() {
+            Tok::Break => Jump::Break(span),
+            Tok::Continue => Jump::Continue(span),
+            _ => unreachable!(),
+        };
+        self.bump();
+        jump
+    }
+
+    /// What to do if a `try` fails.
     fn instead(&mut self) -> PResult<Instead> {
         self.bump();
         let reason = match (self.peek().clone(), self.peek_at(1)) {
@@ -746,6 +752,21 @@ impl Parser {
             }
             _ => None,
         };
+        if matches!(self.peek(), Tok::Break | Tok::Continue) {
+            if self.in_while_condition {
+                return Err(self.error(
+                    Code::MisplacedElse,
+                    "a `while` condition cannot jump. Take the value in the loop body and use `break` or `continue` there",
+                ));
+            }
+            if reason.is_some() {
+                return Err(self.error(
+                    Code::MisplacedElse,
+                    "write `else break` or `else continue` without an error name. Use `match` to handle the error",
+                ));
+            }
+            return Ok(Instead::Jump(self.jump()));
+        }
         let at = self.span();
         let value = self.expr()?;
         let fails = match &value.kind {
@@ -754,7 +775,7 @@ impl Parser {
             _ => false,
         };
         if fails {
-            return Ok(Instead { reason, value });
+            return Ok(Instead::Return { reason, value });
         }
         Err(error_at(
             Code::MisplacedElse,
@@ -1148,13 +1169,13 @@ impl Parser {
             ExprKind::Case { value, .. } => value
                 .as_ref()
                 .map_or((0, false), |v| (v.height + 1, v.may_write)),
-            ExprKind::Try(operand, instead) => {
-                let instead = instead.as_ref().map(|instead| &instead.value);
-                (
-                    operand.height.max(instead.map_or(0, |v| v.height)) + 1,
-                    operand.may_write || instead.is_some_and(|v| v.may_write),
-                )
-            }
+            ExprKind::Try(operand, instead) => match instead.as_deref() {
+                Some(Instead::Return { value, .. }) => (
+                    operand.height.max(value.height) + 1,
+                    operand.may_write || value.may_write,
+                ),
+                _ => (operand.height + 1, operand.may_write),
+            },
             ExprKind::Field(operand, _) | ExprKind::Neg(operand) | ExprKind::Not(operand) => {
                 (operand.height + 1, operand.may_write)
             }
