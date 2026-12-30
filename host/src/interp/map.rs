@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use super::{Slots, Trap, Value, consume, copying, int, panic, price, read, slot_mut, spend, text};
 use crate::diag::Span;
-use crate::ir::{LocalId, MapOp, PANIC_KEY, PANIC_MEMORY, Place};
+use crate::ir::{LocalId, MapOp, Operand, PANIC_KEY, PANIC_MEMORY, Place};
 
 const NONE: u32 = u32::MAX;
 /// An AVL tree of 2^31 entries is at most this high.
@@ -135,9 +135,15 @@ pub(super) fn evaluate(
             if found.is_none() {
                 copying(slots, [&fallback], fuel)?;
             }
-            // An owned fallback ends here, also when nothing needs it.
-            let fallback = consume(locals, base, strings, fallback);
-            found.unwrap_or(fallback)
+            match found {
+                // An owned fallback ends here, also when nothing needs it.
+                Some(value) if matches!(fallback, Operand::Take(_)) => {
+                    consume(locals, base, strings, fallback);
+                    value
+                }
+                Some(value) => value,
+                None => consume(locals, base, strings, fallback),
+            }
         }
         MapOp::Index(key) => {
             let at = map.find(&given(key), fuel)?;
@@ -377,7 +383,6 @@ impl Map {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ir::Operand;
 
     const SPAN: Span = Span { line: 1, col: 1 };
 
