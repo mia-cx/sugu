@@ -1,9 +1,10 @@
 name: Mac
 
-# Macs are scarce and cost the most. A pull request gets one from Blacksmith once its final
-# commit is approved: the label `mac` starts it. After another commit, take the label off and
-# put it on again. Work on macOS or Apple silicon itself can ask for it early. The nightly run
-# on main can wait for one of GitHub's.
+# Macs are scarce and cost the most. A pull request gets one once its final commit is approved:
+# the label `mac` starts it. After another commit, take the label off and put it on again. Work
+# on macOS or Apple silicon itself can ask for it early. The repository's variable MAC_RUNNER
+# names the Mac for that, such as `blacksmith-6vcpu-macos-15`. Without it, and at night, it is
+# one of GitHub's.
 on:
   pull_request:
     types: [labeled]
@@ -18,7 +19,7 @@ jobs:
   mac:
     name: Direct (macos)
     if: github.event_name != 'pull_request' || github.event.label.name == 'mac'
-    runs-on: ${{ github.event_name == 'pull_request' && 'blacksmith-6vcpu-macos-15' || 'macos-15' }}
+    runs-on: ${{ github.event_name == 'pull_request' && vars.MAC_RUNNER || 'macos-15' }}
     timeout-minutes: 15
     # Down here, because another label starts this workflow too, and then skips the job.
     concurrency:
