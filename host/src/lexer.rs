@@ -239,6 +239,13 @@ impl Lexer {
         Some(text.trim_end().into())
     }
 
+    /// Whether nothing but blanks stands on this line from there on.
+    fn ends_line(&self, ahead: usize) -> bool {
+        let rest = self.chars.get(self.pos + ahead..).unwrap_or_default();
+        let mut rest = rest.iter().skip_while(|c| matches!(c, ' ' | '\t' | '\r'));
+        matches!(rest.next(), None | Some('\n'))
+    }
+
     fn punct(&mut self, c: char, span: Span) -> Tok {
         let next = self.peek(1);
         let (tok, len) = match (c, next) {
@@ -266,7 +273,7 @@ impl Lexer {
                     "write `x += 1` instead of `x++`",
                 );
             }
-            ('-', Some('-')) if self.peek(2).is_none_or(char::is_whitespace) => {
+            ('-', Some('-')) if self.ends_line(2) => {
                 return invalid(
                     Code::UnexpectedToken,
                     span,

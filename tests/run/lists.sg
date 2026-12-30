@@ -14,6 +14,15 @@ enum Color {
     Green
 }
 
+// The names that the list functions use for themselves are free.
+struct insert {
+    merge: Int
+}
+
+fn flip(n: Int) -> Int {
+    return n
+}
+
 fn price(row: &Row) -> Float {
     return row.inner.price
 }
@@ -95,6 +104,13 @@ fn main() {
     // By two fields: the less important one first.
     Array#sortBy(&mut rows, by: .inner.name)
     print(rows[0].inner.name, rows[0].inner.price, rows[499].inner.name, rows[499].inner.price)
+
+    let own: Array<insert> = []
+    for i in 0..20 {
+        Array#push(&mut own, insert(merge: flip(20 - i)))
+    }
+    Array#sortBy(&mut own, by: .merge)
+    print(own[0].merge, own[19].merge)
 
     let groups = [[3, 1, 2], [9, 8]]
     Array#sort(&mut groups[0])
