@@ -1,0 +1,4 @@
+status 101
+--- stderr
+panic: index out of range
+  at {program}:8:20

@@ -83,6 +83,7 @@ impl Checker<'_> {
 
     fn stmt(&self, stmt: &Stmt, loop_depth: u32) -> Result<(), String> {
         match stmt {
+            Stmt::CheckBorrow(place) => self.place(place).map(|_| ()),
             Stmt::CompareArray { values, ty, .. } => {
                 if !matches!(ty, Ty::Array(_))
                     || self.program.hosts.len() <= crate::lower::EXPECT_LENGTH
@@ -121,7 +122,7 @@ impl Checker<'_> {
                 if *dst == place.root {
                     return Err("replace result aliases its slot".into());
                 }
-                let ty = self.borrowed(place)?;
+                let ty = self.place(place)?;
                 expect(ty.clone(), self.operand(*next)?, "replacement")?;
                 expect(ty, self.local(*dst)?, "old value")
             }
@@ -184,19 +185,8 @@ impl Checker<'_> {
         Ok(ty)
     }
 
-    fn borrowed(&self, place: &Place) -> Result<Ty, String> {
-        if place
-            .path
-            .iter()
-            .any(|step| matches!(step, Step::Index(..)))
-        {
-            return Err("cannot borrow an array element".into());
-        }
-        self.place(place)
-    }
-
     fn item(&self, place: &Place) -> Result<Ty, String> {
-        match self.borrowed(place)? {
+        match self.place(place)? {
             Ty::Array(item) => Ok((*item).clone()),
             _ => Err("expected array".into()),
         }
@@ -206,6 +196,13 @@ impl Checker<'_> {
         match rvalue {
             Rvalue::EmptyArray(item, _) => Ok(Ty::Array(item.clone().into())),
             Rvalue::Len(place) => self.item(place).map(|_| Ty::Int),
+            Rvalue::CopyArray { place, .. } => {
+                let item = self.item(place)?;
+                if item.move_only() {
+                    return Err("copy of a move-only element".into());
+                }
+                Ok(Ty::Array(item.into()))
+            }
             Rvalue::Remove { place, index, .. } => {
                 self.writable(place.root)?;
                 expect(Ty::Int, self.operand(*index)?, "removed index")?;
@@ -340,7 +337,7 @@ impl Checker<'_> {
                         }
                     }
                     (
-                        self.borrowed(place)?,
+                        self.place(place)?,
                         if *mutable { Mode::Mut } else { Mode::Read },
                     )
                 }
@@ -408,7 +405,8 @@ fn returns(stmts: &[Stmt]) -> bool {
             else_body,
             ..
         } => returns(then_body) && returns(else_body),
-        Stmt::CompareArray { .. }
+        Stmt::CheckBorrow(_)
+        | Stmt::CompareArray { .. }
         | Stmt::Push { .. }
         | Stmt::Drop(_)
         | Stmt::Assign { .. }
