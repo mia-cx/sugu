@@ -340,6 +340,7 @@ pub(super) fn lower(
         source: include_str!("decode.sg").into(),
         ..Readers::default()
     };
+    let mut entries = Vec::new();
     for request in requests {
         let target = &request.types[0].1;
         let Reader { name, read, blank } = readers
@@ -347,8 +348,7 @@ pub(super) fn lower(
             .map_err(|m| Diagnostic::new(Code::TypeMismatch, request.at, m))?;
         // The leading zero that hides a function is added after parsing.
         let entry = &built_in_name(&request)[1..];
-        writeln!(
-            readers.source,
+        let source = format!(
             r#"
 fn {entry}(source: String) -> Result<{name}, Error> {{
     let c = Cursor(source: source, at: 0, syntax: None)
@@ -365,18 +365,23 @@ fn {entry}(source: String) -> Result<{name}, Error> {{
 }}
 "#,
             take(target)
-        )
-        .unwrap();
+        );
+        entries.push((source, request.at));
     }
-    let parse = |source: &str| {
+    let parse = |source: &str, at: Span| {
         let mut tokens = crate::lexer::lex(source);
         for token in &mut tokens {
-            token.span = first.at;
+            token.span = at;
         }
         crate::parser::parse(tokens).map_err(|e| *e)
     };
-    let mut file = parse(&readers.source)?;
-    let json = parse(crate::library::source("std::json").unwrap())?;
+    // No single call is the place of what they share. See `ir::Function::stands_for_readers`.
+    let shared = Span { line: 0, col: 0 };
+    let mut file = parse(&readers.source, shared)?;
+    for (source, at) in entries {
+        file.functions.extend(parse(&source, at)?.functions);
+    }
+    let json = parse(crate::library::source("std::json").unwrap(), shared)?;
     file.functions
         .extend(json.functions.into_iter().filter(|f| {
             matches!(
@@ -407,11 +412,10 @@ fn {entry}(source: String) -> Result<{name}, Error> {{
     }
     let mut types = Types::new(scope.path.clone(), &file, false, &[], interfaces)
         .map_err(|mut ds| ds.remove(0))?;
-    types.local = types
-        .local
-        .into_iter()
-        .map(|(name, d)| (name[1..].into(), d))
-        .collect();
+    // A loop, because `collect` would bring 6 KB of code to sort these few names.
+    for (name, d) in std::mem::take(&mut types.local) {
+        types.local.insert(name[1..].into(), d);
+    }
     let (module, interface) = interfaces.get_key_value("std::json").unwrap();
     types.bind("json", module, interface);
     for export in &interface.as_ref().unwrap().types {
@@ -440,7 +444,8 @@ fn {entry}(source: String) -> Result<{name}, Error> {{
         let sig = hidden.functions[decl.name.as_str()].as_ref().unwrap();
         let mut lower = FnLower::new(&hidden, decl, sig, strings, built_ins, false);
         lower.built_in = Some(first.clone());
-        let (function, _) = lower.finish(decl).map_err(fail)?;
+        let (mut function, _) = lower.finish(decl).map_err(fail)?;
+        function.stands_for_readers = function.origin.line != 0;
         functions.insert(format!("0{}", decl.name).into(), function);
     }
     Ok(())

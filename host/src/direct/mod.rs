@@ -185,8 +185,8 @@ pub fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<Outcome,
     let leaked = !runtime.all_released(memory);
     let result = if let Some(error) = runtime.error {
         Err((entry.module.clone(), Trap::Output(error)))
-    } else if let Some(id) = status.checked_sub(1) {
-        let (module, span, message) = image.traps[id].clone();
+    } else if status != 0 {
+        let (module, span, message) = runtime.trap(&image.traps, status);
         // A helper can report a more specific error than the allocation at this site.
         let message = runtime.message.unwrap_or(message);
         Err((module, Trap::Panic { message, span }))
@@ -335,6 +335,12 @@ impl Object {
             f,
             locals,
         };
+        if f.stands_for_readers {
+            // Only its place matters. The message comes from what stopped the reader.
+            body.code.reference(Reference::Trap(f.origin, PANIC_MEMORY));
+            body.code.argument(1);
+            body.code.helper(Helper::Site);
+        }
         body.statements(&f.body, None)?;
         body.code.constant(0);
         if !body.exhausted.is_empty() {
