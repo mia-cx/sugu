@@ -246,7 +246,7 @@ pub fn module(
     let mut done = 0;
     while done < built_ins.len() {
         let function = lower_built_in(&scope, done, &mut strings, &mut built_ins);
-        functions.insert(built_in_name(&built_ins[done].0, done), function);
+        functions.insert(built_in_name(&built_ins[done], done), function);
         done += 1;
     }
     Ok(Module {
@@ -590,15 +590,15 @@ fn indexed(ty: Ty, span: Span) -> LResult<Ty> {
     }
 }
 
-/// A function of `lists.sg` for the types of one use.
+/// A function of `lists.sg` for one call.
 #[derive(Clone, PartialEq)]
 struct BuiltIn {
     name: String,
     types: Vec<(&'static str, Ty)>,
     /// The field that `sortBy` looks at.
     key: String,
-    /// One that can panic belongs to a single call, and says where that is.
-    only: Option<Span>,
+    /// Where the call stands, for whatever goes wrong in it.
+    at: Span,
 }
 
 const LISTS: &str = include_str!("lists.sg");
@@ -613,13 +613,13 @@ pub(crate) fn built_in(name: &str) -> bool {
 }
 
 /// Which one of them this is, a new one if there is none like it yet.
-fn request(built_ins: &mut Vec<(BuiltIn, Span)>, function: BuiltIn, at: Span) -> Rc<str> {
-    let index = built_ins.iter().position(|(known, _)| *known == function);
+fn request(built_ins: &mut Vec<BuiltIn>, function: BuiltIn) -> Rc<str> {
+    let index = built_ins.iter().position(|known| *known == function);
     let index = index.unwrap_or_else(|| {
-        built_ins.push((function, at));
+        built_ins.push(function);
         built_ins.len() - 1
     });
-    built_in_name(&built_ins[index].0, index)
+    built_in_name(&built_ins[index], index)
 }
 
 /// Lowers a function of `lists.sg` as if this module had written it for its own types.
@@ -627,9 +627,9 @@ fn lower_built_in(
     scope: &Scope,
     index: usize,
     strings: &mut Vec<Rc<str>>,
-    built_ins: &mut Vec<(BuiltIn, Span)>,
+    built_ins: &mut Vec<BuiltIn>,
 ) -> Function {
-    let (function, at) = built_ins[index].clone();
+    let function = built_ins[index].clone();
     let zero = match &function.types[..] {
         [(_, Ty::Float)] => "0.0",
         _ => "0",
@@ -640,9 +640,8 @@ fn lower_built_in(
         source = source.replace("KEY", &function.key);
     }
     let mut tokens = crate::lexer::lex(&source);
-    // Whatever goes wrong in it went wrong at the call.
     for token in &mut tokens {
-        token.span = at;
+        token.span = function.at;
     }
     let file = crate::parser::parse(tokens).expect("`lists.sg` parses");
     let mut types = scope.types.clone();
@@ -666,7 +665,7 @@ fn lower_built_in(
     let sig = scope.functions[function.name.as_str()].as_ref();
     let sig = sig.expect("its types are given");
     let mut lower = FnLower::new(&scope, decl, sig, strings, built_ins, false);
-    lower.built_in = Some((function, at));
+    lower.built_in = Some(function);
     match lower.finish(decl) {
         Ok((function, _)) => function,
         Err(error) => unreachable!("`lists.sg` fits these types: {error:?}"),
@@ -678,7 +677,7 @@ fn lower_function(
     decl: &FnDecl,
     sig: &Signature,
     strings: &mut Vec<Rc<str>>,
-    built_ins: &mut Vec<(BuiltIn, Span)>,
+    built_ins: &mut Vec<BuiltIn>,
     test: bool,
 ) -> LResult<(Function, Vec<Use>)> {
     if test && !checks_something(&decl.body) {
@@ -870,9 +869,9 @@ struct FnLower<'a> {
     sig: &'a Signature,
     strings: &'a mut Vec<Rc<str>>,
     /// The functions of `lists.sg` that this module needs, and where first.
-    built_ins: &'a mut Vec<(BuiltIn, Span)>,
+    built_ins: &'a mut Vec<BuiltIn>,
     /// Set while lowering one of them.
-    built_in: Option<(BuiltIn, Span)>,
+    built_in: Option<BuiltIn>,
     callees: Vec<Symbol>,
     uses: Vec<Use>,
     /// What `provide` blocks around the current statement give.
@@ -901,7 +900,7 @@ impl<'a> FnLower<'a> {
         decl: &'a FnDecl,
         sig: &'a Signature,
         strings: &'a mut Vec<Rc<str>>,
-        built_ins: &'a mut Vec<(BuiltIn, Span)>,
+        built_ins: &'a mut Vec<BuiltIn>,
         test: bool,
     ) -> Self {
         Self {
@@ -2321,14 +2320,14 @@ impl<'a> FnLower<'a> {
                 return Ok((Callee::Host(id), &export.signature));
             }
             (path, Rc::from(name), &export.signature)
-        } else if let Some((function, at)) = &self.built_in {
-            // One of them calls another for the same types.
+        } else if let Some(function) = &self.built_in {
+            // One of them calls another for the same call and types.
             let function = BuiltIn {
                 name: name.into(),
                 ..function.clone()
             };
             let sig = self.scope.functions[name].as_ref().ok_or(None)?;
-            let name = request(self.built_ins, function, *at);
+            let name = request(self.built_ins, function);
             (self.scope.path, name, sig)
         } else if let Some((name, sig)) = self.scope.functions.get_key_value(name) {
             self.uses.push(Use {
@@ -2848,7 +2847,7 @@ impl<'a> FnLower<'a> {
                 name: "keys".into(),
                 types: vec![("K", types.key.clone()), ("V", types.value.clone())],
                 key: String::new(),
-                only: Some(span),
+                at: span,
             };
             let params = [("map".to_string(), ty.clone())];
             let ret = Ty::Array(types.key.clone().into());
@@ -3069,7 +3068,7 @@ impl<'a> FnLower<'a> {
             name: name.into(),
             types: vec![("T", item.clone())],
             key,
-            only: (name == "sum").then_some(span),
+            at: span,
         };
         let modes = &[mode, Mode::Value][..params.len()];
         self.call_built_in(callee, function, (&params, modes, ret), &args, span, out)
@@ -3117,7 +3116,7 @@ impl<'a> FnLower<'a> {
         out: &mut Vec<Stmt>,
     ) -> LResult<Option<(Rvalue, Ty)>> {
         let args = self.arguments(callee, params, modes, args.iter().copied(), span, out)?;
-        let name = request(self.built_ins, function, span);
+        let name = request(self.built_ins, function);
         let index = self.callees.len();
         self.callees.push(Symbol {
             module: self.scope.path.clone(),
