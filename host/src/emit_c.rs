@@ -292,7 +292,7 @@ fn entry(prefix: &str, name: &str, main: &Function) -> String {
     let mut c = String::new();
     let reads_files = opens_folder(main);
     if reads_files {
-        c.push_str("#include <fcntl.h>\nint sugu_folder;\n");
+        c.push_str("#include <fcntl.h>\nextern int sugu_folder;\n");
     }
     c.push_str("\nint main(int argc, char **argv) {\n");
     c.push_str("    uint32_t depth = sugu_start();\n");

@@ -170,7 +170,7 @@ fn only_regular_files_of_a_limited_size_are_read() {
 
     let closed = program.inside("closed");
     fs::write(&closed, "closed").unwrap();
-    fs::set_permissions(&closed, fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
     // The administrator may read everything.
     if File::open(&closed).is_err() {
         assert_eq!(program.read(&["closed"]), "Failed\n");

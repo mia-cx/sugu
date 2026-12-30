@@ -1,5 +1,6 @@
-/* The folder that the program was started in. The main module opens it once. */
-extern int sugu_folder;
+/* The folder that the program was started in. The main module opens it once, if anything
+   that it calls reads files. */
+int sugu_folder = -1;
 
 /* Opens each part from the one before it and never follows a link. A result other than
    zero is a number that std::files knows. */

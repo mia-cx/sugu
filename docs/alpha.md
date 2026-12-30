@@ -14,6 +14,8 @@ sugu check [--json] PATH        check a program; print nothing on success
                                 (--no-cache checks every module again)
 sugu run PATH [ARGUMENT]...     check, then interpret the program
 sugu PATH [ARGUMENT]...         the same, when PATH ends in .sg or has a slash
+sugu --read FOLDER PATH ...     the same, and let it read the files in FOLDER
+                                (also after `run`)
 sugu test [--json] PATH         run the tests in a file or package
 sugu test --faults [--json] PATH
                                 plant faults and list those that no test notices
@@ -758,7 +760,8 @@ type      = [ IDENT "::" ] IDENT | "Array" "<" type ">" | "Result" "<" type "," 
 
 block     = "{" { stmt END } "}" ;          (* END: a statement-ending newline, or before "}" *)
 stmt      = let | assign | if | while | for | match | provide | return | "break" | "continue" | expr ;
-provide   = "provide" "{" IDENT "=" expr "}" block ;        (* only in tests *)
+provide   = "provide" "{" given { "," given } [ "," ] "}" block ;  (* only in tests *)
+given     = IDENT "=" [ "&" ] expr ;
 match     = "match" [ "&" ] expr "{" arm END { arm END } "}" ;
 arm       = ( IDENT [ "(" IDENT ")" ] | "None" | "else" ) "=>" ( stmt | block ) ;
 let       = "let" IDENT [ ":" type ] "=" expr ;
@@ -906,7 +909,7 @@ fn main() {
 - `sugu interface std` prints everything the library offers, and `sugu interface std::math`
   one module of it.
 - `std::math` has `min`, `max`, `clamp` and `abs`.
-- `std::input` has [`line`](#reading-lines).
+- `std::input` has [`line`](#reading-lines), and `std::files` has [`read`](#reading-a-file).
 - `std::text` has `startsWith`, `endsWith`, `contains`, `find`, `findFrom`, `split`,
   `lines`, `trim`, `replaceAll` and `parseInt`. They compare exact bytes, like `==`.
 - No package can have a module called `std`, or a folder of that name with `.sg` files.
@@ -990,8 +993,8 @@ end, every further call gives `None`.
 
 #### What a function needs
 
-A service is something outside the program that a function uses. `Input` is the only one so
-far.
+A service is something outside the program that a function uses. There are two so far:
+`Input`, and `FileRead` for [files](#files).
 
 - `needs {Input}` after the result says that a function uses it, also through the functions
   it calls. `input#line` is declared as `fn line() -> Option<String> needs {Input}`.
@@ -1013,13 +1016,12 @@ far.
   block, as if it were the whole standard input. The text is evaluated once, before the
   block. What isn't read is dropped at the end, and an inner `provide` replaces an outer one
   until its own end. `provide` can only stand in a test.
-- A test that uses input outside `provide` is an error, so no test waits for a terminal.
+- A test that uses a service outside `provide` is an error, so no test waits for a terminal
+  or depends on files.
 - Under `--no-alloc`, `input#line()` and a `main` with arguments are refused, because the
   line and the array need storage.
 
-### Files (planned)
-
-The compiler still rejects `std::files`, the service `FileRead` and the option `--read`.
+### Files
 
 A program can read files in one folder that it was allowed to use. This one lists the
 errors that are in the second log and not in the first.

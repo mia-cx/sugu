@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use sugu::{CallError, CompileError, RegisterError, Runtime, Span, Value};
+use sugu::{CallError, CompileError, FileError, RegisterError, Runtime, Span, Value};
 
 fn int(n: i32) -> Option<Value> {
     Some(Value::Int(n))
@@ -977,5 +977,47 @@ fn a_long_line_stops_at_the_heap_limit() {
     // Without the limit, this line would never end.
     runtime.set_input(std::io::repeat(b'x'));
     let error = runtime.call(&script, "go", &[]).unwrap_err();
+    assert!(error.to_string().contains("out of memory"), "{error}");
+}
+
+#[test]
+fn a_host_gives_files_after_the_rules_for_names() {
+    use std::{cell::RefCell, rc::Rc};
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            "import std::files\nfn go(name: String) -> String {\nmatch files#read(name) {\nOk(text) => return text\nErr(reason) => match reason {\nDisallowed => return \"disallowed\"\nMissing => return \"missing\"\nTooLarge => return \"too large\"\nelse => return \"else\"\n}\n}\n}",
+        )
+        .unwrap();
+    let refused = runtime.call(&script, "go", &["a".into()]).unwrap_err();
+    assert!(matches!(&refused, CallError::MissingService { service, .. } if service == "FileRead"));
+
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = asked.clone();
+    runtime.set_files(move |name| {
+        log.borrow_mut().push(name.to_string());
+        match name {
+            "a/b" => Ok("text".into()),
+            "large" => Ok("x".repeat((64 << 20) + 1)),
+            _ => Err(FileError::Missing),
+        }
+    });
+    for (name, answer) in [
+        ("a/b", "text"),
+        ("large", "too large"),
+        ("none", "missing"),
+        ("../a", "disallowed"),
+        ("a\0", "disallowed"),
+        ("", "disallowed"),
+    ] {
+        let found = runtime.call(&script, "go", &[name.into()]).unwrap();
+        assert_eq!(found, Some(answer.into()), "{name:?}");
+    }
+    // The host never hears of a name that isn't allowed.
+    assert_eq!(*asked.borrow(), ["a/b", "large", "none"]);
+
+    // The text counts like a line of input.
+    runtime.set_heap_limit(4 + 95);
+    let error = runtime.call(&script, "go", &["a/b".into()]).unwrap_err();
     assert!(error.to_string().contains("out of memory"), "{error}");
 }

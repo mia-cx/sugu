@@ -43,6 +43,7 @@ successful call afterwards. Run it from `host/` with
 | `runtime.call(&script, name, &args)` | Calls a script function; returns `Option<Value>` or `CallError`. |
 | `runtime.set_fuel(n)` | Sets the fuel each later call starts with. |
 | `runtime.set_heap_limit(bytes)` | Sets the shared budget for arrays, maps and computed text for each later call. |
+| `runtime.set_files(read)` | Offers files to later calls. `read` gets a name that follows the [rules](alpha.md#reading-a-file) and gives the text or a `FileError`. `sugu::Folder` reads in one folder on disk. |
 | `runtime.take_output()` | Returns and clears the text `print` has written. |
 | `runtime.take_errors()` | The same for `printError`. |
 
@@ -95,7 +96,7 @@ when there is one certain edit. `CompileError::Internal` reports a compiler bug.
 | `UnknownFunction` | The script has no function by that name. | No |
 | `Arguments` | Wrong argument count or types, a string over 2,147,483,647 bytes, or a non-scalar result. | No |
 | `ForeignScript` | Another runtime compiled the script. | No |
-| `MissingService` | The function [needs input](alpha.md#what-a-function-needs), itself or through what it calls, and the host set none. | No |
+| `MissingService` | The function [needs input or files](alpha.md#what-a-function-needs), itself or through what it calls, and the host set none. | No |
 | `Panic { message, span, module }` | `integer overflow`, `division by zero`, `index out of range`, `slice out of range`, `slice splits a character`, `call depth limit exceeded`, `out of memory`, `out of stack space` or `cannot read input`. | Yes |
 | `OutOfFuel` | The call used up its fuel. | Yes |
 | `Host { function, message, span }` | A host function returned `Err`. | Yes |
@@ -134,7 +135,7 @@ fuel bounds how many lines one call can print.
   of equal length costs the same for one string. Joining a list also costs
   one unit per part, even for empty parts. Host callbacks that return a
   string over 2,147,483,647 bytes fail with `CallError::Host`.
-- **Heap storage** counts each non-empty computed string and each line of input once
+- **Heap storage** counts each non-empty computed string, each line of input and the text of each file once
   until the last copy goes away. A line that is too long stops while it is read. It costs its UTF-8 length plus 96 bytes for the
   buffer and reference counts. Empty, literal and host-provided strings
   use no heap budget.
@@ -166,8 +167,8 @@ a host that catches the panic can keep using it. Callbacks cannot call back
 into the runtime, since `call` holds it mutably.
 
 Scripts can affect the world only through registered host functions, the output
-buffers and the reader given to `set_input`. That reader is trusted like a callback: it
-runs on the calling thread and may block, and fuel doesn't count the wait. A failure to
+buffers, the reader given to `set_input` and the function given to `set_files`. Both are
+trusted like a callback: they run on the calling thread and may block, and fuel doesn't count the wait. A failure to
 read is a `Panic` with `cannot read input`. The runtime does not limit total process memory or wall-clock time and gives no
 process isolation, so do not treat it as a security boundary.
 
