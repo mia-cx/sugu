@@ -236,7 +236,9 @@ pub fn module(
         }
     }
     let main = scope.functions.get("main").and_then(Option::as_ref);
-    if let Some(main) = main.filter(|main| require_main && complete && may_fail(main)) {
+    if let Some(main) =
+        main.filter(|main| require_main && complete && starts_program(main) && may_fail(main))
+    {
         let span = decls
             .iter()
             .find(|f| f.name == "main")

@@ -161,7 +161,7 @@ codes! {
     UnsupportedFeature "unsupported-feature" "This version of Sugu doesn't have the feature yet."
     WordOperator "word-operator" "Logic is written with the words `and`, `or` and `not`."
     Semicolon "semicolon" "A newline ends a statement. Remove the semicolon."
-    MisplacedElse "misplaced-else" "`else` goes on the same line as the `}` before it."
+    MisplacedElse "misplaced-else" "`else` goes on the same line as the `}` before it. After a `try`, it is followed by `Err(...)` or `None`, and both stand in parentheses inside a larger expression."
     ChainedComparison "chained-comparison" "`a < b < c` isn't allowed. Write `a < b and b < c`."
     NestingTooDeep "nesting-too-deep" "Blocks and expressions can nest 200 levels. Split the code into functions or variables."
     StrayDocs "stray-docs" "`///` documents the declaration below it. Use `//` for other comments."
@@ -181,7 +181,7 @@ codes! {
     NeedsPackage "needs-package" "In a single file, only modules of the standard library can be imported, such as `std::math`. For anything else, and for exports, make a folder with `main.sg` and pass that."
 
     MissingMain "missing-main" "A program needs `fn main()`."
-    InvalidMain "invalid-main" "`main` takes nothing or one `Array<String>`, and returns nothing or an Int."
+    InvalidMain "invalid-main" "`main` takes nothing or one `Array<String>`, and returns nothing, an Int or a `Result<Nothing, String>`."
     DuplicateName "duplicate-name" "The name is already taken here. Choose another."
     UnknownVariable "unknown-variable" "No variable with this name is visible here."
     UnknownFunction "unknown-function" "This file has no function with this name."
