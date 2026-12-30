@@ -180,7 +180,7 @@ impl Interface {
                     let mut key = format!("{path}#{}{signature}", function.name).into_bytes();
                     let params = signature.params.iter().map(|(_, ty)| ty);
                     for ty in params.chain(&signature.ret) {
-                        if let Ty::Struct(def) = ty {
+                        if let Ty::Struct(def) = ty.base() {
                             key.extend_from_slice(&def.fingerprint);
                         }
                     }
@@ -258,12 +258,16 @@ fn docs(f: &mut fmt::Formatter, docs: &Option<String>) -> fmt::Result {
 /// Alternate formatting omits documentation for `--no-docs` and the checker.
 impl fmt::Display for Interface {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let name_of = |ty: &Ty| match ty {
-            Ty::Struct(def) if def.module.as_ref() != self.path => {
-                format!("{}::{}", self.imports[def.module.as_ref()], def.name)
+        fn spell(ty: &Ty, interface: &Interface) -> String {
+            match ty {
+                Ty::Array(inner) => format!("Array<{}>", spell(inner, interface)),
+                Ty::Struct(def) if def.module.as_ref() != interface.path => {
+                    format!("{}::{}", interface.imports[def.module.as_ref()], def.name)
+                }
+                _ => ty.name().into(),
             }
-            _ => ty.name().into(),
-        };
+        }
+        let name_of = |ty: &Ty| spell(ty, self);
         let mut gap = "";
         for (path, alias) in &self.imports {
             write!(f, "import {path}")?;

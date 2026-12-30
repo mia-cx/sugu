@@ -115,6 +115,7 @@ owned data, is under way.
   structs, borrows for the length of a call, and structs with a single owner. Lists, freeing,
   decimals, `match` and failures with `try` don't exist yet. The
   [alpha contract](docs/alpha.md) says exactly what works.
+- **Library.** Modules under `std::` ship inside the compiler, starting with `std::math`.
 - **Tools.** One program checks, runs, builds, formats and tests, and gives agents errors
   and interfaces as data. `sugu test --faults` shows what tests miss.
 - **Running.** An interpreter is the reference. Release builds go through C. Both must
@@ -128,7 +129,7 @@ owned data, is under way.
 ## Immediate priority
 
 Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29:
-one owned list together with its freeing, then text, with a standard library that grows
+one owned list together with its freeing, then text. The standard library grows
 alongside. After that, measure again whether Sugu saves tokens.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.

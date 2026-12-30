@@ -1,0 +1,6 @@
+status 101
+--- stdout
+value
+--- stderr
+panic: index out of range
+  at {program}:8:7

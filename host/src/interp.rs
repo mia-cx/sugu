@@ -4,6 +4,7 @@
 //! call and block nesting never consumes the host thread's stack. Each call
 //! into the interpreter starts with fresh stacks, fuel, and call depth.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::rc::Rc;
@@ -11,8 +12,8 @@ use std::rc::Rc;
 use crate::diag::Span;
 use crate::ir::{
     Argument, BinOp, Callee, Function, HostId, HostSig, LocalId, MAX_CALL_DEPTH, Mode, Operand,
-    PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, PANIC_STACK, Place, Program, Rvalue,
-    Stmt, Ty,
+    PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_STACK,
+    Place, Program, Rvalue, Step, Stmt, Ty,
 };
 
 /// Why a run stopped early.
@@ -40,10 +41,54 @@ pub enum Value {
     Bool(bool),
     Str(Rc<str>),
     Struct(Box<[Value]>),
+    Array(Box<Array>),
     /// Only in parameter slots. Points directly to the owning frame.
     Ref(Place),
     /// A transfer emptied this local. A later assignment can fill it again.
     Moved,
+}
+
+/// Default array backing budget per call, independent of the call stack.
+pub const DEFAULT_HEAP_LIMIT: usize = 64 << 20;
+
+#[derive(PartialEq, Eq)]
+pub struct Array {
+    items: Vec<Value>,
+    remaining: Rc<Cell<usize>>,
+    item_bytes: usize,
+}
+
+impl Clone for Array {
+    fn clone(&self) -> Self {
+        unreachable!("an array has only one owner")
+    }
+}
+
+impl Drop for Array {
+    fn drop(&mut self) {
+        self.remaining
+            .set(self.remaining.get() + self.items.capacity() * self.item_bytes);
+    }
+}
+
+impl Array {
+    fn push(&mut self, value: Value, span: Span) -> Result<(), Trap> {
+        if self.items.len() == self.items.capacity() {
+            let cap = self.items.capacity();
+            let next = (cap * 2).clamp(1, i32::MAX as usize);
+            let failed = || panic(PANIC_MEMORY, span);
+            if cap >= next || next - cap > self.remaining.get() / self.item_bytes {
+                return Err(failed());
+            }
+            self.items
+                .try_reserve_exact(next - cap)
+                .map_err(|_| failed())?;
+            self.remaining
+                .set(self.remaining.get() - (self.items.capacity() - cap) * self.item_bytes);
+        }
+        self.items.push(value);
+        Ok(())
+    }
 }
 
 /// Runs a host function. Arguments match its signature; the result must too.
@@ -54,9 +99,10 @@ pub struct Env<'e> {
     /// Receives `print` output.
     pub out: &'e mut dyn Write,
     pub host: &'e mut HostCall<'e>,
-    /// Statements and loop iterations the run may execute; `None` is
-    /// unlimited.
+    /// Work budget for statements, loop iterations and shifts during
+    /// array removal. `None` is unlimited.
     pub fuel: Option<u64>,
+    pub heap_limit: usize,
 }
 
 /// Resolves symbolic calls once, including cycles. Only the interpreter
@@ -84,6 +130,7 @@ const STACK: usize = 64 << 20;
 fn memory(ty: &Ty) -> usize {
     let inside = match ty {
         Ty::Struct(def) => def.fields.iter().map(|(_, ty)| memory(ty)).sum(),
+        Ty::Array(_) => size_of::<Array>(),
         Ty::Int | Ty::Bool | Ty::String => 0,
     };
     size_of::<Value>() + inside
@@ -206,6 +253,7 @@ pub fn run(mut program: Program, out: &mut dyn Write) -> Result<(), (Rc<str>, Tr
         out,
         host: &mut no_hosts,
         fuel: None,
+        heap_limit: DEFAULT_HEAP_LIMIT,
     };
     call(&program, entry, Vec::new(), env).map(|_| ())
 }
@@ -241,6 +289,7 @@ pub(crate) fn trace(
 ) -> Traced {
     let mut interp = Interp {
         program,
+        remaining: Rc::new(Cell::new(env.heap_limit)),
         env,
         locals: Vec::new(),
         calls: Vec::new(),
@@ -265,6 +314,8 @@ pub(crate) fn trace(
         let active = interp.calls.last().expect("a trap has an active call");
         (active.function.path.clone(), error)
     });
+    interp.locals.clear();
+    debug_assert_eq!(interp.remaining.get(), interp.env.heap_limit);
     Traced {
         returned,
         fuel: interp.env.fuel,
@@ -288,6 +339,7 @@ struct Block<'a> {
 }
 
 struct Interp<'a, 'e> {
+    remaining: Rc<Cell<usize>>,
     program: &'a Executable,
     env: Env<'e>,
     /// Contiguous local slots for active calls, reclaimed on return.
@@ -315,6 +367,7 @@ impl<'a> Interp<'a, '_> {
                 Ty::Bool => Value::Bool(false),
                 Ty::String => Value::Str(Rc::from("")),
                 Ty::Struct(_) => Value::Struct(Box::default()),
+                Ty::Array(_) => Value::Moved,
             }));
         self.calls.push(Call {
             function,
@@ -357,7 +410,7 @@ impl<'a> Interp<'a, '_> {
                 if block.repeat {
                     // Reuse the loop cursor: iterations do not grow the stack.
                     // Charging the iteration bounds even a loop with no body.
-                    spend(&mut self.env.fuel)?;
+                    spend(&mut self.env.fuel, 1)?;
                     block.next = 0;
                 } else {
                     self.control.pop();
@@ -371,7 +424,7 @@ impl<'a> Interp<'a, '_> {
                 continue;
             };
             block.next += 1;
-            spend(&mut self.env.fuel)?;
+            spend(&mut self.env.fuel, 1)?;
             let locals = Slots {
                 locals: &self.locals,
                 base,
@@ -379,12 +432,55 @@ impl<'a> Interp<'a, '_> {
             };
             let origin = call.function.code.origin;
             match stmt {
+                Stmt::Drop(id) => self.locals[base + id] = Value::Moved,
+                Stmt::CompareArray {
+                    values: [a, b],
+                    ty,
+                    field,
+                    span,
+                } => {
+                    let a = locals.project(a, origin)?;
+                    let b = locals.project(b, origin)?;
+                    compare(a, b, ty, field, self.env.host).map_err(|message| Trap::Host {
+                        host: 0,
+                        message,
+                        span: span.at(origin),
+                    })?;
+                }
+                Stmt::Push { place, value, span } => {
+                    let value = consume(&mut self.locals, base, &call.function.strings, *value);
+                    let root = slot_mut(&mut self.locals, base + place.root);
+                    let Value::Array(array) = root.project_mut(&place.path) else {
+                        unreachable!()
+                    };
+                    array.push(value, span.at(origin))?;
+                }
                 Stmt::Assign {
                     dst,
                     value: Rvalue::Call { callee, args, span },
                 } => self.invoke(callee, args, span.at(origin), Some(*dst))?,
                 Stmt::Assign { dst, value } => {
                     let result = match value {
+                        Rvalue::EmptyArray(item, _) => Value::Array(Box::new(Array {
+                            items: Vec::new(),
+                            remaining: self.remaining.clone(),
+                            item_bytes: memory(item),
+                        })),
+                        Rvalue::Remove { place, index, span } => {
+                            let index = int(&read(locals, *index)) as usize;
+                            let root = slot_mut(&mut self.locals, base + place.root);
+                            let Value::Array(array) = root.project_mut(&place.path) else {
+                                unreachable!()
+                            };
+                            if index >= array.items.len() {
+                                return Err(panic(PANIC_INDEX, span.at(origin)));
+                            }
+                            // Repeated removal at the front otherwise buys quadratic
+                            // work with a linear fuel budget. Charge before shifting.
+                            let shifted = array.items.len() - index - 1;
+                            spend(&mut self.env.fuel, shifted.div_ceil(64) as u64)?;
+                            array.items.remove(index)
+                        }
                         Rvalue::Use(op) => {
                             consume(&mut self.locals, base, &call.function.strings, *op)
                         }
@@ -401,9 +497,10 @@ impl<'a> Interp<'a, '_> {
                     *slot_mut(&mut self.locals, base + *dst) = result;
                 }
                 Stmt::SetField { place, value } => {
+                    let path = locals.indices(place, origin)?;
                     let value = consume(&mut self.locals, base, &call.function.strings, *value);
                     let root = slot_mut(&mut self.locals, base + place.root);
-                    *root.project_mut(&place.path) = value;
+                    *root.project_mut(&path) = value;
                 }
                 Stmt::Replace { dst, place, next } => {
                     let value = consume(&mut self.locals, base, &call.function.strings, *next);
@@ -420,7 +517,7 @@ impl<'a> Interp<'a, '_> {
                             self.env.out.write_all(b" ").map_err(Trap::Output)?;
                         }
                         match read(locals, *operand) {
-                            Value::Moved | Value::Struct(_) | Value::Ref(_) => {
+                            Value::Moved | Value::Array(_) | Value::Struct(_) | Value::Ref(_) => {
                                 unreachable!("only scalars reach print")
                             }
                             Value::Int(n) => write!(self.env.out, "{n}"),
@@ -449,7 +546,7 @@ impl<'a> Interp<'a, '_> {
                 }
                 Stmt::Loop(stmts) => {
                     // The first iteration costs fuel like every later one.
-                    spend(&mut self.env.fuel)?;
+                    spend(&mut self.env.fuel, 1)?;
                     self.control.push(Block {
                         stmts,
                         next: 0,
@@ -505,7 +602,7 @@ impl<'a> Interp<'a, '_> {
                             Value::Ref(owner) => owner.path.len(),
                             _ => 0,
                         };
-                        (inherited + place.path.len()) * size_of::<usize>()
+                        (inherited + place.path.len()) * size_of::<Step>()
                     })
                     .sum();
                 if self.stack + function.size + path_bytes > STACK {
@@ -562,22 +659,25 @@ impl<'a> Interp<'a, '_> {
     }
 }
 
-/// Charges one unit of fuel, failing when none is left.
-fn spend(fuel: &mut Option<u64>) -> Result<(), Trap> {
-    match fuel {
-        None => Ok(()),
-        Some(0) => Err(Trap::OutOfFuel),
-        Some(left) => {
-            *left -= 1;
-            Ok(())
-        }
+/// Charge the full cost before starting an operation.
+fn spend(fuel: &mut Option<u64>, cost: u64) -> Result<(), Trap> {
+    if let Some(left) = fuel {
+        *left = left.checked_sub(cost).ok_or(Trap::OutOfFuel)?;
     }
+    Ok(())
 }
 
 fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
     Ok(match rvalue {
         Rvalue::Use(_) | Rvalue::Struct { .. } => unreachable!("assignments consume their inputs"),
-        Rvalue::Field(place) => locals.get(place.root).project(&place.path).clone(),
+        Rvalue::EmptyArray(..) | Rvalue::Remove { .. } => unreachable!("handled during assignment"),
+        Rvalue::Len(place) => {
+            let Value::Array(array) = locals.project(place, origin)? else {
+                unreachable!()
+            };
+            Value::Int(array.items.len() as i32)
+        }
+        Rvalue::Field(place) => locals.project(place, origin)?.clone(),
         Rvalue::Binary { op, lhs, rhs, span } => binary(
             *op,
             &read(locals, *lhs),
@@ -628,30 +728,62 @@ struct Slots<'s> {
 }
 
 impl Value {
-    fn project(&self, path: &[usize]) -> &Self {
+    fn project(&self, path: &[Step]) -> &Self {
         let mut value = self;
-        for &index in path {
-            let Value::Struct(fields) = value else {
-                unreachable!("validated field path")
+        for &step in path {
+            value = match (value, step) {
+                (Value::Struct(fields), Step::Field(i)) => &fields[i],
+                (Value::Array(a), Step::Index(Operand::Int(i), _)) => &a.items[i as usize],
+                _ => unreachable!("validated selector"),
             };
-            value = &fields[index];
         }
         value
     }
 
-    fn project_mut(&mut self, path: &[usize]) -> &mut Self {
+    fn project_mut(&mut self, path: &[Step]) -> &mut Self {
         let mut value = self;
-        for &index in path {
-            let Value::Struct(fields) = value else {
-                unreachable!("validated field path")
+        for &step in path {
+            value = match (value, step) {
+                (Value::Struct(fields), Step::Field(i)) => &mut fields[i],
+                (Value::Array(a), Step::Index(Operand::Int(i), _)) => &mut a.items[i as usize],
+                _ => unreachable!("validated selector"),
             };
-            value = &mut fields[index];
         }
         value
     }
 }
 
 impl Slots<'_> {
+    fn project(&self, place: &Place, origin: Span) -> Result<&Value, Trap> {
+        Ok(self.get(place.root).project(&self.indices(place, origin)?))
+    }
+
+    /// Resolve and check indices before taking a mutable reference into the frame.
+    fn indices<'p>(
+        &self,
+        place: &'p Place,
+        origin: Span,
+    ) -> Result<std::borrow::Cow<'p, [Step]>, Trap> {
+        let mut path = std::borrow::Cow::Borrowed(place.path.as_slice());
+        let mut start = 0;
+        let mut value = self.get(place.root);
+        for (n, &step) in place.path.iter().enumerate() {
+            if let Step::Index(op, at) = step {
+                let i = int(&read(*self, op));
+                let Value::Array(a) = value.project(&place.path[start..n]) else {
+                    unreachable!()
+                };
+                value = a
+                    .items
+                    .get(i as usize)
+                    .ok_or_else(|| panic(PANIC_INDEX, at.at(origin)))?;
+                start = n + 1;
+                path.to_mut()[n] = Step::Index(Operand::Int(i), at);
+            }
+        }
+        Ok(path)
+    }
+
     fn get(&self, id: LocalId) -> &Value {
         match &self.locals[self.base + id] {
             Value::Ref(owner) => self.locals[owner.root].project(&owner.path),
@@ -702,10 +834,54 @@ fn read(slots: Slots, operand: Operand) -> Value {
 fn int(value: &Value) -> i32 {
     match value {
         Value::Int(n) => *n,
-        Value::Bool(_) | Value::Str(_) | Value::Struct(_) | Value::Ref(_) | Value::Moved => {
+        Value::Bool(_)
+        | Value::Str(_)
+        | Value::Struct(_)
+        | Value::Array(_)
+        | Value::Ref(_)
+        | Value::Moved => {
             unreachable!("the validator checks operand types")
         }
     }
+}
+
+/// Tests compare lengths before looking at elements. Only a scalar difference
+/// crosses the host boundary, so neither array is cloned.
+fn compare(a: &Value, b: &Value, ty: &Ty, path: &str, host: &mut HostCall) -> Result<(), String> {
+    let field = |name: &str| {
+        if path.is_empty() {
+            name.to_owned()
+        } else {
+            format!("{path}.{name}")
+        }
+    };
+    match (a, b, ty) {
+        (Value::Array(a), Value::Array(b), Ty::Array(item)) => {
+            let len = |array: &Array| Value::Int(array.items.len() as i32);
+            host(
+                crate::lower::EXPECT_LENGTH,
+                vec![len(a), len(b), Value::Str(path.into())],
+            )?;
+            for (i, (a, b)) in a.items.iter().zip(&b.items).enumerate() {
+                compare(a, b, item, &format!("{path}[{i}]"), host)?;
+            }
+        }
+        (Value::Struct(a), Value::Struct(b), Ty::Struct(def)) => {
+            for ((a, b), (name, ty)) in a.iter().zip(b).zip(&def.fields) {
+                compare(a, b, ty, &field(name), host)?;
+            }
+        }
+        _ => {
+            let id = match ty {
+                Ty::Int => 0,
+                Ty::Bool => 1,
+                Ty::String => 2,
+                _ => unreachable!(),
+            };
+            host(id, vec![a.clone(), b.clone(), Value::Str(path.into())])?;
+        }
+    }
+    Ok(())
 }
 
 fn panic(message: &'static str, span: Span) -> Trap {

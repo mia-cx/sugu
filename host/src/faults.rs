@@ -17,7 +17,7 @@ use crate::interp::Executable;
 use crate::lexer::{self, Piece, Tok};
 use crate::package::{self, Error, Parts};
 use crate::testing::{self, Failure, Name, Passed, STEPS};
-use crate::{lower, parser};
+use crate::{library, lower, parser};
 
 /// More than anyone reads, and a minute of work at the very most.
 const LIMIT: usize = 20_000;
@@ -69,6 +69,9 @@ pub fn find(path: &Path) -> Result<Outcome, Error> {
     let Parts { program, .. } = package::parts(path)?;
     let mut functions = Vec::new();
     for (name, module) in &program.modules {
+        if library::owns(name) {
+            continue;
+        }
         for (function, code) in &module.functions {
             // Printing from `main` is seen by whoever runs the program.
             if lower::test_in(function).is_none() && **function != *"main" {
@@ -272,7 +275,7 @@ fn ends_line(tok: &Tok, piece: &Piece, next: &Piece) -> bool {
 
 fn in_brackets(code: &[(&Tok, &Piece)]) -> bool {
     let count = |bracket: Tok| code.iter().filter(|(tok, _)| **tok == bracket).count();
-    count(Tok::LParen) > count(Tok::RParen)
+    count(Tok::LParen) + count(Tok::LBracket) > count(Tok::RParen) + count(Tok::RBracket)
 }
 
 /// The last piece of a statement that only changes something, so a program can
@@ -284,8 +287,8 @@ fn effect<'a>(code: &[(&Tok, &'a Piece)]) -> Option<&'a Piece> {
     let mut depth = 0;
     for (at, (tok, piece)) in code.iter().enumerate() {
         match tok {
-            Tok::LParen => depth += 1,
-            Tok::RParen => depth -= 1,
+            Tok::LParen | Tok::LBracket => depth += 1,
+            Tok::RParen | Tok::RBracket => depth -= 1,
             _ => {}
         }
         let (next_tok, next) = code.get(at + 1)?;

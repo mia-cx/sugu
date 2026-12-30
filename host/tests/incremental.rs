@@ -65,6 +65,108 @@ impl Drop for Project {
 }
 
 #[test]
+fn a_caller_rechecks_array_elements_from_an_imported_factory() {
+    let project = Project::new("array-elements");
+    project.write(
+        "main.sg",
+        "import lib\nfn main() { print(lib#make()[0].x + 1) }",
+    );
+    project.write(
+        "lib.sg",
+        "import point as p\nexport fn make() -> Array<p::P> { return [p::P(x: 2)] }",
+    );
+    project.write("point.sg", "export struct P { x: Int }");
+    let build = || {
+        Command::new(COMPILER)
+            .env("XDG_CACHE_HOME", project.0.join("cache"))
+            .arg("build")
+            .arg(project.0.join("src"))
+            .arg("-o")
+            .arg(project.0.join("app"))
+            .output()
+            .unwrap()
+    };
+    for _ in 0..2 {
+        let built = build();
+        assert!(built.status.success(), "{built:?}");
+        let app = Command::new(project.0.join("app")).output().unwrap();
+        assert_eq!(app.stdout, b"3\n");
+    }
+    project.write("point.sg", "export struct P { x: Bool }");
+    project.write(
+        "lib.sg",
+        "import point as p\nexport fn make() -> Array<p::P> { return [p::P(x: true)] }",
+    );
+    project.compare("the factory signature stayed the same but its element changed");
+    let rejected = build();
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("main.sg:2:"),
+        "{rejected:?}"
+    );
+}
+
+#[test]
+fn overwriting_a_borrowed_array_releases_the_old_contents_in_the_imported_module() {
+    let project = Project::new("borrowed-store");
+    project.write("main.sg", "import lib\nfn main() { let rows = [[7]]\nlet dst = [3]\nlib#take(&mut dst, &mut rows)\nprint(dst[0]) }");
+    project.write("lib.sg", "export fn take(dst: &mut Array<Int>, rows: &mut Array<Array<Int>>) {\n    dst = Array#remove(&mut rows, 0)\n}");
+    let root = project.0.join("src");
+    let executable = project.0.join("out");
+    let build = Command::new(COMPILER)
+        .arg("build")
+        .arg(&root)
+        .arg("-o")
+        .arg(&executable)
+        .output()
+        .unwrap();
+    assert!(build.status.success(), "{build:?}");
+    let output = Command::new(executable).output().unwrap();
+    assert_eq!(output.stdout, b"7\n");
+    project.write("main.sg", "import lib\nfn main() {}");
+    let check = Command::new(COMPILER)
+        .args(["check", "--no-alloc"])
+        .arg(root)
+        .output()
+        .unwrap();
+    let message = String::from_utf8_lossy(&check.stderr);
+    assert!(message.contains("lib.sg:2:11: error:"), "{check:?}");
+}
+
+#[test]
+fn no_alloc_sees_private_cleanup_in_a_cached_module_and_accepts_borrowed_reads() {
+    let project = Project::new("allocator");
+    project.write("main.sg", "import lib\nfn main() {}");
+    project.write("lib.sg", "fn discard(xs: Array<Int>) {}");
+    let run = |args: &[&str]| {
+        let mut cmd = Command::new(COMPILER);
+        cmd.env("XDG_CACHE_HOME", project.0.join("cache"))
+            .args(args)
+            .arg(project.0.join("src"));
+        if args[0] == "build" {
+            cmd.arg("-o").arg(project.0.join("out"));
+        }
+        cmd.output().unwrap()
+    };
+    for mode in ["check", "build"] {
+        let warm = run(&[mode]);
+        assert!(warm.status.success(), "{warm:?}");
+        let reject = run(&[mode, "--no-alloc"]);
+        assert_eq!(reject.status.code(), Some(1), "{reject:?}");
+        let message = String::from_utf8(reject.stderr).unwrap();
+        assert!(message.contains("lib.sg:1:4: error:"), "{message}");
+    }
+    project.write(
+        "lib.sg",
+        "fn first(xs: &Array<Int>) -> Int { return xs[0] + Array#len(&xs) }\ntest \"works\" { let xs = [1]\nexpect(first(&xs), 2) }",
+    );
+    for mode in ["check", "build"] {
+        let result = run(&[mode, "--no-alloc"]);
+        assert!(result.status.success(), "{result:?}");
+    }
+}
+
+#[test]
 fn a_new_ownership_rule_rechecks_a_caller_that_only_knows_the_factory() {
     let project = Project::new("move");
     project.write(

@@ -40,7 +40,7 @@ fn meaning(source: &str) -> (Vec<Tok>, Vec<String>) {
     for token in lexer::lex(source) {
         let optional = match token.tok {
             Tok::RBrace | Tok::Eof => Some(Tok::Newline),
-            Tok::RParen => Some(Tok::Comma),
+            Tok::RParen | Tok::RBracket => Some(Tok::Comma),
             _ => None,
         };
         if optional.is_some() && tokens.last() == optional.as_ref() {
@@ -90,6 +90,7 @@ enum Node {
 }
 
 struct Brackets {
+    square: bool,
     /// Holds arguments or parameters. Otherwise it only groups an expression,
     /// where a comma is not allowed.
     list: bool,
@@ -176,10 +177,9 @@ impl Reader {
             let doc = matches!(tok, Tok::Doc(_));
             complete = doc || lexer::ends_statement(&tok);
             let node = match tok {
-                Tok::LParen => {
+                Tok::LParen | Tok::LBracket => {
                     complete = true;
-                    let list = names_a_call(&nodes);
-                    Node::Brackets(self.brackets(list))
+                    Node::Brackets(self.brackets(&nodes, tok == Tok::LBracket))
                 }
                 Tok::LBrace => {
                     complete = true;
@@ -215,12 +215,22 @@ impl Reader {
         Block { beside, lines }
     }
 
-    fn brackets(&mut self, list: bool) -> Brackets {
+    fn brackets(&mut self, before: &[Node], square: bool) -> Brackets {
+        let last = before
+            .iter()
+            .rev()
+            .find(|node| !matches!(node, Node::Comment { .. }));
+        let list = if square {
+            !last.is_some_and(ends_operand)
+        } else {
+            matches!(last, Some(Node::Tok(Tok::Ident(_), _)))
+        };
         let mut items: Vec<Item> = Vec::new();
         let mut item = Item::default();
         loop {
             if let Some(Node::Comment { text, alone }) = self.comment() {
-                let ends_item = matches!(self.peek(), Some(Tok::Comma | Tok::RParen));
+                let ends_item =
+                    matches!(self.peek(), Some(Tok::Comma | Tok::RParen | Tok::RBracket));
                 let before = items.last_mut().filter(|last| last.beside.is_none());
                 if !item.nodes.is_empty() {
                     if !alone && ends_item && item.beside.is_none() {
@@ -240,15 +250,14 @@ impl Reader {
             }
             let piece = self.next().expect("the source parses");
             match piece.tok.expect("comments are read above") {
-                Tok::RParen => break,
+                Tok::RParen | Tok::RBracket => break,
                 Tok::Comma => {
                     let after = below(&mut item.nodes);
                     items.push(std::mem::take(&mut item));
                     item.above = after;
                 }
-                Tok::LParen => {
-                    let list = names_a_call(&item.nodes);
-                    let brackets = self.brackets(list);
+                tok @ (Tok::LParen | Tok::LBracket) => {
+                    let brackets = self.brackets(&item.nodes, tok == Tok::LBracket);
                     item.nodes.push(Node::Brackets(brackets));
                 }
                 tok => item.nodes.push(Node::Tok(tok, piece.text)),
@@ -260,15 +269,13 @@ impl Reader {
         } else {
             items.push(item);
         }
-        Brackets { list, items, end }
+        Brackets {
+            square,
+            list,
+            items,
+            end,
+        }
     }
-}
-
-/// Whether brackets after these nodes hold arguments or parameters.
-fn names_a_call(nodes: &[Node]) -> bool {
-    let code = |node: &&Node| !matches!(node, Node::Comment { .. });
-    let last = nodes.iter().rev().find(code);
-    matches!(last, Some(Node::Tok(Tok::Ident(_), _)))
 }
 
 /// Takes the comments that stand after everything else.
@@ -433,7 +440,7 @@ fn lay_out(nodes: &[Node], place: Place) -> String {
 /// Prints brackets with one item per line.
 fn break_open(brackets: &Brackets, indent: usize, out: &mut String) {
     let inner = indent + INDENT;
-    out.push('(');
+    out.push(if brackets.square { '[' } else { '(' });
     for item in &brackets.items {
         for comment in &item.above {
             new_line(inner, out);
@@ -460,7 +467,7 @@ fn break_open(brackets: &Brackets, indent: usize, out: &mut String) {
         out.push_str(comment);
     }
     new_line(indent, out);
-    out.push(')');
+    out.push(if brackets.square { ']' } else { ')' });
 }
 
 /// The nodes without any break, or `None` when a comment forces one.
@@ -489,7 +496,12 @@ fn flat(brackets: &Brackets) -> Option<String> {
         .iter()
         .map(|item| one_line(&item.nodes))
         .collect();
-    Some(format!("({})", items?.join(", ")))
+    let items = items?.join(", ");
+    Some(if brackets.square {
+        format!("[{items}]")
+    } else {
+        format!("({items})")
+    })
 }
 
 fn space_before(nodes: &[Node], at: usize) -> bool {
@@ -502,7 +514,10 @@ fn space_before(nodes: &[Node], at: usize) -> bool {
         }
         (Node::Tok(Tok::ColonColon | Tok::Hash | Tok::Dot | Tok::Amp, _), _) => false,
         (Node::Tok(Tok::Minus, _), _) => at >= 2 && ends_operand(&nodes[at - 2]),
-        (_, Node::Brackets(brackets)) => !brackets.list,
+        (_, Node::Tok(Tok::ArrayOpen | Tok::ArrayClose, _)) | (Node::Tok(Tok::ArrayOpen, _), _) => {
+            false
+        }
+        (_, Node::Brackets(brackets)) => brackets.square == brackets.list,
         _ => true,
     }
 }

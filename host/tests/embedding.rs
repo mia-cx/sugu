@@ -10,6 +10,73 @@ fn int(n: i32) -> Option<Value> {
 }
 
 #[test]
+fn removing_from_the_front_costs_fuel_for_the_elements_shifted() {
+    let mut runtime = Runtime::new();
+    let script = runtime
+        .compile(
+            r#"
+fn drain(first: Bool) {
+    let xs: Array<Int> = []
+    while Array#len(&xs) < 4096 { Array#push(&mut xs, 0) }
+    while Array#len(&xs) > 0 {
+        if first {
+            Array#remove(&mut xs, 0)
+        } else {
+            Array#remove(&mut xs, Array#len(&xs) - 1)
+        }
+    }
+}
+"#,
+        )
+        .unwrap();
+    // Both loops fit. Shifting more than eight million elements does not.
+    runtime.set_fuel(100_000);
+    runtime.call(&script, "drain", &[false.into()]).unwrap();
+    assert!(matches!(
+        runtime.call(&script, "drain", &[true.into()]),
+        Err(CallError::OutOfFuel)
+    ));
+}
+
+#[test]
+fn live_arrays_share_a_budget_and_every_exit_returns_it() {
+    let mut runtime = Runtime::new();
+    let source = include_str!("../../tests/run/array-cleanup.sg");
+    let script = runtime
+        .compile(&format!(
+            "{source}\n\
+        fn fail() {{ let xs = [1]\nlet rows = [move xs, [1 / 0]] }}\n\
+        fn grow() {{ let xs: Array<Int> = []\nwhile true {{ Array#push(&mut xs, 0) }} }}"
+        ))
+        .unwrap();
+    runtime.set_heap_limit(0);
+    assert!(matches!(
+        runtime.call(&script, "main", &[]),
+        Err(CallError::Panic {
+            message: "out of memory",
+            span: Span { line: 6, col: 17 },
+            ..
+        })
+    ));
+    runtime.set_heap_limit(2048);
+    for (name, reason) in [("grow", "out of memory"), ("fail", "division by zero")] {
+        let error = runtime.call(&script, name, &[]).unwrap_err();
+        assert!(
+            matches!(error, CallError::Panic { message, .. } if message == reason),
+            "{error:?}"
+        );
+    }
+    runtime.set_fuel(35);
+    assert!(matches!(
+        runtime.call(&script, "main", &[]),
+        Err(CallError::OutOfFuel)
+    ));
+    runtime.set_fuel(1_000_000);
+    assert_eq!(runtime.call(&script, "main", &[]).unwrap(), None);
+    assert_eq!(runtime.take_output(), "2000 4\n");
+}
+
+#[test]
 fn a_library_without_main_returns_every_scalar_type_across_repeated_calls() {
     let mut runtime = Runtime::new();
     let script = runtime
@@ -296,7 +363,8 @@ fn run(n: Int, d: Int) -> Int {
         divide.unwrap_err(),
         CallError::Panic {
             message: "division by zero",
-            span: Span { line: 5, col: 20 }
+            span: Span { line: 5, col: 20 },
+            ..
         }
     ));
     assert_eq!(ok.unwrap(), int(2));
@@ -369,7 +437,8 @@ fn odd(n: Int) -> Bool {
         runtime.call(&script, "forever", &[]),
         Err(CallError::Panic {
             message: "call depth limit exceeded",
-            span: Span { line: 7, col: 12 }
+            span: Span { line: 7, col: 12 },
+            ..
         })
     ));
     // 10000 active calls, counting the entry call, is the limit.
@@ -546,7 +615,7 @@ fn embedded_scripts_are_standalone() {
         Err(CompileError::Source(errors)) => errors[0].to_string(),
         other => panic!("expected a source error, got {:?}", other.map(|_| ())),
     };
-    let reason = "imports and exports need a package directory, not a single file";
+    let reason = "imports and exports need a package directory, not a single file; only `std::` modules work here";
     assert_eq!(
         refusal("import net::http\nfn f() {\n    http#get()\n}\n"),
         format!("1:8: error: {reason}")
