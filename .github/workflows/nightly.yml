@@ -40,3 +40,5 @@ jobs:
         run: python3 fuzz/direct.py --seconds 120
       - if: steps.news.outputs.found
         run: python3 fuzz/float.py --seconds 30
+      - if: steps.news.outputs.found
+        run: python3 fuzz/decode.py --seconds 60

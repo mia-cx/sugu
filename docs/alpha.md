@@ -1318,6 +1318,37 @@ gives `"photos//a"`, which `files#read` refuses.
 
 #### Reading JSON
 
+To read a known shape, give the result a type. With `import std::json`, this
+function reads a list of issues and prints their titles.
+
+```sugu
+struct Issue {
+    title: String
+    body: Option<String>
+}
+
+fn titles(source: String) -> Result<Nothing, String> {
+    let rows: Array<Issue> = try json#decode(source) else e => Err(e.reason)
+    for row in &rows {
+        print(row.title)
+    }
+    return Ok()
+}
+```
+
+`json#decode(source)` gives a `Result<T, json::Error>`. A declared variable,
+return type or parameter supplies `T`, including through `try`. The reader
+accepts strings, booleans, integers, floats, arrays, maps with string keys,
+structs and options. A struct needs every declared field except options and
+ignores extra keys. An absent field or `null` gives `None` for an option.
+The last occurrence of a key wins. A syntax error anywhere takes precedence.
+
+For `[{"title":7}]`, `e.reason` is `$[0].title: expected String, got number`
+and `e.at` is 10, the byte offset of the 7. A missing field points at its
+object's closing brace. See the [complete rules](research/json-decode.md).
+
+Use `json#parse` to choose which fields to check as you go.
+
 This program reads the titles from a list of issues. It handles invalid JSON separately
 from a missing title.
 

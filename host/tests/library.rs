@@ -68,6 +68,82 @@ fn every_module_passes_its_tests_and_ships() {
 
 #[cfg(generator)]
 #[test]
+fn wide_json_rows_run_as_machine_code() {
+    let fields: String = (0..40).map(|i| format!("f{i}: Option<String>\n")).collect();
+    let source = format!(
+        r#"
+import std::json
+struct Row {{
+    {fields}
+}}
+struct Box {{
+    row: Row
+}}
+fn main() -> Result<Nothing, String> {{
+    let text = "[{{\"row\":{{\"f0\":\"old\"}},\"row\":{{\"f39\":\"end\"}}}}]"
+    let rows: Array<Box> = try json#decode(text) else e => Err(e.reason)
+    if let Some(first) = rows[0].row.f0 {{
+        print(first)
+    }}
+    if let Some(last) = rows[0].row.f39 {{
+        print(last)
+    }}
+    return Ok()
+}}
+"#
+    );
+    let dir = Folder::new("wide", &[("wide.sg", &source)]);
+    assert_eq!(
+        dir.answer(&["direct", "wide.sg"]),
+        (Some(0), "end\n".into())
+    );
+}
+
+#[test]
+fn scalar_json_decoding_needs_an_allocator_at_the_call() {
+    let source = "import std::json\nfn read(s: String) -> Result<Int, json::Error> {\n    return json#decode(s)\n}\nfn main() {}\n";
+    let dir = Folder::new("decode-alloc", &[("a.sg", source)]);
+    let (status, message) = dir.answer(&["check", "--no-alloc", "a.sg"]);
+    assert_eq!(status, Some(1));
+    assert!(
+        message
+            .lines()
+            .any(|line| line.starts_with("a.sg:3:12:") && line.contains("requires an allocator")),
+        "{message}"
+    );
+}
+
+#[test]
+fn json_collections_hold_a_full_size_struct() {
+    let fields: String = (0..512).map(|i| format!("f{i}: Float\n")).collect();
+    let row = (0..512)
+        .map(|i| format!(r#"\"f{i}\":{i}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let source = format!(
+        r#"
+import std::json
+struct Row {{
+    {fields}
+}}
+fn main() -> Result<Nothing, String> {{
+    let empty: Array<Row> = try json#decode("[]") else e => Err(e.reason)
+    let rows: Array<Row> = try json#decode("[{{{row}}}]") else e => Err(e.reason)
+    let byName: Map<String, Row> = try json#decode("{{\"x\":{{{row}}}}}") else e => Err(e.reason)
+    print(Array#len(&empty), rows[0].f511, byName["x"].f1)
+    return Ok()
+}}
+"#
+    );
+    let dir = Folder::new("full", &[("full.sg", &source)]);
+    assert_eq!(
+        dir.answer(&["--interpret", "full.sg"]),
+        (Some(0), "0 511.0 1.0\n".into())
+    );
+}
+
+#[cfg(generator)]
+#[test]
 fn heavily_escaped_json_fits_the_default_heap() {
     let source = r#"
 import std::json

@@ -1,0 +1,55 @@
+import std::json as j
+
+struct Label {
+    name: String
+    weight: Option<Float>
+}
+
+move struct Report {
+    counts: Map<String, Int>
+    tags: Map<String, Array<String>>
+}
+
+fn labels(source: String) -> Result<Array<Label>, j::Error> {
+    return j#decode(source)
+}
+
+fn show(rows: Array<Label>) {
+    for row in &rows {
+        if let Some(weight) = row.weight {
+            print(row.name, weight)
+        } else {
+            print(row.name)
+        }
+    }
+}
+
+fn report(source: String) -> Result<Nothing, j::Error> {
+    show(try j#decode(source))
+    return Ok()
+}
+
+fn main() {
+    let source = "[{\"name\":false,\"\\u006eame\":\"ok\"},{\"weight\":5e1,\"name\":\"next\"}]"
+    match report(source) {
+        Ok => {}
+        Err(e) => print(e.reason)
+    }
+    for text in &["[{\"name\":7}]", "[{\"x\":\"é\"}]", "[false,]", "[{\"weight\":true}]"] {
+        match labels(text) {
+            Ok(rows) => show(move rows)
+            Err(e) => print(e.at, e.reason)
+        }
+    }
+    let data: Result<Report, j::Error> = j#decode(
+        "{\"counts\":{\"x\":true,\"y\":1,\"x\":-0},\"tags\":{\"x\":[],\"y\":[\"new\"]}}",
+    )
+    match move data {
+        Ok(report) => {
+            for k, v in &report.counts {
+                print(k, v, Array#len(&report.tags[k]))
+            }
+        }
+        Err(e) => print(e.reason)
+    }
+}
