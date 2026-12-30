@@ -268,8 +268,19 @@ pub struct Place {
 
 impl Place {
     pub fn overlaps(&self, other: &Self) -> bool {
-        self.root == other.root
-            && (self.path.starts_with(&other.path) || other.path.starts_with(&self.path))
+        if self.root != other.root {
+            return false;
+        }
+        for (lhs, rhs) in self.path.iter().zip(&other.path) {
+            // Only separate fields before the first index prove disjointness.
+            let (Step::Field(a), Step::Field(b)) = (lhs, rhs) else {
+                return true;
+            };
+            if a != b {
+                return false;
+            }
+        }
+        true
     }
 }
 
@@ -323,6 +334,8 @@ pub enum Rvalue {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stmt {
+    /// Check the saved indices at the argument, before evaluating later ones.
+    CheckBorrow(Place),
     /// Interpreter-only test assertion. Reads both owners in place.
     CompareArray {
         values: [Place; 2],

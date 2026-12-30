@@ -1,0 +1,9 @@
+fn next() -> Int {
+    print("too late")
+    return 3
+}
+
+fn main() {
+    let xs = [1]
+    replace(&mut xs[1], next())
+}
