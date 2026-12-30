@@ -47,6 +47,51 @@ fn check_json_with(name: &str, files: Files, options: &[&str]) -> (Option<i32>, 
 }
 
 #[test]
+fn enum_cases_require_the_declared_payload_and_complete_coverage() {
+    use Code::*;
+    let tokens = "enum Token {\n    End\n    Word(String)\n}";
+    for (body, code) in [
+        ("let x = Token#Word", MissingArgument),
+        ("let x = Token#Word(3)", TypeMismatch),
+        ("let x = Token#End(3)", TooManyArguments),
+        ("let x = Token#Gone", TypeMismatch),
+        ("let x = Token#End == Token#End", TypeMismatch),
+        ("match t { End => {}\nEnd => {} }", UnexpectedToken),
+        ("match t { Word => {}\nEnd => {} }", UnexpectedToken),
+        ("match t { else => {} }", UnexpectedToken),
+        (
+            "match t { End => {}\nelse => {}\nWord(s) => {} }",
+            UnexpectedToken,
+        ),
+        (
+            "match t { End => {}\nWord(s) => {}\nelse => {} }",
+            UnexpectedToken,
+        ),
+        (
+            "let x: Option<Int> = None\nmatch &x { Some(n) => {}\nelse => {} }",
+            UnexpectedToken,
+        ),
+        (
+            "let x: Result<Int, Int> = Ok(1)\nmatch x { Ok(n) => {}\nelse => {} }",
+            UnexpectedToken,
+        ),
+    ] {
+        let source = format!("{tokens}\nfn main() {{ let t = Token#End\n{body} }}");
+        assert_eq!(
+            errors(&source).first().map(|d| d.code),
+            Some(code),
+            "{body}"
+        );
+    }
+    let cycle = errors("move enum Node { Children(Array<Node>) }\nfn main() {}");
+    assert_eq!(cycle[0].code, RecursiveStruct);
+    assert!(cycle[0].message.contains("index"));
+    let owner = errors("enum Item { Numbers(Array<Int>) }\nfn main() {}");
+    assert_eq!(owner[0].code, MoveRequired);
+    assert!(owner[0].message.contains("move enum Item"));
+}
+
+#[test]
 fn results_require_a_known_type_and_exhaustive_handling() {
     use Code::*;
     for (body, code) in [
