@@ -56,8 +56,11 @@ files that would change and exits with 1 if there are any.
 
 `interface` prints exported structs and enums followed by exported function signatures,
 with each module under a `// PATH` comment. `--no-docs` leaves out the
-documentation. It reports syntax errors and mistakes in exported declarations,
-and leaves the rest to `check`.
+documentation. For a single file, `interface` looks for the nearest enclosing
+directory with a `main.sg`. It follows imports needed by public declarations
+from that root and prints only the requested file. Without a `main.sg`, pass
+the directory to resolve local imports. It reports syntax errors and mistakes
+in exported declarations, and leaves the rest to `check`.
 
 Each module becomes one C file. `build` compiles them in parallel and links
 them. The C goes to the compiler on standard input, and object files live in a

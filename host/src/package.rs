@@ -269,6 +269,7 @@ pub fn compile_file(path: &Path) -> Result<Program, Error> {
 }
 
 /// What a file, or every module of a package that exports anything, publishes.
+/// A file can use public types from the nearest package with a `main.sg`.
 /// Also takes the name of a library module, or `std` for all of them.
 pub fn interfaces(path: &Path) -> Result<Vec<(PathBuf, Interface)>, Error> {
     if let Some(name) = path.to_str()
@@ -282,36 +283,58 @@ pub fn interfaces(path: &Path) -> Result<Vec<(PathBuf, Interface)>, Error> {
         }
     }
     if !path.is_dir() {
+        if let Some((root, name)) = enclosing_module(path)
+            && let Some(interface) = package_interfaces(&root, Scope::Interface(&name))?
+                .remove(name.as_str())
+                .flatten()
+        {
+            return Ok(vec![(path.to_owned(), interface)]);
+        }
         let interface = crate::publish("", &read(path)?).map_err(|error| in_file(path, error))?;
         return Ok(vec![(path.to_owned(), interface)]);
     }
-    let mut loaded = load(path, true, None)?;
+    Ok(package_interfaces(path, Scope::All)?
+        .into_iter()
+        .filter(|(name, _)| !library::owns(name))
+        .filter_map(|(name, interface)| Some((source_path(path, &name), interface?)))
+        .filter(|(_, interface)| !interface.exports.is_empty() || !interface.types.is_empty())
+        .collect())
+}
+
+fn enclosing_module(path: &Path) -> Option<(PathBuf, String)> {
+    let file = fs::canonicalize(path).ok()?;
+    let root = file.parent()?.ancestors().find(|dir| {
+        // A link or a differently capitalized file isn't the entry module.
+        let main = dir.join("main.sg");
+        main.is_file() && main.canonicalize().is_ok_and(|actual| actual == main)
+    })?;
+    let name = module_name(root, &file).ok()?;
+    Some((root.to_owned(), name))
+}
+
+fn package_interfaces(root: &Path, scope: Scope) -> Result<lower::Interfaces, Error> {
+    let mut loaded = load(root, scope, None)?;
     // The full checker diagnoses missing imports when checking each body.
     // Here only the imports used in public declarations matter.
     for (name, file) in &loaded.files {
         for import in public_imports(file) {
             let target = import.path.join("::");
             if !loaded.interfaces.contains_key(target.as_str()) {
-                let error = Diagnostic::new(
-                    Code::UnknownModule,
-                    import.span,
-                    format!("no module named `{target}`"),
-                );
+                let mut message = format!("no module named `{target}`");
+                if matches!(scope, Scope::Interface(_)) {
+                    message.push_str(&format!(" in package `{}`", root.display()));
+                }
+                let error = Diagnostic::new(Code::UnknownModule, import.span, message);
                 loaded
                     .problems
-                    .push(Problem::Source(source_path(path, name), vec![error]));
+                    .push(Problem::Source(source_path(root, name), vec![error]));
             }
         }
     }
     if !loaded.problems.is_empty() {
         return Err(Error::Program(loaded.problems));
     }
-    let published = loaded.interfaces.into_iter();
-    Ok(published
-        .filter(|(name, _)| !library::owns(name))
-        .filter_map(|(name, interface)| Some((source_path(path, &name), interface?)))
-        .filter(|(_, interface)| !interface.exports.is_empty() || !interface.types.is_empty())
-        .collect())
+    Ok(loaded.interfaces)
 }
 
 fn in_file(path: &Path, error: CompileError) -> Error {
@@ -373,7 +396,16 @@ fn lookup(checks: &Checks, inputs: &mut [Input], tests: bool) {
     });
 }
 
-fn load(root: &Path, all: bool, checks: Option<&Checks>) -> Result<Loaded, Error> {
+#[derive(Clone, Copy)]
+enum Scope<'a> {
+    All,
+    Main,
+    /// Just the named module and imports used in public declarations.
+    Interface(&'a str),
+}
+
+fn load(root: &Path, scope: Scope, checks: Option<&Checks>) -> Result<Loaded, Error> {
+    let all = matches!(scope, Scope::All);
     let mut pending = BTreeSet::new();
     let mut cached = Vec::new();
     let mut loaded = Loaded::default();
@@ -386,6 +418,8 @@ fn load(root: &Path, all: bool, checks: Option<&Checks>) -> Result<Loaded, Error
                 Err(problem) => loaded.problems.push(problem),
             }
         }
+    } else if let Scope::Interface(name) = scope {
+        pending.insert(name.to_owned());
     } else {
         pending.insert("main".to_owned());
     }
@@ -412,7 +446,8 @@ fn load(root: &Path, all: bool, checks: Option<&Checks>) -> Result<Loaded, Error
                 }
                 continue;
             }
-            if !all && !has_module(root, &name, &mut directories)? {
+            let requested = matches!(scope, Scope::Interface(target) if target == name);
+            if !all && !requested && !has_module(root, &name, &mut directories)? {
                 continue;
             }
             match read(&path) {
@@ -459,9 +494,13 @@ fn load(root: &Path, all: bool, checks: Option<&Checks>) -> Result<Loaded, Error
                 }
             };
             loaded.interfaces.insert(name.clone(), None);
-            // The files of a package are all known when `all` is set.
-            let imports = file.imports.iter().map(|import| import.path.join("::"));
-            pending.extend(imports.filter(|name| !all || library::owns(name)));
+            if matches!(scope, Scope::Interface(_)) {
+                pending.extend(public_imports(&file).map(|import| import.path.join("::")));
+            } else {
+                // The files of a package are all known when `all` is set.
+                let imports = file.imports.iter().map(|import| import.path.join("::"));
+                pending.extend(imports.filter(|name| !all || library::owns(name)));
+            }
             loaded.files.insert(name, file);
         }
         pending.retain(|name| !loaded.interfaces.contains_key(name.as_str()));
@@ -470,7 +509,7 @@ fn load(root: &Path, all: bool, checks: Option<&Checks>) -> Result<Loaded, Error
         || (!cached.is_empty() && reuse(&mut loaded, cached, !all).is_none())
     {
         // An unreadable cached interface is a miss, never a source error.
-        return load(root, all, None);
+        return load(root, scope, None);
     }
     // A folder that can't be listed may well hold what is imported from it.
     let imports = loaded.files.values().flat_map(|file| &file.imports);
@@ -626,6 +665,7 @@ enum Purpose {
 fn package(root: &Path, purpose: Purpose, checks: Option<&Checks>) -> Result<Compiled, Error> {
     // Tests are checked with everything else, and left out of what runs.
     let tests = matches!(purpose, Purpose::Check | Purpose::Test);
+    let scope = if tests { Scope::All } else { Scope::Main };
     let Loaded {
         cached_text,
         files,
@@ -633,7 +673,7 @@ fn package(root: &Path, purpose: Purpose, checks: Option<&Checks>) -> Result<Com
         keys,
         mut units,
         mut problems,
-    } = load(root, tests, checks)?;
+    } = load(root, scope, checks)?;
     if purpose != Purpose::Test && !interfaces.contains_key("main") {
         problems.push(Problem::File {
             code: Code::MissingMainFile,
@@ -1008,7 +1048,7 @@ mod tests {
             package(&root, Purpose::Check, Some(&checks)),
             Err(Error::Program(_))
         ));
-        let loaded = load(&root, true, Some(&checks)).unwrap();
+        let loaded = load(&root, Scope::All, Some(&checks)).unwrap();
         assert_eq!(
             loaded
                 .files
