@@ -289,8 +289,10 @@ pub fn headers() -> String {
 }
 
 const FILE_HEADERS: &str = "\
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
 #ifdef __APPLE__

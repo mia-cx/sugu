@@ -46,6 +46,7 @@ successful call afterwards. Run it from `host/` with
 | `runtime.set_fuel(n)` | Sets the fuel each later call starts with. |
 | `runtime.set_heap_limit(bytes)` | Sets the shared budget for arrays, maps and computed text for each later call. |
 | `runtime.set_files(read)` | Offers files to later calls. `read` gets a name that follows the [rules](alpha.md#reading-a-file) and gives the text or a `FileError`. `sugu::Folder` reads in one folder on disk. |
+| `runtime.set_lister(list)` | Lets later calls list folders, beside `set_files`. `list` gets `"."` or a name and gives each `Entry` with its name and kind, or a `ListError`. `Folder::list` does it for a real folder. Without it, `files#list` gives `Failed`. |
 | `runtime.set_writer(write)` | Lets later calls write files. `write` gets a name that follows the same rules, the text and a `WriteMode`, and gives `Ok(())` or a `WriteError`. `Folder::write` is one for a folder on disk. |
 | `runtime.set_programs(run)` | Lets later calls start programs. `run` gets a name and the arguments, and gives a `Ran` with the status and both outputs, or a `RunError`. `Programs` starts real ones, which can do everything that your app can. |
 | `runtime.take_output()` | Returns and clears the text `print` has written. |

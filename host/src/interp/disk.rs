@@ -1,13 +1,13 @@
 //! Reads and writes files in one folder and never leaves it. The same rules as `folder.c`.
-use std::ffi::{CString, c_char, c_int};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 use std::fs::{File, Metadata, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd, IntoRawFd, OwnedFd};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt, fchown};
 use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use super::files::{FileError, LARGEST_FILE, WriteError, WriteMode};
+use super::files::{Entry, EntryKind, FileError, LARGEST_FILE, ListError, WriteError, WriteMode};
 
 unsafe extern "C" {
     fn openat(folder: c_int, name: *const c_char, flags: c_int, ...) -> c_int;
@@ -22,7 +22,38 @@ unsafe extern "C" {
     fn renameat(from: c_int, old: *const c_char, to: c_int, new: *const c_char) -> c_int;
     fn unlinkat(folder: c_int, name: *const c_char, flags: c_int) -> c_int;
     fn close(file: c_int) -> c_int;
+    // The plain names stand for an older layout there.
+    #[cfg_attr(
+        all(target_os = "macos", target_arch = "x86_64"),
+        link_name = "fdopendir$INODE64"
+    )]
+    fn fdopendir(folder: c_int) -> *mut c_void;
+    #[cfg_attr(
+        all(target_os = "macos", target_arch = "x86_64"),
+        link_name = "readdir$INODE64"
+    )]
+    fn readdir(listing: *mut c_void) -> *const Dirent;
+    fn closedir(listing: *mut c_void) -> c_int;
+    #[cfg_attr(target_os = "macos", link_name = "__error")]
+    #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
+    fn errno() -> *mut c_int;
 }
+
+/// Only the parts that count. The name goes on until its zero byte.
+#[repr(C)]
+struct Dirent {
+    _numbers: [u64; 2],
+    _length: u16,
+    #[cfg(target_os = "macos")]
+    _name_length: u16,
+    kind: u8,
+    name: [c_char; 0],
+}
+
+const UNKNOWN: u8 = 0; // DT_UNKNOWN, the same as the others on Linux and macOS
+const DIRECTORY: u8 = 4;
+const REGULAR: u8 = 8;
+const LINK: u8 = 10;
 
 // A wrong number here would follow links without a word, so only checked ones count.
 // `processes.rs` has a few numbers of its own.
@@ -131,6 +162,28 @@ impl Folder {
         read_file(file)
     }
 
+    /// What lies directly in a folder, by a name as for [`Folder::read`], or `"."` for this
+    /// one. In no particular order.
+    pub fn list(&self, name: &str) -> Result<Vec<Entry>, ListError> {
+        let opened = if name == "." {
+            let here = CString::new(".").expect("it has no zero byte");
+            open(&self.folder, &here, flag::DIRECTORY).map_err(|_| ListError::Failed)
+        } else {
+            let wrong = |error| match error {
+                FileError::Disallowed => ListError::Disallowed,
+                FileError::Missing => ListError::Missing,
+                _ => ListError::Failed,
+            };
+            let (above, last) = self.reach(name, None).map_err(wrong)?;
+            let above = above.as_ref().unwrap_or(&self.folder);
+            enter(above, &last).map_err(|error| match wrong(error) {
+                ListError::Missing if exists(above, &last) => ListError::NotAFolder,
+                error => error,
+            })
+        };
+        list_open(opened?)
+    }
+
     /// Gives a file this text. Whoever opens it sees all of the old text or all of the new
     /// one. The new text goes into a file of its own first, which then takes the name.
     pub fn write(&self, name: &str, text: &str, how: WriteMode) -> Result<(), WriteError> {
@@ -198,6 +251,107 @@ impl Folder {
             folder = Some(next.into());
         }
         unreachable!("splitting gives at least one part")
+    }
+}
+
+/// Closes the folder with the listing.
+struct Listing(*mut c_void);
+
+impl Drop for Listing {
+    fn drop(&mut self) {
+        // SAFETY: the system gave this listing to us alone.
+        unsafe { closedir(self.0) };
+    }
+}
+
+fn list_open(folder: OwnedFd) -> Result<Vec<Entry>, ListError> {
+    // SAFETY: the descriptor is an open folder.
+    let listing = unsafe { fdopendir(folder.as_raw_fd()) };
+    if listing.is_null() {
+        return Err(ListError::Failed);
+    }
+    let listing = Listing(listing);
+    // From here on, it belongs to the listing.
+    // SAFETY: it stays open until the listing goes, which is after its last use.
+    let folder = unsafe { BorrowedFd::borrow_raw(folder.into_raw_fd()) };
+    let mut entries = Vec::new();
+    loop {
+        // SAFETY: each thread has its own number, and the listing is open. An entry stays
+        // valid until the next call, and its name ends with a zero byte.
+        let (name, kind) = unsafe {
+            *errno() = 0;
+            let entry = readdir(listing.0);
+            if entry.is_null() {
+                return match *errno() {
+                    0 => Ok(entries),
+                    _ => Err(ListError::Failed),
+                };
+            }
+            let name = CStr::from_ptr((&raw const (*entry).name).cast());
+            (name, (&raw const (*entry).kind).read())
+        };
+        if matches!(name.to_bytes(), b"." | b"..") {
+            continue;
+        }
+        let text = name.to_str().ok().filter(|name| name.len() <= 255);
+        let text = text.ok_or(ListError::BadName)?.to_string();
+        let kind = match kind {
+            DIRECTORY => EntryKind::Folder,
+            REGULAR => EntryKind::File,
+            LINK => EntryKind::Link,
+            UNKNOWN => ask(folder, &name.into())?,
+            _ => EntryKind::Other,
+        };
+        entries.push(Entry { name: text, kind });
+    }
+}
+
+/// Some disks don't tell the kind while listing. Asks without opening the file, which it
+/// might not allow.
+#[cfg(not(target_os = "macos"))]
+fn ask(folder: BorrowedFd, name: &CString) -> Result<EntryKind, ListError> {
+    const ONLY_THE_PLACE: c_int = 0o10_000_000; // O_PATH
+    let place = open(&folder, name, ONLY_THE_PLACE).map_err(|_| ListError::Failed)?;
+    let about = File::from(place).metadata();
+    Ok(kind_of(about.map_err(|_| ListError::Failed)?.mode()))
+}
+
+#[cfg(target_os = "macos")]
+fn ask(folder: BorrowedFd, name: &CString) -> Result<EntryKind, ListError> {
+    unsafe extern "C" {
+        #[cfg_attr(target_arch = "x86_64", link_name = "fstatat$INODE64")]
+        fn fstatat(
+            folder: c_int,
+            name: *const c_char,
+            about: *mut [u16; 128],
+            flags: c_int,
+        ) -> c_int;
+    }
+    const NOT_THROUGH_LINKS: c_int = 0x20; // AT_SYMLINK_NOFOLLOW
+    // The system fills 144 bytes. The mode follows a number of four bytes.
+    let mut about = [0; 128];
+    // SAFETY: the name ends with a zero byte, and there is more room than needed.
+    let failed = unsafe {
+        fstatat(
+            folder.as_raw_fd(),
+            name.as_ptr(),
+            &raw mut about,
+            NOT_THROUGH_LINKS,
+        )
+    };
+    match failed {
+        0 => Ok(kind_of(about[2].into())),
+        _ => Err(ListError::Failed),
+    }
+}
+
+/// By the bits of a mode that say what something is, the same on Linux and macOS.
+fn kind_of(mode: u32) -> EntryKind {
+    match mode & 0o170_000 {
+        0o100_000 => EntryKind::File,
+        0o040_000 => EntryKind::Folder,
+        0o120_000 => EntryKind::Link,
+        _ => EntryKind::Other,
     }
 }
 
@@ -427,7 +581,7 @@ impl Drop for Hidden<'_> {
 }
 
 /// Opens without following a link in the last place.
-fn open(folder: &OwnedFd, name: &CString, flags: c_int) -> io::Result<OwnedFd> {
+fn open(folder: &impl AsRawFd, name: &CString, flags: c_int) -> io::Result<OwnedFd> {
     let flags = flags | flag::NOFOLLOW | flag::CLOEXEC;
     loop {
         // SAFETY: the name ends with a zero byte and lives through the call.
@@ -481,4 +635,29 @@ fn read_file(file: OwnedFd) -> Result<String, FileError> {
         return Err(FileError::TooLarge);
     }
     String::from_utf8(bytes).map_err(|_| FileError::NotText)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn asking_gives_the_same_kind_as_the_list() {
+        let dir = std::env::temp_dir().join(format!("sugu-kinds-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("folder")).unwrap();
+        // Nobody may open this one, but its kind is no secret.
+        std::fs::write(dir.join("file"), "").unwrap();
+        std::fs::set_permissions(dir.join("file"), PermissionsExt::from_mode(0o000)).unwrap();
+        std::os::unix::fs::symlink("nowhere", dir.join("link")).unwrap();
+        let _socket = std::os::unix::net::UnixListener::bind(dir.join("socket")).unwrap();
+        let folder = Folder::open(&dir).unwrap();
+        let entries = folder.list(".").unwrap();
+        assert_eq!(entries.len(), 4);
+        for Entry { name, kind } in entries {
+            let name = CString::new(name).unwrap();
+            let folder = std::os::fd::AsFd::as_fd(&folder.folder);
+            assert_eq!(ask(folder, &name), Ok(kind), "{name:?}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

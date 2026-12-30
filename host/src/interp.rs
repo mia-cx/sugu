@@ -21,8 +21,10 @@ use std::rc::Rc;
 
 #[cfg(unix)]
 pub use disk::Folder;
+pub use files::{
+    Entry, EntryKind, FileError, LARGEST_FILE, ListError, WriteError, WriteMode, listing, too_large,
+};
 use files::{Expected, ExpectedCall, Provided};
-pub use files::{FileError, LARGEST_FILE, WriteError, WriteMode};
 pub use held::Held;
 pub use input::{Input, ReadError, text as valid_text};
 use map::Map;
@@ -1178,6 +1180,14 @@ impl<'a> Interp<'a, '_> {
             let Value::Map(map) = self.locals[files.root].project(&files.path) else {
                 unreachable!("validated map")
             };
+            if let Some(folder) = name.strip_suffix('/') {
+                let listed = listing(list_provided(map, folder, &mut self.env.fuel)?);
+                let (fuel, room) = (&mut self.env.fuel, &self.remaining);
+                return match listed {
+                    Ok(text) => text::received(text, span, fuel, room).map(Ok),
+                    Err(error) => Ok(Err(error)),
+                };
+            }
             let key = Value::Str(name.clone());
             let Some(at) = map.find(&key, &mut self.env.fuel)? else {
                 return Ok(Err(FileError::Missing));
@@ -1193,7 +1203,7 @@ impl<'a> Interp<'a, '_> {
         let files = self.env.files.as_mut();
         let files = files.expect("the caller checked what the function needs");
         match files(name) {
-            Ok(text) if text.len() > LARGEST_FILE => Ok(Err(FileError::TooLarge)),
+            Ok(text) if too_large(name, &text) => Ok(Err(FileError::TooLarge)),
             Ok(text) => text::received(text, span, &mut self.env.fuel, &self.remaining).map(Ok),
             Err(error) => Ok(Err(error)),
         }
@@ -1384,6 +1394,54 @@ fn spend(fuel: &mut Option<u64>, cost: u64) -> Result<(), Trap> {
         *left = left.checked_sub(cost).ok_or(Trap::OutOfFuel)?;
     }
     Ok(())
+}
+
+/// What a test's map of files has in a folder. A name in the map is a file, and what stands
+/// before a `/` in one is a folder.
+fn list_provided(
+    files: &Map,
+    folder: &str,
+    fuel: &mut Option<u64>,
+) -> Result<Result<Vec<Entry>, ListError>, Trap> {
+    let mut found = BTreeMap::new();
+    let (mut exists, mut is_file) = (folder == ".", false);
+    let mut at = files.next(None);
+    while let Some(slot) = at {
+        let Value::Str(name) = files.key(slot) else {
+            unreachable!("validated map")
+        };
+        text::charge(fuel, name.len())?;
+        at = files.next(Some(slot));
+        if !files::allowed(name) {
+            continue;
+        }
+        is_file |= **name == *folder;
+        let below = match folder {
+            "." => Some(&**name),
+            _ => name
+                .strip_prefix(folder)
+                .and_then(|rest| rest.strip_prefix('/')),
+        };
+        let Some(below) = below else { continue };
+        exists = true;
+        match below.split_once('/') {
+            None => {
+                found.insert(below, EntryKind::File);
+            }
+            Some((part, _)) => {
+                found.entry(part).or_insert(EntryKind::Folder);
+            }
+        }
+    }
+    let entries = found.into_iter().map(|(name, kind)| Entry {
+        name: name.into(),
+        kind,
+    });
+    Ok(match (is_file, exists) {
+        (true, _) => Err(ListError::NotAFolder),
+        (_, true) => Ok(entries.collect()),
+        _ => Err(ListError::Missing),
+    })
 }
 
 /// A call as a test would write it.

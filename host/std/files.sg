@@ -28,6 +28,78 @@ export fn read(name: String) -> Result<String, ReadError> needs {FileRead} {
     }
 }
 
+/// What a folder can hold.
+export enum Kind {
+    /// A regular file, so `read` may open it.
+    File
+    /// A folder, so `list` may look into it.
+    Folder
+    /// A symbolic link. Nothing here follows one.
+    Link
+    /// Anything else, such as a named pipe.
+    Other
+}
+
+/// Something in a folder. Its name is only the last part.
+export struct Entry {
+    name: String
+    kind: Kind
+}
+
+/// Why a folder couldn't be listed.
+export enum ListError {
+    /// The name isn't allowed, or leads through a symbolic link.
+    Disallowed
+    /// Nothing has this name.
+    Missing
+    /// It is a file, or something else.
+    NotAFolder
+    /// Something in it has a name that isn't valid UTF-8 or has more than 255 bytes.
+    BadName
+    /// Anything else, such as a folder that this user can't look into.
+    Failed
+}
+
+/// What lies directly in a folder, in the order of the bytes of the names. `"."` is the
+/// allowed folder itself.
+export fn list(folder: String) -> Result<Array<Entry>, ListError> needs {FileRead} {
+    if folder != "." and not allowed(folder) {
+        return Err(ListError#Disallowed)
+    }
+    // No file can have such a name, so it asks for the folder.
+    match Files#read(folder + "/") {
+        Ok(listed) => return Ok(entries(listed))
+        Err(code) => return Err(listReason(code))
+    }
+}
+
+/// Each entry comes as a letter for its kind, its name and a `/`.
+fn entries(listed: String) -> Array<Entry> {
+    let all: Array<Entry> = []
+    let start = 0
+    for i in 0..String#len(listed) {
+        if String#byteAt(listed, i) == 47 {
+            let name = String#slice(listed, start + 1, i)
+            Array#push(&mut all, Entry(name: name, kind: kind(String#byteAt(listed, start))))
+            start = i + 1
+        }
+    }
+    return move all
+}
+
+fn kind(letter: Int) -> Kind {
+    if letter == 70 {
+        return Kind#File
+    }
+    if letter == 68 {
+        return Kind#Folder
+    }
+    if letter == 76 {
+        return Kind#Link
+    }
+    return Kind#Other
+}
+
 /// Why a file couldn't be written.
 export enum WriteError {
     /// The name isn't allowed, or leads through a symbolic link.
@@ -101,6 +173,23 @@ fn reason(code: Int) -> ReadError {
         return ReadError#NotText
     }
     return ReadError#Failed
+}
+
+/// The numbers that listing gives, which are those of reading as far as they fit.
+fn listReason(code: Int) -> ListError {
+    if code == 1 {
+        return ListError#Disallowed
+    }
+    if code == 2 {
+        return ListError#Missing
+    }
+    if code == 3 {
+        return ListError#NotAFolder
+    }
+    if code == 5 {
+        return ListError#BadName
+    }
+    return ListError#Failed
 }
 
 /// The numbers that the compiler's writers give.

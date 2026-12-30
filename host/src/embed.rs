@@ -8,7 +8,9 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::diag::{Diagnostic, Span};
-use crate::interp::{self, Env, FileError, Finite, Ran, RunError, Trap, WriteError, WriteMode};
+use crate::interp::{
+    self, Entry, Env, FileError, Finite, ListError, Ran, RunError, Trap, WriteError, WriteMode,
+};
 use crate::ir::{HostSig, Mode, Services, Ty};
 use crate::lexer::is_identifier;
 
@@ -98,6 +100,8 @@ impl From<&str> for Value {
     }
 }
 
+type ListFolder = dyn FnMut(&str) -> Result<Vec<Entry>, ListError>;
+
 /// Compiles Sugu source and calls its functions, with the host functions
 /// registered on it.
 ///
@@ -117,6 +121,7 @@ pub struct Runtime {
     errors: Vec<u8>,
     input: Option<interp::Input>,
     files: Option<Box<interp::ReadFile<'static>>>,
+    lister: Option<Box<ListFolder>>,
     writer: Option<Box<interp::WriteFile<'static>>>,
     programs: Option<Box<interp::RunProgram<'static>>>,
     fuel: u64,
@@ -148,6 +153,7 @@ impl Default for Runtime {
             errors: Vec::new(),
             input: None,
             files: None,
+            lister: None,
             writer: None,
             programs: None,
             fuel: DEFAULT_FUEL,
@@ -195,6 +201,25 @@ impl Runtime {
     /// ```
     pub fn set_files(&mut self, read: impl FnMut(&str) -> Result<String, FileError> + 'static) {
         self.files = Some(Box::new(read));
+    }
+
+    /// Lets later calls list folders with `files#list(name)`, beside [`Runtime::set_files`].
+    /// `list` gets `"."` or a name as there, and gives the entries in any order. Without it,
+    /// `files#list` gives `Failed`.
+    ///
+    /// ```no_run
+    /// let mut runtime = sugu::Runtime::new();
+    /// let folder = std::rc::Rc::new(sugu::Folder::open("logs")?);
+    /// let same = folder.clone();
+    /// runtime.set_files(move |name| folder.read(name));
+    /// runtime.set_lister(move |name| same.list(name));
+    /// # Ok::<(), std::io::Error>(())
+    /// ```
+    pub fn set_lister(
+        &mut self,
+        list: impl FnMut(&str) -> Result<Vec<Entry>, ListError> + 'static,
+    ) {
+        self.lister = Some(Box::new(list));
     }
 
     /// Lets later calls write files, with `files#create` and `files#overwrite`. `write` gets
@@ -454,11 +479,21 @@ impl Runtime {
 
         let hosts = &mut self.hosts;
         let mut host = |id: usize, args| (hosts[id].callback)(args);
+        let mut lister = self.lister.as_deref_mut();
+        let mut read = self.files.as_deref_mut().map(|read| {
+            move |name: &str| match name.strip_suffix('/') {
+                Some(name) => interp::listing(match &mut lister {
+                    Some(list) => list(name),
+                    None => Err(ListError::Failed),
+                }),
+                None => read(name),
+            }
+        });
         let env = Env {
             out: &mut self.output,
             err: Some(&mut self.errors),
             input: self.input.as_mut(),
-            files: self.files.as_deref_mut().map(|files| files as _),
+            files: read.as_mut().map(|read| read as _),
             writer: self.writer.as_deref_mut().map(|writer| writer as _),
             programs: self.programs.as_deref_mut().map(|programs| programs as _),
             host: &mut host,

@@ -109,7 +109,126 @@ static int sugu_read_open(int file, sugu_str *text, int line, int col) {
     return valid ? 0 : 5;
 }
 
+struct sugu_entry { size_t at, size; };
+
+/* What has been listed so far: a letter for the kind, the name and a `/` for each. */
+static struct sugu_listed {
+    unsigned char *bytes;
+    struct sugu_entry *entries;
+    size_t len, room, count, most;
+} sugu_listed;
+
+static int sugu_by_name(const void *a, const void *b) {
+    const struct sugu_entry *x = a, *y = b;
+    size_t shared = x->size < y->size ? x->size : y->size;
+    int order = __builtin_memcmp(sugu_listed.bytes + x->at, sugu_listed.bytes + y->at, shared);
+    return order ? order : (x->size > y->size) - (x->size < y->size);
+}
+
+static bool sugu_add_entry(char kind, const char *name, size_t size) {
+    struct sugu_listed *to = &sugu_listed;
+    if (to->room - to->len < size + 2) {
+        size_t room = to->room * 2 + 4096;
+        unsigned char *more = realloc(to->bytes, room);
+        if (!more) return false;
+        to->bytes = more;
+        to->room = room;
+    }
+    if (to->count == to->most) {
+        size_t most = to->most * 2 + 64;
+        struct sugu_entry *more = realloc(to->entries, most * sizeof *more);
+        if (!more) return false;
+        to->entries = more;
+        to->most = most;
+    }
+    to->bytes[to->len] = (unsigned char)kind;
+    __builtin_memcpy(to->bytes + to->len + 1, name, size);
+    to->bytes[to->len + 1 + size] = '/';
+    to->entries[to->count++] = (struct sugu_entry){to->len + 1, size};
+    to->len += size + 2;
+    return true;
+}
+
+/* A result other than zero is a number that std::files knows, or -1 without memory. */
+static int sugu_list_open(int folder) {
+    DIR *listing = fdopendir(folder);
+    if (!listing) {
+        close(folder);
+        return 6;
+    }
+    int failed = 0;
+    while (!failed) {
+        errno = 0;
+        struct dirent *entry = readdir(listing);
+        if (!entry) {
+            if (errno) failed = 6;
+            break;
+        }
+        const char *name = entry->d_name;
+        size_t size = strlen(name);
+        if (name[0] == '.' && (size == 1 || (size == 2 && name[1] == '.'))) continue;
+        char kind = entry->d_type == DT_REG ? 'F' : entry->d_type == DT_DIR ? 'D' : entry->d_type == DT_LNK ? 'L' : 'O';
+        if (entry->d_type == DT_UNKNOWN) {
+            /* Some disks don't tell the kind while listing. */
+            struct stat about;
+            if (fstatat(folder, name, &about, AT_SYMLINK_NOFOLLOW)) failed = 6;
+            else kind = S_ISREG(about.st_mode) ? 'F' : S_ISDIR(about.st_mode) ? 'D' : S_ISLNK(about.st_mode) ? 'L' : 'O';
+        }
+        if (size > 255 || !sugu_valid((const unsigned char *)name, size)) failed = 5;
+        if (!failed && !sugu_add_entry(kind, name, size)) failed = -1;
+    }
+    closedir(listing);
+    return failed;
+}
+
+static int sugu_open_folder(sugu_str name, int *opened) {
+    if (name.len == 1 && name.ptr[0] == '.') {
+        *opened = sugu_open_at(sugu_folder, ".", O_RDONLY | O_DIRECTORY, 0);
+        return *opened < 0 ? 6 : 0;
+    }
+    char part[256], target;
+    int folder, failed = sugu_reach(name, &folder, part);
+    if (failed) return failed;
+    *opened = sugu_open_at(folder, part, O_RDONLY | O_DIRECTORY, 0);
+    if (*opened < 0) {
+        failed = errno == ELOOP ? 1
+            : errno == ENOENT || errno == ENAMETOOLONG ? 2
+            /* Linux says this about a link as well. */
+            : errno == ENOTDIR ? (readlinkat(folder, part, &target, 1) >= 0 ? 1 : 3)
+            : 6;
+    }
+    sugu_close_folder(folder);
+    return failed;
+}
+
+static int sugu_list_folder(sugu_str name, sugu_str *text, int line, int col) {
+    int folder, failed = sugu_open_folder(name, &folder);
+    if (failed) return failed;
+    struct sugu_listed *from = &sugu_listed;
+    failed = sugu_list_open(folder);
+    if (failed < 0) sugu_panic(SUGU_MEMORY, line, col);
+    if (!failed) {
+        if (from->count) qsort(from->entries, from->count, sizeof *from->entries, sugu_by_name);
+        *text = sugu_text(from->len, line, col);
+        char *to = (char *)text->ptr;
+        for (size_t i = 0; i < from->count; ++i) {
+            struct sugu_entry entry = from->entries[i];
+            __builtin_memcpy(to, from->bytes + entry.at - 1, entry.size + 2);
+            to += entry.size + 2;
+        }
+    }
+    free(from->bytes);
+    free(from->entries);
+    *from = (struct sugu_listed){0};
+    return failed;
+}
+
 static int sugu_read_file(sugu_str name, sugu_str *text, int line, int col) {
+    /* No file has such a name, so std::files asks for a folder. */
+    if (name.len && name.ptr[name.len - 1] == '/') {
+        --name.len;
+        return sugu_list_folder(name, text, line, col);
+    }
     int file, failed = sugu_open_file(name, &file);
     if (failed) return failed;
     failed = sugu_read_open(file, text, line, col);

@@ -3,7 +3,9 @@ use super::{Runtime, array, assign};
 use crate::direct::layout::Kind;
 use crate::world::World;
 use std::mem::MaybeUninit;
-use sugu::interp::{FileError, LARGEST_FILE, ReadError, RunError, WriteError, WriteMode};
+use sugu::interp::{
+    FileError, LARGEST_FILE, ReadError, RunError, WriteError, WriteMode, too_large,
+};
 use sugu::ir::{PANIC_INPUT, PANIC_MEMORY};
 
 /// Where the text and the number of `Result<String, Int>` stand.
@@ -97,7 +99,8 @@ pub extern "C" fn read_line(rt: &mut Runtime, to: &mut Line) -> usize {
 pub extern "C" fn read_file(rt: &mut Runtime, to: &mut FileText, name: usize) -> usize {
     let files = rt.world.files.as_mut();
     let files = files.expect("the caller checked what the program needs");
-    let text = files(rt.pool.get(name)).and_then(|text| match text.len() > LARGEST_FILE {
+    let name = rt.pool.get(name);
+    let text = files(name).and_then(|text| match too_large(name, &text) {
         true => Err(FileError::TooLarge),
         false => Ok(text),
     });
