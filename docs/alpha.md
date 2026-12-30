@@ -299,14 +299,16 @@ test "keep the last two" {
   panics with `index out of range`, including for negative indices.
   Reading `xs[i]` copies a copyable element, including a whole struct.
   You may read a copyable field such as `tiles[i].spot.x` even if the tile
-  itself cannot be copied. To take ownership
-  of an element, remove it. You cannot borrow an element or move it out by index.
+  itself cannot be copied. To take ownership of an element, remove it.
+  You cannot borrow an element or move it out by index.
+  A read uses the array as it stands after evaluating the indices.
 - In `xs[i] = value`, evaluate the index once, then the new value. Check the
   index and write to the array as it stands after both, even if it grew or
   shrank through a call such as `xs[i()] = f(&mut xs)`. The new value
-  replaces the old one before its storage is freed.
+  replaces the old one before its storage is freed. The same order applies
+  when writing a field, as in `tiles[i].spot.x = 3`.
 - `expect(xs, [1, 2])` reads the array without taking it. If there are three
-  elements, the message is ``field `length`: expected 2, got 3``. When the
+  elements, the message is `length: expected 2, got 3`. When the
   lengths match, the first difference names the index, such as `[1].spot.x`.
 - Replacing or discarding an array frees its storage and all the elements
   it still owns. Local owners are released when their block ends, including on

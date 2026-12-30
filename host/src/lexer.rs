@@ -232,9 +232,7 @@ impl Lexer {
             ('=', Some('=')) => (Tok::EqEq, 2),
             ('!', Some('=')) => (Tok::NotEq, 2),
             ('<', Some('=')) => (Tok::Le, 2),
-            ('<', _) if matches!(self.tokens.last().map(|t| &t.tok), Some(Tok::Ident(name)) if name == "Array") => {
-                (Tok::ArrayOpen, 1)
-            }
+            ('<', _) if self.opens_array_type() => (Tok::ArrayOpen, 1),
             ('>', _) if self.array_depth > 0 => (Tok::ArrayClose, 1),
             ('>', Some('=')) => (Tok::Ge, 2),
             (':', Some(':')) => (Tok::ColonColon, 2),
@@ -291,6 +289,14 @@ impl Lexer {
             self.bump();
         }
         tok
+    }
+
+    // Inside a function call, `x: Array < y` compares a variable named Array.
+    fn opens_array_type(&self) -> bool {
+        matches!(&self.tokens[..], [.., before, name]
+            if matches!(&name.tok, Tok::Ident(s) if s == "Array")
+                && (self.brace_depth == 0 || self.paren_depth == 0)
+                && matches!(before.tok, Tok::Colon | Tok::Arrow | Tok::Amp | Tok::Mut | Tok::ArrayOpen))
     }
 
     fn word(&mut self, span: Span) -> Tok {

@@ -42,7 +42,10 @@ impl Value {
 
     fn from_interp(value: interp::Value) -> Self {
         match value {
-            interp::Value::Moved | interp::Value::Struct(_) | interp::Value::Ref(_) => {
+            interp::Value::Moved
+            | interp::Value::Struct(_)
+            | interp::Value::Array(_)
+            | interp::Value::Ref(_) => {
                 unreachable!("the embedding boundary accepts only scalars")
             }
             interp::Value::Int(n) => Value::Int(n),
@@ -90,6 +93,7 @@ pub struct Runtime {
     hosts: Vec<Host>,
     output: Vec<u8>,
     fuel: u64,
+    heap_limit: usize,
 }
 
 type Callback = Box<dyn FnMut(Vec<interp::Value>) -> Result<Option<interp::Value>, String>>;
@@ -113,6 +117,7 @@ impl Default for Runtime {
             hosts: Vec::new(),
             output: Vec::new(),
             fuel: DEFAULT_FUEL,
+            heap_limit: interp::DEFAULT_HEAP_LIMIT,
         }
     }
 }
@@ -128,6 +133,11 @@ impl Runtime {
     /// start a loop iteration with none left.
     pub fn set_fuel(&mut self, fuel: u64) {
         self.fuel = fuel;
+    }
+
+    /// Bounds the bytes of live array storage in each subsequent call.
+    pub fn set_heap_limit(&mut self, bytes: usize) {
+        self.heap_limit = bytes;
     }
 
     /// Makes `function` callable by `name` from scripts compiled afterwards.
@@ -194,6 +204,11 @@ impl Runtime {
         let Some(func) = program.function("", name) else {
             return Err(CallError::UnknownFunction(name.into()));
         };
+        if matches!(func.code.ret, Some(Ty::Array(_))) {
+            return Err(CallError::Arguments(format!(
+                "`{name}` returns an array, but the host accepts only scalar results"
+            )));
+        }
         if matches!(func.code.ret, Some(Ty::Struct(_))) {
             return Err(CallError::Arguments(format!(
                 "`{name}` returns a struct, but the host accepts only scalar results"
@@ -235,6 +250,7 @@ impl Runtime {
             out: &mut self.output,
             host: &mut host,
             fuel: Some(self.fuel),
+            heap_limit: self.heap_limit,
         };
         let (module, trap) = match interp::call(program, func, args, env) {
             Ok(value) => return Ok(value.map(Value::from_interp)),

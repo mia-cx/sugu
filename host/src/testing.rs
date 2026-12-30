@@ -123,7 +123,7 @@ fn run_one(
 ) -> Result<(u64, Vec<bool>), Problem> {
     let mut checks = 0u64;
     let mut difference = None;
-    let mut expect = |_, values: Vec<Value>| {
+    let mut expect = |kind, values: Vec<Value>| {
         checks += 1;
         let [actual, expected, field] = values.as_slice() else {
             unreachable!("the validator checks argument counts");
@@ -139,7 +139,15 @@ fn run_one(
             Value::Str(field) if !field.is_empty() => format!("field `{field}`: "),
             _ => String::new(),
         };
-        let message = format!("{place}expected {}, got {}", found.expected, found.actual);
+        let length = if kind == lower::EXPECT_LENGTH {
+            "length: "
+        } else {
+            ""
+        };
+        let message = format!(
+            "{place}{length}expected {}, got {}",
+            found.expected, found.actual
+        );
         difference = Some(found);
         Err(message)
     };
@@ -147,6 +155,7 @@ fn run_one(
         out: output,
         host: &mut expect,
         fuel: Some(limit),
+        heap_limit: interp::DEFAULT_HEAP_LIMIT,
     };
     let entry = program.function(module, function).expect("listed above");
     let whole = |message: String| Problem {
@@ -197,7 +206,7 @@ fn written(value: &Value) -> String {
             }
             out + "\""
         }
-        Value::Moved | Value::Struct(_) | Value::Ref(_) => {
+        Value::Moved | Value::Array(_) | Value::Struct(_) | Value::Ref(_) => {
             unreachable!("structs are compared field by field, and borrows never get here")
         }
     }

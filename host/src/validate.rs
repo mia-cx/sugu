@@ -5,8 +5,8 @@
 //! they do not show that lowering preserved the source program's meaning.
 
 use crate::ir::{
-    Argument, BinOp, Callee, Function, Mode, Module, Operand, Place, Program, Rvalue, Stmt, Symbol,
-    Ty,
+    Argument, BinOp, Callee, Function, Mode, Module, Operand, Place, Program, Rvalue, Step, Stmt,
+    Symbol, Ty,
 };
 use crate::lower::Interfaces;
 
@@ -83,6 +83,32 @@ impl Checker<'_> {
 
     fn stmt(&self, stmt: &Stmt, loop_depth: u32) -> Result<(), String> {
         match stmt {
+            Stmt::CompareArray { values, ty, .. } => {
+                if !matches!(ty, Ty::Array(_))
+                    || self.program.hosts.len() <= crate::lower::EXPECT_LENGTH
+                {
+                    return Err("invalid array expectation".into());
+                }
+                for place in values {
+                    expect(ty.clone(), self.place(place)?, "array expectation")?;
+                }
+                Ok(())
+            }
+            Stmt::Push { place, value, .. } => {
+                self.writable(place.root)?;
+                expect(self.item(place)?, self.operand(*value)?, "pushed element")
+            }
+            Stmt::Drop(id) => {
+                if !self.local(*id)?.needs_drop()
+                    || matches!(
+                        self.function.param_modes.get(*id),
+                        Some(Mode::Mut | Mode::Read)
+                    )
+                {
+                    return Err("invalid drop".into());
+                }
+                Ok(())
+            }
             Stmt::Assign { dst, value } => {
                 self.writable(*dst)?;
                 let dst_ty = self.local(*dst)?;
@@ -95,7 +121,7 @@ impl Checker<'_> {
                 if *dst == place.root {
                     return Err("replace result aliases its slot".into());
                 }
-                let ty = self.place(place)?;
+                let ty = self.borrowed(place)?;
                 expect(ty.clone(), self.operand(*next)?, "replacement")?;
                 expect(ty, self.local(*dst)?, "old value")
             }
@@ -110,7 +136,7 @@ impl Checker<'_> {
             Stmt::Call { callee, args, .. } => self.call(callee, args).map(|_| ()),
             Stmt::Print(values) => {
                 for value in values {
-                    if matches!(self.operand(*value)?, Ty::Struct(_)) {
+                    if matches!(self.operand(*value)?, Ty::Struct(_) | Ty::Array(_)) {
                         return Err("printing an entire struct".into());
                     }
                 }
@@ -141,21 +167,50 @@ impl Checker<'_> {
 
     fn place(&self, place: &Place) -> Result<Ty, String> {
         let mut ty = self.local(place.root)?;
-        for &index in &place.path {
-            let Ty::Struct(def) = ty else {
-                return Err("field access on a scalar".into());
+        for &step in &place.path {
+            ty = match (step, ty) {
+                (Step::Index(index, _), Ty::Array(item)) => {
+                    expect(Ty::Int, self.operand(index)?, "array index")?;
+                    (*item).clone()
+                }
+                (Step::Field(index), Ty::Struct(def)) => def
+                    .fields
+                    .get(index)
+                    .map(|(_, ty)| ty.clone())
+                    .ok_or_else(|| format!("unknown field {index} of {}", def.name))?,
+                _ => return Err("invalid field or index".into()),
             };
-            ty = def
-                .fields
-                .get(index)
-                .map(|(_, ty)| ty.clone())
-                .ok_or_else(|| format!("unknown field {index} of {}", def.name))?;
         }
         Ok(ty)
     }
 
+    fn borrowed(&self, place: &Place) -> Result<Ty, String> {
+        if place
+            .path
+            .iter()
+            .any(|step| matches!(step, Step::Index(..)))
+        {
+            return Err("cannot borrow an array element".into());
+        }
+        self.place(place)
+    }
+
+    fn item(&self, place: &Place) -> Result<Ty, String> {
+        match self.borrowed(place)? {
+            Ty::Array(item) => Ok((*item).clone()),
+            _ => Err("expected array".into()),
+        }
+    }
+
     fn rvalue(&self, rvalue: &Rvalue) -> Result<Ty, String> {
         match rvalue {
+            Rvalue::EmptyArray(item, _) => Ok(Ty::Array(item.clone().into())),
+            Rvalue::Len(place) => self.item(place).map(|_| Ty::Int),
+            Rvalue::Remove { place, index, .. } => {
+                self.writable(place.root)?;
+                expect(Ty::Int, self.operand(*index)?, "removed index")?;
+                self.item(place)
+            }
             Rvalue::Use(operand) => self.operand(*operand),
             Rvalue::Field(place) => {
                 let ty = self.place(place)?;
@@ -285,7 +340,7 @@ impl Checker<'_> {
                         }
                     }
                     (
-                        self.place(place)?,
+                        self.borrowed(place)?,
                         if *mutable { Mode::Mut } else { Mode::Read },
                     )
                 }
@@ -353,7 +408,10 @@ fn returns(stmts: &[Stmt]) -> bool {
             else_body,
             ..
         } => returns(then_body) && returns(else_body),
-        Stmt::Assign { .. }
+        Stmt::CompareArray { .. }
+        | Stmt::Push { .. }
+        | Stmt::Drop(_)
+        | Stmt::Assign { .. }
         | Stmt::Replace { .. }
         | Stmt::SetField { .. }
         | Stmt::Call { .. }

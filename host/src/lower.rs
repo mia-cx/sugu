@@ -11,7 +11,7 @@ use crate::diag::{Code, Diagnostic, Span};
 use crate::interface::{Interface, Signature};
 use crate::ir::{
     Argument, BinOp, Callee, Function, HostSig, Local, LocalId, MAX_FRAME, Mode, Module, Offset,
-    Operand, Place, Rvalue, Stmt, Struct, Symbol, Ty,
+    Operand, Place, Rvalue, Step, Stmt, Struct, Symbol, Ty,
 };
 
 /// Boxed, because every nested expression keeps room for one on the stack.
@@ -34,6 +34,9 @@ struct Scope<'a> {
 /// Functions every program has. No other function or type may take their names.
 pub const PRELUDE: [&str; 3] = ["print", "expect", "replace"];
 
+/// Keep array lengths distinct from integer fields named `length`.
+pub const EXPECT_LENGTH: usize = 3;
+
 /// What `expect` calls in the end, by the type it compares. The arguments are the
 /// actual value, the expected one, and the name of the field they come from.
 pub fn expectations() -> Vec<HostSig> {
@@ -42,7 +45,14 @@ pub fn expectations() -> Vec<HostSig> {
         params: vec![ty.clone(), ty, Ty::String],
         ret: None,
     };
-    [Ty::Int, Ty::Bool, Ty::String].map(compare).into()
+    let mut length = compare(Ty::Int);
+    length.name = "expect length".into();
+    vec![
+        compare(Ty::Int),
+        compare(Ty::Bool),
+        compare(Ty::String),
+        length,
+    ]
 }
 
 /// The name a test has among the functions of its module. No source can call it.
@@ -308,9 +318,10 @@ impl<'a> Types<'a> {
     }
 
     fn resolve(&self, ty: &TypeName) -> LResult<Ty> {
-        if ty.arrays != 0 {
-            return Err(error(Code::UnsupportedFeature, ty.span, "array type"));
-        }
+        crate::structs::arrays(self.named(ty)?, ty.arrays, ty.span).map_err(|d| Some(Box::new(d)))
+    }
+
+    fn named(&self, ty: &TypeName) -> LResult<Ty> {
         let name = &ty.name;
         if let Some((alias, at)) = &ty.qualifier {
             let (path, interface) = self.import(alias, *at)?;
@@ -376,7 +387,7 @@ fn project(root: LocalId, mut ty: Ty, fields: &[(&str, Span)]) -> LResult<(Place
     let mut path = Vec::with_capacity(fields.len());
     for &(name, span) in fields {
         let (index, next) = field(&ty, name, span)?;
-        path.push(index);
+        path.push(Step::Field(index));
         ty = next;
     }
     Ok((Place { root, path }, ty))
@@ -405,12 +416,14 @@ fn lower_function(
         scopes: vec![Vec::new()],
         reservations: Vec::new(),
         discards: Vec::new(),
+        temps: Vec::new(),
         moved: BTreeMap::new(),
     };
     for (name, ty) in &sig.params {
         lower.declare(name, ty.clone());
     }
-    let body = lower.block(&decl.body)?;
+    let mut body = lower.block(&decl.body)?;
+    lower.release_owners(&mut body);
     if sig.ret.is_some() && !always_returns(&decl.body) {
         let message = format!(
             "`{}` can reach the end of its body without returning a value",
@@ -476,6 +489,10 @@ fn is_expect(callee: &ast::Callee) -> bool {
     !callee.is_type && callee.qualifier.is_none() && callee.name == "expect"
 }
 
+fn is_array_call(callee: &ast::Callee) -> bool {
+    !callee.is_type && matches!(&callee.qualifier, Some((name, _)) if name == "Array")
+}
+
 struct FnLower<'a> {
     /// Whether this is a test, where `expect` may be used.
     test: bool,
@@ -492,19 +509,43 @@ struct FnLower<'a> {
     reservations: Vec<(Place, bool)>,
     /// Locals that take results nobody looks at, one for each type.
     discards: Vec<LocalId>,
+    /// Temporary owners created in the current statement.
+    temps: Vec<LocalId>,
     /// A variable absent here is initialized on every path reaching this point.
     moved: BTreeMap<LocalId, Span>,
 }
 
 impl<'a> FnLower<'a> {
+    fn release_owners(&self, out: &mut Vec<Stmt>) {
+        for (_, id) in self.scopes.iter().flatten().rev() {
+            if self.locals[*id].ty.needs_drop()
+                && !matches!(self.sig.modes.get(*id), Some(Mode::Mut | Mode::Read))
+            {
+                out.push(Stmt::Drop(*id));
+            }
+        }
+    }
+
+    fn finish_temps(&mut self, out: &mut Vec<Stmt>, keep: Option<Operand>) {
+        for id in self.temps.drain(..).rev() {
+            if keep != Some(Operand::Take(id)) {
+                out.push(Stmt::Drop(id));
+            }
+        }
+    }
+
     fn block(&mut self, stmts: &[ast::Stmt]) -> LResult<Vec<Stmt>> {
         self.scopes.push(Vec::new());
         let mut out = Vec::new();
         for stmt in stmts {
             self.stmt(stmt, &mut out)?;
+            self.finish_temps(&mut out, None);
         }
-        for (_, id) in self.scopes.pop().unwrap() {
+        for (_, id) in self.scopes.pop().unwrap().into_iter().rev() {
             self.moved.remove(&id);
+            if self.locals[id].ty.needs_drop() {
+                out.push(Stmt::Drop(id));
+            }
         }
         Ok(out)
     }
@@ -525,7 +566,7 @@ impl<'a> FnLower<'a> {
                     .as_ref()
                     .map(|ty| self.scope.types.resolve(ty))
                     .transpose()?;
-                let (rvalue, value_ty) = self.rvalue(value, out)?;
+                let (rvalue, value_ty) = self.rvalue(value, declared_ty.as_ref(), out)?;
                 if let Some(declared) = declared_ty
                     && declared != value_ty
                 {
@@ -539,30 +580,25 @@ impl<'a> FnLower<'a> {
                 out.push(Stmt::Assign { dst, value: rvalue });
             }
             ast::Stmt::Assign { target, value } => {
-                let (base, fields) = target.projection();
-                let ExprKind::Var(name, _) = &base.kind else {
-                    return Err(error(
-                        Code::UnsupportedFeature,
-                        base.span,
-                        "indexed assignment",
-                    ));
-                };
-                let Some(dst) = self.lookup(name) else {
-                    return Err(unknown_variable(name, base.span));
-                };
-                self.writable(dst, base.span)?;
-                if let Some((name, _)) = fields.last() {
-                    self.initialized(dst, base.span)?;
-                    let (place, ty) = project(dst, self.locals[dst].ty.clone(), &fields)?;
-                    let value = self.typed_operand(value, ty, &format!("field `{name}`"), out)?;
-                    // Evaluating the right side can consume the whole owner.
-                    self.initialized(dst, base.span)?;
+                let ExprKind::Var(name, _) = &target.kind else {
+                    let (place, ty) = self.projection(target, out)?;
+                    self.writable(place.root, target.span)?;
+                    let what = match &target.kind {
+                        ExprKind::Field(_, name) => format!("field `{name}`"),
+                        _ => "array element".into(),
+                    };
+                    let value = self.typed_operand(value, ty, &what, out)?;
+                    self.initialized(place.root, target.span)?;
                     out.push(Stmt::SetField { place, value });
                     return Ok(());
-                }
-                let (rvalue, value_ty) = self.rvalue(value, out)?;
-                let ty = &self.locals[dst].ty;
-                if *ty != value_ty {
+                };
+                let Some(dst) = self.lookup(name) else {
+                    return Err(unknown_variable(name, target.span));
+                };
+                self.writable(dst, target.span)?;
+                let ty = self.locals[dst].ty.clone();
+                let (rvalue, value_ty) = self.rvalue(value, Some(&ty), out)?;
+                if ty != value_ty {
                     let message =
                         format!("cannot assign {} to `{name}`, which is {}", value_ty, ty);
                     return Err(error(Code::TypeMismatch, value.span, message));
@@ -625,7 +661,7 @@ impl<'a> FnLower<'a> {
                 let value = match (value, &self.sig.ret) {
                     (None, None) => None,
                     (Some(value), Some(ret)) => {
-                        let (operand, ty) = self.operand(value, out)?;
+                        let (operand, ty) = self.value_before(value, false, Some(ret), out)?;
                         if ty != *ret {
                             let message =
                                 format!("`{name}` returns {}, but this value is {}", ret, ty);
@@ -644,6 +680,8 @@ impl<'a> FnLower<'a> {
                         return Err(error(Code::ReturnValue, *span, message));
                     }
                 };
+                self.finish_temps(out, value);
+                self.release_owners(out);
                 out.push(Stmt::Return(value));
             }
             ast::Stmt::Expr(expr) => match &expr.kind {
@@ -671,6 +709,7 @@ impl<'a> FnLower<'a> {
 
     fn condition(&mut self, cond: &Expr, keyword: &str, out: &mut Vec<Stmt>) -> LResult<Operand> {
         let (operand, ty) = self.operand(cond, out)?;
+        self.finish_temps(out, None);
         if ty != Ty::Bool {
             let message = format!("`{keyword}` condition must be Bool, found {}", ty);
             return Err(error(Code::TypeMismatch, cond.span, message));
@@ -686,6 +725,13 @@ impl<'a> FnLower<'a> {
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<()> {
+        if is_array_call(callee) {
+            if let Some((value, ty)) = self.array_call(callee, args, span, out)? {
+                let dst = self.discard(ty);
+                out.push(Stmt::Assign { dst, value });
+            }
+            return Ok(());
+        }
         if callee.qualifier.is_none() && callee.name == "print" {
             let values = self.print_arguments(args, span, out)?;
             out.push(Stmt::Print(values));
@@ -703,7 +749,10 @@ impl<'a> FnLower<'a> {
         let span = Offset::between(self.origin, span);
         // A native call needs room for a struct it returns, also when nobody
         // looks at it. As a variable it counts towards the size of the function.
-        let ignored = sig.ret.clone().filter(|ty| matches!(ty, Ty::Struct(_)));
+        let ignored = sig
+            .ret
+            .clone()
+            .filter(|ty| matches!(ty, Ty::Struct(_) | Ty::Array(_)));
         out.push(match ignored {
             Some(ty) => Stmt::Assign {
                 dst: self.discard(ty),
@@ -757,6 +806,9 @@ impl<'a> FnLower<'a> {
 
     /// Nothing reads these, so calls with the same type of result share one.
     fn discard(&mut self, ty: Ty) -> LocalId {
+        if ty.needs_drop() {
+            return self.temp(ty);
+        }
         let known = self.discards.iter().find(|id| self.locals[**id].ty == ty);
         if let Some(id) = known {
             return *id;
@@ -808,7 +860,7 @@ impl<'a> FnLower<'a> {
         }
         // Read a named owner in place. Even a move-only field can be checked.
         let (actual, ty, path) = match &actual.kind {
-            ExprKind::Var(..) | ExprKind::Field(..) => {
+            ExprKind::Var(..) | ExprKind::Field(..) | ExprKind::Index(..) => {
                 let (place, ty) = self.projection(actual, out)?;
                 (Operand::Local(place.root), ty, place.path)
             }
@@ -817,7 +869,7 @@ impl<'a> FnLower<'a> {
                 (value, ty, Vec::new())
             }
         };
-        let (wanted, wanted_ty) = self.operand(expected, out)?;
+        let (wanted, wanted_ty) = self.value_before(expected, false, Some(&ty), out)?;
         if ty != wanted_ty {
             let message = format!("the actual value is {ty}, but this is {wanted_ty}");
             return Err(error(Code::TypeMismatch, expected.span, message));
@@ -837,7 +889,7 @@ impl<'a> FnLower<'a> {
         &mut self,
         ty: &Ty,
         values: [Operand; 2],
-        paths: &mut [Vec<usize>; 2],
+        paths: &mut [Vec<Step>; 2],
         field: &str,
         span: Span,
         out: &mut Vec<Stmt>,
@@ -846,6 +898,24 @@ impl<'a> FnLower<'a> {
             Ty::Int => 0,
             Ty::Bool => 1,
             Ty::String => 2,
+            Ty::Array(_) => {
+                let values = [0, 1].map(|i| {
+                    let (Operand::Local(root) | Operand::Take(root)) = values[i] else {
+                        unreachable!("arrays are locals")
+                    };
+                    Place {
+                        root,
+                        path: paths[i].clone(),
+                    }
+                });
+                out.push(Stmt::CompareArray {
+                    values,
+                    ty: ty.clone(),
+                    field: field.into(),
+                    span: Offset::between(self.origin, span),
+                });
+                return;
+            }
             Ty::Struct(def) => {
                 for (index, (name, ty)) in def.fields.iter().enumerate() {
                     let name = if field.is_empty() {
@@ -854,7 +924,7 @@ impl<'a> FnLower<'a> {
                         format!("{field}.{name}")
                     };
                     for path in &mut *paths {
-                        path.push(index);
+                        path.push(Step::Field(index));
                     }
                     self.compare(ty, values, paths, &name, span, out);
                     for path in &mut *paths {
@@ -895,6 +965,7 @@ impl<'a> FnLower<'a> {
     fn written_out(&self, expr: &Expr) -> bool {
         match &expr.kind {
             ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => true,
+            ExprKind::Array(items) => items.iter().all(|v| self.written_out(v)),
             ExprKind::Call { callee, args } => {
                 self.scope.types.constructor(callee)
                     && args.iter().all(|arg| self.written_out(&arg.value))
@@ -938,12 +1009,12 @@ impl<'a> FnLower<'a> {
                 }
             }
             Self::check_mode(arg, Mode::Value, "value")?;
-            let (operand, ty) = self.value_before(&arg.value, position < last_write, out)?;
-            if matches!(ty, Ty::Struct(_)) {
+            let (operand, ty) = self.value_before(&arg.value, position < last_write, None, out)?;
+            if matches!(ty, Ty::Struct(_) | Ty::Array(_)) {
                 return Err(error(
                     Code::UnsupportedFeature,
                     arg.value.span,
-                    "print the individual fields of a struct",
+                    "print individual fields or array elements",
                 ));
             }
             values.push(operand);
@@ -1149,7 +1220,8 @@ impl<'a> FnLower<'a> {
             let (param, param_ty) = &params[index];
             Self::check_mode(arg, if fields { Mode::Value } else { modes[index] }, param)?;
             let (operand, ty) = if arg.mode == Mode::Value {
-                let (value, ty) = self.value_before(&arg.value, position < last_write, out)?;
+                let (value, ty) =
+                    self.value_before(&arg.value, position < last_write, Some(param_ty), out)?;
                 (Argument::Value(value), ty)
             } else {
                 self.borrow(arg, start)?
@@ -1186,16 +1258,17 @@ impl<'a> FnLower<'a> {
     /// Lowers an expression to an operand, storing any operation in a fresh
     /// temporary.
     fn operand(&mut self, expr: &Expr, out: &mut Vec<Stmt>) -> LResult<(Operand, Ty)> {
-        self.value_before(expr, false, out)
+        self.value_before(expr, false, None, out)
     }
 
     fn value_before(
         &mut self,
         expr: &Expr,
         later_write: bool,
+        expected: Option<&Ty>,
         out: &mut Vec<Stmt>,
     ) -> LResult<(Operand, Ty)> {
-        let (rvalue, ty) = self.rvalue(expr, out)?;
+        let (rvalue, ty) = self.rvalue(expr, expected, out)?;
         if let Rvalue::Use(operand) = rvalue
             && !matches!(expr.kind, ExprKind::Move(_))
             && !(later_write && matches!(expr.kind, ExprKind::Var(..)))
@@ -1207,12 +1280,132 @@ impl<'a> FnLower<'a> {
         Ok((owned(dst, &ty), ty))
     }
 
-    fn rvalue(&mut self, expr: &Expr, out: &mut Vec<Stmt>) -> LResult<(Rvalue, Ty)> {
+    fn array(
+        &mut self,
+        items: &[Expr],
+        expected: Option<&Ty>,
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<(Rvalue, Ty)> {
+        let mut values = items.iter();
+        let (item, first) = if let Some(Ty::Array(item)) = expected {
+            ((**item).clone(), None)
+        } else if let Some(expr) = values.next() {
+            let (value, item) = self.operand(expr, out)?;
+            (item, Some(value))
+        } else {
+            return Err(error(
+                Code::TypeMismatch,
+                span,
+                "give an empty array a type, as in `let xs: Array<Int> = []`",
+            ));
+        };
+        let ty = crate::structs::arrays(item.clone(), 1, span).map_err(|d| Some(Box::new(d)))?;
+        let root = self.temp(ty.clone());
+        let span = Offset::between(self.origin, span);
+        out.push(Stmt::Assign {
+            dst: root,
+            value: Rvalue::EmptyArray(item.clone(), span),
+        });
+        let push = |value| Stmt::Push {
+            place: Place {
+                root,
+                path: Vec::new(),
+            },
+            value,
+            span,
+        };
+        if let Some(first) = first {
+            out.push(push(first));
+        }
+        for expr in values {
+            let value = self.typed_operand(expr, item.clone(), "array element", out)?;
+            out.push(push(value));
+        }
+        Ok((Rvalue::Use(Operand::Take(root)), ty))
+    }
+
+    fn array_call(
+        &mut self,
+        callee: &ast::Callee,
+        args: &[Arg],
+        span: Span,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<Option<(Rvalue, Ty)>> {
+        let name = callee.name.as_str();
+        let mode = match name {
+            "len" => Mode::Read,
+            "push" | "remove" => Mode::Mut,
+            _ => {
+                return Err(error(
+                    Code::UnknownFunction,
+                    span,
+                    format!("no array function named `{name}`"),
+                ));
+            }
+        };
+        let Some((_, arg)) = args.iter().enumerate().find(|(i, a)| match &a.name {
+            Some((name, _)) => name == "array",
+            None => *i == 0,
+        }) else {
+            return Err(error(
+                Code::MissingArgument,
+                span,
+                "missing argument `array`",
+            ));
+        };
+        Self::check_mode(arg, mode, "array")?;
+        let (_, ty) = self.borrowed_place(&arg.value)?;
+        let Ty::Array(item) = &ty else {
+            return Err(error(
+                Code::TypeMismatch,
+                arg.value.span,
+                format!("expected an array, found {ty}"),
+            ));
+        };
+        let mut params = vec![("array".into(), ty.clone())];
+        if name == "push" {
+            params.push(("value".into(), (**item).clone()));
+        } else if name == "remove" {
+            params.push(("index".into(), Ty::Int));
+        }
+        let mut args = self
+            .arguments(callee, &params, &[mode, Mode::Value], args, span, out)?
+            .into_iter();
+        let Some(Argument::Borrow { place, .. }) = args.next() else {
+            unreachable!()
+        };
+        let span = Offset::between(self.origin, span);
+        Ok(match name {
+            "len" => Some((Rvalue::Len(place), Ty::Int)),
+            "push" => {
+                out.push(Stmt::Push {
+                    place,
+                    value: args.next().unwrap().value(),
+                    span,
+                });
+                None
+            }
+            _ => Some((
+                Rvalue::Remove {
+                    place,
+                    index: args.next().unwrap().value(),
+                    span,
+                },
+                (**item).clone(),
+            )),
+        })
+    }
+
+    fn rvalue(
+        &mut self,
+        expr: &Expr,
+        expected: Option<&Ty>,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<(Rvalue, Ty)> {
         let span = expr.span;
         Ok(match &expr.kind {
-            ExprKind::Array(..) | ExprKind::Index(..) => {
-                return Err(error(Code::UnsupportedFeature, span, "array expression"));
-            }
+            ExprKind::Array(values) => return self.array(values, expected, span, out),
             ExprKind::Int(n) => (Rvalue::Use(Operand::Int(*n)), Ty::Int),
             ExprKind::Bool(b) => (Rvalue::Use(Operand::Bool(*b)), Ty::Bool),
             ExprKind::Str(text) => {
@@ -1247,7 +1440,7 @@ impl<'a> FnLower<'a> {
                 }
                 (Rvalue::Use(Operand::Local(id)), ty.clone())
             }
-            ExprKind::Field(..) => {
+            ExprKind::Field(..) | ExprKind::Index(..) => {
                 let (place, ty) = self.projection(expr, out)?;
                 if ty.move_only() {
                     return Err(error(
@@ -1273,6 +1466,11 @@ impl<'a> FnLower<'a> {
             ExprKind::Binary(op, lhs, rhs) => self.binary(*op, lhs, rhs, span, out)?,
             ExprKind::Call { callee, args } => {
                 let name = &callee.name;
+                if is_array_call(callee) {
+                    return self.array_call(callee, args, span, out)?.ok_or_else(|| {
+                        error(Code::NoValue, span, "`Array#push` returns no value")
+                    });
+                }
                 if callee.qualifier.is_none() && name == "print" {
                     return Err(error(
                         Code::NoValue,
@@ -1370,7 +1568,7 @@ impl<'a> FnLower<'a> {
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<(Rvalue, Ty)> {
-        let (lhs, lhs_ty) = self.value_before(lhs, rhs.may_write, out)?;
+        let (lhs, lhs_ty) = self.value_before(lhs, rhs.may_write, None, out)?;
         let (rhs, rhs_ty) = self.operand(rhs, out)?;
         let symbol = op.symbol();
         let (op, ty) = match op {
@@ -1426,7 +1624,7 @@ impl<'a> FnLower<'a> {
         what: &str,
         out: &mut Vec<Stmt>,
     ) -> LResult<Operand> {
-        let (operand, ty) = self.operand(expr, out)?;
+        let (operand, ty) = self.value_before(expr, false, Some(&expected), out)?;
         if ty != expected {
             let message = format!("{what} expects {}, found {}", expected, ty);
             return Err(error(Code::TypeMismatch, expr.span, message));
@@ -1456,23 +1654,69 @@ impl<'a> FnLower<'a> {
 
     /// Reading a field does not consume any of the values containing it.
     fn projection(&mut self, expr: &Expr, out: &mut Vec<Stmt>) -> LResult<(Place, Ty)> {
-        let (base, fields) = expr.projection();
-        let (root, ty) = if let ExprKind::Var(name, _) = &base.kind {
+        let mut base = expr;
+        let mut selectors = Vec::new();
+        while let ExprKind::Field(inner, _) | ExprKind::Index(inner, _) = &base.kind {
+            selectors.push(base);
+            base = inner;
+        }
+        let (root, mut ty) = if let ExprKind::Var(name, _) = &base.kind {
             let id = self.variable(name, base.span)?;
             (id, self.locals[id].ty.clone())
         } else {
             let (operand, ty) = self.operand(base, out)?;
             let (Operand::Local(root) | Operand::Take(root)) = operand else {
-                let (name, at) = fields[0];
+                let first = selectors.last().unwrap();
+                if let ExprKind::Field(_, name) = &first.kind {
+                    return Err(error(
+                        Code::UnknownField,
+                        first.span,
+                        format!("{ty} has no field `{name}`"),
+                    ));
+                }
                 return Err(error(
-                    Code::UnknownField,
-                    at,
-                    format!("{ty} has no field `{name}`"),
+                    Code::TypeMismatch,
+                    first.span,
+                    format!("cannot index {ty}"),
                 ));
             };
             (root, ty)
         };
-        project(root, ty, &fields)
+        let mut path = Vec::with_capacity(selectors.len());
+        for selector in selectors.into_iter().rev() {
+            match &selector.kind {
+                ExprKind::Field(_, name) => {
+                    let (index, next) = field(&ty, name, selector.span)?;
+                    path.push(Step::Field(index));
+                    ty = next;
+                }
+                ExprKind::Index(_, index) => {
+                    let Ty::Array(item) = ty else {
+                        return Err(error(
+                            Code::TypeMismatch,
+                            selector.span,
+                            format!("cannot index {ty}"),
+                        ));
+                    };
+                    let (operand, got) = self.value_before(index, true, None, out)?;
+                    if got != Ty::Int {
+                        return Err(error(
+                            Code::TypeMismatch,
+                            index.span,
+                            format!("an index must be Int, found {got}"),
+                        ));
+                    }
+                    self.initialized(root, selector.span)?;
+                    path.push(Step::Index(
+                        operand,
+                        Offset::between(self.origin, selector.span),
+                    ));
+                    ty = (*item).clone();
+                }
+                _ => unreachable!(),
+            }
+        }
+        Ok((Place { root, path }, ty))
     }
 
     fn lookup(&self, name: &str) -> Option<LocalId> {
@@ -1494,6 +1738,9 @@ impl<'a> FnLower<'a> {
     }
 
     fn temp(&mut self, ty: Ty) -> LocalId {
+        if ty.needs_drop() {
+            self.temps.push(self.locals.len());
+        }
         self.push_local("tmp", ty)
     }
 

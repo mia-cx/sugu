@@ -48,6 +48,7 @@ pub struct Struct {
     layout: Layout,
     pub depth: usize,
     pub move_only: bool,
+    pub needs_drop: bool,
     pub fingerprint: crate::interface::Fingerprint,
 }
 
@@ -64,14 +65,15 @@ impl Struct {
         let mut key = format!("{module}::{name} {move_only}").into_bytes();
         for (field, ty) in &fields {
             key.extend_from_slice(format!(" {field}: {ty}").as_bytes());
-            if let Ty::Struct(child) = ty {
-                depth = depth.max(child.depth + 1);
+            depth = depth.max(ty.depth() + 1);
+            if let Ty::Struct(child) = ty.base() {
                 key.extend_from_slice(&child.fingerprint);
             }
         }
         Struct {
             module,
             name,
+            needs_drop: fields.iter().any(|(_, ty)| ty.needs_drop()),
             fields,
             layout,
             depth,
@@ -90,13 +92,34 @@ pub enum Ty {
     Int,
     Bool,
     String,
+    Array(Rc<Ty>),
     Struct(Rc<Struct>),
 }
 
 impl Ty {
     /// Only a whole owner can supply a value of this type.
     pub fn move_only(&self) -> bool {
-        matches!(self, Ty::Struct(def) if def.move_only)
+        matches!(self, Ty::Array(_)) || matches!(self, Ty::Struct(def) if def.move_only)
+    }
+
+    pub fn needs_drop(&self) -> bool {
+        matches!(self, Ty::Array(_)) || matches!(self, Ty::Struct(def) if def.needs_drop)
+    }
+
+    pub fn depth(&self) -> usize {
+        match self {
+            Ty::Array(item) => item.depth() + 1,
+            Ty::Struct(def) => def.depth,
+            _ => 0,
+        }
+    }
+
+    /// The named type whose definition this type depends on.
+    pub fn base(&self) -> &Ty {
+        match self {
+            Ty::Array(item) => item.base(),
+            _ => self,
+        }
     }
 
     /// The space a value takes in native programs on 64-bit machines, as a C
@@ -105,7 +128,7 @@ impl Ty {
         match self {
             Ty::Int => Layout::new::<i32>(),
             Ty::Bool => Layout::new::<bool>(),
-            Ty::String => Layout::new::<[u64; 2]>(),
+            Ty::String | Ty::Array(_) => Layout::new::<[u64; 2]>(),
             Ty::Struct(def) => def.layout,
         }
     }
@@ -115,6 +138,7 @@ impl Ty {
             Ty::Int => "Int",
             Ty::Bool => "Bool",
             Ty::String => "String",
+            Ty::Array(_) => "Array",
             Ty::Struct(def) => &def.name,
         }
     }
@@ -122,6 +146,9 @@ impl Ty {
 
 impl std::fmt::Display for Ty {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        if let Ty::Array(item) = self {
+            return write!(f, "Array<{item}>");
+        }
         if let Ty::Struct(def) = self
             && !def.module.is_empty()
         {
@@ -226,11 +253,17 @@ impl Mode {
     }
 }
 
-/// A local followed by field indices, from the owner to the selected value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Field(usize),
+    Index(Operand, Offset),
+}
+
+/// A local followed by selectors, from the owner to the selected value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Place {
     pub root: LocalId,
-    pub path: Vec<usize>,
+    pub path: Vec<Step>,
 }
 
 impl Place {
@@ -258,6 +291,13 @@ impl Argument {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Rvalue {
     Use(Operand),
+    EmptyArray(Ty, Offset),
+    Len(Place),
+    Remove {
+        place: Place,
+        index: Operand,
+        span: Offset,
+    },
     Struct {
         def: Rc<Struct>,
         fields: Vec<Operand>,
@@ -283,6 +323,20 @@ pub enum Rvalue {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stmt {
+    /// Interpreter-only test assertion. Reads both owners in place.
+    CompareArray {
+        values: [Place; 2],
+        ty: Ty,
+        field: String,
+        span: Offset,
+    },
+    Push {
+        place: Place,
+        value: Operand,
+        span: Offset,
+    },
+    /// Release any storage this local still owns and clear the slot.
+    Drop(LocalId),
     Assign {
         dst: LocalId,
         value: Rvalue,
@@ -335,6 +389,37 @@ pub enum BinOp {
 }
 
 impl Function {
+    /// First reason this function needs an allocator, including implicit cleanup.
+    pub fn allocation(&self) -> Option<Span> {
+        fn first(stmts: &[Stmt], origin: Span) -> Option<Span> {
+            stmts.iter().find_map(|stmt| match stmt {
+                Stmt::Push { span, .. }
+                | Stmt::Assign {
+                    value: Rvalue::EmptyArray(_, span),
+                    ..
+                } => Some(span.at(origin)),
+                Stmt::Drop(_) => Some(origin),
+                Stmt::If {
+                    then_body,
+                    else_body,
+                    ..
+                } => first(then_body, origin).or_else(|| first(else_body, origin)),
+                Stmt::Loop(body) => first(body, origin),
+                _ => None,
+            })
+        }
+        first(&self.body, self.origin).or_else(|| {
+            self.locals
+                .iter()
+                .enumerate()
+                .any(|(i, l)| {
+                    l.ty.needs_drop()
+                        && !matches!(self.param_modes.get(i), Some(Mode::Mut | Mode::Read))
+                })
+                .then_some(self.origin)
+        })
+    }
+
     /// The bytes a call keeps for its locals, and for the arguments and result of
     /// the largest call it makes. A C compiler usually needs less.
     pub fn frame(&self) -> usize {
@@ -384,6 +469,8 @@ pub const PANIC_OVERFLOW: &str = "integer overflow";
 pub const PANIC_DIVIDE_BY_ZERO: &str = "division by zero";
 pub const PANIC_CALL_DEPTH: &str = "call depth limit exceeded";
 pub const PANIC_STACK: &str = "out of stack space";
+pub const PANIC_INDEX: &str = "index out of range";
+pub const PANIC_MEMORY: &str = "out of memory";
 
 /// The most bytes one struct may take.
 pub const MAX_STRUCT: usize = 4 << 10;
