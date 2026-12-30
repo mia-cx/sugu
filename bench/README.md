@@ -19,6 +19,9 @@ a half on Linux amd64, and needs Python, Cargo, GCC and curl.
 - Times are medians. Load from other programs moves them, start time most of all,
   so read a result close to its limit as undecided and run it again. The last lines
   give the load.
+- The speed programs of Sugu and Blood run in turns, 40 times each. The result is a miss
+  when Sugu is slower with 95% certainty, however little, and `even` when the difference
+  comes and goes. The lines below the table give the range.
 - Each speed program prints an answer that was worked out separately. A wrong
   answer stops the benchmark.
 - Sugu checks and builds use a private cache. A full check or build starts
