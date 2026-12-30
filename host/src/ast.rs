@@ -107,6 +107,8 @@ pub enum Stmt {
     },
     Assign {
         target: Box<Expr>,
+        /// For `x += 1`, which operator and where it stands.
+        update: Option<(BinOp, Span)>,
         value: Expr,
     },
     Match {

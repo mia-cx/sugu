@@ -793,6 +793,7 @@ fn reads_float(callee: &ast::Callee, module: &str) -> bool {
 
 /// A subscript evaluates its key now. A store must wait until after the
 /// right-hand side to find the entry, since that can replace the whole map.
+#[derive(Clone)]
 struct Selection {
     place: Place,
     ty: Ty,
@@ -1032,7 +1033,13 @@ impl<'a> FnLower<'a> {
         Ok(out)
     }
 
-    fn assign(&mut self, target: &Expr, value: &Expr, out: &mut Vec<Stmt>) -> LResult<()> {
+    fn assign(
+        &mut self,
+        target: &Expr,
+        update: Option<(ast::BinOp, Span)>,
+        value: &Expr,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<()> {
         let ExprKind::Var(name, _) = &target.projection().0.kind else {
             unreachable!("the parser requires a variable")
         };
@@ -1054,7 +1061,25 @@ impl<'a> FnLower<'a> {
                 _ if insert => "map value".into(),
                 _ => "array element".into(),
             };
-            let value = self.typed_operand(value, selected.ty.clone(), &what, out)?;
+            let value = if let Some((op, span)) = update {
+                Self::updatable(&selected.ty, op, span)?;
+                self.initialized(selected.place.root, target.span)?;
+                let (place, ty) = selected.clone().resolve(self, out);
+                let old = self.temp(ty.clone());
+                out.push(Stmt::Assign {
+                    dst: old,
+                    value: Rvalue::Field(place),
+                });
+                let new = self.operand(value, out)?;
+                let old = (owned(old, &ty), ty.clone());
+                let symbol = format!("{}=", op.symbol());
+                let (value, _) = self.combine(op, &symbol, [old, new], [target, value], span)?;
+                let dst = self.temp(ty.clone());
+                out.push(Stmt::Assign { dst, value });
+                owned(dst, &ty)
+            } else {
+                self.typed_operand(value, selected.ty.clone(), &what, out)?
+            };
             self.initialized(selected.place.root, target.span)?;
             if insert {
                 selected.keys.pop();
@@ -1076,7 +1101,16 @@ impl<'a> FnLower<'a> {
         }
         self.unlent(name, &named.place, &[], target.span)?;
         let (dst, ty) = (named.place.root, named.ty);
-        let (mut rvalue, value_ty) = self.rvalue(value, Some(&ty), out)?;
+        let (mut rvalue, value_ty) = match update {
+            Some((op, span)) => {
+                Self::updatable(&ty, op, span)?;
+                let old = self.value_before(target, value.may_write, None, out)?;
+                let new = self.operand(value, out)?;
+                let symbol = format!("{}=", op.symbol());
+                self.combine(op, &symbol, [old, new], [target, value], span)?
+            }
+            None => self.rvalue(value, Some(&ty), out)?,
+        };
         if ty != value_ty {
             let hint = float_hint(&ty, &value_ty, value);
             let message = format!("cannot assign {value_ty} to `{name}`, which is {ty}{hint}");
@@ -1088,6 +1122,24 @@ impl<'a> FnLower<'a> {
         }
         out.push(Stmt::Assign { dst, value: rvalue });
         Ok(())
+    }
+
+    /// Whether `+=` or one of its like can change a value of this type.
+    fn updatable(ty: &Ty, op: ast::BinOp, span: Span) -> LResult<()> {
+        if matches!(ty, Ty::Int | Ty::Float) || (*ty == Ty::String && op == ast::BinOp::Add) {
+            return Ok(());
+        }
+        let symbol = op.symbol();
+        let hint = match ty {
+            Ty::Array(_) => ". Add an element with `Array#push`",
+            _ => "",
+        };
+        let kinds = match op {
+            ast::BinOp::Add => "an Int, a Float or a String",
+            _ => "an Int or a Float",
+        };
+        let message = format!("`{symbol}=` changes {kinds}, found {ty}{hint}");
+        Err(error(Code::TypeMismatch, span, message))
     }
 
     fn stmt(&mut self, stmt: &ast::Stmt, out: &mut Vec<Stmt>) -> LResult<()> {
@@ -1116,7 +1168,11 @@ impl<'a> FnLower<'a> {
                 let dst = self.declare(name, value_ty);
                 out.push(Stmt::Assign { dst, value: rvalue });
             }
-            ast::Stmt::Assign { target, value } => self.assign(target, value, out)?,
+            ast::Stmt::Assign {
+                target,
+                update,
+                value,
+            } => self.assign(target, *update, value, out)?,
             ast::Stmt::If {
                 cond,
                 then_body,
@@ -3461,10 +3517,20 @@ impl<'a> FnLower<'a> {
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<(Rvalue, Ty)> {
-        let sides = [lhs, rhs];
-        let (lhs, lhs_ty) = self.value_before(lhs, rhs.may_write, None, out)?;
-        let (rhs, rhs_ty) = self.operand(rhs, out)?;
-        let symbol = op.symbol();
+        let first = self.value_before(lhs, rhs.may_write, None, out)?;
+        let second = self.operand(rhs, out)?;
+        self.combine(op, op.symbol(), [first, second], [lhs, rhs], span)
+    }
+
+    /// Applies an operator to two values. `sides` is where they come from, for messages.
+    fn combine(
+        &self,
+        op: ast::BinOp,
+        symbol: &str,
+        [(lhs, lhs_ty), (rhs, rhs_ty)]: [(Operand, Ty); 2],
+        sides: [&Expr; 2],
+        span: Span,
+    ) -> LResult<(Rvalue, Ty)> {
         // Arithmetic gives what it takes.
         let number = match lhs_ty {
             Ty::Float => Ty::Float,

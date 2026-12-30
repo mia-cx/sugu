@@ -541,9 +541,12 @@ impl Parser {
             _ => {
                 let start = self.pos;
                 let target = self.expr()?;
-                if !self.eat(&Tok::Assign) {
-                    return Ok(Stmt::Expr(target));
-                }
+                let update = match *self.peek() {
+                    Tok::Assign => None,
+                    Tok::Update(op) => Some((op, self.span())),
+                    _ => return Ok(Stmt::Expr(target)),
+                };
+                self.bump();
                 // Parentheses disappear from the expression tree.
                 let first = &self.tokens[start];
                 let mut base = &target;
@@ -559,6 +562,7 @@ impl Parser {
                 }
                 Ok(Stmt::Assign {
                     target: Box::new(target),
+                    update,
                     value: self.expr()?,
                 })
             }
@@ -1190,6 +1194,11 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::Hash => "#",
         Tok::Arrow => "->",
         Tok::Assign => "=",
+        Tok::Update(BinOp::Add) => "+=",
+        Tok::Update(BinOp::Sub) => "-=",
+        Tok::Update(BinOp::Mul) => "*=",
+        Tok::Update(BinOp::Div) => "/=",
+        Tok::Update(_) => "%=",
         Tok::Plus => "+",
         Tok::Minus => "-",
         Tok::Star => "*",

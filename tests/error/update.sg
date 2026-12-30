@@ -1,0 +1,39 @@
+// What `x += 1` and its like refuse.
+fn mixed() {
+    let x = 1
+    x += 1.5
+}
+
+fn text() {
+    let s = "a"
+    s += 1
+}
+
+fn textMinus() {
+    let s = "a"
+    s -= "a"
+}
+
+fn truth() {
+    let b = true
+    b *= false
+}
+
+fn readOnly(xs: &Array<Int>) {
+    xs[0] += 1
+}
+
+fn whole() {
+    let xs = [1]
+    xs += [2]
+}
+
+fn field(xs: &mut Array<Int>) {
+    for x in &xs {
+        x += 1
+    }
+}
+
+fn main() {
+    y += 1
+}
