@@ -524,6 +524,8 @@ pub enum Stmt {
     Loop(Vec<Stmt>),
     /// Leaves the innermost `Loop`.
     Break,
+    /// Starts the next round of the innermost loop.
+    Continue,
     Return(Option<Operand>),
 }
 

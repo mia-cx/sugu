@@ -20,6 +20,8 @@ pub enum Tok {
     For,
     In,
     Return,
+    Break,
+    Continue,
     Match,
     Try,
     FatArrow,
@@ -84,9 +86,7 @@ pub const MAX_LITERAL_MAGNITUDE: u32 = 1 << 31;
 /// tested with alternatives, so nothing else spells it out.
 pub const EXPORT: &str = "export";
 
-const RESERVED: [&str; 8] = [
-    "enum", "break", "continue", "async", "await", "region", "trait", "mut",
-];
+const RESERVED: [&str; 6] = ["enum", "async", "await", "region", "trait", "mut"];
 
 /// A single identifier, including no whitespace, comments or reserved words.
 pub fn is_identifier(name: &str) -> bool {
@@ -330,6 +330,8 @@ impl Lexer {
             "for" => Tok::For,
             "in" => Tok::In,
             "return" => Tok::Return,
+            "break" => Tok::Break,
+            "continue" => Tok::Continue,
             "match" => Tok::Match,
             "try" => Tok::Try,
             "true" => Tok::True,
@@ -530,7 +532,11 @@ fn unsupported(what: &str, span: Span) -> Tok {
 
 /// Whether a newline after this token ends a statement, outside parentheses.
 pub fn ends_statement(tok: &Tok) -> bool {
-    ends_operand(tok) || matches!(tok, Tok::Return | Tok::RBrace | Tok::TypeClose)
+    ends_operand(tok)
+        || matches!(
+            tok,
+            Tok::Return | Tok::Break | Tok::Continue | Tok::RBrace | Tok::TypeClose
+        )
 }
 
 pub fn ends_operand(tok: &Tok) -> bool {

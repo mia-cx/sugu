@@ -662,12 +662,19 @@ impl<'a> Interp<'a, '_> {
                         repeat: true,
                     });
                 }
-                Stmt::Break => {
-                    let loop_index = self.control[control_base..]
+                Stmt::Break | Stmt::Continue => {
+                    let innermost = self.control[control_base..]
                         .iter()
                         .rposition(|block| block.repeat)
-                        .expect("the validator rejects `break` outside a loop");
-                    self.control.truncate(control_base + loop_index);
+                        .expect("the validator rejects both outside a loop");
+                    self.control.truncate(control_base + innermost + 1);
+                    if matches!(stmt, Stmt::Break) {
+                        self.control.pop();
+                    } else {
+                        // The end of the body starts the next round and charges it.
+                        let block = self.control.last_mut().expect("the loop");
+                        block.next = block.stmts.len();
+                    }
                 }
                 Stmt::Return(value) => {
                     let value = value.map(|operand| {

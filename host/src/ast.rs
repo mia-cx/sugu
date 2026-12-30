@@ -116,6 +116,10 @@ pub enum Stmt {
         over: Over,
         body: Vec<Stmt>,
     },
+    /// Leaves the innermost loop.
+    Break(Span),
+    /// Goes on with the next round of the innermost loop.
+    Continue(Span),
     Return {
         span: Span,
         value: Option<Expr>,
