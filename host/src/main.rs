@@ -157,8 +157,8 @@ fn execute(args: &[OsString]) -> ExitCode {
             grants,
             arguments,
             lane,
-        } => match package::compile(&source) {
-            Ok(program) => run(program, arguments, &source, &grants, lane),
+        } => match package::plan(&source, lane != Lane::Interpreter) {
+            Ok(plan) => run(plan, arguments, &source, &grants, lane),
             Err(error) => report(error),
         },
         Cli::Test {
@@ -671,14 +671,12 @@ fn format_result(changed: &[PathBuf], problems: Vec<Problem>, write: bool) -> Ex
 }
 
 fn run(
-    program: ir::Program,
+    plan: package::Plan,
     arguments: Vec<OsString>,
     path: &Path,
     grants: &Grants,
     lane: Lane,
 ) -> ExitCode {
-    let main = program.main.as_ref().expect("a program has `main`");
-    let main = &program.modules[&main.module].functions[&main.name];
     let open = |folder: &Option<PathBuf>, verb: &str| {
         let folder = folder.as_ref()?;
         Some(interp::Folder::open(folder).map_err(|error| {
@@ -705,14 +703,14 @@ fn run(
             "writes files. To let it write in one folder, put `--write FOLDER`",
         ),
     ] {
-        if main.needs.has(service) && folder.is_none() {
+        if plan.needs().has(service) && folder.is_none() {
             complain(&format!("{path_text} {message} before its path"));
             return ExitCode::from(USAGE_ERROR);
         }
     }
     interp::remember_endings();
     let programs = &grants.run;
-    if main.needs.has(ir::Services::PROGRAMS) && programs.iter().next().is_none() {
+    if plan.needs().has(ir::Services::PROGRAMS) && programs.iter().next().is_none() {
         complain(&format!(
             "{path_text} starts other programs. To allow one, put `--run NAME` before its path"
         ));
@@ -729,7 +727,7 @@ fn run(
         ));
         return ExitCode::from(USAGE_ERROR);
     }
-    if main.param_modes.is_empty() && !arguments.is_empty() {
+    if !plan.takes_arguments() && !arguments.is_empty() {
         complain("this program takes no arguments");
         return ExitCode::from(USAGE_ERROR);
     }
@@ -758,7 +756,7 @@ fn run(
         };
     }
     if lane != Lane::Interpreter {
-        match direct::run(&program, world!()) {
+        match direct::run(plan.checked(), world!()) {
             Ok(outcome) if outcome.leaked && lane == Lane::Direct => {
                 return fail("the direct generator left owned storage alive");
             }
@@ -768,6 +766,10 @@ fn run(
             Err(Refused(_)) => {}
         }
     }
+    let program = match plan.program() {
+        Ok(program) => program,
+        Err(error) => return report(error),
+    };
     let result = interp::run(program, world!());
     drop(err);
     finish_run(path, result, &mut out)

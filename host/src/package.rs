@@ -12,7 +12,7 @@ use crate::cache::{Digest, sha256};
 use crate::emit_c;
 use crate::incremental::{self, Checks};
 use crate::interface::{Interface, public_imports};
-use crate::ir::{Program, Symbol};
+use crate::ir::{Function, Module, Program, Services, Symbol};
 use crate::native::{Inputs, Unit};
 use crate::{
     Code, CompileError, Diagnostic, Span, ast, fmt, lexer, library, lower, parser, validate,
@@ -157,6 +157,90 @@ pub fn compile(path: &Path) -> Result<Program, Error> {
         Ok(package(path, Purpose::Run, None)?.program)
     } else {
         compile_file(path)
+    }
+}
+
+/// A checked program. Whoever runs it asks for its modules one by one, and only for those
+/// that it has no result for yet.
+pub struct Plan {
+    program: Program,
+    identities: BTreeMap<Rc<str>, Digest>,
+}
+
+/// Checks a single file or the modules reachable from a package's main.sg. With `reuse`,
+/// each module gets an identity.
+pub fn plan(path: &Path, reuse: bool) -> Result<Plan, Error> {
+    let (program, interfaces, sources) = if path.is_dir() {
+        let compiled = package(path, Purpose::Run, None)?;
+        (compiled.program, compiled.interfaces, compiled.sources)
+    } else {
+        let source = read(path)?;
+        let (program, interfaces) = crate::lowered(&source, &[], &Default::default(), true, false)
+            .map_err(|error| in_file(path, error))?;
+        let sources = program.modules.keys().map(|name| {
+            let source = library::source(name).unwrap_or(&source);
+            (name.clone(), sha256(&[source.as_bytes()]))
+        });
+        let sources = sources.collect();
+        (program, interfaces, sources)
+    };
+    let mut identities = BTreeMap::new();
+    if let Some(compiler) = reuse.then(|| incremental::compiler("run-v1")).flatten() {
+        for (name, module) in &program.modules {
+            let source = &sources[name];
+            let identity = incremental::identity(&compiler, name, source, module, &interfaces);
+            identities.insert(name.clone(), identity);
+        }
+    }
+    Ok(Plan {
+        program,
+        identities,
+    })
+}
+
+impl Plan {
+    pub fn main(&self) -> &Symbol {
+        self.program.main.as_ref().expect("a program has `main`")
+    }
+
+    fn entry(&self) -> &Function {
+        let main = self.main();
+        &self.program.modules[&main.module].functions[&main.name]
+    }
+
+    /// Where `main` stands.
+    pub fn origin(&self) -> Span {
+        self.entry().origin
+    }
+
+    pub fn takes_arguments(&self) -> bool {
+        !self.entry().param_modes.is_empty()
+    }
+
+    pub fn needs(&self) -> Services {
+        self.entry().needs
+    }
+
+    /// Stands for the compiler, the name and source of a module, and the declarations that it
+    /// uses from others. Results with the same identity are the same. `None` if results of
+    /// this module must not be kept.
+    pub fn identity(&self, module: &str) -> Option<&Digest> {
+        self.identities.get(module)
+    }
+
+    /// The IR of one module. An error means that its file has changed since the check.
+    pub fn module(&self, name: &str) -> Result<&Module, Error> {
+        Ok(&self.program.modules[name])
+    }
+
+    /// All of it, for the interpreter.
+    pub fn program(self) -> Result<Program, Error> {
+        Ok(self.program)
+    }
+
+    /// All of it, until the direct generator asks for single modules.
+    pub fn checked(&self) -> &Program {
+        &self.program
     }
 }
 
@@ -352,6 +436,8 @@ struct Loaded {
     files: BTreeMap<Rc<str>, ast::File>,
     interfaces: lower::Interfaces,
     keys: BTreeMap<Rc<str>, Digest>,
+    /// What each source hashes to.
+    sources: BTreeMap<Rc<str>, Digest>,
     units: BTreeMap<Rc<str>, Unit>,
     problems: Vec<Problem>,
 }
@@ -468,6 +554,10 @@ fn load(root: &Path, scope: Scope, checks: Option<&Checks>) -> Result<Loaded, Er
         }
         for input in inputs {
             let name: Rc<str> = input.name.into();
+            if matches!(scope, Scope::Main) {
+                let digest = sha256(&[input.source.as_bytes()]);
+                loaded.sources.insert(name.clone(), digest);
+            }
             if let Some((key, record)) = input.checked {
                 loaded.keys.insert(name.clone(), key);
                 if let Some(record) = record.filter(|record| all || record.c_digest.is_some()) {
@@ -633,6 +723,7 @@ struct Compiled {
     counted: bool,
     program: Program,
     interfaces: lower::Interfaces,
+    sources: BTreeMap<Rc<str>, Digest>,
     units: BTreeMap<Rc<str>, Unit>,
 }
 
@@ -671,6 +762,7 @@ fn package(root: &Path, purpose: Purpose, checks: Option<&Checks>) -> Result<Com
         files,
         interfaces,
         keys,
+        sources,
         mut units,
         mut problems,
     } = load(root, scope, checks)?;
@@ -759,6 +851,7 @@ fn package(root: &Path, purpose: Purpose, checks: Option<&Checks>) -> Result<Com
         counted,
         program,
         interfaces,
+        sources,
         units,
     })
 }
@@ -1062,6 +1155,65 @@ mod tests {
                 .collect::<Vec<&str>>(),
             ["main"]
         );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn an_identity_changes_exactly_when_the_result_can() {
+        let root = std::env::temp_dir().join(format!("sugu-plan-{}", std::process::id()));
+        let identities = |folder: &str, lib: &str| {
+            let root = root.join(folder);
+            fs::create_dir_all(&root).unwrap();
+            let main = "import lib\nimport std::math\nfn main(args: Array<String>) {\n\
+                 print(lib#used(math#abs(-1)))\n}\n";
+            fs::write(root.join("main.sg"), main).unwrap();
+            fs::write(root.join("lib.sg"), lib).unwrap();
+            let plan = plan(&root, true).unwrap();
+            assert!(plan.takes_arguments());
+            assert_eq!(plan.origin().line, 3);
+            ["main", "lib", "std::math"].map(|name| *plan.identity(name).unwrap())
+        };
+        let lib = "export fn used(n: Int) -> Int { return n }\n\
+                   export fn other(n: Int) -> Int { return n }\n";
+        let before = identities("a", lib);
+        assert_eq!(identities("a", lib), before);
+        assert_eq!(identities("b", lib), before, "the place on disk");
+        for (what, lib, main_too) in [
+            ("a body", lib.replacen("return n", "return n + 1", 1), false),
+            ("a comment", format!("// new\n{lib}"), false),
+            (
+                "an export that nobody uses",
+                lib.replace("other(n: Int)", "other()")
+                    .replace("other() -> Int { return n }", "other() -> Int { return 1 }"),
+                false,
+            ),
+            (
+                "the name of a parameter",
+                lib.replacen(
+                    "n: Int) -> Int { return n }",
+                    "m: Int) -> Int { return m }",
+                    1,
+                ),
+                true,
+            ),
+        ] {
+            let after = identities("a", &lib);
+            assert_eq!(after[0] != before[0], main_too, "{what}");
+            assert_ne!(after[1], before[1], "{what}");
+            assert_eq!(after[2], before[2], "{what}");
+        }
+        assert!(
+            plan(&root.join("a"), false)
+                .unwrap()
+                .identity("main")
+                .is_none()
+        );
+        // A file on its own has the empty name.
+        let file = root.join("one.sg");
+        fs::write(&file, "import std::math\nfn main() { print(math#abs(-1)) }").unwrap();
+        let one = plan(&file, true).unwrap();
+        assert!(one.identity("").is_some() && !one.takes_arguments());
+        assert_eq!(one.identity("std::math"), Some(&before[2]));
         fs::remove_dir_all(root).unwrap();
     }
 }

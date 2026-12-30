@@ -31,15 +31,9 @@ impl Checks {
     }
 
     pub fn new(cache: Cache) -> Option<Self> {
-        let facts = native::file_facts(&std::env::current_exe().ok()?)?;
         Some(Self {
             cache,
-            compiler: sha256(&[
-                b"check-v5\0",
-                env!("CARGO_PKG_VERSION").as_bytes(),
-                b"\0",
-                facts.as_bytes(),
-            ]),
+            compiler: compiler("check-v5")?,
         })
     }
 
@@ -116,42 +110,76 @@ impl Checks {
         let count = interface.exports.len() + interface.types.len();
         bytes.extend_from_slice(&(count as u32).to_le_bytes());
         bytes.extend(published(interface).flatten());
-        // Every imported call survives in the IR. Every constructed or named
-        // type appears in a parameter, return type, local or temporary.
-        let mut used = BTreeSet::new();
-        // A field type must exist even when no function constructs its owner.
-        for def in module.types.values() {
-            for ty in def.members.contents() {
-                ty.visit_named(&mut |def| {
-                    if def.module.as_ref() != name {
-                        used.insert(def.fingerprint);
-                    }
-                });
-            }
-        }
-        for function in module.functions.values() {
-            for callee in &function.callees {
-                if callee.module.as_ref() != name {
-                    let imported = interfaces[&callee.module].as_ref().unwrap();
-                    used.insert(imported.export(&callee.name).unwrap().fingerprint);
-                }
-            }
-            let locals = function.locals.iter().map(|local| &local.ty);
-            for ty in locals.chain(&function.ret) {
-                ty.visit_named(&mut |def| {
-                    if def.module.as_ref() != name {
-                        used.insert(def.fingerprint);
-                    }
-                });
-            }
-        }
-        bytes.extend(used.into_iter().flatten());
+        bytes.extend(used(name, module, interfaces).into_iter().flatten());
         self.cache.store(key, &bytes);
     }
 
     pub fn trim(&self) {
         self.cache.trim();
     }
+}
+
+/// The declarations of other modules that this one relies on.
+fn used(name: &str, module: &Module, interfaces: &Interfaces) -> BTreeSet<Digest> {
+    // Every imported call survives in the IR. Every constructed or named
+    // type appears in a parameter, return type, local or temporary.
+    let mut used = BTreeSet::new();
+    // A field type must exist even when no function constructs its owner.
+    for def in module.types.values() {
+        for ty in def.members.contents() {
+            ty.visit_named(&mut |def| {
+                if def.module.as_ref() != name {
+                    used.insert(def.fingerprint);
+                }
+            });
+        }
+    }
+    for function in module.functions.values() {
+        for callee in &function.callees {
+            if callee.module.as_ref() != name {
+                let imported = interfaces[&callee.module].as_ref().unwrap();
+                used.insert(imported.export(&callee.name).unwrap().fingerprint);
+            }
+        }
+        let locals = function.locals.iter().map(|local| &local.ty);
+        for ty in locals.chain(&function.ret) {
+            ty.visit_named(&mut |def| {
+                if def.module.as_ref() != name {
+                    used.insert(def.fingerprint);
+                }
+            });
+        }
+    }
+    used
+}
+
+/// Stands for everything that decides what one module compiles to, except its place on
+/// disk. Two of them are the same only if the results are.
+pub fn identity(
+    compiler: &Digest,
+    name: &str,
+    source: &Digest,
+    module: &Module,
+    interfaces: &Interfaces,
+) -> Digest {
+    let used: Vec<u8> = used(name, module, interfaces)
+        .into_iter()
+        .flatten()
+        .collect();
+    sha256(&[compiler, name.as_bytes(), b"\0", source, &used])
+}
+
+/// Stands for this very build of the compiler. Without it, nothing can be reused.
+pub fn compiler(purpose: &str) -> Option<Digest> {
+    let facts = native::file_facts(&std::env::current_exe().ok()?)?;
+    let version = env!("CARGO_PKG_VERSION");
+    Some(sha256(&[
+        purpose.as_bytes(),
+        b"\0",
+        version.as_bytes(),
+        b"\0",
+        facts.as_bytes(),
+    ]))
 }
 
 pub fn published(interface: &Interface) -> impl Iterator<Item = Digest> {
