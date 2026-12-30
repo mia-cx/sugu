@@ -1,0 +1,58 @@
+move enum Event {
+    Idle
+    Note(String)
+    Lines(Array<String>)
+}
+
+fn check(event: Event) -> Result<Nothing, Event> {
+    match &event {
+        Idle => return Ok()
+        else => {}
+    }
+    return Err(move event)
+}
+
+fn forward(event: Event) -> Result<Nothing, Event> {
+    try check(move event)
+    print("ok")
+    return Ok()
+}
+
+fn show(lines: &Array<String>) {
+    print(String#join(&lines, ","))
+}
+
+fn main() {
+    let rows: Array<Option<Event>> = [Some(Event#Lines(["a", "b" + "c"])), None]
+    match &rows[0] {
+        Some(event) => match &event {
+            Lines(lines) => show(&lines)
+            else => print("wrong case")
+        }
+        None => print("empty")
+    }
+    let next = Event#Note("old" + " text")
+    next = Event#Lines(["new" + " text"])
+    let saved = replace(&mut rows[0], Some(move next))
+    match move saved {
+        None => print("unexpected")
+        Some(old) => match move old {
+            Idle => print("unexpected")
+            else => print("discarded")
+        }
+    }
+    for i in 0..2 {
+        let current = Event#Idle
+        match Array#remove(&mut rows, 0) {
+            Some(event) => current = move event
+            None => {}
+        }
+        match forward(move current) {
+            Ok => print("idle")
+            Err(event) => match move event {
+                Lines(lines) => show(&lines)
+                else => print("wrong error")
+            }
+        }
+    }
+}
