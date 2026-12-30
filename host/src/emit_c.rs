@@ -205,7 +205,7 @@ fn prints(stmts: &[Stmt]) -> bool {
 
 /// C needs a complete definition of every field before its containing type.
 fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool, counted: bool) {
-    if !matches!(ty, Ty::Array(_) | Ty::Struct(_) | Ty::Result(_)) {
+    if !matches!(ty, Ty::Array(_) | Ty::Struct(_) | Ty::Variant(_)) {
         return;
     }
     let name = c_type(ty);
@@ -222,21 +222,25 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
                 .iter()
                 .map(|(name, ty)| (name.as_str(), ty))
                 .collect(),
-            Ty::Result(pair) => vec![("Ok", &pair[0]), ("Err", &pair[1])],
+            Ty::Variant(types) => types
+                .payloads()
+                .enumerate()
+                .map(|(i, ty)| (types.tag(i == 0), ty))
+                .collect(),
             _ => unreachable!(),
         };
-        let result = matches!(ty, Ty::Result(_));
+        let tagged = matches!(ty, Ty::Variant(_));
         for (_, field) in &fields {
             declare(c, field, declared, heap, counted);
         }
         let _ = writeln!(c, "typedef struct {name} {{");
-        if result {
+        if tagged {
             c.push_str("    bool failed;\n    union {\n");
         }
         for (index, (field, ty)) in fields.iter().enumerate() {
             let _ = writeln!(c, "    {} f{index}; /* {field} */", c_type(ty));
         }
-        if result {
+        if tagged {
             c.push_str("    };\n");
         }
         let _ = writeln!(c, "}} {name};");
@@ -261,7 +265,7 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
             );
             for (i, (_, field)) in fields.iter().enumerate() {
                 if field.has_text() {
-                    if result {
+                    if tagged {
                         let _ = write!(c, "    if (value->failed == {i}) ");
                     }
                     let _ = writeln!(c, "    retain_{}(&value->f{i});", c_type(field));
@@ -273,7 +277,7 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
             let _ = writeln!(c, "static inline void drop_{name}({name} *p) {{");
             for (i, (_, field)) in fields.iter().enumerate().rev() {
                 if managed(field, counted) {
-                    if result {
+                    if tagged {
                         let _ = write!(c, "    if (p->failed == {i}) ");
                     }
                     let _ = writeln!(c, "    drop_{}(&p->f{i});", c_type(field));
@@ -569,7 +573,7 @@ fn emit_function(c: &mut String, prefix: &str, name: &str, function: &Function, 
                 Ty::Int => "0",
                 Ty::Bool => "false",
                 Ty::String => "{0}",
-                Ty::Struct(_) | Ty::Array(_) | Ty::Result(_) => "{0}",
+                Ty::Struct(_) | Ty::Array(_) | Ty::Variant(_) => "{0}",
             };
             let _ = writeln!(
                 c,
@@ -678,7 +682,7 @@ impl Emitter<'_> {
                 };
                 let source = self.local(src);
                 self.line(depth, &format!("l{tag} = !{source}.failed;"));
-                for (i, dst) in payloads.iter().enumerate() {
+                for (i, dst) in payloads.iter().flatten().enumerate() {
                     let field = format!("{source}.f{i}");
                     let payload = if matches!(value, Operand::Take(_)) {
                         field
@@ -765,7 +769,7 @@ impl Emitter<'_> {
                         Ty::Int => "sugu_print_int",
                         Ty::Bool => "sugu_print_bool",
                         Ty::String => "sugu_print_str",
-                        Ty::Struct(_) | Ty::Array(_) | Ty::Result(_) => {
+                        Ty::Struct(_) | Ty::Array(_) | Ty::Variant(_) => {
                             unreachable!("only scalars reach print")
                         }
                     };
@@ -862,10 +866,13 @@ impl Emitter<'_> {
                 let (s, ty) = self.project(place);
                 self.retain(s, &ty)
             }
-            Rvalue::Result { types, ok, value } => {
-                let ty = c_type(&Ty::Result(types.clone()));
+            Rvalue::Variant { types, ok, value } => {
+                let ty = c_type(&Ty::Variant(types.clone()));
                 let i = usize::from(!ok);
-                format!("({ty}){{ .failed = {i}, .f{i} = {} }}", self.owned(*value))
+                match value {
+                    Some(op) => format!("({ty}){{ .failed = {i}, .f{i} = {} }}", self.owned(*op)),
+                    None => format!("({ty}){{ .failed = 1 }}"),
+                }
             }
             Rvalue::Struct { def, fields } => {
                 let values = fields
@@ -1020,9 +1027,12 @@ fn c_type(ty: &Ty) -> Cow<'static, str> {
         Ty::Bool => "bool".into(),
         Ty::String => "sugu_str".into(),
         Ty::Array(item) => format!("sugu_array_{}", c_type(item)).into(),
-        Ty::Result(types) => {
-            let ok = c_type(&types[0]);
-            format!("sugu_result_{}_{ok}_{}", ok.len(), c_type(&types[1])).into()
+        Ty::Variant(types) => {
+            let ok = c_type(&types.value);
+            match &types.error {
+                Some(err) => format!("sugu_result_{}_{ok}_{}", ok.len(), c_type(err)).into(),
+                None => format!("sugu_option_{ok}").into(),
+            }
         }
         Ty::Struct(def) => format!("sugu_type_{}{}", module_prefix(&def.module), def.name).into(),
     }

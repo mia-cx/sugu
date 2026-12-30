@@ -142,7 +142,7 @@ also reports at most one body error per function, in source order.
   (see [Statement ends](#statement-ends)).
 - Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. Identifiers are ASCII only;
   non-ASCII text may appear only in strings and comments.
-- Keywords: `import export struct move fn let if else while for in return true false and or not try match`.
+- Keywords: `import export struct move fn let if else while for in return true false and or not try match None`.
 - Reserved words, rejected wherever they appear with "this alpha does not
   support": `enum break continue async await region
   trait`. The word `mut` is reserved for use after `&`.
@@ -150,7 +150,7 @@ also reports at most one body error per function, in source order.
 ### Statement ends
 
 A newline ends a statement when it follows a token that can end one: an
-identifier, an integer or string literal, `true`, `false`, `return`, `)`, `]` or `}`.
+identifier, an integer or string literal, `true`, `false`, `None`, `return`, `)`, `]` or `}`.
 Newlines inside parentheses or square brackets never end a statement, so argument and parameter
 lists may span lines. Other newlines are ignored, so a line ending in `+`, `,`,
 `(`, `{`, or `=` continues on the next line.
@@ -182,11 +182,12 @@ Consequences:
 | [`String`](#strings) | immutable UTF-8 text |
 | [`Array<T>`](#arrays) | an ordered, growable list of values of one type |
 | [`Result<T, E>`](#recoverable-failures) | either a success `Ok(T)` or a failure `Err(E)` |
+| [`Option<T>`](#optional-values) | either a value `Some(T)` or `None` |
 | [Named struct](#structs) | one or more fields of any of these types, including structs |
 
 There are no implicit conversions. A function without `-> Type` returns no value;
 calls to it may only be used as statements. Other type names, including `I64`,
-`U8`, `Unit` and `Option`, are rejected.
+`U8` and `Unit`, are rejected.
 
 ### Recoverable failures
 
@@ -239,9 +240,49 @@ fn main() {
 - An expression statement cannot discard a `Result`. Handle it, return it,
   store it or pass it on. Write `try require(&mut p, "(")` when only failure
   matters. The success value can be discarded unless it too is a result.
-- Arrays, results and structs may nest up to 32 levels in total. A result
-  holds a tag and space for the larger alternative, with the same 4,096-byte
-  limit as a struct.
+- Arrays, results, options and structs may nest up to 32 levels in total.
+  A result or option holds a tag and space for its largest payload, with
+  the same 4,096-byte limit as a struct.
+
+### Optional values
+
+Return `Option<T>` when finding nothing is an ordinary outcome.
+
+```sugu
+fn firstByte(text: String) -> Option<Int> {
+    if text == "" {
+        return None
+    }
+    return Some(String#byteAt(text, 0))
+}
+
+fn beginsWithSlash(text: String) -> Option<Bool> {
+    return Some(try firstByte(text) == 47)
+}
+
+fn main() {
+    match beginsWithSlash("/home") {
+        Some(found) => print(found)
+        None => print("empty input")
+    }
+}
+```
+
+- `Some(value)` takes one positional value. Write `None` without parentheses.
+  Both need an option type from context, as for `Ok` and `Err`. Write
+  `let at: Option<Int> = None` or `let at: Option<Int> = Some(0)`.
+  `None` is a keyword and cannot be a name.
+- `match` evaluates its option once. Write `Some(name)` and `None` once each,
+  in either order. Only `Some` binds a value. The same arm and scope rules
+  apply as for results.
+- In a function returning `Option<U>`, `try` on an `Option<T>` gives the
+  value of `Some` or immediately returns `None`. The two payload types may
+  differ. Evaluation order, short-circuiting and cleanup follow the result
+  rules. To switch between an option and a result, use `match` and choose
+  the other outcome explicitly, for example `None => return Err("missing")`.
+- An option is move-only exactly when its payload type is, even when empty.
+  Use `match move x` or `try move x` for a stored move-only option.
+  An expression statement may discard an option.
 
 ### Strings
 
@@ -477,12 +518,13 @@ fn_decl   = [ "export" ] "fn" IDENT "(" [ params ] ")" [ "->" type ] block ;
 params    = param { "," param } [ "," ] ;
 param     = IDENT ":" [ mode ] type ;
 mode      = "&" [ "mut" ] ;
-type      = [ IDENT "::" ] IDENT | "Array" "<" type ">" | "Result" "<" type "," type ">" ;
+type      = [ IDENT "::" ] IDENT | "Array" "<" type ">" | "Result" "<" type "," type ">"
+          | "Option" "<" type ">" ;
 
 block     = "{" { stmt END } "}" ;          (* END: a statement-ending newline, or before "}" *)
 stmt      = let | assign | if | while | for | match | return | expr ;
 match     = "match" expr "{" arm END arm END "}" ;
-arm       = ( "Ok" | "Err" ) "(" IDENT ")" "=>" ( stmt | block ) ;
+arm       = ( ( "Ok" | "Err" | "Some" ) "(" IDENT ")" | "None" ) "=>" ( stmt | block ) ;
 let       = "let" IDENT [ ":" type ] "=" expr ;
 assign    = IDENT { selector } "=" expr ;
 selector  = "." IDENT | "[" expr "]" ;
@@ -499,7 +541,7 @@ compare   = sum [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) sum ] ;
 sum       = product { ( "+" | "-" ) product } ;
 product   = unary { ( "*" | "/" | "%" ) unary } ;
 unary     = ( "-" | "try" ) unary | "move" IDENT | primary { selector } ;
-primary   = INT | STRING | "true" | "false" | IDENT | call | array | "(" expr ")" ;
+primary   = INT | STRING | "true" | "false" | "None" | IDENT | call | array | "(" expr ")" ;
 array     = "[" [ expr { "," expr } [ "," ] ] "]" ;
 call      = [ IDENT ( "#" | "::" ) ] IDENT "(" [ args ] ")" ;
 args      = arg { "," arg } [ "," ] ;
@@ -537,9 +579,10 @@ package that is only tested needs no `main`.
 - `expect(actual, expected)` compares two values of one type. It compares a struct
   field by field and an array by length, then element by element. For a result
   it checks `Ok` or `Err` first, then the payload, as in `expect(first(""), Err("empty input"))`.
+  For an option it checks presence first, then the value of `Some`.
   The test ends at the first difference and names the full field path, such as `to.x`.
   Checking a variable or field this way leaves its owner in place.
-- The expected value must be written out: a number, text, `true`, `false`, or a struct, result or array made
+- The expected value must be written out: a number, text, `true`, `false`, `None`, or a struct, result, option or array made
   of those. To check something that has no single answer, compare it yourself, as in
   `expect(sum == total, true)`.
 - A test without an `expect` is an error. One that finishes without reaching an `expect`
@@ -625,8 +668,8 @@ fn main() {
 - `sugu interface std` prints everything the library offers, and `sugu interface std::math`
   one module of it.
 - `std::math` has `min`, `max`, `clamp` and `abs`.
-- `std::text` has `startsWith`, `endsWith`, `contains`, `split`, `lines`, `trim` and
-  `replaceAll`. They compare exact bytes, like `==`.
+- `std::text` has `startsWith`, `endsWith`, `contains`, `split`, `lines`, `trim`,
+  `replaceAll` and `parseInt`. They compare exact bytes, like `==`.
 - No package can have a module called `std`, or a folder of that name with `.sg` files.
 - A panic inside the library names its module as the place, as in `at std::math:45:16`.
 
@@ -634,7 +677,7 @@ fn main() {
 
 - The entry file needs `fn main()` with no parameters and no return type.
 - Function names are unique within each module. Functions and structs cannot
-  redefine `print`, `replace`, `expect`, `Ok` or `Err`.
+  redefine `print`, `replace`, `expect`, `Ok`, `Err` or `Some`.
 - Functions may call each other in any order, including recursively.
 - A call names a function or constructs a struct. Variables have a separate namespace.
 - Parameters and `let` bindings are mutable except for read-only parameters (`&T`).
@@ -822,7 +865,7 @@ API.
 
 ## Not in this alpha
 
-User-defined enums, maps, `Option`, explicit `panic`,
+User-defined enums, maps, explicit `panic`,
 `break`, `continue`, default arguments, `I64`, `U8`,
 floats, barrel modules, inline paths such as `net::http#listen()`, regions, resources,
 closures, generics, async, the JavaScript backend, and token, AST, or IR dumps.

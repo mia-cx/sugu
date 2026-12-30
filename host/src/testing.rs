@@ -209,7 +209,7 @@ fn written(value: &Value) -> String {
         Value::Moved
         | Value::Array(_)
         | Value::Struct(_)
-        | Value::Result { .. }
+        | Value::Variant { .. }
         | Value::Ref(_) => {
             unreachable!("structs are compared field by field, and borrows never get here")
         }
