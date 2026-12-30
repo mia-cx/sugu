@@ -19,7 +19,7 @@ struct Count {
 }
 
 fn main(args: Array<String>) -> Result<Nothing, String> {
-    let text = try files#read(args[0]) else Err("cannot read \(args[0])")
+    let text = try files#read(args[0]) else e => Err("cannot read \(args[0]): \(e)")
     let all: Array<Issue> = try json#decode(text) else e => Err(e.reason)
     let open = 0
     let counts: Map<String, Int> = Map()

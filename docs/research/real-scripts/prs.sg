@@ -74,7 +74,7 @@ fn main(args: Array<String>) -> Result<Int, String> {
     let gh = try process#run(
         "gh",
         ["pr", "list", "--repo", args[0], "--limit", "999", "--json", fields],
-    ) else Err("cannot run gh")
+    ) else e => Err("cannot run gh: \(e)")
     if gh.status != 0 {
         return Err(text#trim(gh.stderr))
     }

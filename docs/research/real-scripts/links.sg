@@ -88,7 +88,7 @@ fn main() -> Result<Int, String> {
     known["."] = true
     let links: Array<Link> = []
     let all = try files#walk(".", skip: &[".git", "target", "node_modules"]) else e => Err(
-        "cannot list \(e.folder)",
+        "cannot list \(e.folder): \(e.reason)",
     )
     for found in &all {
         if found.kind == files::Kind#Link or found.kind == files::Kind#Other {
@@ -96,7 +96,7 @@ fn main() -> Result<Int, String> {
         }
         known[found.name] = true
         if found.kind == files::Kind#File and text#endsWith(found.name, ".md") {
-            let source = try files#read(found.name) else Err("cannot read \(found.name)")
+            let source = try files#read(found.name) else e => Err("cannot read \(found.name): \(e)")
             scan(found.name, source, &mut known, &mut links)
         }
     }

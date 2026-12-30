@@ -27,8 +27,8 @@ struct Counts {
 }
 
 fn run(name: String, total: &mut Counts) -> Result<Nothing, String> {
-    let output = try process#run("sugu", ["test", "--json", name]) else Err(
-        "cannot run sugu on \(name)",
+    let output = try process#run("sugu", ["test", "--json", name]) else e => Err(
+        "cannot run sugu on \(name): \(e)",
     )
     let tested: Tested = try json#decode(output.stdout) else e => Err(
         "\(name) invalid test output: \(e.reason)",
@@ -46,7 +46,7 @@ fn run(name: String, total: &mut Counts) -> Result<Nothing, String> {
 }
 
 fn visit(folder: String, total: &mut Counts) -> Result<Nothing, String> {
-    let entries = try files#list(folder) else Err("cannot list \(folder)")
+    let entries = try files#list(folder) else e => Err("cannot list \(folder): \(e)")
     for entry in &entries {
         if entry.name == "main.sg" and entry.kind == files::Kind#File {
             return run(folder, &mut total)

@@ -11,7 +11,7 @@ move struct Lock {
 }
 
 fn versions(name: String) -> Result<Map<String, String>, String> {
-    let source = try files#read(name) else Err("cannot read \(name)")
+    let source = try files#read(name) else e => Err("cannot read \(name): \(e)")
     let lock: Lock = try json#decode(source) else e => Err("\(name): \(e.reason)")
     let result: Map<String, String> = Map()
     for path, package in &lock.packages {
