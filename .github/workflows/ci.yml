@@ -12,6 +12,7 @@ on:
       - '!.node-version'
       - '!apps/**'
       - '!bench/**'
+      - bench/direct-size.sh
       - '!docs/**'
       - '!eval/**'
       - '!package.json'
