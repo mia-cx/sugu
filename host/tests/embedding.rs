@@ -781,6 +781,28 @@ fn copying_a_struct_costs_fuel_for_its_size() {
 }
 
 #[test]
+fn copying_nested_structs_costs_fuel_for_every_level() {
+    let needed = |depth: usize, copy: &str| {
+        let types = list(
+            depth,
+            |n| format!("struct S{} {{\ninner: S{n}\n}}", n + 1),
+            "\n",
+        );
+        let value = (1..=depth).fold("S0(inner: 1)".into(), |inner: String, n| {
+            format!("S{n}(inner: {inner})")
+        });
+        least_fuel(&format!(
+            "struct S0 {{\ninner: Int\n}}\n{types}\n\
+             fn go() -> Int {{\nlet a = {value}\n{copy}\nreturn 1\n}}"
+        ))
+    };
+    let cost = |depth| needed(depth, "let b = a") - needed(depth, "");
+    for (depth, units) in [(7, 0), (8, 1), (30, 3)] {
+        assert_eq!(cost(depth) - cost(0), units, "{depth} structs around one");
+    }
+}
+
+#[test]
 fn many_values_in_one_statement_cost_fuel() {
     for (count, units) in [(8, 0), (9, 1), (17, 2), (100, 12)] {
         let build = |count: usize| {
