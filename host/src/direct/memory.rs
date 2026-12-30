@@ -1,8 +1,8 @@
 //! The only transition from compiler data to executable instructions.
 use super::Runtime;
+use crate::ir::MAX_CALL_DEPTH;
 use std::ffi::c_void;
 use std::{io, ptr};
-use sugu::ir::MAX_CALL_DEPTH;
 
 const READ: i32 = 1;
 const WRITE: i32 = 2;

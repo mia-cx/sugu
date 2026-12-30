@@ -1,8 +1,8 @@
 //! Decimal conversions use the interpreter's parser and spelling.
 use super::{Runtime, number};
+use crate::float;
+use crate::ir::{FloatOp, PANIC_DIGITS};
 use std::mem::MaybeUninit;
-use sugu::float;
-use sugu::ir::{FloatOp, PANIC_DIGITS};
 
 pub extern "C" fn remainder(a: u64, b: u64) -> u64 {
     (f64::from_bits(a) % f64::from_bits(b)).to_bits()

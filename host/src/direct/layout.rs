@@ -1,9 +1,9 @@
 //! Each word has a fixed kind, even when a value changes case. This lets
 //! copies and cleanup ignore the tag both in locals and in list elements.
 use super::{FRAME_TOO_LARGE, MAX_FRAME, Result, Ty, UNSUPPORTED, WORD};
+use crate::interface::Fingerprint;
+use crate::ir::MapTypes;
 use std::collections::BTreeMap;
-use sugu::interface::Fingerprint;
-use sugu::ir::MapTypes;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -48,7 +48,7 @@ impl Layouts {
             layouts.entries.push(Layout {
                 words: vec![kind],
                 offsets: vec![],
-                bytes: sugu::interp::memory(&ty),
+                bytes: crate::interp::memory(&ty),
             });
         }
         layouts
@@ -127,7 +127,7 @@ impl Layouts {
         self.entries.push(Layout {
             words,
             offsets,
-            bytes: sugu::interp::memory(ty),
+            bytes: crate::interp::memory(ty),
         });
         Ok(id)
     }

@@ -3,12 +3,12 @@
 mod store;
 use super::stack::{Loan, Summary};
 use super::{Code, Helper, Layout, Layouts, MAX_CODE, Result, Runtime, Site, UNSUPPORTED};
+use crate::Span;
+use crate::cache::Cache;
+use crate::ir::{Module, Symbol};
+use crate::package::Plan;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use sugu::Span;
-use sugu::cache::Cache;
-use sugu::ir::{Module, Symbol};
-use sugu::package::Plan;
 
 const CACHE_LIMIT: u64 = 256 << 20;
 

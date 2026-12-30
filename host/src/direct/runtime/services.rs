@@ -1,12 +1,12 @@
 //! The outside world, with the same limits and errors as in the interpreter.
 use super::{Runtime, array, assign};
 use crate::direct::layout::Kind;
-use crate::world::World;
-use std::mem::MaybeUninit;
-use sugu::interp::{
+use crate::interp::{
     FileError, LARGEST_FILE, ReadError, RunError, WriteError, WriteMode, too_large,
 };
-use sugu::ir::{PANIC_INPUT, PANIC_MEMORY};
+use crate::ir::{PANIC_INPUT, PANIC_MEMORY};
+use crate::world::World;
+use std::mem::MaybeUninit;
 
 /// Where the text and the number of `Result<String, Int>` stand.
 pub const FILE_RESULT: [usize; 2] = [1, 2];

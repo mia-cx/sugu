@@ -7,6 +7,9 @@
 mod ast;
 #[doc(hidden)]
 pub mod cache;
+#[doc(hidden)]
+#[cfg_attr(not(generator), path = "no_direct.rs")]
+pub mod direct;
 mod embed;
 mod incremental;
 mod lexer;
@@ -15,6 +18,7 @@ mod lower;
 mod parser;
 mod structs;
 mod validate;
+mod world;
 
 // Compiler internals the `sugu` CLI uses. They are not a stable API.
 #[doc(hidden)]

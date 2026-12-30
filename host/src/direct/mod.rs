@@ -17,21 +17,21 @@ mod services;
 mod stack;
 mod variant;
 
-use crate::world::{Outcome, Refused, World};
+use crate::Span;
+use crate::interp::Trap;
+use crate::ir::{
+    Argument, BinOp, Callee, Function, MapOp, Mode, Offset, Operand, PANIC_CALL_DEPTH,
+    PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_KEY, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_STACK,
+    PANIC_STATUS, Place, Rvalue, Step, Stmt, TextOp, Ty,
+};
+use crate::package::Plan;
+pub use crate::world::{Outcome, Refused, World};
 use arch::{A, ARGS, B, FP, SP};
 use helper::Helper;
 use layout::{Kind, Layout, Layouts};
 use link::{Call, Object, Reference};
 use runtime::Runtime;
 use std::rc::Rc;
-use sugu::Span;
-use sugu::interp::Trap;
-use sugu::ir::{
-    Argument, BinOp, Callee, Function, MapOp, Mode, Offset, Operand, PANIC_CALL_DEPTH,
-    PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_KEY, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_STACK,
-    PANIC_STATUS, Place, Rvalue, Step, Stmt, TextOp, Ty,
-};
-use sugu::package::Plan;
 
 // Leave space for the saved frame pointer and return address in 4 KiB.
 // The frame size and every local address fit in ARM64's 12-bit immediate.
@@ -145,7 +145,7 @@ impl Code {
 /// Check every reachable function before mapping any executable memory. `world` has
 /// what `main` needs, and arguments only if it takes them. An error means that
 /// nothing of the program ran.
-pub(super) fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<Outcome, Refused> {
+pub fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<Outcome, Refused> {
     let entry = plan.main();
     let mut runtime = Runtime::new(world);
     let image = link::build(plan, &mut runtime)?;
@@ -980,10 +980,10 @@ fn replacement_and_both_exits_release_each_buffer_at_its_last_owner() {
     let main = include_str!("../../tests/direct/main.sg");
     for (flag, printed) in [("false", 2), ("true", 1)] {
         fs::write(root.join("main.sg"), main.replace("false", flag)).unwrap();
-        let program = sugu::package::plan(&root, false).unwrap();
+        let program = crate::package::plan(&root, false).unwrap();
         let world = World {
             arguments: &[],
-            input: &mut sugu::interp::Input::new(std::io::empty()),
+            input: &mut crate::interp::Input::new(std::io::empty()),
             files: None,
             writer: None,
             programs: None,

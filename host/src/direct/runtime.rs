@@ -4,6 +4,8 @@ mod array;
 mod float;
 mod map;
 mod services;
+use crate::interp::{DEFAULT_HEAP_LIMIT, TEXT_BUFFER_OVERHEAD};
+use crate::ir::{PANIC_BOUNDARY, PANIC_SLICE};
 use crate::world::World;
 pub(super) use array::*;
 pub(super) use float::*;
@@ -12,8 +14,6 @@ pub(super) use services::*;
 use std::cell::Cell;
 use std::io;
 use std::rc::Rc;
-use sugu::interp::{DEFAULT_HEAP_LIMIT, TEXT_BUFFER_OVERHEAD};
-use sugu::ir::{PANIC_BOUNDARY, PANIC_SLICE};
 
 pub(super) struct Runtime<'a> {
     world: World<'a>,
@@ -168,7 +168,7 @@ pub(super) extern "C" fn from_int(rt: &mut Runtime, n: usize) -> usize {
 }
 
 pub(super) extern "C" fn encode(rt: &mut Runtime, n: usize) -> usize {
-    number(rt, sugu::interp::encode(n as i32).into())
+    number(rt, crate::interp::encode(n as i32).into())
 }
 
 fn number(rt: &mut Runtime, value: String) -> usize {
@@ -247,7 +247,7 @@ pub(super) extern "C" fn print(rt: &mut Runtime, value: usize, kind: u32, last: 
     };
     let result = ready.and_then(|()| match kind & !ERROR {
         INT => write!(to, "{}", value as i32),
-        FLOAT => to.write_all(sugu::float::text(f64::from_bits(value as u64)).as_bytes()),
+        FLOAT => to.write_all(crate::float::text(f64::from_bits(value as u64)).as_bytes()),
         TEXT => to.write_all(rt.pool.get(value).as_bytes()),
         BOOL => to.write_all(if value == 0 { b"false" } else { b"true" }),
         _ => unreachable!(),
