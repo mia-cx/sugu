@@ -32,12 +32,13 @@ jobs:
           if [ -n "$BEFORE" ] && changed="$(git diff --name-only "$BEFORE" HEAD)" &&
             ! grep -qx .github/workflows/codeql.yml <<< "$changed"; then files="$changed"; fi
           languages=()
-          scan() { if grep -qE "$2" <<< "$files"; then languages+=("$1"); fi; }
-          scan actions '^\.github/'
-          scan c-cpp '\.[ch]$'
-          scan javascript-typescript '\.(m?js|ts|html)$'
-          scan python '\.py$'
-          scan rust '\.rs$|(^|/)Cargo\.(toml|lock)$'
+          # Git puts quotes around a name with special characters, such as an accent.
+          scan() { if grep -qE "($2)\"?$" <<< "$files"; then languages+=("$1"); fi; }
+          scan actions '^"?\.github/.*'
+          scan c-cpp '\.(c|cc|cpp|cxx|h|hh|hpp|hxx)'
+          scan javascript-typescript '\.([cm]?[jt]s|[jt]sx|html)'
+          scan python '\.py'
+          scan rust '\.rs|(^|/)Cargo\.(toml|lock)'
           echo "languages=$(jq -cn '$ARGS.positional' --args "${languages[@]}")" | tee -a "$GITHUB_OUTPUT"
 
   analyze:
