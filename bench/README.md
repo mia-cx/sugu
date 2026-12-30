@@ -53,7 +53,7 @@ when each of the three text buffers loses its last owner.
 
 The experimental command generates machine code in memory from checked Sugu.
 Start with a parameterless `main` that can return an integer exit status.
-Functions can pass and return `Int`, `Bool`, `String`, structs, lists,
+Functions can pass and return `Int`, `Bool`, `String`, structs, lists, maps,
 enums, `Option` and `Result`. These can nest. Try
 `cargo run --features direct -- direct tests/run/variant-lists.sg` to
 borrow the contents of an enum with `match` and pass failures on with `try`.
@@ -72,8 +72,11 @@ boolean logic and printing integers, booleans and text.
 Strings support literals, `+`, `==`, `!=`, `String#fromInt`, `String#len`,
 `String#byteAt`, `String#slice` and `String#join`. Lists support indexing,
 iteration, moves, element borrows, `replace`, `Array#len`, `Array#push`,
-`Array#remove` and `Array#copy`. List capacity and computed strings share
-the interpreter's 64 MiB limit. Each nonempty computed string counts once
+`Array#remove` and `Array#copy`. Maps support integer and text keys,
+entry borrows, insertion, replacement, removal and lookup. Run
+`cargo run --features direct -- direct tests/run/maps.sg` to count words
+and visit them in insertion order. Lists, maps and computed strings share
+the interpreter's 64 MiB heap limit. Each nonempty computed string counts once
 until its last owner lets go. Literals are free.
 Only functions reachable from `main` are generated. An unsupported operation
 in any of them stops the build before execution. Use only trusted inputs.
