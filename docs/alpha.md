@@ -1216,7 +1216,7 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
 
 | `WriteError` | When |
 | --- | --- |
-| `Disallowed` | the name breaks a [rule for names](#reading-a-file), or leads through a symbolic link |
+| `Disallowed` | the name breaks a [rule for names](#reading-a-file), or a folder in it is a symbolic link. For `overwrite` also if the file itself is one |
 | `Missing` | a folder in the name doesn't exist. No folder is made |
 | `AlreadyExists` | only for `create`: something has this name, also a folder or a link |
 | `NotAFile` | only for `overwrite`: it is a folder, or something else that isn't a regular file |
@@ -1264,7 +1264,7 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
   the rules for names, and what it returns has the same size limit.
 - In a test, `provide {FileRead = &files} { … }` gives a `Map<String, String>` from names to
   texts. The same rules for names and size hold, and a name that isn't in the map is
-  `Missing`. Nothing can change the map inside the block. `provide {Input = text, FileRead =
+  `Missing`. With `FileRead` alone, nothing can change the map inside the block. `provide {Input = text, FileRead =
   &files} { … }` gives both, and each service stands at most once.
 - Writing (planned) works the same way with `--write FOLDER` and the service `FileWrite`. It is a
   permission of its own. `--write` doesn't allow reading, both can name the same folder or
