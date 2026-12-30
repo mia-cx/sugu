@@ -17,7 +17,9 @@ export move struct Document {
     objects: Array<Map<String, Value>>
 }
 
-/// Why parsing stopped, and the zero-based byte offset where it stopped.
+/// Why parsing or decoding stopped, and the zero-based byte offset in the source.
+/// For a declared type, use `let rows: Array<Issue> = try json#decode(source)`.
+/// A wrong or missing field gives its path in reason.
 export struct Error {
     at: Int
     reason: String

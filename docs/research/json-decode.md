@@ -1,6 +1,6 @@
 # Reading JSON into a declared type
 
-Proposal by GPT-6.3 Astra and Claude Opus 5.6. The compiler does not implement it yet.
+Design and measurements by GPT-6.3 Astra and Claude Opus 5.6.
 
 A script that knows its input shape can declare it once. If a field is missing or has the
 wrong type, the error names the path to it, even inside a list.
@@ -32,7 +32,7 @@ For `[{"number":7,"title":"Bug","labels":[{"name":null}]}]` the error reads
 
 ## At the call
 
-The proposed `json#decode` takes one `String` and returns `Result<T, json::Error>`.
+`json#decode` takes one `String` and returns `Result<T, json::Error>`.
 The caller supplies the target through the expected type, just as a caller supplies the type
 of `[]`. The usual module and alias rules apply.
 

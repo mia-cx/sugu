@@ -15,6 +15,8 @@ use crate::ir::{
     TextOp, Ty, Variants,
 };
 
+pub(crate) mod decode;
+
 /// Boxed, because every nested expression keeps room for one on the stack.
 /// `None` means a call into a module that has errors of its own, which can't be
 /// checked and isn't a mistake here.
@@ -258,6 +260,20 @@ pub fn module(
     // One can call another, which then stands behind it.
     let mut done = 0;
     while done < built_ins.len() {
+        if built_ins[done].name == "decode" {
+            let request = built_ins[done].clone();
+            decode::lower(
+                &scope,
+                interfaces,
+                request,
+                &mut strings,
+                &mut functions,
+                &mut built_ins,
+            )
+            .map_err(|d| vec![d])?;
+            done += 1;
+            continue;
+        }
         let function = lower_built_in(&scope, done, &mut strings, &mut built_ins);
         functions.insert(built_in_name(&built_ins[done]), function);
         done += 1;
@@ -1351,7 +1367,7 @@ impl<'a> FnLower<'a> {
                 }
                 ExprKind::Try(inner, instead) => {
                     if let Some((_, ty)) =
-                        self.propagate(inner, instead.as_deref(), expr.span, out)?
+                        self.propagate(inner, instead.as_deref(), expr.span, None, out)?
                     {
                         Self::discardable(&ty, expr.span)?;
                     }
@@ -1707,9 +1723,16 @@ impl<'a> FnLower<'a> {
         &mut self,
         expr: &Expr,
         keyword: &str,
+        expected: Option<&Ty>,
         out: &mut Vec<Stmt>,
     ) -> LResult<(Operand, Rc<Variants>)> {
-        let (operand, ty) = self.operand(expr, out)?;
+        let through = match (&expr.kind, expected) {
+            (ExprKind::Call { callee, .. }, Some(ty)) => self
+                .decode_error(callee)
+                .map(|err| Ty::Variant(Variants::result(Some(ty.clone()), err).into())),
+            _ => None,
+        };
+        let (operand, ty) = self.value_before(expr, false, through.as_ref(), out)?;
         let Ty::Variant(types) = ty else {
             return Err(error(
                 Code::TypeMismatch,
@@ -1726,9 +1749,10 @@ impl<'a> FnLower<'a> {
         expr: &Expr,
         instead: Option<&ast::Instead>,
         span: Span,
+        expected: Option<&Ty>,
         out: &mut Vec<Stmt>,
     ) -> LResult<Option<(Operand, Ty)>> {
-        let (value, types) = self.variant_operand(expr, "try", out)?;
+        let (value, types) = self.variant_operand(expr, "try", expected, out)?;
         let tag = self.temp(Ty::Bool);
         let ok = types.value.clone().map(|ty| (self.temp(ty.clone()), ty));
         let err = types
@@ -2173,6 +2197,9 @@ impl<'a> FnLower<'a> {
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<()> {
+        if self.decode_error(callee).is_some() {
+            return Err(error(Code::TypeMismatch, span, decode::NEEDS_TYPE));
+        }
         if is_string_call(callee) || is_map_call(callee) {
             let (value, ty) = if is_map_call(callee) {
                 self.map_call(callee, args, span, out)?
@@ -2559,7 +2586,11 @@ impl<'a> FnLower<'a> {
                 ..function.clone()
             };
             let sig = self.scope.functions[name].as_ref().ok_or(None)?;
-            let name = request(self.built_ins, function);
+            let name = if self.built_in.as_ref().is_some_and(|b| b.name == "decode") {
+                built_in_name(&function)
+            } else {
+                request(self.built_ins, function)
+            };
             (self.scope.path, name, sig)
         } else if let Some((name, sig)) = self.scope.functions.get_key_value(name) {
             self.uses.push(Use {
@@ -3649,7 +3680,7 @@ impl<'a> FnLower<'a> {
                 return self.construct_case(ty, case, value.as_deref(), out);
             }
             ExprKind::Try(inner, instead) => {
-                let value = self.propagate(inner, instead.as_deref(), span, out)?;
+                let value = self.propagate(inner, instead.as_deref(), span, expected, out)?;
                 let Some((value, ty)) = value else {
                     let message = "this `try` gives no value. Write it as a statement of its own";
                     return Err(error(Code::NoValue, span, message));
@@ -3695,6 +3726,9 @@ impl<'a> FnLower<'a> {
             ExprKind::Binary(op, lhs, rhs) => self.binary(*op, lhs, rhs, span, out)?,
             ExprKind::Call { callee, args } => {
                 let name = &callee.name;
+                if let Some(err) = self.decode_error(callee) {
+                    return self.decode(callee, args, expected, err, span, out);
+                }
                 if callee.qualifier.is_none() && name == "Map" {
                     if !args.is_empty() {
                         return Err(error(
