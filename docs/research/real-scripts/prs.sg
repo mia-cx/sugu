@@ -71,9 +71,10 @@ fn report(pr: &Pull) -> Result<Bool, String> {
 
 fn main(args: Array<String>) -> Result<Int, String> {
     let fields = "number,title,headRefOid,mergeable,mergeStateStatus,statusCheckRollup"
-    let gh = try process#run("gh", ["pr", "list", "--repo", args[0], "--limit", "999", "--json", fields]) else Err(
-        "cannot run gh",
-    )
+    let gh = try process#run(
+        "gh",
+        ["pr", "list", "--repo", args[0], "--limit", "999", "--json", fields],
+    ) else Err("cannot run gh")
     if gh.status != 0 {
         return Err(text#trim(gh.stderr))
     }
