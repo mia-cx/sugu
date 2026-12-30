@@ -2,6 +2,7 @@
 use super::{Runtime, array, assign};
 use crate::direct::layout::Kind;
 use std::io::Write;
+use std::mem::MaybeUninit;
 use std::rc::Rc;
 use sugu::interp::{
     FileError, Input, LARGEST_FILE, ReadError, ReadFile, WriteError, WriteFile, WriteMode,
@@ -20,6 +21,29 @@ pub struct World<'a> {
 
 /// Where the text and the number of `Result<String, Int>` stand.
 pub const FILE_RESULT: [usize; 2] = [1, 2];
+
+/// The destination of a line, as an option. A fresh frame clears only what owns something,
+/// so the plain words may hold anything until they are written.
+#[repr(C)]
+pub struct Line {
+    tag: MaybeUninit<usize>,
+    text: usize,
+}
+
+/// The destination of a file's text or a number that says why there is none.
+#[repr(C)]
+pub struct FileText {
+    tag: MaybeUninit<usize>,
+    text: usize,
+    reason: MaybeUninit<usize>,
+}
+
+/// The destination of a write, with a number that says why it failed.
+#[repr(C)]
+pub struct Written {
+    tag: MaybeUninit<usize>,
+    reason: MaybeUninit<usize>,
+}
 
 impl Runtime<'_> {
     /// The list for `main`, or zero if it is too long. Its texts are free, like literals.
@@ -51,7 +75,7 @@ impl Runtime<'_> {
 }
 
 /// Gives zero if it fails. A message other than the one for memory is kept for the panic.
-pub extern "C" fn read_line(rt: &mut Runtime, option: &mut [usize; 2]) -> usize {
+pub extern "C" fn read_line(rt: &mut Runtime, to: &mut Line) -> usize {
     let most = rt.longest();
     let World { input, out, .. } = &mut rt.world;
     let line = match input.line(most, || out.flush()) {
@@ -65,56 +89,44 @@ pub extern "C" fn read_line(rt: &mut Runtime, option: &mut [usize; 2]) -> usize 
             return 0;
         }
     };
-    let [tag, slot] = option;
-    *tag = line.is_none().into();
+    to.tag.write(line.is_none().into());
     match line {
-        Some(line) => rt.receive(slot, line).into(),
+        Some(line) => rt.receive(&mut to.text, line).into(),
         None => {
-            assign(rt, slot, 0);
+            assign(rt, &mut to.text, 0);
             1
         }
     }
 }
 
-pub extern "C" fn read_file(rt: &mut Runtime, result: &mut [usize; 3], name: usize) -> usize {
+pub extern "C" fn read_file(rt: &mut Runtime, to: &mut FileText, name: usize) -> usize {
     let files = rt.world.files.as_mut();
     let files = files.expect("the caller checked what the program needs");
     let text = files(rt.pool.get(name)).and_then(|text| match text.len() > LARGEST_FILE {
         true => Err(FileError::TooLarge),
         false => Ok(text),
     });
-    let [tag, slot, reason] = result;
-    *tag = text.is_err().into();
-    *reason = text.as_ref().err().map_or(0, |error| *error as usize);
+    to.tag.write(text.is_err().into());
+    let reason = text.as_ref().err();
+    to.reason.write(reason.map_or(0, |error| *error as usize));
     match text {
-        Ok(text) => rt.receive(slot, text).into(),
+        Ok(text) => rt.receive(&mut to.text, text).into(),
         Err(_) => {
-            assign(rt, slot, 0);
+            assign(rt, &mut to.text, 0);
             1
         }
     }
 }
 
-pub extern "C" fn create_file(rt: &mut Runtime, result: &mut [usize; 2], name: usize, text: usize) {
-    write_file(rt, result, name, text, WriteMode::Create);
+pub extern "C" fn create_file(rt: &mut Runtime, to: &mut Written, name: usize, text: usize) {
+    write_file(rt, to, name, text, WriteMode::Create);
 }
 
-pub extern "C" fn overwrite_file(
-    rt: &mut Runtime,
-    result: &mut [usize; 2],
-    name: usize,
-    text: usize,
-) {
-    write_file(rt, result, name, text, WriteMode::Overwrite);
+pub extern "C" fn overwrite_file(rt: &mut Runtime, to: &mut Written, name: usize, text: usize) {
+    write_file(rt, to, name, text, WriteMode::Overwrite);
 }
 
-fn write_file(
-    rt: &mut Runtime,
-    result: &mut [usize; 2],
-    name: usize,
-    text: usize,
-    mode: WriteMode,
-) {
+fn write_file(rt: &mut Runtime, to: &mut Written, name: usize, text: usize, mode: WriteMode) {
     let writer = rt.world.writer.as_mut();
     let writer = writer.expect("the caller checked what the program needs");
     let (name, text) = (rt.pool.get(name), rt.pool.get(text));
@@ -122,8 +134,7 @@ fn write_file(
         true => Err(WriteError::TooLarge),
         false => writer(name, text, mode),
     };
-    *result = [
-        done.is_err().into(),
-        done.err().map_or(0, |error| error as usize),
-    ];
+    to.tag.write(done.is_err().into());
+    to.reason
+        .write(done.err().map_or(0, |error| error as usize));
 }
