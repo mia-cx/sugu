@@ -42,7 +42,7 @@ pub const HOST_HEADERS: &str = "\
 pub fn emit(program: &Program, source_path: impl Fn(&str) -> String) -> Vec<String> {
     let modules = program.modules.iter();
     let interfaces = Interfaces::new();
-    let counted = program.computes_text();
+    let counted = program.modules.values().any(Module::computes_text);
     modules
         .map(|(path, module)| {
             unit(
@@ -82,7 +82,13 @@ pub(crate) fn unit(
     if prints || main.is_some() || heap {
         c.push_str(HOST_HEADERS);
     }
+    // Main already defines the stack limit. Give it a different symbol
+    // per mode so that linking a stale text module fails.
+    c.push_str("#if SUGU_COUNTED\n#define sugu_stack_end sugu_stack_counted\n#endif\n");
     c.push_str(&runtime(source_path));
+    if main.is_none() && counted {
+        c.push_str("#ifdef SUGU_COUNTED\nstatic const void *const sugu_mode __attribute__((used)) = &sugu_stack_end;\n#endif\n");
+    }
     if counted {
         let _ = writeln!(
             c,
@@ -216,6 +222,19 @@ fn declare(c: &mut String, ty: &Ty, declared: &mut BTreeSet<String>, heap: bool,
             let _ = writeln!(c, "    {} f{index}; /* {field} */", c_type(ty));
         }
         let _ = writeln!(c, "}} {name};");
+        // Even an empty inline helper can force a large structure through
+        // a stack temporary. A literal-only build needs just the assignment.
+        if counted && ty.has_text() && !ty.owns_array() {
+            let _ = writeln!(
+                c,
+                r#"#if defined(SUGU_COUNTED) && !SUGU_COUNTED
+#define retain_{name}(value) (value)
+#define drop_{name}(p) ((void)(p))
+#define store_{name}(p, ...) (*(p) = (__VA_ARGS__))
+#define take_{name}(p) (*(p))
+#else"#
+            );
+        }
         if counted && ty.has_text() && !ty.move_only() {
             let _ = writeln!(c, "static inline {name} retain_{name}({name} value) {{");
             for (i, (_, field)) in def.fields.iter().enumerate() {
@@ -249,6 +268,9 @@ static inline void store_{name}({name} *p, {name} next) {{
     drop_{name}(&old);
 }}"#
         );
+        if !ty.owns_array() {
+            c.push_str("#endif\n");
+        }
     }
 }
 
@@ -314,7 +336,10 @@ static inline {item} remove_{name}({name} *a, int32_t i, int line, int col) {{
 static inline void drop_{name}({name} *a) {{"#
     );
     if managed(ty, counted) {
-        let _ = writeln!(c, "    while (a->len) drop_{item}(&a->data[--a->len]);");
+        let _ = writeln!(
+            c,
+            "    for (int32_t i = a->len; i > 0; --i) drop_{item}(&a->data[i - 1]);"
+        );
     }
     let _ = writeln!(c, "    free(a->data);\n    *a = ({name}){{0}};\n}}");
 }

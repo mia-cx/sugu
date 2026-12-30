@@ -47,10 +47,17 @@ pub enum Unit {
     Cached(Digest),
 }
 
+/// All units must agree on whether text can need a reference count.
+pub struct Inputs {
+    pub units: Vec<(PathBuf, Unit)>,
+    pub counted: bool,
+}
+
 /// Compiles and links with `CC` (default `cc`), directly without a shell.
 /// Returns false when an object is missing and the caller needs to retry
 /// with the C source for every module.
-pub fn build(units: &[(PathBuf, Unit)], output: &Path, reuse: bool) -> Result<bool, String> {
+pub fn build(inputs: &Inputs, output: &Path, reuse: bool) -> Result<bool, String> {
+    let units = &inputs.units;
     let source = units
         .iter()
         .map(|(path, _)| path)
@@ -65,7 +72,7 @@ pub fn build(units: &[(PathBuf, Unit)], output: &Path, reuse: bool) -> Result<bo
     let paths: Vec<PathBuf> = (0..units.len())
         .map(|index| objects.0.join(format!("{index}.o")))
         .collect();
-    let compiler = Compiler::from_env();
+    let compiler = Compiler::from_env(inputs.counted);
     let program = reuse.then(|| compiler.cacheable_program()).flatten();
     let open = || ObjectCache::open(&compiler, program.as_deref()?);
     // Start the driver for a lone changed module while asking about the
@@ -137,14 +144,20 @@ impl ObjectCache {
 
 struct Compiler {
     program: OsString,
+    text_mode: &'static str,
 }
 
 impl Compiler {
-    fn from_env() -> Self {
+    fn from_env(counted: bool) -> Self {
         let program = env::var_os("CC")
             .filter(|cc| !cc.is_empty())
             .unwrap_or_else(|| OsString::from("cc"));
-        Compiler { program }
+        let text_mode = if counted {
+            "-DSUGU_COUNTED=1"
+        } else {
+            "-DSUGU_COUNTED=0"
+        };
+        Compiler { program, text_mode }
     }
 
     /// A script may call anything. Never start one speculatively.
@@ -205,7 +218,12 @@ impl Compiler {
         // Hashed one by one, so nothing can move from one fact to the next.
         let [files, commands, headers] =
             [files.as_bytes(), &commands.stderr, &headers.stdout].map(|fact| sha256(&[fact]));
-        Some(sha256(&[&files, &commands, &headers]))
+        Some(sha256(&[
+            &files,
+            &commands,
+            &headers,
+            self.text_mode.as_bytes(),
+        ]))
     }
 
     /// Workers write verified objects into the build's private directory.
@@ -307,6 +325,7 @@ impl Compiler {
         let mut command = Command::new(&self.program);
         command
             .args(FLAGS)
+            .arg(self.text_mode)
             .args(["-c", "-x", "c", "-", "-o"])
             .arg(literal_path(output))
             .stdin(Stdio::piped());

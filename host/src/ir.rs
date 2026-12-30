@@ -182,9 +182,9 @@ pub struct Program {
     pub main: Option<Symbol>,
 }
 
-impl Program {
-    /// With every module available, a build that only uses literals can omit
-    /// all reference counting, including in functions that take text.
+impl Module {
+    /// If no module creates text, even functions that accept strings can
+    /// omit reference counting.
     pub(crate) fn computes_text(&self) -> bool {
         fn creates(stmts: &[Stmt]) -> bool {
             stmts.iter().any(|stmt| match stmt {
@@ -201,9 +201,7 @@ impl Program {
                 _ => false,
             })
         }
-        self.modules
-            .values()
-            .any(|m| m.functions.values().any(|f| creates(&f.body)))
+        self.functions.values().any(|f| creates(&f.body))
     }
 }
 
