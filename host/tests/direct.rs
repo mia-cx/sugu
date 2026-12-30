@@ -122,6 +122,30 @@ fn large_calls_run_out_of_stack_at_the_same_reborrow() {
 
 #[cfg(feature = "direct")]
 #[test]
+fn temporary_texts_fit_across_statements_without_replacing_loop_state() {
+    let path =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("temps-{}.sg", std::process::id()));
+    let mut source = String::from("fn main() {\nlet tmp = \"kept\"\nfor i in 0..2 {\n");
+    for n in 0..600 {
+        source.push_str(&format!("print(String#fromInt(i + {n}))\n"));
+    }
+    source.push_str("print(tmp, i)\n}\n}\n");
+    fs::write(&path, source).unwrap();
+    let [reference, direct] = ["run", "direct"].map(|lane| {
+        Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .arg(lane)
+            .arg(&path)
+            .output()
+            .unwrap()
+    });
+    fs::remove_file(path).unwrap();
+    assert!(reference.status.success(), "{reference:?}");
+    assert_eq!(direct.status, reference.status, "{direct:?}");
+    assert_eq!(direct.stdout, reference.stdout);
+}
+
+#[cfg(feature = "direct")]
+#[test]
 fn a_full_frame_runs_and_one_more_word_refuses_the_whole_program() {
     let path =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("frame-{}.sg", std::process::id()));
