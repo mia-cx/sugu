@@ -262,8 +262,11 @@ fn main() {
 
 ### Arrays
 
-An `Array<T>` has one owner even when `T` can be copied. Pass it with `move`
-or borrow it for a call. A struct containing an array must say `move struct`.
+An `Array<T>` has one owner even when `T` can be copied. An element can be
+an `Int`, `Bool`, `String`, ordinary or move-only struct, or another array.
+A struct containing an array must say `move struct`. The nesting limit of
+32 counts arrays and structs together. There is no operation to copy an
+entire array yet.
 
 ```sugu
 test "keep the last two" {
@@ -279,19 +282,32 @@ test "keep the last two" {
 ```
 
 - A literal evaluates its elements once, left to right. Without a declared
-  type, the first element gives the type. An empty `[]` needs a type from its
-  destination, such as a variable, parameter, field or return type.
+  type, the first element gives the type. `[move a, move b]` takes both owners.
+  An empty `[]` needs a type from a typed `let`, assignment, parameter, field,
+  return type, enclosing array element type or the actual value in `expect`.
+- Use `move xs`, `&xs` or `&mut xs` at a call. A function with a mutable borrow
+  can replace the whole array. `replace(&mut xs, [])` returns the old array.
 - The built-in functions need no import. `Array#len(&xs)` gives the number
   of elements as an `Int`. `Array#push(&mut xs, value)` adds one at the end.
   `Array#remove(&mut xs, i)` returns the element at `i` and shifts the rest
   down one position, keeping them in order.
+- Later arguments may read the array before the operation runs.
+  `Array#remove(&mut xs, Array#len(&xs) - 1)` takes the last element.
+  `Array#push(&mut xs, xs[0])` copies the first element before any growth
+  and works only for a copyable element.
 - Indices start at zero. Reading, writing or removing outside the array
-  panics with `index out of range`. You may read a copyable field such as
-  `tiles[i].width` even if the tile itself cannot be copied. To take ownership
+  panics with `index out of range`, including for negative indices.
+  Reading `xs[i]` copies a copyable element, including a whole struct.
+  You may read a copyable field such as `tiles[i].spot.x` even if the tile
+  itself cannot be copied. To take ownership
   of an element, remove it. You cannot borrow an element or move it out by index.
 - In `xs[i] = value`, evaluate the index once, then the new value. Check the
   index and write to the array as it stands after both, even if it grew or
-  shrank. The new value replaces the old one before its storage is freed.
+  shrank through a call such as `xs[i()] = f(&mut xs)`. The new value
+  replaces the old one before its storage is freed.
+- `expect(xs, [1, 2])` reads the array without taking it. If there are three
+  elements, the message is ``field `length`: expected 2, got 3``. When the
+  lengths match, the first difference names the index, such as `[1].spot.x`.
 - Replacing or discarding an array frees its storage and all the elements
   it still owns. Local owners are released when their block ends, including on
   an early return. A move hands this duty to the recipient. The interpreter
