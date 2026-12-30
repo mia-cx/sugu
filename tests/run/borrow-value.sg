@@ -1,0 +1,85 @@
+// A call can borrow a value without a name. It is released when the statement ends.
+import std::text
+
+move struct Box {
+    parts: Array<String>
+}
+
+struct Point {
+    x: Int
+    y: Int
+}
+
+fn make(n: Int) -> Array<String> {
+    print("made", n)
+    let all: Array<String> = []
+    for i in 0..n {
+        Array#push(&mut all, "p" + String#fromInt(i))
+    }
+    return move all
+}
+
+fn box(n: Int) -> Box {
+    return Box(parts: make(n))
+}
+
+fn size(box: &Box, times: Int) -> Int {
+    return Array#len(&box.parts) * times
+}
+
+fn sum(p: &Point, q: &Point) -> Int {
+    return p.x + p.y + q.x + q.y
+}
+
+fn count(xs: &Array<Int>) -> Int {
+    return Array#len(&xs)
+}
+
+fn stock() -> Map<String, Int> {
+    let all: Map<String, Int> = Map()
+    all["fig"] = 3
+    return move all
+}
+
+fn fail(n: Int) -> Result<Int, String> {
+    if n > 1 {
+        return Err("too many")
+    }
+    return Ok(n)
+}
+
+fn both(n: Int) -> Result<Int, String> {
+    return Ok(size(&box(2), try fail(n)) + size(&box(1), 10))
+}
+
+fn show(result: Result<Int, String>) {
+    match result {
+        Ok(n) => print("ok", n)
+        Err(reason) => print(reason)
+    }
+}
+
+fn main() {
+    print(String#join(&["a", "b", "c"], "-"))
+    print(Array#len(&make(3)), Array#len(&text#split("a b", " ")))
+    print(size(&box(2), times: 5), size(times: 2, box: &box(1)))
+    print(sum(&Point(x: 1, y: 2), &Point(x: 3, y: 4)), count(&[]), count(&[1, 2]))
+    print(Array#contains(&make(2), "p1"), Array#sum(&[1, 2, 3]))
+    print(Map#len(&stock()), Map#has(&stock(), "fig"), Map#getOr(&stock(), "pear", 7))
+    print(String#join(&Map#keys(&stock()), ","))
+    match Array#max(&[4, 9, 2]) {
+        Some(n) => print(n)
+        None => print("none")
+    }
+    show(both(1))
+    show(both(2))
+    let left = 2
+    while Array#len(&make(left)) > 0 {
+        left -= 1
+    }
+    let owned = box(1)
+    print(size(&move owned, 3))
+    if Array#len(&make(1)) == 1 and Array#len(&make(0)) == 1 or Array#contains(&["x"], "x") {
+        print("yes")
+    }
+}

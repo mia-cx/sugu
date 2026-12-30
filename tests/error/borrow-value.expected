@@ -1,0 +1,8 @@
+status 1
+--- stderr
+{program}:14:17: error: nobody could see changes to this value after the call. Give it a name first
+{program}:18:21: error: nobody could see changes to this value after the call. Give it a name first
+{program}:22:12: error: array element expects Int, found String
+{program}:26:22: error: expected an array, found Int
+{program}:30:44: error: write this argument first, or give its value a name
+{program}:34:10: error: pass `xs` with `&`

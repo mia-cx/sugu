@@ -1887,7 +1887,11 @@ The parameter and argument must agree on how to pass a value.
 | `p: &mut Pixel` | `&mut pixel` | Read, change or replace the caller's pixel. |
 
 Borrow a variable, field or indexed element, as in `invert(&mut pixels[i])` or
-`swap(&mut pixel.r, &mut pixel.b)`. A borrow lasts for one call. The function can
+`swap(&mut pixel.r, &mut pixel.b)`. With `&`, an argument can also be a value without a name, as
+in `String#join(&["a", "b"], "-")` or `Array#len(&text#split(line, ","))`. It is evaluated in its
+turn, and released when the statement ends, also if a later argument fails with `try`.
+For a function of `Array` or `Map`, such an array or map stands first.
+A borrow lasts for one call. The function can
 pass it on with the same or less access. Reading a borrowed parameter of
 copyable type as a value makes a copy. A borrow itself cannot be stored or returned.
 

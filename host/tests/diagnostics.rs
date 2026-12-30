@@ -470,7 +470,10 @@ fn every_code_names_the_mistake_it_describes() {
             Code::ArgumentMode,
             "struct P { x: Int }\nfn main() { let n = 1\nlet p = P(x: &n) }",
         ),
-        (Code::InvalidBorrow, "fn f(n: &Int) {}\nfn main() { f(&1) }"),
+        (
+            Code::InvalidBorrow,
+            "fn f(n: &mut Int) {}\nfn main() { f(&mut 1) }",
+        ),
         (
             Code::InvalidBorrow,
             "fn f(n: &Int) -> &Int { return n }\nfn main() {}",

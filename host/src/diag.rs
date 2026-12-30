@@ -222,7 +222,7 @@ codes! {
     DuplicateArgument "duplicate-argument" "The call gives one parameter two values."
     PositionalAfterNamed "positional-after-named" "Arguments without a name come before named ones."
     ArgumentMode "argument-mode" "Match the parameter's `&` or `&mut` at the call. Pass ordinary values without either marker."
-    InvalidBorrow "invalid-borrow" "Only parameters can have borrowed types. Pass a variable, field, array element or map entry at the call."
+    InvalidBorrow "invalid-borrow" "Only parameters can have borrowed types. Pass a variable, field, array element or map entry at the call. With `&`, a value without a name works too."
     ReadOnly "read-only" "A parameter borrowed with `&` cannot be changed or passed on with `&mut`."
     BorrowConflict "borrow-conflict" "A mutable borrow needs exclusive access during the call. Later arguments can read a reserved variable but cannot change it."
 }

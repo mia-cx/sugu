@@ -335,6 +335,11 @@ class Writer:
         # Text that has a name, so its length can say where it ends.
         if ty in ("Int", "String") and random.random() < 0.15 and (text := self.pick(scope, lambda has: has == "String")):
             return self.part(text[0], ty)
+        if ty == "Int" and self.nested < 3 and random.random() < 0.05:
+            kind = random.choice(["Int", "String"])
+            many = self.fresh(scope, f"Array<{kind}>")
+            if "[]" not in many:
+                return f"Array#{random.choice(['len', 'sum']) if kind == 'Int' else 'len'}(&({many}))"
         if ty == "Int" and random.random() < 0.15 and (some := self.pick(scope, lambda has: has.startswith(("Array<", "Map<")))):
             return f"{some[1].split('<')[0]}#len(&{some[0]})"
         if ty in ("Int", "Float") and random.random() < 0.08 and (some := self.pick(scope, lambda has: has == f"Array<{ty}>")):
@@ -414,9 +419,13 @@ class Writer:
         """One for each parameter, or None if this place can't lend what is needed. Values can
         still read what is lent. The same text often goes in twice."""
         free, seen, lent = dict(scope), dict(scope), {}
+        kinds = list(kinds)
         for at, kind in enumerate(kinds):
             mode, ty = borrowed(kind)
-            if mode:
+            if mode == "&" and ty != "Row" and self.nested < 3 and self.random.random() < 0.3:
+                # Something that belongs to nobody, made when it is its turn.
+                lent[at] = None
+            elif mode:
                 place = self.pick(free, lambda has: has == ty, writes=mode == "&mut ")
                 if not place:
                     return None
@@ -424,7 +433,12 @@ class Writer:
                 # Two may read the same.
                 free = self.beside(free, place[0]) | ({place[0]: kind} if mode == "&" else {})
                 seen = self.reading(seen, place[0])
-        return [lent.get(at) or self.value(seen, kind) for at, kind in enumerate(kinds)]
+        return [lent.get(at) or (f"&({self.unnamed(seen, kind[1:])})" if at in lent else self.value(seen, kind)) for at, kind in enumerate(kinds)]
+
+    def unnamed(self, scope, ty):
+        """A value that no variable holds, not even as one of its parts."""
+        value = self.fresh(scope, ty)
+        return self.constant(ty) if re.match(r"[a-z]\w*(?![\w#(])", value) and not value.startswith("move ") else value
 
     def taken(self, scope, ty):
         """What a place held, with something else left there, or an element that goes."""

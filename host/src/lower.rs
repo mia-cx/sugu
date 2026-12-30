@@ -834,6 +834,20 @@ fn float_hint(expected: &Ty, found: &Ty, expr: &Expr) -> String {
     }
 }
 
+/// `&f()` in a call: a value that no variable holds.
+fn lends_value(arg: &Arg) -> bool {
+    arg.mode == Mode::Read && !matches!(arg.value.projection().0.kind, ExprKind::Var(..))
+}
+
+/// A function that changes something needs a place where the change can be seen.
+fn seen(arg: &Arg) -> LResult<()> {
+    if arg.mode == Mode::Mut && !matches!(arg.value.projection().0.kind, ExprKind::Var(..)) {
+        let message = "nobody could see changes to this value after the call. Give it a name first";
+        return Err(error(Code::InvalidBorrow, arg.value.span, message));
+    }
+    Ok(())
+}
+
 fn is_print(callee: &ast::Callee) -> bool {
     callee.qualifier.is_none() && matches!(callee.name.as_str(), "print" | "printError")
 }
@@ -963,6 +977,8 @@ struct FnLower<'a> {
     discards: Vec<LocalId>,
     /// Temporary owners created in the current statement.
     temps: Vec<LocalId>,
+    /// The array or map that the call being lowered borrows, if it has no name.
+    ready: Option<(Place, Ty)>,
     /// A variable absent here is initialized on every path reaching this point.
     moved: BTreeMap<LocalId, Span>,
 }
@@ -995,6 +1011,7 @@ impl<'a> FnLower<'a> {
             reached: true,
             discards: Vec::new(),
             temps: Vec::new(),
+            ready: None,
             moved: BTreeMap::new(),
         }
     }
@@ -2653,9 +2670,53 @@ impl<'a> FnLower<'a> {
         Ok(ty)
     }
 
-    fn borrow(&mut self, arg: &Arg, start: usize, out: &mut Vec<Stmt>) -> LResult<(Argument, Ty)> {
-        let (place, ty, _) = self.borrow_place(arg, start, out)?;
+    /// The type of the array or map that a function of `Array` or `Map` works on. A value
+    /// without a name is evaluated for that, and `borrow` then finds it in `self.ready`.
+    fn collection(&mut self, args: &[Arg], arg: &Arg, out: &mut Vec<Stmt>) -> LResult<Ty> {
+        if !lends_value(arg) {
+            seen(arg)?;
+            return self.borrowed_type(&arg.value);
+        }
+        if !std::ptr::eq(&args[0], arg) {
+            let message = "write this argument first, or give its value a name";
+            return Err(error(Code::InvalidBorrow, arg.value.span, message));
+        }
+        let (place, ty) = self.fresh(&arg.value, None, out)?;
+        self.ready = Some((place, ty.clone()));
+        Ok(ty)
+    }
+
+    /// Puts a value without a name where a call can borrow it until the statement ends.
+    fn fresh(
+        &mut self,
+        value: &Expr,
+        expected: Option<&Ty>,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<(Place, Ty)> {
+        let (value, ty) = self.rvalue(value, expected, out)?;
+        let dst = self.temp(ty.clone());
+        out.push(Stmt::Assign { dst, value });
+        Ok((whole(dst), ty))
+    }
+
+    fn borrow(
+        &mut self,
+        arg: &Arg,
+        start: usize,
+        expected: &Ty,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<(Argument, Ty)> {
+        if lends_value(arg) {
+            let (place, ty) = match self.ready.take() {
+                Some(ready) => ready,
+                None => self.fresh(&arg.value, Some(expected), out)?,
+            };
+            let mutable = false;
+            return Ok((Argument::Borrow { place, mutable }, ty));
+        }
         let mutable = arg.mode == Mode::Mut;
+        seen(arg)?;
+        let (place, ty, _) = self.borrow_place(arg, start, out)?;
         self.reservations.push(Reservation {
             place: place.clone(),
             writes: mutable,
@@ -2784,7 +2845,7 @@ impl<'a> FnLower<'a> {
                     self.value_before(&arg.value, position < last_write, Some(param_ty), out)?;
                 (Argument::Value(value), ty)
             } else {
-                self.borrow(arg, start, out)?
+                self.borrow(arg, start, param_ty, out)?
             };
             if ty != *param_ty {
                 let message = format!(
@@ -3007,7 +3068,7 @@ impl<'a> FnLower<'a> {
             return Err(error(Code::MissingArgument, span, "missing argument `map`"));
         };
         Self::check_mode(arg, mode, "map")?;
-        let ty = self.borrowed_type(&arg.value)?;
+        let ty = self.collection(args, arg, out)?;
         let Ty::Map(types) = &ty else {
             return Err(error(
                 Code::TypeMismatch,
@@ -3123,7 +3184,7 @@ impl<'a> FnLower<'a> {
             ));
         };
         Self::check_mode(arg, mode, "array")?;
-        let ty = self.borrowed_type(&arg.value)?;
+        let ty = self.collection(args, arg, out)?;
         let Ty::Array(item) = &ty else {
             return Err(error(
                 Code::TypeMismatch,

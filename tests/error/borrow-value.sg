@@ -1,0 +1,37 @@
+fn make() -> Array<Int> {
+    return [1]
+}
+
+fn change(xs: &mut Array<Int>) {
+    Array#push(&mut xs, 1)
+}
+
+fn read(xs: &Array<Int>) {
+    print(xs[0])
+}
+
+fn unseen() {
+    change(&mut make())
+}
+
+fn unseenToo() {
+    Array#push(&mut make(), 2)
+}
+
+fn wrong() {
+    read(&["a"])
+}
+
+fn number() {
+    print(Array#len(&5))
+}
+
+fn late() {
+    print(Array#contains(value: 1, array: &make()))
+}
+
+fn byValue() {
+    read(make())
+}
+
+fn main() {}
