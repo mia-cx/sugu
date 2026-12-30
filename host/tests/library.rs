@@ -46,6 +46,80 @@ impl Drop for Folder {
 }
 
 #[test]
+fn callers_can_use_every_signature_that_the_built_in_types_publish() {
+    let dir = Folder::new("built-ins", &[("program.sg", "")]);
+    let mut source = String::from("struct Row { field: Int }\nfn main() {}\n");
+    for owner in ["Array", "Map", "String", "Float"] {
+        let (status, full) = dir.answer(&["interface", owner]);
+        assert_eq!(status, Some(0), "{full}");
+        let (status, short) = dir.answer(&["interface", "--no-docs", owner]);
+        assert_eq!(status, Some(0), "{short}");
+        assert!(full.contains("/// "), "{full}");
+        assert_eq!(
+            full.lines()
+                .filter(|l| !l.starts_with("///"))
+                .collect::<Vec<_>>(),
+            short.lines().collect::<Vec<_>>()
+        );
+        assert!(short.starts_with(&format!("// {owner}\nfn ")), "{short}");
+        for line in short.lines().filter(|line| line.starts_with("fn ")) {
+            source.push_str(&forward_call(owner, line));
+        }
+    }
+    fs::write(dir.0.join("program.sg"), &source).unwrap();
+    assert_eq!(
+        dir.answer(&["check", "program.sg"]),
+        (Some(0), String::new()),
+        "{source}"
+    );
+}
+
+// Make a concrete wrapper with the published signature and forward its arguments
+// by name. Selectors are written at the call site and cannot be parameters.
+fn forward_call(owner: &str, line: &str) -> String {
+    let (element, selector) = match (owner, line.starts_with("fn sortBy(")) {
+        ("Array", true) => ("Row", ", by: .field"),
+        ("Map", true) => ("Int", ", by: .key"),
+        _ => ("Int", ""),
+    };
+    let concrete = line
+        .replace('T', element)
+        .replace('K', "String")
+        .replace('V', "Int")
+        .replace(" = false", "")
+        .replace(", by: .field", "")
+        .replace(", by: .key | .value", "");
+    let declaration = format!("struct Row {{ field: Int }}\n{concrete}\n");
+    let parsed = sugu::interface::Interface::parse("", &declaration).unwrap();
+    let export = &parsed.exports[0];
+    let name = &export.name;
+    let sig = &export.signature;
+    let args = sig
+        .params
+        .iter()
+        .zip(&sig.modes)
+        .map(|((key, _), mode)| format!("{key}: {}{key}", mode.prefix()))
+        .collect::<Vec<_>>();
+    let mut wrapper = format!("fn {owner}_{name}{sig} {{\n");
+    if line.contains(" = false") {
+        let short = args[..args.len() - 1].join(", ");
+        wrapper.push_str(&format!("{owner}#{name}({short}{selector})\n"));
+    }
+    let selector = selector.replace(".key", ".value");
+    let give = if sig.ret.is_some() { "return " } else { "" };
+    wrapper + &format!("{give}{owner}#{name}({}{selector})\n}}\n", args.join(", "))
+}
+
+#[test]
+fn a_local_path_takes_precedence_over_a_built_in_type() {
+    let dir = Folder::new("local", &[("Array", "export fn own() {}")]);
+    assert_eq!(
+        dir.answer(&["interface", "Array"]),
+        (Some(0), "// Array\nfn own()\n".into())
+    );
+}
+
+#[test]
 fn every_module_passes_its_tests_and_ships() {
     let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
     let dir = Folder::new("own", &[("a.sg", "")]);

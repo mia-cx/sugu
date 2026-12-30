@@ -25,7 +25,7 @@ sugu test [--json] PATH         run the tests in a file or package
 sugu test --faults [--json] PATH
                                 plant faults and list those that no test notices
 sugu fmt [--check] PATH         lay out a file, or every file of a package
-sugu interface PATH|MODULE      print what a file or package exports
+sugu interface PATH|MODULE|TYPE print exports or the calls on a built-in type
 sugu emit c PATH                check, then print the generated C to stdout
 sugu build PATH -o OUTPUT       check, generate C, and compile it to a native executable
                                 (--no-cache compiles every module again)
@@ -76,6 +76,16 @@ directory with a `main.sg`. It follows imports needed by public declarations
 from that root and prints only the requested file. Without a `main.sg`, pass
 the directory to resolve local imports. It reports syntax errors and mistakes
 in exported declarations, and leaves the rest to `check`.
+
+`sugu interface Array` lists calls such as `Array#len(&xs)`. The other built-in
+types with calls are `Map`, `String` and `Float`. They need no import. An existing
+file or directory with the same name takes precedence.
+
+In these listings, `T` stands for an element type, `K` for a key and `V` for a value.
+`by: .field` takes a field path such as `by: .person.age`. For a map, choose
+`by: .key` or `by: .value`. The notation `descending: Bool = false` means you may
+omit this named argument when sorting. These are forms the built-ins accept.
+Functions you declare yourself take neither type parameters nor default arguments.
 
 Each module becomes one C file. `build` compiles them in parallel and links
 them. The C goes to the compiler on standard input, and object files live in a
