@@ -18,6 +18,32 @@ fn check(body: &str) -> Vec<sugu::Diagnostic> {
 }
 
 #[test]
+fn array_owners_cannot_be_copied_or_left_with_a_hole() {
+    use Code::*;
+    for (body, code) in [
+        ("let copy = xs", MoveRequired),
+        ("let row = xs[0]", InvalidMove),
+        ("let row = move xs[0]", InvalidMove),
+        ("Array#len(&xs[0])", InvalidBorrow),
+        ("replace(&mut xs[0], [])", InvalidBorrow),
+        ("xs[false] = []", TypeMismatch),
+        ("xs[0] = (move xs)[0]", InvalidMove),
+        ("let empty = []", TypeMismatch),
+        (
+            "Array#push(&mut xs, Array#remove(&mut xs, 0))",
+            BorrowConflict,
+        ),
+    ] {
+        let errors = check(&format!("let xs = [[1]]\n{body}"));
+        assert_eq!(
+            errors.first().map(|e| e.code),
+            Some(code),
+            "{body}: {errors:?}"
+        );
+    }
+}
+
+#[test]
 fn transfers_take_effect_in_source_order_and_only_on_whole_owners() {
     use Code::*;
     for (body, code) in [

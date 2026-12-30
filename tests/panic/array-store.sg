@@ -1,0 +1,9 @@
+fn shrink(xs: &mut Array<Int>) -> Int {
+    print("value")
+    return Array#remove(&mut xs, 0)
+}
+
+fn main() {
+    let xs = [9]
+    xs[0] = shrink(&mut xs)
+}

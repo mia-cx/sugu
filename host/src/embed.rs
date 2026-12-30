@@ -433,8 +433,8 @@ pub enum CallError {
     Arguments(String),
     /// The script was compiled by a different runtime. Nothing ran.
     ForeignScript,
-    /// A Sugu panic: `integer overflow`, `division by zero`, or
-    /// `call depth limit exceeded`, at the operation or call that caused it.
+    /// A Sugu panic at the operation or call that caused it, including
+    /// an index out of range or a request beyond the heap limit.
     Panic {
         message: &'static str,
         span: Span,

@@ -65,6 +65,48 @@ impl Drop for Project {
 }
 
 #[test]
+fn a_caller_rechecks_array_elements_from_an_imported_factory() {
+    let project = Project::new("array-elements");
+    project.write(
+        "main.sg",
+        "import lib\nfn main() { print(lib#make()[0].x + 1) }",
+    );
+    project.write(
+        "lib.sg",
+        "import point as p\nexport fn make() -> Array<p::P> { return [p::P(x: 2)] }",
+    );
+    project.write("point.sg", "export struct P { x: Int }");
+    let build = || {
+        Command::new(COMPILER)
+            .env("XDG_CACHE_HOME", project.0.join("cache"))
+            .arg("build")
+            .arg(project.0.join("src"))
+            .arg("-o")
+            .arg(project.0.join("app"))
+            .output()
+            .unwrap()
+    };
+    for _ in 0..2 {
+        let built = build();
+        assert!(built.status.success(), "{built:?}");
+        let app = Command::new(project.0.join("app")).output().unwrap();
+        assert_eq!(app.stdout, b"3\n");
+    }
+    project.write("point.sg", "export struct P { x: Bool }");
+    project.write(
+        "lib.sg",
+        "import point as p\nexport fn make() -> Array<p::P> { return [p::P(x: true)] }",
+    );
+    project.compare("the factory signature stayed the same but its element changed");
+    let rejected = build();
+    assert_eq!(rejected.status.code(), Some(1), "{rejected:?}");
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr).contains("main.sg:2:"),
+        "{rejected:?}"
+    );
+}
+
+#[test]
 fn no_alloc_sees_private_cleanup_in_a_cached_module_and_accepts_borrowed_reads() {
     let project = Project::new("allocator");
     project.write("main.sg", "import lib\nfn main() {}");

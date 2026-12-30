@@ -43,6 +43,42 @@ impl Drop for Folder {
     }
 }
 
+#[test]
+fn arrays_compare_lengths_first_then_name_the_first_difference_without_consuming() {
+    let dir = Folder::new(
+        "arrays",
+        &[(
+            "a.sg",
+            r#"
+struct Point { x: Int }
+test "keep" {
+    let xs = [[1], [2, 3]]
+    expect(xs, [[1], [2, 3]])
+    expect(xs[1], [2, 3])
+    expect(Array#len(&xs), 2)
+}
+test "length" {
+    let xs = [3, 4, 5]
+    expect(xs, [0, 0])
+}
+test "element" {
+    let xs = [Point(x: 1), Point(x: 3)]
+    expect(xs, [Point(x: 1), Point(x: 9)])
+}
+"#,
+        )],
+    );
+    let (status, json) = dir.stdout(&["test", "--json", "a.sg"]);
+    assert_eq!(status, Some(1));
+    for wanted in [
+        r#""passed":1"#,
+        "length: expected 2, got 3",
+        "field `[1].x`: expected 9, got 3",
+    ] {
+        assert!(json.contains(wanted), "{json}");
+    }
+}
+
 const LIB: &str = r#"export struct Item {
     name: String
     size: Int
