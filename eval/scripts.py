@@ -75,7 +75,12 @@ def attempt(task, arm, guide, trial, args):
     record = {"task": task.name, "arm": arm, "trial": trial, "model": args.model, "version": args.version,
               "requests": [], "looked_up": [], "feedback": [], "replies": [], "outcome": "never compiled"}
     for _ in range(args.max_attempts):
-        content, reply, tokens = ask(args.model, head, talk, args.effort)
+        try:
+            content, reply, tokens = ask(args.model, head, talk, args.effort)
+        except Exception as error:
+            # What was paid for so far stays in the record.
+            record["outcome"] = f"stopped: {error}"
+            break
         record["requests"].append(tokens)
         record["replies"].append(reply)
         found = re.search(r"(?ms)^COMMAND (.+?)$.*?^FILE main\.sg\s*\n```\w*\n(.*?)^```", reply)
@@ -102,6 +107,12 @@ def attempt(task, arm, guide, trial, args):
 
 def report(path):
     records = [json.loads(line) for line in open(path)]
+    stopped = [r for r in records if r["outcome"].startswith("stopped: ")]
+    if stopped:
+        print(f"**{len(stopped)} of {len(records)} runs were stopped from outside, after {sum(len(r['requests']) for r in stopped)} paid requests. Run them again before you compare.**\n")
+        records = [r for r in records if r not in stopped]
+    if not records:
+        return
     price_in, price_read, price_out = common.PRICES[records[0]["model"]]
     spent = 0
     print("| Task | Guide | Correct | Requests | Looked up | Tokens per correct script | Written | Cents |")
