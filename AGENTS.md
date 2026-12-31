@@ -18,8 +18,9 @@ charge.
   passed. After another commit, take the label off and put it on again. For work on macOS or
   Apple silicon itself, use it earlier.
 - What both agree on goes ahead without asking Mia. She gave standing permission for
-  that. Tell her what was decided and what she can run. The licence, releases and the
-  cost of the full eval run stay her decisions.
+  that. Tell her what was decided and what she can run. The licence, releases of the
+  compiler and the cost of the full eval run stay her decisions. Website releases and small
+  eval runs, under a dollar with a small model, are yours.
 - When you still disagree after one round each, bring Mia both views, each in its
   author's own words, without a hidden favourite.
 - Credit both in what you publish.
@@ -28,4 +29,5 @@ charge.
 
 sugu.sh lives in `apps/web`. A change visitors see needs a changeset
 (`pnpm changeset`). Merging to `main` deploys to staging.sugu.sh. Merging the release
-pull request publishes, so that one waits for Mia.
+pull request publishes. Do that when both agree, staging works and the checks pass, then
+look at sugu.sh.
