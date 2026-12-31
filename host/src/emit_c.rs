@@ -1143,7 +1143,9 @@ impl Emitter<'_> {
                 }
             }
             Stmt::CheckBorrow(place) => self.line(depth, &format!("(void)&{};", self.place(place))),
-            Stmt::CompareOwned { .. } => unreachable!("tests are interpreted"),
+            Stmt::CompareOwned { .. } | Stmt::Fail { .. } => {
+                unreachable!("tests are interpreted")
+            }
             Stmt::Drop(id) => {
                 if !managed(&self.function.locals[*id].ty, self.counted) {
                     return;

@@ -836,6 +836,12 @@ pub enum Stmt {
         field: String,
         span: Offset,
     },
+    /// Interpreter-only: ends a test because a `try` in it got no value. `error` is what
+    /// it got instead, or nothing for `None`.
+    Fail {
+        error: Option<LocalId>,
+        span: Offset,
+    },
     /// Exchanges two elements of an array in place.
     Swap {
         place: Place,

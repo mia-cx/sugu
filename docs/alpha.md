@@ -1238,6 +1238,10 @@ package that is only tested needs no `main`.
 - The expected value must be written out: a number, text, `true`, `false`, `None`, or a struct, enum, result, option or array made
   of those. To check something that has no single answer, compare it yourself, as in
   `expect(sum == total, true)`.
+- `try` gives the value of a call that can fail, as in `let words = try split("a b")`. If
+  there is none, the test fails at the `try` and shows the error, such as
+  `` `try` got Err("empty input") ``. One test may use `try` with several error types. It
+  takes no `else Err(…)` or `else None`, because a test returns nothing.
 - A test without an `expect` is an error. One that finishes without reaching an `expect`
   fails.
 - Each test runs alone in the interpreter, reaches nothing outside the program, and
@@ -1316,9 +1320,9 @@ fn main() {
 ```
 
 - `sugu interface std` lists the library modules and their declarations.
-  `sugu interface std::math` shows one module. The compiler supplies
-  [`json#decode`](#reading-json) from the requested type, so it has no
-  separate signature in the listing.
+  `sugu interface std::json` shows one module. In
+  `fn decode(source: String) -> Result<T, Error>`, `T` is the
+  [type the caller asks for](#reading-json).
 - `std::math` has `min`, `max`, `clamp` and `abs`.
 - `std::input` has [`line`](#reading-lines), and `std::files` has [`read`](#reading-a-file),
   [`list`](#listing-a-folder), [`walk`](#everything-below-a-folder), and [`create` and `overwrite`](#writing-a-file).

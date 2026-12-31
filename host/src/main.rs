@@ -484,15 +484,23 @@ fn is_option(arg: &OsString) -> bool {
     arg.to_string_lossy().starts_with('-')
 }
 
-/// Each module under a comment with its file, so the text of several modules
-/// stays valid Sugu that an agent can tell apart.
+/// Group declarations by module, including calls supplied by the compiler.
 fn interface_text(interfaces: Vec<(PathBuf, Interface)>, docs: bool) -> String {
     let texts = interfaces.into_iter().map(|(path, interface)| {
-        if docs {
+        let mut text = if docs {
             format!("// {}\n{interface}", path.display())
         } else {
             format!("// {}\n{interface:#}", path.display())
+        };
+        // Only the listing can use T. The checker builds a reader for each requested type.
+        if interface.path == "std::json" {
+            text.push('\n');
+            if docs {
+                text.push_str("/// Reads JSON into the expected type T, as in `let rows: Array<Issue> = try json#decode(source)`.\n");
+            }
+            text.push_str("fn decode(source: String) -> Result<T, Error>\n");
         }
+        text
     });
     texts.collect::<Vec<_>>().join("\n")
 }
