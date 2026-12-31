@@ -66,6 +66,23 @@ python3 eval/report.py syntax               # length of the same code; counts to
 `pilot.py` and `scripts.py` need the compilers they compare as `sugu-COMMIT` in the folder that
 the link `sugu` points to. Build each with `cargo build --release` at that commit.
 
+For the [paired Sugu comparison](../docs/eval-plan.md#paired-runs), put both release builds
+in `sugu/` as `sugu-560dec1` and `sugu-1c09b89`. The harness reads the reference files from
+the two Git commits and checks each compiler's guide. From `eval/`, run these offline.
+
+```sh
+python3 -m unittest test_compare
+python3 compare.py --versions --show
+python3 compare.py --versions --self-test
+```
+
+By default this needs all nine new practice families. To check a starter on both builds
+as soon as it's ready, add `--tasks 001-pickup-slate` with its folder name instead.
+For the paid run, set `LIMIT` to Haiku's count in `results/ledger.json` plus 3,000 and run
+`python3 compare.py --versions --max-dollars 3 --max-requests "$LIMIT"`. Keep the setup
+and journal beside the results. Use `python3 compare.py --resume FILE` after an interruption
+and `python3 compare.py --report FILE` on the latest file for the decision.
+
 For [round four](../docs/eval-plan.md#round-four), put the compiler in `sugu/sugu-560dec1`
 under the tools folder, with matching reference files in `docs`. Run these checks offline.
 
