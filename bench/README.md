@@ -67,6 +67,29 @@ skipping that work saved little when most records were for other events.
 Measured at `f06f11f` on one core of an AMD Ryzen 9 7950X running Linux x86-64
 with Clang 19.1.7 and `rustc 1.97.0 -O`. The separate run used `377c7cc`.
 
+### Why the native map still uses a tree
+
+The tree keeps a [limit on key comparisons](../docs/alpha.md#order-and-cost)
+even for keys that all land in the same slot. A plain hash table can't promise
+that. A [prototype](https://github.com/mia-cx/sugu/commit/19ea903c462e90f44b592fe04bbf4e467fce8ed8)
+gave each slot one entry and put the rest in the tree. It added eight bytes
+per entry of allocated capacity on these inputs.
+
+| Native program | Tree | Slots and tree |
+| --- | ---: | ---: |
+| Counter | 163.8 ms | 13.2 ms |
+| Report on shuffled results | 70.3 ms | 53.1 ms |
+| Report with ordinary test output | 64.4 ms | 64.5 ms |
+
+These are medians of 21 pairs on the same machine, alternating which ran
+first. The counter favours this design. Once the table reaches its final
+size, each integer key maps to a distinct slot. For the shuffled report,
+the median time saved per pair was 24.7%, just short of the 25% we set
+beforehand. On ordinary logs the times were indistinguishable.
+
+Keep the smaller tree until a real script spends much of its time on maps.
+Look first at scripts that repeatedly count the same keys.
+
 ## Direct development builds
 
 On Linux amd64 and Apple silicon, `sugu run` generates machine code in memory. `sugu direct`
