@@ -160,7 +160,7 @@ fn climb(field: &mut Field, by: Int, extend: Bool) {
 }
 
 export fn click(field: &mut Field, row: Int, column: Int, extend: Bool) {
-    go(&mut field, layout#placeAt(&layoutOf(&field), row - 1, column), extend)
+    go(&mut field, layout#placeAt(&layoutOf(&field), math#max(row, 1) - 1, column), extend)
 }
 
 export fn all(field: &mut Field) {

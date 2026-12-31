@@ -78,7 +78,7 @@ export fn placeAt(layout: &Layout, row: Int, column: Int) -> Int {
     let left = column
     for place in layout.starts[nearest]..lastPlace(&layout, nearest) {
         let size = cells#width(layout.cells[place])
-        if 2 * left < size or left < 1 {
+        if left < (size + 1) / 2 or left < 1 {
             return place
         }
         left -= size

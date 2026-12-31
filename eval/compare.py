@@ -218,16 +218,34 @@ def cost_of(model, usage):
     return (usage["input"] * fresh + usage["cache_write"] * 1.25 * fresh + usage["cache_read"] * read + usage["output"] * out) * dear(prompt) / 1e6
 
 
-def reply(body, purse, lost, written):
-    """One answer, its usage and the seconds spent waiting for money. `lost` gets what a request
-    may have cost whose answer never came."""
-    waited = 0
+class Late(Exception):
+    """The agent's time is over."""
+
+
+class Clock:
+    """The time an agent has. Waiting for money that others hold doesn't count."""
+
+    def __init__(self, seconds):
+        self.start, self.seconds, self.paused = time.monotonic(), seconds, 0
+
+    def used(self):
+        return time.monotonic() - self.start - self.paused
+
+    def left(self):
+        return self.seconds - self.used()
+
+
+def reply(body, purse, lost, written, clock):
+    """One answer and its usage. `lost` gets what a request may have cost whose answer never came."""
     for attempt in range(8):
-        reserved, seconds = purse.reserve(body, written)
-        waited += seconds
+        reserved, waited = purse.reserve(body, written)
+        clock.paused += waited
+        if clock.left() <= 0:
+            purse.settle(reserved, 0)
+            raise Late
         try:
             common.spend(body["model"])
-            response = common.api("messages", body, attempts=1)
+            response = common.api("messages", body, attempts=1, timeout=max(1, min(600, clock.left())))
         except common.Refused as error:
             purse.settle(reserved, 0)
             if error.code not in common.BUSY or attempt == 7:
@@ -235,6 +253,8 @@ def reply(body, purse, lost, written):
         except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, ValueError):
             lost.append(reserved)
             purse.settle(reserved, reserved)
+            if clock.left() <= 0:
+                raise Late from None
             if attempt == 7:
                 raise
         except BaseException:
@@ -246,8 +266,8 @@ def reply(body, purse, lost, written):
                      "cache_read": u.get("cache_read_input_tokens") or 0, "output": u["output_tokens"]}
             usage["cost"] = cost_of(body["model"], usage)
             purse.settle(reserved, usage["cost"])
-            return response, usage, waited
-        time.sleep(2**attempt)
+            return response, usage
+        time.sleep(max(0, min(2**attempt, clock.left())))
 
 
 def system(task, lang, version, exists):
@@ -265,10 +285,8 @@ def session(task, lang, args, purse, files, request, exists):
     """One agent at work. Returns what it submitted, or else what it left, and what that took."""
     head = [{"type": "text", "text": system(task, lang, args.version, exists), "cache_control": {"type": "ephemeral"}}]
     talk = [{"role": "user", "content": request}]
-    requests, commands, lost, end, start = [], [], [], "out of replies", time.monotonic()
-    # Waiting for money that others hold isn't the agent's time.
-    paused = 0
-    late = lambda: time.monotonic() - start - paused > SECONDS
+    requests, commands, lost, end, clock = [], [], [], "out of replies", Clock(SECONDS)
+    late = lambda: clock.left() <= 0
     with Work(files) as work:
         while len(requests) < REQUESTS and end != "submitted":
             written = sum(q["output"] for q in requests)
@@ -280,17 +298,19 @@ def session(task, lang, args, purse, files, request, exists):
                 end = "out of time"
                 break
             try:
-                response, usage, waited = reply({
+                response, usage = reply({
                     "model": args.model, "max_tokens": tokens, "output_config": {"effort": args.effort},
-                    "cache_control": {"type": "ephemeral"}, "system": head, "tools": TOOLS, "messages": talk}, purse, lost, written)
-                paused += waited
+                    "cache_control": {"type": "ephemeral"}, "system": head, "tools": TOOLS, "messages": talk}, purse, lost, written, clock)
             except Broke:
                 end = "stopped: the money is spent"
+                break
+            except Late:
+                end = "out of time"
                 break
             except Exception as error:
                 end = f"stopped: {error!r}"
                 break
-            requests.append(usage | {"stop": response["stop_reason"], "at": round(time.monotonic() - start, 1)})
+            requests.append(usage | {"stop": response["stop_reason"], "at": round(clock.used(), 1)})
             if late():
                 # What came too late is neither run nor handed in.
                 end = "out of time"
@@ -326,7 +346,7 @@ def session(task, lang, args, purse, files, request, exists):
                 break
             talk.append({"role": "user", "content": results or "Go on, and call `submit` when you are done."})
         left = snapshot(work)
-    return {"files": left, "requests": requests, "commands": commands, "lost": lost, "end": end, "seconds": round(time.monotonic() - start - paused, 1)}
+    return {"files": left, "requests": requests, "commands": commands, "lost": lost, "end": end, "seconds": round(clock.used(), 1)}
 
 
 def python_program(folder, task):

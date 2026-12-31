@@ -53,11 +53,11 @@ class Refused(RuntimeError):
 BUSY = (429, 500, 502, 503, 529)
 
 
-def api(path, body, attempts=8):
+def api(path, body, attempts=8, timeout=600):
     request = urllib.request.Request(f"{API}/{path}", json.dumps(body).encode(), headers())
     for attempt in range(attempts):
         try:
-            with urllib.request.urlopen(request, timeout=600) as response:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 return json.load(response)
         except urllib.error.HTTPError as error:
             if error.code not in BUSY or attempt == attempts - 1:
