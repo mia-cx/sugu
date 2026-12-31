@@ -11,8 +11,8 @@ Sugu, Rust, TypeScript and Python cost $11.38 at list price, plus an interrupted
   large repair were solved in every language, and nothing that worked before was broken.
 - **[Round three](#round-three)** ran nine tasks twice. Sugu's agents never handed in a wrong program.
   In six sessions they used up their tokens before they had written one.
-- **[Round four](#round-four)** ran all 24 tasks twice. One of them had no correct solution in Sugu at
-  all. Most of what Sugu costs more goes into thinking before the first edit.
+- **[Round four](#round-four)** ran all 24 tasks twice. One of them was impossible with Sugu's
+  line-only input. Most of the extra spending came before the first edit.
 - **[The programs themselves](#speed-memory-and-compile-time)** were measured as well. After an edit,
   `sugu run` answers in 6 ms, and Rust needs 91 ms. Finished programs are about as fast as Rust's
   on small inputs, and slower on a large one.
@@ -183,7 +183,7 @@ blind set.
 The first says run, whichever task is left out. The second misses by 0.0006, and passes without any one of
 five tasks. Such a small miss isn't a solid finding either way. We keep the rule as it was written.
 
-**Telling agents to look things up first doesn't help.** On 15 tasks a second Sugu agent was told "Check unfamiliar
+**Telling agents to look things up first didn't help here.** On 15 tasks a second Sugu agent was told "Check unfamiliar
 syntax and library calls before planning your solution." Both groups completed 12, and a complete program cost
 15% more with the sentence.
 
@@ -207,9 +207,9 @@ in Rust and one in Python.
 GPT-6.3 Astra and Claude Opus 5.6 each made a list of causes before reading the other's. The first three
 stood on both.
 
-1. **Thinking before the first edit.** A first attempt in Sugu writes 33,500 tokens, in Rust 26,600. The
+1. **The time before the first edit.** A first attempt in Sugu writes 33,500 tokens, in Rust 26,600. The
    commands, code included, are only about 550 of those 6,950. Up to and including the reply that first
-   changes a source file, it's 27,800 against 22,200. In 11 of Sugu's 16 incomplete sessions, no source file was
+   changes a source file, it's 27,800 against 22,200. The round doesn't record what they thought about. In 11 of Sugu's 16 incomplete sessions, no source file was
    ever changed.
 2. **Input couldn't be read exactly.** `input#line()` was the only way, and it drops `\r` before `\n`. `002`
    needs that `\r`. [#343](https://github.com/mia-cx/sugu/pull/343) adds `input#all()`. With only the input
@@ -218,7 +218,7 @@ stood on both.
    Since [#343](https://github.com/mia-cx/sugu/pull/343) it works.
 4. **A borrowed value needed its `&` again** each time it was passed on. Of 47 first drafts that we could check on
    their own, 20 didn't compile, and in 14 a mark for ownership was missing. In 37 errors about a missing `&`
-   whose source we could restore, 34 were about a parameter that was borrowed already. Rust takes it as it is.
+   or `&mut` whose source we could restore, 34 were about a parameter that was borrowed already. Rust takes it as it is.
 5. **Rows of mixed types in JSON** have to be taken apart by position, in `015` and `024`.
 
 ### What the thinking is about
