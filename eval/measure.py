@@ -93,10 +93,10 @@ BUILDS = {
 }
 # After an edit, with everything that the language can reuse. The edit adds a function to the main
 # file, which is spelled the same in both. Both include running the program on the smallest input.
-EDIT = "echo \"fn edited$(date +%N)() {{}}\" >> main.{}"
+EDIT = "printf '\\nfn edited%s() {{}}\\n' $(date +%N) >> main.{}"
 EDITS = {
     "sugu run": ("sugu", "sugu run $PROGRAM", EDIT.format("sg"), True),
-    "rustc and run": ("rust", "sh .edited", EDIT.format("rs"), True),
+    "rustc and run": ("rust", "sh -e .edited", EDIT.format("rs"), True),
 }
 
 
@@ -174,7 +174,7 @@ def main():
         for lane, (lang, command, clean, runs) in [*BUILDS.items(), *((f"edit: {n}", e) for n, e in EDITS.items())]:
             for files in by_lang[lang]:
                 built = probe(lang, args.version, files | inputs, [["build", command, ".smallest" if runs else None, clean]], None, min(args.rounds, 5), args.core)
-                rows.setdefault(lane, []).append({"build": built["build"]["rows"]})
+                rows.setdefault(lane, []).append(judged(task, {"build": chosen["smallest"]}, built, lane) if runs else {"build": built["build"]["rows"]})
         everything[name] = {lane: [{job: [median(r, 0), median(r, 1), median(r, 2)] for job, r in one.items()} for one in runs] for lane, runs in rows.items()}
         sizes = {size: len(text(task.cases[case])) for size, case in chosen.items()}
         print(f"\n**{name}**, inputs of {sizes['smallest']:,} and {sizes['largest']:,} bytes. Programs: " + ", ".join(f"{len(by_lang[lang])} {lang}" for lang in compare.LANGS) + "\n")
