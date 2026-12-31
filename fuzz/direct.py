@@ -566,7 +566,9 @@ class Writer:
             if random.random() < 0.3:
                 return [self.order(text, item)]
             if random.random() < 0.15 and not self.single(item):
-                others = self.reading(scope, text)
+                # The two must not overlap, so the second comes from another variable.
+                root = re.match(r"\w+", text)[0]
+                others = {name: ty for name, ty in self.reading(scope, text).items() if name != root}
                 more = self.pick(others, lambda ty: ty == many[1]) if random.random() < 0.6 else None
                 return [f"Array#append(&mut {text}, &{more[0] if more else self.fresh(others, many[1])})"]
             if chance < 0.45:
