@@ -21,12 +21,14 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::rc::Rc;
 
+use crate::interface::Interface;
 use crate::ir::{
     Argument, BinOp, Callee, FloatOp, Function, LocalId, MAX_CALL_DEPTH, MapOp, MatchMode, Mode,
     Offset, Operand, PANIC_BOUNDARY, PANIC_CALL_DEPTH, PANIC_DIGITS, PANIC_DIVIDE_BY_ZERO,
     PANIC_FLOAT, PANIC_INDEX, PANIC_KEY, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_ROOT, PANIC_SLICE,
     PANIC_STACK, PANIC_STATUS, Place, Program, Rvalue, Step, Stmt, Symbol, TextOp, Ty,
 };
+use crate::{Code, Diagnostic};
 
 /// `site` is the call that ran last, for a stack that ends before the limit on calls does.
 /// Only the engine's own message tells such an end from a mistake in this file.
@@ -162,6 +164,89 @@ if (args.length > 0 && main.length === 0) {
 }
 "#;
 
+/// Only values with a plain JavaScript representation can leave or enter the instance.
+pub(crate) fn boundary(interface: &Interface) -> std::result::Result<(), Diagnostic> {
+    for export in &interface.exports {
+        let sig = &export.signature;
+        let error = |message| Diagnostic::new(Code::UnsupportedFeature, export.span, message);
+        if interface.path.starts_with(crate::library::HOST) && !sig.needs.is_empty() {
+            return Err(error(format!(
+                "host function `{}` cannot declare `needs`",
+                export.name
+            )));
+        }
+        let args = sig
+            .params
+            .iter()
+            .map(|(_, ty)| ty)
+            .zip(sig.modes.iter().copied());
+        for (ty, mode) in args.chain(sig.ret.iter().map(|ty| (ty, Mode::Value))) {
+            if mode != Mode::Value || !matches!(ty, Ty::Int | Ty::Float | Ty::Bool | Ty::String) {
+                return Err(error(format!(
+                    "`{}` uses `{}{ty}`, which can't pass between Sugu and JavaScript",
+                    export.name,
+                    mode.prefix()
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A library keeps its host bindings and call stack inside each instance. Errors from
+/// the page pass through even when they look like the engine running out of stack.
+const LIBRARY: &str = r#"export function create(host = {}) {
+let running = false;
+class HostError { constructor(error) { this.error = error; } }
+const input = (x, type, name) => {
+    switch (type) {
+        case "Int": if (Number.isInteger(x) && (x | 0) === x) return x | 0; break;
+        case "Float": if (Number.isFinite(x)) return x + 0; break;
+        case "Bool": if (typeof x === "boolean") return x; break;
+        case "String": if (typeof x === "string" && !/[\ud800-\udfff]/u.test(x)) return text(x); break;
+    }
+    throw new TypeError(`${name} expected ${type}`);
+};
+const output = (x) => typeof x === "object" ? x.s : x;
+const bind = (module, name, result) => {
+    const path = `host::${module}#${name}`;
+    const owner = Object.hasOwn(host, module) ? host[module] : undefined;
+    const fn = owner?.[name];
+    // Accept methods without mistaking an inherited constructor or Object method for a callback.
+    if (typeof fn !== "function" || (!Object.hasOwn(owner, name) &&
+        (name === "constructor" || fn === Object.prototype[name]))) {
+        throw new TypeError(`missing function ${path}`);
+    }
+    return (...args) => {
+        let value;
+        try {
+            value = Reflect.apply(fn, owner, args.map(output));
+        } catch (error) {
+            throw new HostError(error);
+        }
+        if (result) return input(value, result, path);
+    };
+};
+const expose = (name, fn, types) => (...args) => {
+    if (running) throw new Error("this Sugu instance is already running");
+    if (args.length !== types.length) {
+        throw new TypeError(`${name} takes ${types.length} argument${types.length === 1 ? "" : "s"}`);
+    }
+    running = true;
+    depth = 1;
+    site = name;
+    try {
+        return output(fn(...args.map((x, i) => input(x, types[i], name))));
+    } catch (error) {
+        if (error instanceof HostError) throw error.error;
+        if (full(error)) panic(STACK, site);
+        throw error;
+    } finally {
+        running = false;
+    }
+};
+"#;
+
 /// What this output can't do yet, and the function that needs it.
 pub struct Unsupported {
     pub module: Rc<str>,
@@ -172,16 +257,41 @@ pub struct Unsupported {
 
 type Result<T> = std::result::Result<T, &'static str>;
 
-/// Generates one ES module with everything that `main` reaches. `source_path` gives the file
-/// a module came from, for the places of panics.
+/// Generates an ES module for a program or a package checked by [crate::package::js_library].
+/// A program runs on import. A library exports a factory for the functions of main.sg.
+/// `source_path` gives the file a module came from, for the places of panics.
 pub fn emit(
     program: &Program,
     source_path: impl Fn(&str) -> String,
 ) -> std::result::Result<String, Unsupported> {
-    let main = program.main.as_ref().expect("a program has a main");
-    let mut names = Names::default();
+    let main = program.main.as_ref();
+    let mut names = Names {
+        hosts: vec![false; program.hosts.len()],
+        ..Names::default()
+    };
     let mut functions = String::new();
-    names.of(main);
+    let mut exports = String::new();
+    if let Some(main) = main {
+        names.of(main);
+    } else {
+        for (name, f) in &program.modules["main"].functions {
+            if !f.exported {
+                continue;
+            }
+            let js = names.of(&Symbol {
+                module: "main".into(),
+                name: name.clone(),
+            });
+            let mut types = String::new();
+            for arg in &f.locals[..f.param_modes.len()] {
+                let _ = write!(types, "\"{}\",", arg.ty);
+            }
+            let _ = writeln!(
+                exports,
+                "    [\"{name}\"]: expose(\"{name}\", {js}, [{types}]),"
+            );
+        }
+    }
     let mut done = 0;
     // Emitting a function names the ones it calls, which then follow.
     while let Some(symbol) = names.order.get(done).cloned() {
@@ -200,7 +310,7 @@ pub fn emit(
         written.map_err(|what| Unsupported {
             module: symbol.module.clone(),
             // The one that starts the program can be the compiler's own, around the user's.
-            function: match symbol == *main {
+            function: match Some(&symbol) == main {
                 true => "main".into(),
                 false => symbol.name.clone(),
             },
@@ -227,10 +337,39 @@ pub fn emit(
         let _ = writeln!(js, "const {name} = {};", literal(message));
     }
     let _ = writeln!(js, "const MAX_CALLS = {MAX_CALL_DEPTH};");
+    if main.is_none() {
+        js.push_str(LIBRARY);
+        for (id, sig) in program.hosts.iter().enumerate() {
+            if !names.hosts[id] {
+                continue;
+            }
+            let (module, name) = sig
+                .name
+                .strip_prefix(crate::library::HOST)
+                .unwrap()
+                .split_once('#')
+                .unwrap();
+            let result = sig
+                .ret
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            let _ = writeln!(
+                js,
+                "const host{id} = bind(\"{module}\", \"{name}\", \"{result}\");"
+            );
+        }
+    }
     js.push_str(RUNTIME);
     js.push_str(&names.texts);
     js.push_str(&names.copies);
     js.push_str(&functions);
+    let Some(main) = main else {
+        js.push_str("return {\n");
+        js.push_str(&exports);
+        js.push_str("};\n}\n");
+        return Ok(js);
+    };
     let origin = program.modules[&main.module].functions[&main.name].origin;
     let at = format!(
         "{}:{}:{}",
@@ -255,9 +394,9 @@ type Numbers = BTreeMap<Rc<str>, BTreeMap<Rc<str>, usize>>;
 #[derive(Default)]
 struct Names {
     functions: Numbers,
+    /// Just the host functions reached from exports.
+    hosts: Vec<bool>,
     order: Vec<Symbol>,
-    /// The named types that are known to be supported.
-    supported: Numbers,
     /// The text of each literal, in one place so that a loop encodes it once.
     literals: Numbers,
     texts: String,
@@ -285,23 +424,6 @@ impl Names {
             let _ = writeln!(self.texts, "const s_{id} = text({});", literal(text));
         }
         format!("s_{id}")
-    }
-
-    /// Looks at each named type once, because types that share others have many paths to them.
-    fn supported(&mut self, ty: &Ty) -> Result<()> {
-        match ty {
-            Ty::Int | Ty::Float | Ty::Bool | Ty::String => Ok(()),
-            Ty::Array(item) => self.supported(item),
-            Ty::Map(types) => self.supported(&types.value),
-            Ty::Variant(types) => types.payloads().try_for_each(|ty| self.supported(ty)),
-            Ty::Named(def) => {
-                let known = self.supported.entry(def.module.clone()).or_default();
-                if known.insert(def.name.as_str().into(), 0).is_some() {
-                    return Ok(());
-                }
-                def.members.contents().try_for_each(|ty| self.supported(ty))
-            }
-        }
     }
 
     /// The function that copies a value of this type, which is an object.
@@ -399,9 +521,6 @@ struct Body<'a> {
 
 impl Body<'_> {
     fn function(&mut self, symbol: &Symbol) -> Result<()> {
-        for local in &self.f.locals {
-            self.names.supported(&local.ty)?;
-        }
         self.find_lent(&self.f.body);
         let count = self.f.param_modes.len();
         let params: Vec<_> = (0..count)
@@ -547,7 +666,8 @@ impl Body<'_> {
             Operand::Int(n) => n.to_string(),
             Operand::Bool(b) => b.to_string(),
             Operand::Str(id) => self.names.literal(&self.strings[id]),
-            Operand::Float(bits) => format!("{:?}", f64::from_bits(bits)),
+            // A JavaScript caller can distinguish -0 from Sugu's only zero.
+            Operand::Float(bits) => format!("{:?}", f64::from_bits(bits) + 0.0),
         })
     }
 
@@ -741,9 +861,6 @@ impl Body<'_> {
     }
 
     fn call(&mut self, callee: &Callee, args: &[Argument]) -> Result<String> {
-        let Callee::Fn(id) = callee else {
-            return Err("functions of the host");
-        };
         let mut js = Vec::new();
         for arg in args {
             js.push(match arg {
@@ -761,7 +878,13 @@ impl Body<'_> {
                 }
             });
         }
-        let name = self.names.of(&self.f.callees[*id]);
+        let name = match *callee {
+            Callee::Fn(id) => self.names.of(&self.f.callees[id]),
+            Callee::Host(id) => {
+                self.names.hosts[id] = true;
+                format!("host{id}")
+            }
+        };
         Ok(format!("{name}({})", js.join(", ")))
     }
 

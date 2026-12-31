@@ -466,6 +466,134 @@ fn javascript_gives_the_expected_result_or_names_what_it_lacks() {
     });
 }
 
+fn check_library(scratch: &Scratch, host: &str, root: &str, check: &str) {
+    let module = sugu(&["emit", "js", "--lib", "--host", host, root]);
+    assert_eq!(module.status, Some(0), "{}", module.stderr);
+    fs::write(scratch.0.join("app.mjs"), module.stdout).unwrap();
+    let result = Command::new("node")
+        .current_dir(&scratch.0)
+        .args(["--input-type=module", "-e", check])
+        .output()
+        .unwrap();
+    assert_eq!(outcome(result).to_string(), "status 0\n");
+}
+
+#[test]
+fn javascript_counters_have_separate_hosts_and_recover_after_a_panic() {
+    if !has_node() {
+        return;
+    }
+    let check = r#"
+        import { create } from "./app.mjs";
+        import assert from "node:assert/strict";
+        const shown = [];
+        const a = create({view: {show: text => shown.push(text)}});
+        assert.equal(a.view(0), undefined);
+        class View {
+            other = a;
+            show(text) { this.other.view(7); shown.push(text); }
+        }
+        const b = create({view: new View()});
+        assert.throws(() => a.update(2147483647, 1), /overflow.*\n.*main.sg/);
+        assert.throws(() => a.view("0"), TypeError);
+        assert.throws(() => a.view(), /takes 1 argument$/);
+        b.view(b.update(0, 1));
+        assert.deepEqual(shown, ["0", "7", "1"]);
+    "#;
+    check_library(
+        &Scratch::new("counter"),
+        "view=../examples/counter/view.sg",
+        "../examples/counter/app",
+        check,
+    );
+}
+
+#[test]
+fn javascript_checks_values_in_both_directions_and_preserves_host_errors() {
+    if !has_node() {
+        return;
+    }
+    let scratch = Scratch::new("callbacks");
+    let root = scratch.subdirectory("app");
+    let host = scratch.0.join("page.sg");
+    fs::write(&host, "fn send(key: String, on: Bool, n: Float) -> String").unwrap();
+    fs::write(
+        root.join("main.sg"),
+        r#"import host::page
+export fn ask(key: String) -> String { return page#send(key, true, -0.0) }
+export fn zero() -> Float { return -0.0 }
+"#,
+    )
+    .unwrap();
+    let check = r#"
+        import { create } from "./app.mjs";
+        import assert from "node:assert/strict";
+        assert.throws(() => create(), /host::page#send/);
+        const failure = new RangeError("call stack");
+        const app = create({page: {send(key, on, n) {
+            if (key === "throw") throw failure;
+            if (key === "again") return app.ask("nested");
+            if (key === "bad") return false;
+            assert.equal(on, true);
+            assert.equal(n, 0);
+            return key + "!";
+        }}});
+        assert.throws(() => app.ask("throw"), error => error === failure);
+        assert.throws(() => app.ask("again"), /already running/);
+        assert.throws(() => app.ask("bad"), TypeError);
+        assert.throws(() => app.ask("\ud800"), TypeError);
+        assert.equal(app.zero(), 0);
+        assert.equal(app.ask("🌱"), "🌱!");
+    "#;
+    check_library(
+        &scratch,
+        &format!("page={}", host.display()),
+        root.to_str().unwrap(),
+        check,
+    );
+}
+
+#[test]
+fn javascript_refuses_a_borrow_at_the_export() {
+    let scratch = Scratch::new("library");
+    fs::write(
+        scratch.0.join("main.sg"),
+        "export fn visit(n: &mut Int) { n += 1 }",
+    )
+    .unwrap();
+    let result = sugu(&["emit", "js", "--lib", scratch.0.to_str().unwrap()]);
+    assert_eq!(result.status, Some(COMPILE_ERROR));
+    assert!(result.stdout.is_empty());
+    for part in ["main.sg:1:", "visit", "&mut Int"] {
+        assert!(result.stderr.contains(part), "{}", result.stderr);
+    }
+}
+
+#[test]
+fn javascript_names_the_export_that_uses_a_host_type() {
+    let scratch = Scratch::new("host-type");
+    let root = scratch.subdirectory("package");
+    let file = scratch.0.join("shape.sg");
+    fs::write(&file, "enum Sort {\n    A\n    B\n}\n").unwrap();
+    fs::write(
+        root.join("main.sg"),
+        "import host::shape\nexport fn visit(s: shape::Sort) {}",
+    )
+    .unwrap();
+    let result = sugu(&[
+        "emit",
+        "js",
+        "--lib",
+        "--host",
+        &format!("shape={}", file.display()),
+        root.to_str().unwrap(),
+    ]);
+    assert_eq!(result.status, Some(COMPILE_ERROR), "{}", result.stderr);
+    for part in ["main.sg:2:", "visit", "Sort"] {
+        assert!(result.stderr.contains(part), "{}", result.stderr);
+    }
+}
+
 #[test]
 fn javascript_takes_arguments_and_gives_a_status_like_the_interpreter() {
     if !has_node() {

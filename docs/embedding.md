@@ -1,5 +1,7 @@
 # Embedding Sugu
 
+For a web page or Node, see [JavaScript](#javascript).
+
 The [`sugu` crate](../host) lets Rust apps compile [Sugu](alpha.md) in memory,
 register host functions and call script functions by name. It interprets by
 default and can generate [machine code](#machine-code) for trusted functions.
@@ -29,6 +31,50 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 Run `cargo run --example embed` from the repository root to see a
 [wallet](../host/examples/embed.rs) handle a failed withdrawal, a panic
 and fuel exhaustion, then accept another payment.
+
+## JavaScript
+
+Run `node examples/counter/build.mjs` from the repository root and open
+`target/counter.html` in a browser. Each click calls Sugu to add one. Sugu then
+calls the page to show the new number. The page works offline.
+
+To get just the module that the [counter](../examples/counter/index.html) imports,
+run this from `examples/counter` with `sugu` on your path.
+
+```sh
+sugu emit js --lib --host view=view.sg app > counter.mjs
+```
+
+The [package](../examples/counter/app/main.sg) exports two functions. It imports
+`host::view` under the name `page`. The [interface](../examples/counter/view.sg) says
+`fn show(text: String)`, so the compiler knows what the call to `page#show` takes.
+
+```js
+import { create } from "./counter.mjs";
+
+const counter = create({ view: { show(text) { console.log(text); } } });
+const count = counter.update(0, 1);
+counter.view(count); // prints 1
+```
+
+- `--lib` takes a package directory. Only the `export fn` declarations in `main.sg`
+  are available to JavaScript. A function named `main` is optional and ordinary.
+  Importing the module runs no Sugu code and leaves the process exit status alone.
+- Give one `--host NAME=FILE` per [host module](#host-modules). The file uses
+  the same interface syntax as Rust. `create` checks and binds the functions
+  reachable from the exports once per instance. A method keeps its receiver,
+  so `create({ view: new View() })` works too. With no host, use `create()`.
+- In either direction, pass exactly the declared arguments by value. `Int` takes
+  a whole number from −2,147,483,648 to 2,147,483,647, `Float` a finite number,
+  `Bool` a boolean and `String` a string without unpaired surrogates. Both zeros
+  become positive zero. The compiler refuses other types and borrows at the declaration.
+- A Sugu function without a result returns `undefined`. If a host function declares
+  no result, Sugu ignores whatever it returns. Sugu never waits for a promise.
+- Calls are synchronous. A callback can call another instance. Calling back into
+  the same one throws. A missing function, a wrong argument or a wrong result
+  throws a `TypeError`. A Sugu panic throws an error with its source location.
+  A callback's exception reaches the caller unchanged. The next call can run
+  even after a failure.
 
 ## API
 

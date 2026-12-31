@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Counter · Sugu</title>
+<style>
+    body {
+        --ink: #091f32;
+        --paper: #f8f2e3;
+        color: var(--ink);
+        background: var(--paper);
+        margin: 0;
+        min-height: 100svh;
+        display: grid;
+        place-content: center;
+        justify-items: center;
+        gap: 1.5rem;
+        font: 600 1.25rem system-ui, sans-serif;
+    }
+    output {
+        font-size: min(14vw, 8rem);
+        font-variant-numeric: tabular-nums;
+        line-height: 1.1;
+        min-height: 1.1em;
+    }
+    button {
+        font: inherit;
+        padding: .8em 1.6em;
+        border: 0;
+        border-radius: 2em;
+        color: var(--paper);
+        background: var(--ink);
+        cursor: pointer;
+        touch-action: manipulation;
+    }
+    button:hover { background: #193e59 }
+    button:active { background: #b92e13 }
+    button:focus-visible { outline: 3px solid #b92e13; outline-offset: 4px }
+</style>
+<output aria-label="Count"></output>
+<button type="button">Add one</button>
+<script type="module">
+    import { create } from "./counter.mjs";
+
+    const output = document.querySelector("output");
+    const counter = create({
+        view: { show(text) { output.value = text; } }
+    });
+
+    let count = 0;
+    counter.view(count);
+    document.querySelector("button").onclick = () => {
+        count = counter.update(count, 1);
+        counter.view(count);
+    };
+</script>
+</html>

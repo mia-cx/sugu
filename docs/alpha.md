@@ -25,6 +25,8 @@ sugu interface [--no-docs] PATH|MODULE|TYPE
                                 print exports or the calls on a built-in type
 sugu emit c PATH                check, then print the generated C to stdout
 sugu emit js PATH               check, then print a JavaScript module to stdout
+sugu emit js --lib [--host NAME=FILE]... DIR
+                                let JavaScript call the exports of main.sg
 sugu build PATH -o OUTPUT       check, generate C, and compile it to a native executable
                                 (--no-cache compiles every module again)
 sugu guide                      print a short guide to the language, with examples
@@ -142,6 +144,10 @@ message and place as elsewhere, with status 101 in Node. What `main` returns bec
 status there, too. `emit js` can do the whole language, with the arguments that Node gets.
 A program that reads input or files, writes files or runs other programs is refused with
 the function that does so.
+
+With [`--lib`](embedding.md#javascript), the directory still needs `main.sg` but the file
+needs no `main` function. Importing the module runs no Sugu code. Call `create()` to
+get its exported functions. A page can supply functions of its own with `--host`.
 
 ### Exit status
 

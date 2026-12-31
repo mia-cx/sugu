@@ -1,0 +1,9 @@
+import host::view as page
+
+export fn update(count: Int, delta: Int) -> Int {
+    return count + delta
+}
+
+export fn view(count: Int) {
+    page#show(String#fromInt(count))
+}

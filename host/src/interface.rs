@@ -12,7 +12,7 @@ use std::rc::Rc;
 use crate::ast::{File, Import};
 use crate::cache::{Digest, sha256};
 use crate::diag::{Code, Diagnostic, Span};
-use crate::ir::{Definition, Mode, Services, Ty};
+use crate::ir::{Definition, HostSig, Mode, Services, Ty};
 use crate::{lexer, lower, parser};
 
 /// Everything a call is checked against. Parameter names and their order are
@@ -223,6 +223,20 @@ impl fmt::Display for Signature {
 }
 
 impl Signature {
+    /// What the IR needs for a call into the host, after named arguments are in order.
+    pub(crate) fn host(&self, name: String) -> HostSig {
+        HostSig {
+            name,
+            params: self
+                .params
+                .iter()
+                .map(|(_, ty)| ty.clone())
+                .zip(self.modes.iter().copied())
+                .collect(),
+            ret: self.ret.clone(),
+        }
+    }
+
     fn write(&self, f: &mut fmt::Formatter, name_of: impl Fn(&Ty) -> String) -> fmt::Result {
         f.write_str("(")?;
         for (index, (name, ty)) in self.params.iter().enumerate() {

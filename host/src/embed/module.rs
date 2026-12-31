@@ -7,7 +7,7 @@ use std::rc::Rc;
 use super::{Callback, Host, RegisterError, Runtime};
 use crate::interface::Interface;
 use crate::interp::{self, Held};
-use crate::ir::{HostSig, Mode, Ty};
+use crate::ir::{Mode, Ty};
 use crate::{library, lower};
 
 /// A Rust type that scripts know under a name.
@@ -746,16 +746,7 @@ impl Module<'_> {
                 continue;
             }
             hosts.push(Host {
-                sig: HostSig {
-                    name: full,
-                    params: signature
-                        .params
-                        .iter()
-                        .map(|(_, ty)| ty.clone())
-                        .zip(signature.modes.iter().copied())
-                        .collect(),
-                    ret: signature.ret.clone(),
-                },
+                sig: signature.host(full),
                 callback: bound.callback,
             });
         }
