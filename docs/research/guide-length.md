@@ -96,12 +96,11 @@ sets of runs. [One row for each refusal](guide-length/refusals.csv).
 | `match` as a value, as in `let text = match files#read(name) {` | 3 | 1 |
 | A copy of an array | 0 | 4 |
 | `_` as the name of a payload, as in `Err(_) =>` | 1 | 3 |
-| Something else | 6 | 1 |
+| Something else | 5 | 1 |
 
-With the shipped guide the compiler refused 12 times, about once in 23 answers. The drafts were
-refused 22 times, about once in ten. Most of those left out the rule or the example that the
-answer then missed. So the shipped guide prevents most of these mistakes, and nothing stands out in
-what is left except `match` as a value.
+That is 11 answers of 276 with the shipped guide, 4%, and 19 of 210 with a draft, 9%. One more answer
+with the shipped guide wasn't in the form we ask for. The sets mix tasks, compilers and effort, so
+this doesn't show what a guide prevents.
 
 ## How the test was kept fair
 
