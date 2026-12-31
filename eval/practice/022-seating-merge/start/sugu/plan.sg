@@ -1,0 +1,173 @@
+// A seating plan, and the edits that people make to it on a phone.
+
+import std::json
+
+export move struct Plan {
+    /// The number of seats by name.
+    tables: Map<String, Int>
+    /// The table by name, or None without a seat.
+    guests: Map<String, Option<String>>
+}
+
+export fn copy(plan: &Plan) -> Plan {
+    let copied = Plan(tables: Map(), guests: Map())
+    for name, seats in &plan.tables {
+        copied.tables[name] = seats
+    }
+    for guest, place in &plan.guests {
+        copied.guests[guest] = place
+    }
+    return move copied
+}
+
+export fn at(plan: &Plan, table: String) -> Array<String> {
+    let found: Array<String> = []
+    for guest, place in &plan.guests {
+        if (place ?? "") == table {
+            Array#push(&mut found, guest)
+        }
+    }
+    return move found
+}
+
+fn needGuest(plan: &Plan, guest: String) -> Result<Nothing, String> {
+    if not Map#has(&plan.guests, guest) {
+        return Err("no such guest")
+    }
+    return Ok()
+}
+
+fn needTable(plan: &Plan, table: String) -> Result<Nothing, String> {
+    if not Map#has(&plan.tables, table) {
+        return Err("no such table")
+    }
+    return Ok()
+}
+
+fn invite(plan: &mut Plan, guest: String) -> Result<Nothing, String> {
+    if Map#has(&plan.guests, guest) {
+        return Err("already invited")
+    }
+    plan.guests[guest] = None
+    return Ok()
+}
+
+fn cancel(plan: &mut Plan, guest: String) -> Result<Nothing, String> {
+    try needGuest(&plan, guest)
+    Map#remove(&mut plan.guests, guest)
+    return Ok()
+}
+
+fn seat(plan: &mut Plan, guest: String, table: String) -> Result<Nothing, String> {
+    try needGuest(&plan, guest)
+    try needTable(&plan, table)
+    let others = 0
+    for other in &at(&plan, table) {
+        if other != guest {
+            others += 1
+        }
+    }
+    if others >= plan.tables[table] {
+        return Err("table full")
+    }
+    plan.guests[guest] = Some(table)
+    return Ok()
+}
+
+fn unseat(plan: &mut Plan, guest: String) -> Result<Nothing, String> {
+    try needGuest(&plan, guest)
+    plan.guests[guest] = None
+    return Ok()
+}
+
+fn swap(plan: &mut Plan, one: String, other: String) -> Result<Nothing, String> {
+    try needGuest(&plan, one)
+    try needGuest(&plan, other)
+    let place = plan.guests[one]
+    plan.guests[one] = plan.guests[other]
+    plan.guests[other] = place
+    return Ok()
+}
+
+fn table(plan: &mut Plan, name: String, seats: Int) -> Result<Nothing, String> {
+    if Array#len(&at(&plan, name)) > seats {
+        return Err("too small")
+    }
+    plan.tables[name] = seats
+    return Ok()
+}
+
+fn remove(plan: &mut Plan, table: String) -> Result<Nothing, String> {
+    try needTable(&plan, table)
+    for guest in &at(&plan, table) {
+        plan.guests[guest] = None
+    }
+    Map#remove(&mut plan.tables, table)
+    return Ok()
+}
+
+/// One person's copy of the plan.
+export move struct Phone {
+    plan: Plan
+    earlier: Array<Plan>
+}
+
+export struct Failure {
+    number: Int
+    problem: String
+}
+
+/// Make all edits that are possible. Return the others.
+export fn make(phone: &mut Phone, edits: &Array<Array<json::Value>>) -> Array<Failure> {
+    let failures: Array<Failure> = []
+    for index in 0..Array#len(&edits) {
+        match edit(&mut phone, &edits[index]) {
+            Ok => continue
+            Err(problem) => {
+                Array#push(&mut failures, Failure(number: index + 1, problem: problem))
+            }
+        }
+    }
+    return move failures
+}
+
+fn edit(phone: &mut Phone, details: &Array<json::Value>) -> Result<Nothing, String> {
+    let action = string(details[0])
+    if action == "undo" {
+        let count = Array#len(&phone.earlier)
+        if count == 0 {
+            return Err("nothing to undo")
+        }
+        phone.plan = Array#remove(&mut phone.earlier, count - 1)
+        return Ok()
+    }
+    let changed = copy(&phone.plan)
+    if action == "invite" {
+        try invite(&mut changed, string(details[1]))
+    } else if action == "cancel" {
+        try cancel(&mut changed, string(details[1]))
+    } else if action == "seat" {
+        try seat(&mut changed, string(details[1]), string(details[2]))
+    } else if action == "unseat" {
+        try unseat(&mut changed, string(details[1]))
+    } else if action == "swap" {
+        try swap(&mut changed, string(details[1]), string(details[2]))
+    } else if action == "table" {
+        try table(&mut changed, string(details[1]), int(details[2]))
+    } else if action == "remove" {
+        try remove(&mut changed, string(details[1]))
+    }
+    let before = replace(&mut phone.plan, move changed)
+    Array#push(&mut phone.earlier, move before)
+    return Ok()
+}
+
+// The shape of the input is guaranteed, so the fallbacks below are never used.
+
+fn int(value: json::Value) -> Int {
+    return json#int(value) ?? 0
+}
+
+fn string(value: json::Value) -> String {
+    return json#string(value) ?? ""
+}

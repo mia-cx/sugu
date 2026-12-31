@@ -1,0 +1,62 @@
+// Water bills for the allotments.
+
+import std::input
+import std::json
+
+struct Reading {
+    day: Int
+    litres: Int
+}
+
+fn roundHalfUp(amount: Int, unit: Int) -> Int {
+    return (2 * amount + unit) / (2 * unit)
+}
+
+/// Add up the use between readings. A lower reading means the meter went round.
+fn litresUsed(readings: &Array<Reading>, digits: Int) -> Int {
+    let round = 1
+    for i in 0..digits {
+        round *= 10
+    }
+    let total = 0
+    for at in 1..Array#len(&readings) {
+        total += (readings[at].litres - readings[at - 1].litres + round) % round
+    }
+    return total
+}
+
+/// One bill, as JSON.
+fn bill(doc: &json::Document, plot: json::Value, price: Int, standing: Int) -> Option<String> {
+    let name = json#quote(try json#stringField(&doc, plot, "plot"))
+    let entries = try json#arrayField(&doc, plot, "readings")
+    if Array#len(&entries) < 2 {
+        return Some("{\"plot\":\(name),\"problem\":\"not enough readings\"}")
+    }
+    let readings: Array<Reading> = []
+    for entry in &entries {
+        let day = try json#int(try json#at(&doc, entry, 0))
+        let litres = try json#int(try json#at(&doc, entry, 1))
+        Array#push(&mut readings, Reading(day: day, litres: litres))
+    }
+    let litres = litresUsed(&readings, try json#intField(&doc, plot, "digits"))
+    let days = readings[Array#len(&readings) - 1].day - readings[0].day
+    let pence = roundHalfUp(litres * price, 1000) + days * standing
+    return Some("{\"plot\":\(name),\"litres\":\(litres),\"pence\":\(pence)}")
+}
+
+fn solve(doc: &json::Document) -> Option<String> {
+    let price = try json#intField(&doc, doc.root, "price")
+    let standing = try json#intField(&doc, doc.root, "standing")
+    let bills: Array<String> = []
+    for plot in &(try json#arrayField(&doc, doc.root, "plots")) {
+        Array#push(&mut bills, try bill(&doc, plot, price, standing))
+    }
+    return Some("[\(String#join(&bills, ","))]")
+}
+
+fn main() -> Result<Nothing, String> {
+    let line = try input#line() else Err("no input")
+    let doc = try json#parse(line) else e => Err(e.reason)
+    print(try solve(&doc) else Err("not a request"))
+    return Ok()
+}

@@ -1,0 +1,97 @@
+import pickups
+import std::input
+import std::json
+import std::math
+
+/// Track the two ends of the current selection.
+move struct Slate {
+    lines: Array<pickups::Line>
+    anchor: Option<Int>
+    focus: Option<Int>
+}
+
+fn click(slate: &mut Slate, number: Int) -> Result<Array<Int>, String> {
+    let row = try pickups#locate(&slate.lines, number)
+    slate.anchor = Some(row)
+    slate.focus = Some(row)
+    return Ok([row])
+}
+
+fn extend(slate: &mut Slate, number: Int) -> Result<Array<Int>, String> {
+    let row = try pickups#locate(&slate.lines, number)
+    let anchor = slate.anchor ?? row
+    slate.anchor = Some(anchor)
+    slate.focus = Some(row)
+    return Ok(pickups#openRows(&slate.lines, math#min(anchor, row), math#max(anchor, row)))
+}
+
+fn advance(slate: &mut Slate) -> Result<Array<Int>, String> {
+    let start = (slate.focus ?? 0) + 1
+    for number in &pickups#openRows(&slate.lines, start, Array#len(&slate.lines)) {
+        return click(&mut slate, number)
+    }
+    return Err("end")
+}
+
+fn apply(slate: &mut Slate, command: &Array<json::Value>) -> Result<Array<Int>, String> {
+    let name = string(command[0])
+    if name == "next" {
+        return advance(&mut slate)
+    }
+    if name == "extend" {
+        return extend(&mut slate, int(command[1]))
+    }
+    return click(&mut slate, int(command[1]))
+}
+
+// The shape of the input is guaranteed, so the fallbacks below are never used.
+
+fn int(value: json::Value) -> Int {
+    return json#int(value) ?? 0
+}
+
+fn string(value: json::Value) -> String {
+    return json#string(value) ?? ""
+}
+
+fn list(items: &Array<String>) -> String {
+    return "[" + String#join(&items, ",") + "]"
+}
+
+fn listNumbers(numbers: &Array<Int>) -> String {
+    let items: Array<String> = []
+    for number in &numbers {
+        Array#push(&mut items, String#fromInt(number))
+    }
+    return list(&items)
+}
+
+/// Return one selection or error for each command on a fresh slate, as JSON.
+fn solve(doc: &json::Document) -> Option<String> {
+    let slate = Slate(lines: [], anchor: None, focus: None)
+    for row in &(try json#arrayField(&doc, doc.root, "lines")) {
+        let cells = try json#items(&doc, row)
+        let line = pickups::Line(
+            actor: string(cells[0]),
+            start: int(cells[1]),
+            end: int(cells[2]),
+            status: string(cells[3]),
+        )
+        Array#push(&mut slate.lines, line)
+    }
+    let results: Array<String> = []
+    for action in &(try json#arrayField(&doc, doc.root, "actions")) {
+        match apply(&mut slate, &(try json#items(&doc, action))) {
+            Ok(rows) => Array#push(&mut results, listNumbers(&rows))
+            Err(reason) => Array#push(&mut results, json#quote(reason))
+        }
+    }
+    return Some(list(&results))
+}
+
+fn main() -> Result<Nothing, String> {
+    let line = try input#line() else Err("no input")
+    let doc = try json#parse(line) else e => Err(e.reason)
+    print(try solve(&doc) else Err("not a session"))
+    return Ok()
+}

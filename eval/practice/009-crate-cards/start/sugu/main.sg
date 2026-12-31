@@ -1,0 +1,170 @@
+// Process crate cards in desk order. Failed commands leave no slip.
+
+import cards
+import history
+import std::input
+import std::json
+
+/// Build a change without touching the displayed cards.
+fn prepare(
+    register: &cards::Register,
+    doc: &json::Document,
+    command: &Array<json::Value>,
+) -> Result<cards::Change, String> {
+    let action = string(command[0])
+    if action == "seal" {
+        return cards#fasten(&register, string(command[1]), string(command[2]))
+    }
+    if action == "open" {
+        return cards#open(&register, string(command[1]), string(command[2]))
+    }
+    return cards#pack(&register, &readMoves(&doc, command[1]))
+}
+
+/// Carry out one command. Gives the reply as JSON.
+fn process(
+    journal: &mut history::Journal,
+    number: Int,
+    doc: &json::Document,
+    command: &Array<json::Value>,
+) -> String {
+    let action = string(command[0])
+    if action == "cards" {
+        return cardsJson(&journal.register)
+    }
+    if action == "route" {
+        return routeJson(&history#route(&journal, string(command[1])))
+    }
+    if action == "seal-log" {
+        return sealLogJson(&history#sealLog(&journal, string(command[1])))
+    }
+    if action == "undo" {
+        match history#undo(&mut journal, int(command[1])) {
+            Ok(numbers) => return numbersJson(&numbers)
+            Err(reason) => return json#quote(reason)
+        }
+    }
+
+    match prepare(&journal.register, &doc, &command) {
+        Ok(change) => return json#quote(history#record(&mut journal, number, move change))
+        Err(reason) => return json#quote(reason)
+    }
+}
+
+// Replies as JSON
+
+fn list(items: &Array<String>) -> String {
+    return "[\(String#join(&items, ","))]"
+}
+
+fn cardsJson(register: &cards::Register) -> String {
+    let names = Map#keys(&register.cards)
+    Array#sort(&mut names)
+    let rows: Array<String> = []
+    for name in &names {
+        let contents: Array<String> = []
+        for item in &register.cards[name].contents {
+            Array#push(&mut contents, json#quote(item))
+        }
+        let seal = "null"
+        if let Some(serial) = register.cards[name].seal {
+            seal = json#quote(serial)
+        }
+        Array#push(&mut rows, "[\(json#quote(name)),\(list(&contents)),\(seal)]")
+    }
+    return list(&rows)
+}
+
+fn routeJson(visits: &Array<history::Visit>) -> String {
+    let rows: Array<String> = []
+    for visit in &visits {
+        Array#push(&mut rows, "[\(visit.number),\(json#quote(visit.crate))]")
+    }
+    return list(&rows)
+}
+
+fn sealLogJson(events: &Array<history::Event>) -> String {
+    let rows: Array<String> = []
+    for event in &events {
+        let crate = json#quote(event.crate)
+        Array#push(&mut rows, "[\(event.number),\(json#quote(event.action)),\(crate)]")
+    }
+    return list(&rows)
+}
+
+fn numbersJson(numbers: &Array<Int>) -> String {
+    let rows: Array<String> = []
+    for number in &numbers {
+        Array#push(&mut rows, String#fromInt(number))
+    }
+    return list(&rows)
+}
+
+// The shape of the input is guaranteed, so the fallbacks below are never used.
+
+fn int(value: json::Value) -> Int {
+    return json#int(value) ?? 0
+}
+
+fn string(value: json::Value) -> String {
+    return json#string(value) ?? ""
+}
+
+fn strings(doc: &json::Document, value: json::Value) -> Array<String> {
+    let found: Array<String> = []
+    for item in &(json#items(&doc, value) ?? []) {
+        Array#push(&mut found, string(item))
+    }
+    return move found
+}
+
+fn readMoves(doc: &json::Document, value: json::Value) -> Array<cards::Move> {
+    let moves: Array<cards::Move> = []
+    for item in &(json#items(&doc, value) ?? []) {
+        let row = json#items(&doc, item) ?? []
+        let items = strings(&doc, row[2])
+        Array#push(
+            &mut moves,
+            cards::Move(source: string(row[0]), target: string(row[1]), items: move items),
+        )
+    }
+    return move moves
+}
+
+fn readRegister(doc: &json::Document, crates: &Array<json::Value>) -> cards::Register {
+    let register = cards::Register(cards: Map(), origin: Map())
+    for value in &crates {
+        let crate = json#items(&doc, value) ?? []
+        let name = string(crate[0])
+        let contents = strings(&doc, crate[2])
+        for item in &contents {
+            register.origin[item] = name
+        }
+        register.cards[name] = cards::Card(
+            capacity: int(crate[1]),
+            contents: move contents,
+            seal: None,
+        )
+    }
+    return move register
+}
+
+/// Return one reply for each instruction on a fresh register.
+fn solve(doc: &json::Document) -> Option<String> {
+    let register = readRegister(&doc, &(try json#arrayField(&doc, doc.root, "crates")))
+    let journal = history::Journal(register: move register, active: Map())
+    let replies: Array<String> = []
+    for value in &(try json#arrayField(&doc, doc.root, "commands")) {
+        let command = try json#items(&doc, value)
+        let number = Array#len(&replies) + 1
+        Array#push(&mut replies, process(&mut journal, number, &doc, &command))
+    }
+    return Some(list(&replies))
+}
+
+fn main() -> Result<Nothing, String> {
+    let line = try input#line() else Err("no input")
+    let doc = try json#parse(line) else e => Err(e.reason)
+    print(try solve(&doc) else Err("not a register"))
+    return Ok()
+}

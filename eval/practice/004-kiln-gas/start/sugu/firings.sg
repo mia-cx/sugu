@@ -1,0 +1,217 @@
+// The three kinds of firing. Each takes its own equipment and judges its own readings.
+
+import std::math
+import std::text
+import stock
+
+export struct Glaze {
+    shelves: Int
+    spread: Int
+}
+
+export enum Kind {
+    /// With its number of shelves.
+    Bisque(Int)
+    /// Has a probe at the top and one at the bottom, and mustn't burn unevenly.
+    Glaze(Glaze)
+    /// A quick test. The tile is pulled out as soon as it's hot enough.
+    Tile
+}
+
+export enum State {
+    Burning
+    Cooling
+    Out
+}
+
+export move struct Firing {
+    kind: Kind
+    target: Int
+    /// In the order they were taken.
+    items: Array<String>
+    probes: Array<String>
+    state: State
+    heat: Option<Int>
+}
+
+fn cool() -> Int {
+    return 100
+}
+
+export fn firing(kind: Kind, target: Int) -> Firing {
+    return Firing(
+        kind: kind,
+        target: target,
+        items: [],
+        probes: [],
+        state: State#Burning,
+        heat: None,
+    )
+}
+
+/// Take everything that's needed, or put it all back. Tell whether it worked.
+export fn light(firing: &mut Firing, stock: &mut stock::Stock, log: &mut Array<String>) -> Bool {
+    match collect(&mut firing, &mut stock, &mut log) {
+        Ok => {
+            Array#push(&mut log, "lit")
+            return true
+        }
+        Err(missing) => {
+            giveAll(&mut firing, &mut stock, &mut log)
+            return false
+        }
+    }
+}
+
+fn collect(
+    firing: &mut Firing,
+    stock: &mut stock::Stock,
+    log: &mut Array<String>,
+) -> Result<Nothing, String> {
+    match firing.kind {
+        Bisque(shelves) => {
+            try take(&mut firing, &mut stock, &mut log, "shelf", shelves)
+            try take(&mut firing, &mut stock, &mut log, "valve", 1)
+            try takeProbe(&mut firing, &mut stock, &mut log)
+        }
+        Glaze(glaze) => {
+            try take(&mut firing, &mut stock, &mut log, "shelf", glaze.shelves)
+            try take(&mut firing, &mut stock, &mut log, "valve", 2)
+            try takeProbe(&mut firing, &mut stock, &mut log)
+            try takeProbe(&mut firing, &mut stock, &mut log)
+        }
+        Tile => {
+            try takeProbe(&mut firing, &mut stock, &mut log)
+            try take(&mut firing, &mut stock, &mut log, "valve", 1)
+        }
+    }
+    return Ok()
+}
+
+fn take(
+    firing: &mut Firing,
+    stock: &mut stock::Stock,
+    log: &mut Array<String>,
+    kind: String,
+    count: Int,
+) -> Result<Nothing, String> {
+    for i in 0..count {
+        Array#push(&mut firing.items, try stock#borrow(&mut stock, &mut log, kind))
+    }
+    return Ok()
+}
+
+fn takeProbe(
+    firing: &mut Firing,
+    stock: &mut stock::Stock,
+    log: &mut Array<String>,
+) -> Result<Nothing, String> {
+    try take(&mut firing, &mut stock, &mut log, "probe", 1)
+    Array#push(&mut firing.probes, firing.items[Array#len(&firing.items) - 1])
+    return Ok()
+}
+
+fn give(
+    firing: &mut Firing,
+    stock: &mut stock::Stock,
+    log: &mut Array<String>,
+    items: Array<String>,
+) {
+    Array#reverse(&mut items)
+    for item in &items {
+        if let Some(at) = Array#find(&firing.items, item) {
+            Array#remove(&mut firing.items, at)
+        }
+        stock#give(&mut stock, &mut log, item)
+    }
+}
+
+fn giveAll(firing: &mut Firing, stock: &mut stock::Stock, log: &mut Array<String>) {
+    let items = Array#copy(&firing.items)
+    give(&mut firing, &mut stock, &mut log, move items)
+}
+
+export fn swap(firing: &mut Firing, stock: &mut stock::Stock, log: &mut Array<String>, place: Int) {
+    if place < 1 or place > Array#len(&firing.probes) {
+        Array#push(&mut log, "no place")
+        return
+    }
+    let new = try stock#borrow(&mut stock, &mut log, "probe") else return
+    let old = replace(&mut firing.probes[place - 1], new)
+    Array#push(&mut firing.items, new)
+    give(&mut firing, &mut stock, &mut log, [old])
+}
+
+fn closeValves(firing: &mut Firing, stock: &mut stock::Stock, log: &mut Array<String>) {
+    let valves: Array<String> = []
+    for item in &firing.items {
+        if text#startsWith(item, "V") {
+            Array#push(&mut valves, item)
+        }
+    }
+    give(&mut firing, &mut stock, &mut log, move valves)
+}
+
+export fn finish(
+    firing: &mut Firing,
+    stock: &mut stock::Stock,
+    log: &mut Array<String>,
+    reason: String,
+) {
+    Array#push(&mut log, reason)
+    firing.state = State#Out
+    giveAll(&mut firing, &mut stock, &mut log)
+}
+
+export fn read(
+    firing: &mut Firing,
+    stock: &mut stock::Stock,
+    log: &mut Array<String>,
+    readings: &Array<Int>,
+) {
+    match firing.kind {
+        Glaze(glaze) => {
+            readBoth(&mut firing, &mut stock, &mut log, readings[0], readings[1], glaze.spread)
+        }
+        else => readOne(&mut firing, &mut stock, &mut log, readings[0])
+    }
+}
+
+fn readOne(firing: &mut Firing, stock: &mut stock::Stock, log: &mut Array<String>, heat: Int) {
+    firing.heat = Some(heat)
+    Array#push(&mut log, "heat \(heat)")
+    if firing.state == State#Burning and heat >= firing.target {
+        reached(&mut firing, &mut stock, &mut log)
+    } else if firing.state == State#Cooling and heat <= cool() {
+        finish(&mut firing, &mut stock, &mut log, "done")
+    }
+}
+
+fn readBoth(
+    firing: &mut Firing,
+    stock: &mut stock::Stock,
+    log: &mut Array<String>,
+    top: Int,
+    bottom: Int,
+    spread: Int,
+) {
+    let heat = (top + bottom) / 2
+    if firing.state == State#Burning and math#abs(top - bottom) > spread {
+        firing.heat = Some(heat)
+        Array#push(&mut log, "heat \(heat)")
+        finish(&mut firing, &mut stock, &mut log, "uneven")
+        return
+    }
+    readOne(&mut firing, &mut stock, &mut log, heat)
+}
+
+fn reached(firing: &mut Firing, stock: &mut stock::Stock, log: &mut Array<String>) {
+    match firing.kind {
+        Tile => finish(&mut firing, &mut stock, &mut log, "done")
+        else => {
+            Array#push(&mut log, "hot")
+            firing.state = State#Cooling
+            closeValves(&mut firing, &mut stock, &mut log)
+        }
+    }
+}

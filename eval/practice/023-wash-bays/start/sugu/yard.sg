@@ -1,0 +1,193 @@
+// Fleet dispatch. Events at one tick settle before any bay is filled.
+
+import bays
+import brushes
+import std::json
+
+export move struct Yard {
+    /// By stage, "W" and "R".
+    banks: Map<String, bays::Bank>
+    brushes: brushes::Brushes
+    names: Array<String>
+    /// The rows as JSON.
+    log: Array<String>
+    tick: Int
+}
+
+export fn yard(wash: Int, rinse: Int, brushes: Int, delay: Int) -> Yard {
+    let banks: Map<String, bays::Bank> = Map()
+    banks["W"] = bays#bank("W", wash)
+    banks["R"] = bays#bank("R", rinse)
+    return Yard(
+        banks: move banks,
+        brushes: brushes#brushes(brushes, delay),
+        names: [],
+        log: [],
+        tick: 0,
+    )
+}
+
+/// Log a word and the values after it, already as JSON.
+fn emit(yard: &mut Yard, word: String, values: String) {
+    Array#push(&mut yard.log, "[\(yard.tick),\"\(word)\",\(values)]")
+}
+
+fn release(yard: &mut Yard, vehicle: &bays::Vehicle) {
+    if let Some(brush) = vehicle.brush {
+        emit(&mut yard, "cleaning", String#fromInt(brush))
+        brushes#receive(&mut yard.brushes, yard.tick, &vehicle)
+    }
+}
+
+/// Settle equipment returns, departures and transfers in that order.
+export fn complete(yard: &mut Yard) {
+    for number in &brushes#release(&mut yard.brushes, yard.tick) {
+        emit(&mut yard, "clean", String#fromInt(number))
+    }
+    for vehicle in &bays#finish(&mut yard.banks["R"], yard.tick) {
+        emit(&mut yard, "done", json#quote(vehicle.name))
+        release(&mut yard, &vehicle)
+    }
+    for vehicle in &bays#finish(&mut yard.banks["W"], yard.tick) {
+        emit(&mut yard, "ready", json#quote(vehicle.name))
+        bays#accept(&mut yard.banks["R"], vehicle)
+    }
+}
+
+fn arrive(yard: &mut Yard, name: String, wash: Int, rinse: Int) {
+    if Array#contains(&yard.names, name) {
+        emit(&mut yard, "duplicate", json#quote(name))
+        return
+    }
+    Array#push(&mut yard.names, name)
+    let vehicle = bays::Vehicle(name: name, wash: wash, rinse: rinse, brush: None)
+    bays#accept(&mut yard.banks["W"], vehicle)
+    emit(&mut yard, "queued", json#quote(name))
+}
+
+fn interrupt(yard: &mut Yard, name: String) -> Option<bays::Vehicle> {
+    if let Some(vehicle) = bays#interrupt(&mut yard.banks["W"], name) {
+        return Some(vehicle)
+    }
+    return bays#interrupt(&mut yard.banks["R"], name)
+}
+
+fn cancel(yard: &mut Yard, name: String) {
+    if bays#removeWaiting(&mut yard.banks["W"], name) or
+            bays#removeWaiting(&mut yard.banks["R"], name) {
+        emit(&mut yard, "cancel", json#quote(name))
+        return
+    }
+    match interrupt(&mut yard, name) {
+        Some(vehicle) => {
+            emit(&mut yard, "cancel", json#quote(name))
+            release(&mut yard, &vehicle)
+        }
+        None => emit(&mut yard, "absent", json#quote(name))
+    }
+}
+
+fn equipment(yard: &mut Yard, action: String, stage: String, bay: Int) {
+    let place = "\"\(stage)\",\(bay)"
+    if bay < 1 or bay > yard.banks[stage].capacity {
+        emit(&mut yard, "invalid", place)
+        return
+    }
+    let online = action == "up"
+    if online != Array#contains(&yard.banks[stage].down, bay) {
+        emit(&mut yard, "unchanged", place)
+        return
+    }
+    emit(&mut yard, action, place)
+    if let Some(vehicle) = bays#setOnline(&mut yard.banks[stage], bay, online) {
+        emit(&mut yard, "failed", json#quote(vehicle.name))
+        release(&mut yard, &vehicle)
+    }
+}
+
+export fn handle(yard: &mut Yard, event: &Array<json::Value>) {
+    let action = string(event[1])
+    if action == "arrive" {
+        arrive(&mut yard, string(event[2]), int(event[3]), int(event[4]))
+    } else if action == "cancel" {
+        cancel(&mut yard, string(event[2]))
+    } else {
+        equipment(&mut yard, action, string(event[2]), int(event[3]))
+    }
+}
+
+// The shape of the input is guaranteed, so the fallbacks below are never used.
+
+fn int(value: json::Value) -> Int {
+    return json#int(value) ?? 0
+}
+
+fn string(value: json::Value) -> String {
+    return json#string(value) ?? ""
+}
+
+/// Give rinse bays their waiting vehicles before issuing new brushes.
+export fn dispatch(yard: &mut Yard) {
+    for stage in &["R", "W"] {
+        for bay in &bays#vacancies(&yard.banks[stage]) {
+            if Array#len(&yard.banks[stage].line) == 0 {
+                break
+            }
+            if stage == "W" and Array#len(&yard.brushes.clean) == 0 {
+                break
+            }
+            bays#start(&mut yard.banks[stage], yard.tick, bay)
+            if stage == "W" {
+                brushes#issue(&mut yard.brushes, &mut yard.banks[stage].running[bay].vehicle)
+            }
+            let vehicle = yard.banks[stage].running[bay].vehicle
+            let started = "\(json#quote(vehicle.name)),\(bays#brushJson(&vehicle))"
+            emit(&mut yard, "start", "\"\(stage)\",\(bay),\(started)")
+        }
+    }
+}
+
+/// Only live runs and cleaning cycles can wake an idle yard.
+export fn deadlines(yard: &Yard) -> Array<Int> {
+    let due: Array<Int> = []
+    for number, tick in &yard.brushes.drying {
+        Array#push(&mut due, tick)
+    }
+    Array#append(&mut due, &bays#nextDue(&yard.banks["R"]))
+    Array#append(&mut due, &bays#nextDue(&yard.banks["W"]))
+    return move due
+}
+
+/// The log and what is where, as JSON.
+export fn report(yard: &Yard) -> String {
+    let waiting: Array<String> = []
+    for vehicle in &yard.banks["W"].line {
+        Array#push(&mut waiting, json#quote(vehicle.name))
+    }
+    let transfer: Array<String> = []
+    for vehicle in &yard.banks["R"].line {
+        Array#push(&mut transfer, "[\(json#quote(vehicle.name)),\(bays#brushJson(&vehicle))]")
+    }
+    let running = bays#occupied(&yard.banks["W"])
+    Array#append(&mut running, &bays#occupied(&yard.banks["R"]))
+    let down = bays#unavailable(&yard.banks["W"])
+    Array#append(&mut down, &bays#unavailable(&yard.banks["R"]))
+    let clean: Array<String> = []
+    for number in &yard.brushes.clean {
+        Array#push(&mut clean, String#fromInt(number))
+    }
+    let fields = [
+        "\"log\":\(list(&yard.log))",
+        "\"waiting\":\(list(&waiting))",
+        "\"transfer\":\(list(&transfer))",
+        "\"running\":\(list(&running))",
+        "\"down\":\(list(&down))",
+        "\"clean\":\(list(&clean))",
+        "\"cleaning\":\(list(&brushes#schedule(&yard.brushes)))",
+    ]
+    return "{" + String#join(&fields, ",") + "}"
+}
+
+fn list(items: &Array<String>) -> String {
+    return "[" + String#join(&items, ",") + "]"
+}

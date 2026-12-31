@@ -1,0 +1,96 @@
+// Merge a seating plan that two people changed at the same time.
+
+import merge
+import plan
+import std::input
+import std::json
+
+fn list(items: &Array<String>) -> String {
+    return "[\(String#join(&items, ","))]"
+}
+
+fn object(fields: &Array<String>) -> String {
+    return "{\(String#join(&fields, ","))}"
+}
+
+fn failuresJson(failures: &Array<plan::Failure>) -> String {
+    let rows: Array<String> = []
+    for failure in &failures {
+        Array#push(&mut rows, "[\(failure.number),\(json#quote(failure.problem))]")
+    }
+    return list(&rows)
+}
+
+fn mergedJson(problems: &Array<String>, merged: &merge::Merged) -> String {
+    let tables: Array<String> = []
+    for name, seats in &merged.plan.tables {
+        Array#push(&mut tables, "\(json#quote(name)):\(seats)")
+    }
+    let guests: Array<String> = []
+    for guest, place in &merged.plan.guests {
+        let table = "null"
+        if let Some(name) = place {
+            table = json#quote(name)
+        }
+        Array#push(&mut guests, "\(json#quote(guest)):\(table)")
+    }
+    let conflicts: Array<String> = []
+    for conflict in &merged.conflicts {
+        Array#push(&mut conflicts, list(&[json#quote(conflict.kind), json#quote(conflict.name)]))
+    }
+    let unseated: Array<String> = []
+    for row in &merged.unseated {
+        Array#push(&mut unseated, list(&[json#quote(row.guest), json#quote(row.table)]))
+    }
+    return object(
+        &[
+            "\"problems\":\(list(&problems))",
+            "\"tables\":\(object(&tables))",
+            "\"guests\":\(object(&guests))",
+            "\"conflicts\":\(list(&conflicts))",
+            "\"unseated\":\(list(&unseated))",
+        ],
+    )
+}
+
+fn readPlan(doc: &json::Document) -> Option<plan::Plan> {
+    let base = plan::Plan(tables: Map(), guests: Map())
+    let tables = try json#field(&doc, doc.root, "tables")
+    for name in &(try json#keys(&doc, tables)) {
+        base.tables[name] = try json#intField(&doc, tables, name)
+    }
+    let guests = try json#field(&doc, doc.root, "guests")
+    for guest in &(try json#keys(&doc, guests)) {
+        base.guests[guest] = json#stringField(&doc, guests, guest)
+    }
+    return Some(move base)
+}
+
+fn readEdits(doc: &json::Document, phone: json::Value) -> Option<Array<Array<json::Value>>> {
+    let edits: Array<Array<json::Value>> = []
+    for edit in &(try json#items(&doc, phone)) {
+        Array#push(&mut edits, try json#items(&doc, edit))
+    }
+    return Some(move edits)
+}
+
+fn solve(doc: &json::Document) -> Option<String> {
+    let base = try readPlan(&doc)
+    let phones: Array<plan::Phone> = []
+    let problems: Array<String> = []
+    for value in &(try json#arrayField(&doc, doc.root, "phones")) {
+        let phone = plan::Phone(plan: plan#copy(&base), earlier: [])
+        let edits = try readEdits(&doc, value)
+        Array#push(&mut problems, failuresJson(&plan#make(&mut phone, &edits)))
+        Array#push(&mut phones, move phone)
+    }
+    let merged = merge#merge(&base, &phones[0].plan, &phones[1].plan)
+    return Some(mergedJson(&problems, &merged))
+}
+
+fn main() -> Result<Nothing, String> {
+    let line = try input#line() else Err("no input")
+    let doc = try json#parse(line) else e => Err(e.reason)
+    print(try solve(&doc) else Err("not an evening"))
+    return Ok()
+}

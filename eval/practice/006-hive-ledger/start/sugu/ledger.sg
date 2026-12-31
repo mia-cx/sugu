@@ -1,0 +1,241 @@
+// Which frame hangs where, with everything needed to take changes back.
+
+import std::json
+import std::math
+
+export struct Spot {
+    hive: String
+    index: Int
+}
+
+/// A spot is None for a frame that hangs nowhere.
+export struct Change {
+    frame: Int
+    before: Option<Spot>
+    after: Option<Spot>
+}
+
+/// Hives, the finished steps, and the changes of inspections that are still open.
+export move struct Ledger {
+    hives: Map<String, Array<Int>>
+    room: Int
+    nextNumber: Int
+    done: Array<Array<Change>>
+    undone: Array<Array<Change>>
+    inspections: Array<Array<Change>>
+}
+
+export fn ledger(hives: Map<String, Array<Int>>, room: Int) -> Ledger {
+    let highest = 0
+    for hive, frames in &hives {
+        for frame in &frames {
+            if frame > highest {
+                highest = frame
+            }
+        }
+    }
+    return Ledger(
+        hives: move hives,
+        room: room,
+        nextNumber: highest + 1,
+        done: [],
+        undone: [],
+        inspections: [],
+    )
+}
+
+// Changing frames
+
+fn find(ledger: &Ledger, frame: Int) -> Result<Spot, String> {
+    for hive, frames in &ledger.hives {
+        if let Some(index) = Array#find(&frames, frame) {
+            return Ok(Spot(hive: hive, index: index))
+        }
+    }
+    return Err("no such frame")
+}
+
+fn checkSpot(
+    ledger: &Ledger,
+    hive: String,
+    place: Int,
+    moving: Option<Int>,
+) -> Result<Spot, String> {
+    if not Map#has(&ledger.hives, hive) {
+        return Err("no such hive")
+    }
+    let others = 0
+    for frame in &ledger.hives[hive] {
+        if let Some(other) = moving {
+            if frame == other {
+                continue
+            }
+        }
+        others += 1
+    }
+    if others >= ledger.room {
+        return Err("hive full")
+    }
+    if place < 1 or place > others + 1 {
+        return Err("no such place")
+    }
+    return Ok(Spot(hive: hive, index: place - 1))
+}
+
+export fn add(ledger: &mut Ledger, hive: String, place: Int) -> Result<Int, String> {
+    let frame = ledger.nextNumber
+    let after = try checkSpot(&ledger, hive, place, None)
+    change(&mut ledger, Change(frame: frame, before: None, after: Some(after)))
+    return Ok(frame)
+}
+
+export fn moveFrame(
+    ledger: &mut Ledger,
+    frame: Int,
+    hive: String,
+    place: Int,
+) -> Result<Nothing, String> {
+    let before = try find(&ledger, frame)
+    let after = try checkSpot(&ledger, hive, place, Some(frame))
+    change(&mut ledger, Change(frame: frame, before: Some(before), after: Some(after)))
+    return Ok()
+}
+
+export fn melt(ledger: &mut Ledger, frame: Int) -> Result<Nothing, String> {
+    let before = try find(&ledger, frame)
+    change(&mut ledger, Change(frame: frame, before: Some(before), after: None))
+    return Ok()
+}
+
+fn same(before: Option<Spot>, after: Option<Spot>) -> Bool {
+    let old = try before else return false
+    let new = try after else return false
+    return old.hive == new.hive and old.index == new.index
+}
+
+fn change(ledger: &mut Ledger, change: Change) {
+    if same(change.before, change.after) {
+        return
+    }
+    apply(&mut ledger, change)
+    ledger.undone = []
+    let open = Array#len(&ledger.inspections)
+    if open > 0 {
+        Array#push(&mut ledger.inspections[open - 1], change)
+    } else {
+        Array#push(&mut ledger.done, [change])
+    }
+}
+
+fn apply(ledger: &mut Ledger, change: Change) {
+    if let Some(spot) = change.before {
+        Array#remove(&mut ledger.hives[spot.hive], spot.index)
+    } else {
+        ledger.nextNumber = math#max(ledger.nextNumber, change.frame + 1)
+    }
+    if let Some(spot) = change.after {
+        insert(&mut ledger.hives[spot.hive], spot.index, change.frame)
+    }
+}
+
+fn revert(ledger: &mut Ledger, change: Change) {
+    for hive in &Map#keys(&ledger.hives) {
+        if let Some(index) = Array#find(&ledger.hives[hive], change.frame) {
+            Array#remove(&mut ledger.hives[hive], index)
+        }
+    }
+    if let Some(spot) = change.before {
+        insert(&mut ledger.hives[spot.hive], spot.index, change.frame)
+    } else {
+        ledger.nextNumber = math#min(ledger.nextNumber, change.frame)
+    }
+}
+
+/// Put a frame at an index. Later ones move back.
+fn insert(frames: &mut Array<Int>, index: Int, frame: Int) {
+    let later: Array<Int> = []
+    while Array#len(&frames) > index {
+        Array#push(&mut later, Array#remove(&mut frames, index))
+    }
+    Array#push(&mut frames, frame)
+    Array#append(&mut frames, &later)
+}
+
+// Steps and inspections
+
+export fn open(ledger: &mut Ledger) {
+    Array#push(&mut ledger.inspections, [])
+}
+
+fn endInspection(ledger: &mut Ledger) -> Result<Array<Change>, String> {
+    let open = Array#len(&ledger.inspections)
+    if open == 0 {
+        return Err("no inspection")
+    }
+    return Ok(Array#remove(&mut ledger.inspections, open - 1))
+}
+
+export fn close(ledger: &mut Ledger) -> Result<Nothing, String> {
+    let changes = try endInspection(&mut ledger)
+    let open = Array#len(&ledger.inspections)
+    if open > 0 {
+        Array#append(&mut ledger.inspections[open - 1], &changes)
+    } else if Array#len(&changes) > 0 {
+        Array#push(&mut ledger.done, move changes)
+    }
+    return Ok()
+}
+
+export fn abandon(ledger: &mut Ledger) -> Result<Nothing, String> {
+    for change in &(try endInspection(&mut ledger)) {
+        revert(&mut ledger, change)
+    }
+    return Ok()
+}
+
+export fn undo(ledger: &mut Ledger) -> Result<Nothing, String> {
+    if Array#len(&ledger.inspections) > 0 {
+        return Err("inspection open")
+    }
+    let count = Array#len(&ledger.done)
+    if count == 0 {
+        return Err("nothing to undo")
+    }
+    let step = Array#remove(&mut ledger.done, count - 1)
+    let reversed = Array#copy(&step)
+    Array#reverse(&mut reversed)
+    for change in &reversed {
+        revert(&mut ledger, change)
+    }
+    Array#push(&mut ledger.undone, move step)
+    return Ok()
+}
+
+export fn redo(ledger: &mut Ledger) -> Result<Nothing, String> {
+    if Array#len(&ledger.inspections) > 0 {
+        return Err("inspection open")
+    }
+    let count = Array#len(&ledger.undone)
+    if count == 0 {
+        return Err("nothing to redo")
+    }
+    let step = Array#remove(&mut ledger.undone, count - 1)
+    for change in &step {
+        apply(&mut ledger, change)
+    }
+    Array#push(&mut ledger.done, move step)
+    return Ok()
+}
+
+/// All hives, as JSON.
+export fn show(ledger: &Ledger) -> String {
+    let hives: Array<String> = []
+    for name, frames in &ledger.hives {
+        let numbers: Array<String> = []
+        for frame in &frames {
+            Array#push(&mut numbers, String#fromInt(frame))
+        }
+        Array#push(&mut hives, "\(json#quote(name)):[\(String#join(&numbers, ","))]")
+    }
+    return "{\(String#join(&hives, ","))}"
+}

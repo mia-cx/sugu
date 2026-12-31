@@ -1,0 +1,135 @@
+// The weekly report on stalls without staff.
+
+import std::input
+import std::json
+
+struct Batch {
+    item: String
+    count: Int
+    price: Int
+}
+
+struct Tin {
+    day: Int
+    pence: Int
+}
+
+move struct Sheets {
+    /// By stall and day, see `key`.
+    batches: Map<String, Array<Batch>>
+    /// Each as JSON.
+    queries: Array<String>
+}
+
+fn key(stall: String, day: Int) -> String {
+    return "\(stall) \(day)"
+}
+
+/// Sort the batches by stall and day, and set aside the lines that can't be right.
+fn readSheets(doc: &json::Document, lines: &Array<json::Value>) -> Sheets {
+    let batches: Map<String, Array<Batch>> = Map()
+    let queries: Array<String> = []
+    for value in &lines {
+        let line = json#items(&doc, value) ?? []
+        let stall = string(line[0])
+        let day = int(line[1])
+        let item = string(line[2])
+        let putOut = int(line[3])
+        let left = int(line[4])
+        if left > putOut {
+            Array#push(&mut queries, "[\(json#quote(stall)),\(day),\(json#quote(item))]")
+        } else {
+            let at = key(stall, day)
+            if not Map#has(&batches, at) {
+                batches[at] = []
+            }
+            let batch = Batch(item: item, count: putOut - left, price: int(line[5]))
+            Array#push(&mut batches[at], batch)
+        }
+    }
+    return Sheets(batches: move batches, queries: move queries)
+}
+
+/// The entry of a stall, as JSON.
+fn reportStall(name: String, tins: &Array<Tin>, batches: &Map<String, Array<Batch>>) -> String {
+    let sold: Map<String, Int> = Map()
+    let shortOn: Map<Int, Int> = Map()
+    let owed = 0
+    let taken = 0
+    for tin in &tins {
+        let short = Map#getOr(&shortOn, tin.day, 0)
+        let at = key(name, tin.day)
+        if Map#has(&batches, at) {
+            for batch in &batches[at] {
+                sold[batch.item] = Map#getOr(&sold, batch.item, 0) + batch.count
+                owed += batch.count * batch.price
+                short += batch.count * batch.price
+            }
+        }
+        taken += tin.pence
+        shortOn[tin.day] = short - tin.pence
+    }
+    Map#sortBy(&mut shortOn, by: .key)
+    let worst = "null"
+    let most = 0
+    for day, short in &shortOn {
+        if short > most {
+            worst = String#fromInt(day)
+            most = short
+        }
+    }
+    let counts: Array<String> = []
+    for item, count in &sold {
+        Array#push(&mut counts, "\(json#quote(item)):\(count)")
+    }
+    let fields = [
+        "\"stall\":\(json#quote(name))",
+        "\"sold\":{\(String#join(&counts, ","))}",
+        "\"owed\":\(owed)",
+        "\"taken\":\(taken)",
+        "\"short\":\(owed - taken)",
+        "\"worst\":\(worst)",
+    ]
+    return "{\(String#join(&fields, ","))}"
+}
+
+// The shape of the input is guaranteed, so the fallbacks below are never used.
+
+fn int(value: json::Value) -> Int {
+    return json#int(value) ?? 0
+}
+
+fn string(value: json::Value) -> String {
+    return json#string(value) ?? ""
+}
+
+fn solve(doc: &json::Document) -> Option<String> {
+    let lines = try json#arrayField(&doc, doc.root, "sheets")
+    let sheets = readSheets(&doc, &lines)
+    let tins: Map<String, Array<Tin>> = Map()
+    for line in &lines {
+        tins[string(try json#at(&doc, line, 0))] = []
+    }
+    for value in &(try json#arrayField(&doc, doc.root, "tins")) {
+        let line = try json#items(&doc, value)
+        let stall = string(line[0])
+        if not Map#has(&tins, stall) {
+            tins[stall] = []
+        }
+        Array#push(&mut tins[stall], Tin(day: int(line[1]), pence: int(line[2])))
+    }
+    Map#sortBy(&mut tins, by: .key)
+    let report: Array<String> = []
+    for name, emptied in &tins {
+        Array#push(&mut report, reportStall(name, &emptied, &sheets.batches))
+    }
+    let stalls = String#join(&report, ",")
+    return Some("{\"stalls\":[\(stalls)],\"queries\":[\(String#join(&sheets.queries, ","))]}")
+}
+
+fn main() -> Result<Nothing, String> {
+    let line = try input#line() else Err("no input")
+    let doc = try json#parse(line) else e => Err(e.reason)
+    print(try solve(&doc) else Err("not a week"))
+    return Ok()
+}

@@ -1,0 +1,59 @@
+// A brush stays with one vehicle until it leaves the line.
+
+import bays
+
+export move struct Brushes {
+    delay: Int
+    /// When each brush is dry.
+    drying: Map<Int, Int>
+    /// Lowest first.
+    clean: Array<Int>
+}
+
+export fn brushes(size: Int, delay: Int) -> Brushes {
+    let clean: Array<Int> = []
+    for number in 1..size + 1 {
+        Array#push(&mut clean, number)
+    }
+    return Brushes(delay: delay, drying: Map(), clean: move clean)
+}
+
+/// Assign the lowest clean brush when a wash starts.
+export fn issue(brushes: &mut Brushes, vehicle: &mut bays::Vehicle) {
+    vehicle.brush = Some(Array#remove(&mut brushes.clean, 0))
+}
+
+/// Queue a used brush for cleaning, including after a partial run.
+export fn receive(brushes: &mut Brushes, tick: Int, vehicle: &bays::Vehicle) {
+    if let Some(brush) = vehicle.brush {
+        brushes.drying[brush] = tick + brushes.delay
+    }
+}
+
+/// Return brushes due now, in brush order.
+export fn release(brushes: &mut Brushes, tick: Int) -> Array<Int> {
+    let ready: Array<Int> = []
+    for number, due in &brushes.drying {
+        if due == tick {
+            Array#push(&mut ready, number)
+        }
+    }
+    Array#sort(&mut ready)
+    for number in &ready {
+        Map#remove(&mut brushes.drying, number)
+    }
+    Array#append(&mut brushes.clean, &ready)
+    Array#sort(&mut brushes.clean)
+    return move ready
+}
+
+/// Each brush and when it is dry, as JSON.
+export fn schedule(brushes: &Brushes) -> Array<String> {
+    let numbers = Map#keys(&brushes.drying)
+    Array#sort(&mut numbers)
+    let rows: Array<String> = []
+    for number in &numbers {
+        Array#push(&mut rows, "[\(number),\(brushes.drying[number])]")
+    }
+    return move rows
+}

@@ -1,0 +1,60 @@
+// The studio's equipment: numbered shelves, valves and probes.
+
+import std::text
+
+export move struct Stock {
+    /// The free numbers by letter, lowest first.
+    free: Map<String, Array<Int>>
+}
+
+export fn stock(shelves: Int, valves: Int, probes: Int) -> Stock {
+    let free: Map<String, Array<Int>> = Map()
+    free["S"] = numbers(shelves)
+    free["V"] = numbers(valves)
+    free["P"] = numbers(probes)
+    return Stock(free: move free)
+}
+
+fn numbers(count: Int) -> Array<Int> {
+    let all: Array<Int> = []
+    for number in 1..count + 1 {
+        Array#push(&mut all, number)
+    }
+    return move all
+}
+
+fn letterOf(kind: String) -> String {
+    if kind == "shelf" {
+        return "S"
+    }
+    if kind == "valve" {
+        return "V"
+    }
+    return "P"
+}
+
+/// Take the free item with the lowest number and return its name. `Err` gives the kind that
+/// couldn't be had.
+export fn borrow(
+    stock: &mut Stock,
+    log: &mut Array<String>,
+    kind: String,
+) -> Result<String, String> {
+    let letter = letterOf(kind)
+    if Array#len(&stock.free[letter]) == 0 {
+        Array#push(&mut log, "no \(kind)")
+        return Err(kind)
+    }
+    let number = Array#remove(&mut stock.free[letter], 0)
+    Array#push(&mut log, "take \(letter)\(number)")
+    return Ok("\(letter)\(number)")
+}
+
+export fn give(stock: &mut Stock, log: &mut Array<String>, item: String) {
+    let letter = String#slice(item, 0, 1)
+    // A letter and a number make up every name, so this never returns.
+    let number = try text#parseInt(String#slice(item, 1, String#len(item))) else return
+    Array#push(&mut stock.free[letter], number)
+    Array#sort(&mut stock.free[letter])
+    Array#push(&mut log, "give \(item)")
+}

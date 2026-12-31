@@ -1,0 +1,29 @@
+export struct Line {
+    actor: String
+    start: Int
+    end: Int
+    status: String
+}
+
+/// List open script numbers in the inclusive interval.
+export fn openRows(lines: &Array<Line>, first: Int, last: Int) -> Array<Int> {
+    let open: Array<Int> = []
+    for number in first..last + 1 {
+        if lines[number - 1].status == "open" {
+            Array#push(&mut open, number)
+        }
+    }
+    return move open
+}
+
+/// Return the selected row or the reason it is unavailable.
+export fn locate(lines: &Array<Line>, number: Int) -> Result<Int, String> {
+    if number < 1 or number > Array#len(&lines) {
+        return Err("missing")
+    }
+    let status = lines[number - 1].status
+    if status != "open" {
+        return Err(status)
+    }
+    return Ok(number)
+}

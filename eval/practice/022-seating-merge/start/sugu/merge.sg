@@ -1,0 +1,147 @@
+// Put the plans of two phones together again.
+
+import plan
+
+export struct Conflict {
+    kind: String
+    name: String
+}
+
+/// A guest and the table that they lost.
+export struct Unseated {
+    guest: String
+    table: String
+}
+
+export move struct Merged {
+    plan: plan::Plan
+    conflicts: Array<Conflict>
+    unseated: Array<Unseated>
+}
+
+/// All names, sorted, each of them once.
+fn union(base: &Array<String>, one: &Array<String>, other: &Array<String>) -> Array<String> {
+    let names: Map<String, Bool> = Map()
+    for name in &base {
+        names[name] = true
+    }
+    for name in &one {
+        names[name] = true
+    }
+    for name in &other {
+        names[name] = true
+    }
+    Map#sortBy(&mut names, by: .key)
+    return Map#keys(&names)
+}
+
+fn sameSeats(name: String, one: &Map<String, Int>, other: &Map<String, Int>) -> Bool {
+    if Map#has(&one, name) and Map#has(&other, name) {
+        return one[name] == other[name]
+    }
+    return Map#has(&one, name) == Map#has(&other, name)
+}
+
+fn samePlace(
+    guest: String,
+    one: &Map<String, Option<String>>,
+    other: &Map<String, Option<String>>,
+) -> Bool {
+    if Map#has(&one, guest) and Map#has(&other, guest) {
+        return (one[guest] ?? "") == (other[guest] ?? "")
+    }
+    return Map#has(&one, guest) == Map#has(&other, guest)
+}
+
+/// Take what either side changed. Where both changed it differently, the old value stays.
+fn mergeTables(
+    base: &Map<String, Int>,
+    one: &Map<String, Int>,
+    other: &Map<String, Int>,
+    conflicts: &mut Array<Conflict>,
+) -> Map<String, Int> {
+    let merged: Map<String, Int> = Map()
+    for name in &union(&Map#keys(&base), &Map#keys(&one), &Map#keys(&other)) {
+        let value = Map#get(&base, name)
+        if sameSeats(name, &one, &other) or sameSeats(name, &other, &base) {
+            value = Map#get(&one, name)
+        } else if sameSeats(name, &one, &base) {
+            value = Map#get(&other, name)
+        } else {
+            Array#push(&mut conflicts, Conflict(kind: "table", name: name))
+        }
+        if let Some(seats) = value {
+            merged[name] = seats
+        }
+    }
+    return move merged
+}
+
+/// The same for the places of the guests.
+fn mergeGuests(
+    base: &Map<String, Option<String>>,
+    one: &Map<String, Option<String>>,
+    other: &Map<String, Option<String>>,
+    conflicts: &mut Array<Conflict>,
+) -> Map<String, Option<String>> {
+    let merged: Map<String, Option<String>> = Map()
+    for guest in &union(&Map#keys(&base), &Map#keys(&one), &Map#keys(&other)) {
+        let value = Map#get(&base, guest)
+        if samePlace(guest, &one, &other) or samePlace(guest, &other, &base) {
+            value = Map#get(&one, guest)
+        } else if samePlace(guest, &one, &base) {
+            value = Map#get(&other, guest)
+        } else {
+            Array#push(&mut conflicts, Conflict(kind: "guest", name: guest))
+        }
+        if let Some(place) = value {
+            merged[guest] = place
+        }
+    }
+    return move merged
+}
+
+/// Those who sat at the table at the start, then the newcomers, each sorted by name.
+fn queue(base: &plan::Plan, merged: &plan::Plan, table: String) -> Array<String> {
+    let crowd = plan#at(&merged, table)
+    Array#sort(&mut crowd)
+    let stayed: Array<String> = []
+    let newcomers: Array<String> = []
+    for guest in &crowd {
+        let before = Map#getOr(&base.guests, guest, None)
+        if (before ?? "") == table {
+            Array#push(&mut stayed, guest)
+        } else {
+            Array#push(&mut newcomers, guest)
+        }
+    }
+    Array#append(&mut stayed, &newcomers)
+    return move stayed
+}
+
+/// Return the merged plan, the conflicts, and who lost their seat.
+export fn merge(base: &plan::Plan, one: &plan::Plan, other: &plan::Plan) -> Merged {
+    let conflicts: Array<Conflict> = []
+    let unseated: Array<Unseated> = []
+    let merged = plan::Plan(
+        tables: mergeTables(&base.tables, &one.tables, &other.tables, &mut conflicts),
+        guests: mergeGuests(&base.guests, &one.guests, &other.guests, &mut conflicts),
+    )
+    for guest in &Map#keys(&merged.guests) {
+        let table = try merged.guests[guest] else continue
+        if not Map#has(&merged.tables, table) {
+            merged.guests[guest] = None
+            Array#push(&mut unseated, Unseated(guest: guest, table: table))
+        }
+    }
+    for table, seats in &merged.tables {
+        // Newcomers go first, and of those the last by name.
+        let crowd = queue(&base, &merged, table)
+        for index in seats..Array#len(&crowd) {
+            merged.guests[crowd[index]] = None
+            Array#push(&mut unseated, Unseated(guest: crowd[index], table: table))
+        }
+    }
+    Array#sortBy(&mut unseated, by: .guest)
+    return Merged(plan: move merged, conflicts: move conflicts, unseated: move unseated)
+}
