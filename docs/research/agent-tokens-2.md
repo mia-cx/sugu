@@ -83,13 +83,14 @@ that runs it, so permissions are part of the answer. It may ask for `sugu interf
 ## How it was measured
 
 220 runs at medium effort. Another 45 were lost, because two tests wrote to one file, and were
-run again. The kept runs cost 27 cents, and the lost ones about 9 more. The third version ran
-with the compiler of [#297](https://github.com/mia-cx/sugu/pull/297), which has `??`, though no
-script used it. The API gateway adds 125 tokens to each request, which are subtracted. [One row
+run again. The kept runs cost 27 cents, and the lost ones about 9 more. The [third
+version](https://github.com/mia-cx/sugu/blob/f3eccba/docs/for-agents.md) ran with the compiler of
+[#297](https://github.com/mia-cx/sugu/pull/297), `83efd1d`. No script used its `??`, but one used
+`else return`, which `f0ff3c7` can't run. The API gateway adds 125 tokens to each request, which are subtracted. [One row
 for each run](agent-tokens-2/runs.csv).
 
 ```sh
 python3 eval/pilot.py --self-test      # changes to existing code
 python3 eval/scripts.py --self-test    # new scripts
-python3 eval/scripts.py --guides short=docs/for-agents.md
+python3 eval/scripts.py --version 83efd1d --guides third=docs/for-agents.md
 ```
