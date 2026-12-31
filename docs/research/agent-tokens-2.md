@@ -6,8 +6,10 @@ and Sugu still costs more than Rust. On four small changes to existing code, Hai
 times what the same changes took in Rust or TypeScript. All 195 runs ended correct.
 
 The guide is now the largest part. It goes along with every request, and the one we shipped
-was twice as long as it had to be. The [new one](../for-agents.md) has 2,225 tokens
-instead of 4,234 and did as well or better in both tests.
+was twice as long as it had to be. A [first draft](../../eval/reference/short.md) of a short one
+had 2,176 tokens instead of 4,234, and the changes to existing code were measured with that. The
+[guide we use now](../for-agents.md) is its second version, with 2,225 tokens. It was measured
+with new scripts only. Each did better than the shipped guide.
 
 ## Changes to existing code
 
@@ -19,13 +21,13 @@ uses, replies with edits and sees compiler errors. A hidden check then runs once
 | Sugu before, guide of 1,987 tokens | 2,525 | 4,783 | 1,547 | $0.89 |
 | Sugu of December 30, guide of 2,302 tokens | 1,868 | 4,191 | 1,085 | $0.64 |
 | Sugu of December 31, shipped guide | 2,061 | 6,532 | 1,158 | $0.71 |
-| Sugu of December 31, short guide | **1,737** | 3,934 | 954 | $0.58 |
+| Sugu of December 31, first draft of the short guide | **1,737** | 3,934 | 954 | $0.58 |
 | Rust | 1,379 | 1,379 | 594 | $0.38 |
 | TypeScript | 1,349 | 1,349 | 594 | $0.37 |
 
 The price counts the guide as read from the prompt cache and everything else as new.
 
-| Without the guide | Sugu before | Sugu now, short guide | Rust | TypeScript |
+| Without the guide | Sugu before | Sugu now, first draft | Rust | TypeScript |
 | --- | ---: | ---: | ---: | ---: |
 | `rank-issues`: sort rows by a field | 2,132 | 969 | 905 | 763 |
 | `report-errors`: name the file in every error | 3,166 | 1,355 | 1,319 | 1,604 |
@@ -34,25 +36,28 @@ The price counts the guide as read from the prompt cache and everything else as 
 
 - **Sorting by a field and `try ... else`** brought two tasks to about the level of Rust.
 - **`test-times` didn't improve.** `Array#min` gives an option, and taking its value out took a
-  `match`. With the shipped guide no agent used it, and all five wrote a loop. That led to
-  [`??` and `else return`](../alpha.md#another-value-for-none), which this test doesn't cover yet.
+  `match` or an `if let`. With the shipped guide all five agents wrote a loop instead. The first
+  draft shows `Array#min` in its example, and four of five used it, but that saved nothing. Both
+  led to [`??` and `else return`](../alpha.md#another-value-for-none), which this test doesn't
+  cover yet.
 - Most of what the model writes is thinking, in every language.
 
 ## New scripts
 
-Five jobs that GPT-6.3 Astra chose before it wrote the short guide: compare two files, run a
-program, collapse a log, read JSON, look at paths. The agent writes a script and the command
+GPT-6.3 Astra chose five jobs. It wrote the first three before the first draft: compare two
+files, run a program, collapse a log. It added two after their results and before the second
+version, so that the guide isn't tuned to what measures it: read JSON, look at paths. The agent writes a script and the command
 that runs it, so permissions are part of the answer. It may ask for `sugu interface NAME`.
 
 | Average of five tasks | Tokens per script | Requests | Lookups | Answers refused, in 25 runs |
 | --- | ---: | ---: | ---: | ---: |
 | Shipped guide | 14,765 | 2.1 | 2.3 | 2 |
 | Short guide, first draft | 13,846 | 2.4 | 1.7 | 9 |
-| Short guide | **11,404** | 2.1 | 2.0 | 4 |
+| Short guide, second version | **11,404** | 2.1 | 2.0 | 4 |
 
 - **An example teaches more than a rule.** The first draft said how to loop over a list, but no
-  example did. Agents then wrote `for line in lines` without the `&`. The next version has one
-  such loop, and nobody made that mistake.
+  example did. Agents then wrote `for line in lines` without the `&`. The second version has
+  one such loop, and nobody made that mistake.
 - **Agents look things up when they can.** They asked for about two interfaces per script, mostly
   `std::text`. A guide needn't list what the compiler can print.
 
