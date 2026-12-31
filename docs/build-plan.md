@@ -57,14 +57,14 @@ Layers, a project format and the other features of a full image editor are dropp
 
 ## What runs alongside
 
-- **The machine-code generator** starts now, at the end of stage 2, for amd64
-  and ARM64 together. It should have been judged by this point, so that decision is
-  overdue. Its first proof is one program of two modules that borrows a struct, replaces
-  owned text and panics inside a call. It stops there if it can't run on both, cleans up
-  differently or doesn't fit the compiler's size limit.
-- **JavaScript output** starts at the same time, so stage 4 doesn't wait for it.
-- **Comparing with Blood** starts now, including the speed of compiled programs
-  and of the test runner, which nobody has measured.
+- **The machine-code generator** is in for amd64 and ARM64. It keeps both limits for
+  development builds, and compiled programs keep up with Blood's
+  ([measurements](research/stage-2-direct.md)).
+- **JavaScript output** has started, so stage 4 doesn't wait for it. `sugu emit js` covers
+  numbers, structs, calls and borrows. It takes 34 KB, and the compiler has 74 KB left below
+  its limit. Enums, options and arrays come next, then text, maps and `Float`, each checked
+  against the same expected results. The browser interface will call Ditherette's engine as
+  it is, in WebAssembly. Sugu writes no WebAssembly of its own yet.
 - **Open questions:** sharing the GPU with the engine
   ([#30](https://github.com/mia-cx/sugu/issues/30)) before stage 6, plugin reload
   ([#24](https://github.com/mia-cx/sugu/issues/24)) before stage 5, registries

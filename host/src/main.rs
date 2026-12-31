@@ -13,7 +13,7 @@ use sugu::interface::Interface;
 use sugu::interp::{self, Trap};
 use sugu::package::{self, Problem};
 use sugu::testing::{self, Failure};
-use sugu::{emit_c, ir, native};
+use sugu::{emit_c, emit_js, ir, native};
 
 use sugu::direct::{self, Refused, World};
 
@@ -35,6 +35,8 @@ Usage:
   sugu interface std          print what the standard library offers
   sugu interface TYPE         list calls on Array, Map, String or Float
   sugu emit c PATH            print the generated C to stdout
+  sugu emit js PATH           print a JavaScript module to stdout. Numbers, strings and
+                              structs so far
   sugu build PATH -o OUTPUT   compile a program to a native executable
   sugu guide                  print a short guide to the language, with examples
   sugu help                   show this help
@@ -113,6 +115,7 @@ enum Cli {
         docs: bool,
     },
     EmitC(PathBuf),
+    EmitJs(PathBuf),
     Build {
         source: PathBuf,
         output: PathBuf,
@@ -217,6 +220,10 @@ fn execute(args: &[OsString]) -> ExitCode {
             Ok(program) => write_stdout(units(&program, &path).join("\n").as_bytes()),
             Err(error) => report(error),
         },
+        Cli::EmitJs(path) => match package::compile(&path) {
+            Ok(program) => javascript(&program, &path),
+            Err(error) => report(error),
+        },
         Cli::Build {
             source,
             output,
@@ -286,11 +293,14 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
             Some((target, rest)) if target.to_str() == Some("c") => {
                 Ok(Cli::EmitC(single_path("emit c", rest)?))
             }
+            Some((target, rest)) if target.to_str() == Some("js") => {
+                Ok(Cli::EmitJs(single_path("emit js", rest)?))
+            }
             Some((target, _)) => Err(format!(
-                "unknown emit target `{}`; this alpha emits only `c`",
+                "unknown emit target `{}`; this alpha emits `c` and `js`",
                 target.to_string_lossy()
             )),
-            None => Err("`emit` needs a target: `sugu emit c PATH`".into()),
+            None => Err("`emit` needs a target: `sugu emit c PATH` or `sugu emit js PATH`".into()),
         },
         Some("build") => parse_build(&rest),
         // No command looks like this. A script that starts itself comes with a
@@ -510,6 +520,24 @@ fn units(program: &ir::Program, root: &Path) -> Vec<String> {
         let path = package::source_path(root, module);
         path.to_string_lossy().into_owned()
     })
+}
+
+fn javascript(program: &ir::Program, root: &Path) -> ExitCode {
+    let path = |module: &str| {
+        let path = package::source_path(root, module);
+        path.to_string_lossy().into_owned()
+    };
+    match emit_js::emit(program, path) {
+        Ok(module) => write_stdout(module.as_bytes()),
+        Err(missing) => {
+            let (path, ir::Span { line, col }) = (path(&missing.module), missing.origin);
+            complain(&format!(
+                "{path}:{line}:{col}: error: `{}` needs {}, which JavaScript output can't do yet",
+                missing.function, missing.what
+            ));
+            ExitCode::from(PROGRAM_ERROR)
+        }
+    }
 }
 
 fn build(root: &Path, output: &Path, reuse: bool, no_alloc: bool) -> ExitCode {

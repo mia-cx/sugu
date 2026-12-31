@@ -1,0 +1,25 @@
+// A struct that can only be moved, and that owns nothing on a heap.
+move struct Tile {
+    n: Int
+    edge: Edge
+}
+
+struct Edge {
+    width: Int
+}
+
+fn grow(tile: Tile) -> Tile {
+    tile.n += 1
+    tile.edge.width = tile.n * 2
+    return move tile
+}
+
+fn main() {
+    let tile = Tile(n: 1, edge: Edge(width: 0))
+    let edge = tile.edge
+    tile = grow(move tile)
+    let kept = move tile
+    tile = grow(Tile(n: 5, edge: edge))
+    print(kept.n, kept.edge.width, edge.width)
+    print(tile.n, tile.edge.width)
+}

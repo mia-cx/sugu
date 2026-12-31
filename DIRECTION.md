@@ -131,14 +131,15 @@ plugins from stage 3 already run.
   tests miss with `sugu test --faults`.
 - **Execution.** The interpreter is the reference. On Linux x86-64 and macOS on
   Apple silicon, `sugu run` generates machine code in memory where it can.
-  `sugu build` goes through C. [Fuzzers](fuzz/README.md) compare the three
+  `sugu build` goes through C, and `sugu emit js` writes JavaScript for programs with
+  numbers, structs and borrows. [Fuzzers](fuzz/README.md) compare the first three
   with each other and with independent models. [sugu.sh](https://sugu.sh)
   runs the interpreter in WebAssembly.
 - **Embedding.** [Rust apps](docs/embedding.md) can supply their own modules
   and limit a script's work and memory. Trusted functions that process integer
   arrays can run as machine code. The [photo app](examples/photo) uses Sugu
   plugins to halve and dither a picture. The runtime offers no sandbox.
-- **Still ahead.** Plugin isolation and distribution, JavaScript output,
+- **Still ahead.** Plugin isolation and distribution, the rest of JavaScript output,
   Windows support and a compiler written in Sugu.
 
 ## Immediate priority
@@ -269,7 +270,7 @@ No change may break these limits. They are for a 50,000-line project on heph
 
 Compiled programs and the test runner must be at least as fast as Blood's.
 ([baselines](docs/research/codegen.md#baselines),
-[latest results](docs/research/stage-2.md), [how to measure](bench/README.md))
+[latest results](docs/research/stage-2-direct.md), [how to measure](bench/README.md))
 
 ## Design constraints
 

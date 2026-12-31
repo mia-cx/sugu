@@ -28,6 +28,7 @@ mod world;
 pub mod diag;
 #[doc(hidden)]
 pub mod emit_c;
+pub mod emit_js;
 #[doc(hidden)]
 pub mod faults;
 #[doc(hidden)]
