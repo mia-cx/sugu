@@ -935,8 +935,8 @@ impl Function {
         stmts.iter().find_map(|stmt| match stmt {
             Stmt::Push { span, .. } | Stmt::Insert { span, .. } => Some(span.at(self.origin)),
             Stmt::Drop(id) if self.locals[*id].ty.owns_collection() => Some(self.origin),
-            // Even a scalar decode can build text for an error. Point at the
-            // source call because the private reader is hidden from --no-alloc.
+            // These build text, a scalar decode only for an error. Point at the source call
+            // because what the compiler adds is hidden from --no-alloc.
             Stmt::Assign {
                 value:
                     Rvalue::Call {
@@ -945,7 +945,12 @@ impl Function {
                         ..
                     },
                 ..
-            } if self.callees[*id].name.starts_with("0decode") => Some(span.at(self.origin)),
+            } if ["0decode", "0fromCodePoint"]
+                .iter()
+                .any(|name| self.callees[*id].name.starts_with(name)) =>
+            {
+                Some(span.at(self.origin))
+            }
             // Sorting a map makes a list of its entries, and gives nothing back.
             Stmt::Call {
                 callee: Callee::Fn(id),
