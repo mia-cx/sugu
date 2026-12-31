@@ -1,0 +1,91 @@
+// Wrap typed songs to the width of a page.
+
+import layout
+import std::input
+import std::text
+
+fn repeat(part: String, count: Int) -> String {
+    let parts: Array<String> = []
+    for i in 0..count {
+        Array#push(&mut parts, part)
+    }
+    return String#join(&parts, "")
+}
+
+fn heading(line: String) -> Array<String> {
+    let title = text#trim(String#slice(line, 1, String#len(line)))
+    return [title, repeat("=", layout#length(title))]
+}
+
+/// Group the lines between blank lines. A heading is a block of its own.
+fn blocks(lines: &Array<String>) -> Array<Array<String>> {
+    let found: Array<Array<String>> = []
+    let block: Array<String> = []
+    for line in &lines {
+        let startsSong = text#startsWith(line, "# ")
+        let blank = text#trim(line) == ""
+        if Array#len(&block) > 0 and (startsSong or blank) {
+            Array#push(&mut found, replace(&mut block, []))
+        }
+        if startsSong {
+            Array#push(&mut found, [line])
+        } else if not blank {
+            Array#push(&mut block, line)
+        }
+    }
+    if Array#len(&block) > 0 {
+        Array#push(&mut found, move block)
+    }
+    return move found
+}
+
+fn refrain(block: &Array<String>, width: Int) -> Array<String> {
+    let lines = Array#copy(&block)
+    lines[0] = String#slice(lines[0], 1, String#len(lines[0]))
+    let rows: Array<String> = []
+    for line in &lines {
+        Array#append(&mut rows, &layout#wrap(line, width, repeat(" ", 6), repeat(" ", 8)))
+    }
+    return move rows
+}
+
+fn verse(block: &Array<String>, width: Int, number: Int) -> Array<String> {
+    let rows: Array<String> = []
+    let label = "\(number)."
+    label += repeat(" ", 4 - String#len(label))
+    for line in &block {
+        Array#append(&mut rows, &layout#wrap(line, width, label, repeat(" ", 6)))
+        label = repeat(" ", 4)
+    }
+    return move rows
+}
+
+fn solve(width: Int, lines: &Array<String>) -> String {
+    let number = 0
+    let printed: Array<String> = []
+    for block in &blocks(&lines) {
+        let rows: Array<String> = []
+        if text#startsWith(block[0], "# ") {
+            number = 0
+            rows = heading(block[0])
+        } else if text#startsWith(block[0], ">") {
+            rows = refrain(&block, width)
+        } else {
+            number += 1
+            rows = verse(&block, width, number)
+        }
+        Array#push(&mut printed, String#join(&rows, "\n"))
+    }
+    return String#join(&printed, "\n\n")
+}
+
+fn main() -> Result<Nothing, String> {
+    let first = try input#line() else Err("no input")
+    let width = try text#parseInt(text#trim(first))
+    let lines: Array<String> = []
+    while true {
+        Array#push(&mut lines, try input#line() else break)
+    }
+    print(solve(width, &lines))
+    return Ok()
+}

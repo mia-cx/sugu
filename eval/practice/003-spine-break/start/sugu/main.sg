@@ -1,0 +1,79 @@
+// Lay out a spine label on one or two lines.
+
+import std::input
+import std::json
+import std::text
+
+struct Label {
+    title: String
+    width: Int
+}
+
+move struct Decoded {
+    letters: Array<String>
+    cuts: Array<Int>
+}
+
+/// Strip the control marks and remember possible line endings.
+fn decode(title: String) -> Result<Decoded, String> {
+    let letters: Array<String> = []
+    let cuts: Array<Int> = []
+    let offset = 0
+    let escape = false
+    let place = 0
+    for char in &text#codePoints(title) {
+        place += 1
+        if escape {
+            if char != "|" and char != "\\" {
+                return Err("{\"escape\":\(place - 1)}")
+            }
+            Array#push(&mut letters, char)
+            offset += String#len(char)
+            escape = false
+        } else if char == "\\" {
+            escape = true
+        } else if char == "|" {
+            Array#push(&mut cuts, offset)
+        } else {
+            Array#push(&mut letters, char)
+            offset += String#len(char)
+        }
+    }
+    if escape {
+        return Err("{\"escape\":\(place)}")
+    }
+    return Ok(Decoded(letters: move letters, cuts: move cuts))
+}
+
+fn slice(letters: &Array<String>, start: Int, end: Int) -> String {
+    let part: Array<String> = []
+    for at in start..end {
+        Array#push(&mut part, letters[at])
+    }
+    return String#join(&part, "")
+}
+
+/// Return the printable lines or the first label error, as JSON.
+fn solve(label: Label) -> String {
+    let decoded = try decode(label.title) else e => return e
+    let length = Array#len(&decoded.letters)
+    if length <= label.width {
+        return "[\(json#quote(String#join(&decoded.letters, "")))]"
+    }
+    Array#reverse(&mut decoded.cuts)
+    for cut in &decoded.cuts {
+        if cut <= label.width and length - cut <= label.width {
+            let first = slice(&decoded.letters, 0, cut)
+            let second = slice(&decoded.letters, cut, length)
+            return "[\(json#quote(first)),\(json#quote(second))]"
+        }
+    }
+    return "{\"overflow\":true}"
+}
+
+fn main() -> Result<Nothing, String> {
+    let line = try input#line() else Err("no input")
+    let label: Label = try json#decode(line) else e => Err(e.reason)
+    print(solve(label))
+    return Ok()
+}

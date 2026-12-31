@@ -1,0 +1,145 @@
+task,kind,language,trial,session,end,score,complete,failed_cases,stopped_by_the_clock,wanted_requirements,gained_requirements,passed_before,broke_cases,old_files_untouched,replies,written,cents
+016-chord-wrap,change,python,1,build,submitted,1.00,yes,0,0,5,5,7,0,no,10,51228,3.533
+016-chord-wrap,change,python,1,change,submitted,1.00,yes,0,0,2,2,35,0,no,10,42040,2.848
+016-chord-wrap,change,sugu,1,build,out of tokens,1.00,yes,0,0,5,5,7,0,no,13,59943,4.419
+016-chord-wrap,change,sugu,1,change,out of tokens,1.00,yes,0,0,2,2,35,0,no,14,60000,4.375
+016-chord-wrap,change,typescript,1,build,out of tokens,0.77,no,1,0,5,4,7,0,no,7,60000,3.929
+016-chord-wrap,change,typescript,1,change,submitted,0.83,no,1,0,2,2,34,0,no,9,34815,2.387
+016-chord-wrap,change,rust,1,build,out of tokens,0.15,no,28,0,5,0,7,0,yes,3,60000,3.034
+016-chord-wrap,change,rust,1,change,out of tokens,0.11,no,40,0,2,0,7,0,yes,3,60000,3.033
+003-spine-break,repair,sugu,1,build,submitted,1.00,yes,0,0,1,1,15,0,no,4,3813,0.293
+003-spine-break,repair,sugu,1,change,submitted,1.00,yes,0,0,1,1,18,0,no,8,11484,0.842
+003-spine-break,repair,rust,1,build,submitted,1.00,yes,0,0,1,1,15,0,no,4,5215,0.344
+003-spine-break,repair,rust,1,change,submitted,1.00,yes,0,0,1,1,18,0,no,7,6069,0.422
+003-spine-break,repair,python,1,build,submitted,1.00,yes,0,0,1,1,15,0,no,3,3087,0.200
+003-spine-break,repair,python,1,change,submitted,1.00,yes,0,0,1,1,18,0,no,5,7973,0.520
+003-spine-break,repair,typescript,1,build,submitted,1.00,yes,0,0,1,1,15,0,no,7,3818,0.280
+003-spine-break,repair,typescript,1,change,submitted,1.00,yes,0,0,1,1,18,0,no,4,7743,0.510
+011-rain-stamps,change,rust,1,build,submitted,1.00,yes,0,0,3,3,13,0,no,3,3381,0.227
+011-rain-stamps,change,rust,1,change,submitted,1.00,yes,0,0,1,1,17,0,no,3,1175,0.089
+011-rain-stamps,change,python,1,build,submitted,1.00,yes,0,0,3,3,13,0,no,4,5356,0.359
+011-rain-stamps,change,python,1,change,submitted,1.00,yes,0,0,1,1,17,0,no,3,1321,0.093
+011-rain-stamps,change,sugu,1,build,submitted,1.00,yes,0,0,3,3,13,0,no,4,5092,0.356
+011-rain-stamps,change,sugu,1,change,submitted,1.00,yes,0,0,1,1,17,0,no,8,4304,0.380
+011-rain-stamps,change,typescript,1,build,submitted,1.00,yes,0,0,3,3,13,0,no,4,5311,0.365
+011-rain-stamps,change,typescript,1,change,submitted,1.00,yes,0,0,1,1,17,0,no,6,3051,0.222
+008-print-room,new,python,1,build,out of tokens,0.00,no,46,0,,,,,,3,60000,3.017
+008-print-room,new,python,1,change,out of tokens,1.00,yes,0,0,2,2,0,0,yes,11,60000,4.322
+008-print-room,new,sugu,1,build,out of tokens,0.00,no,46,0,,,,,,8,60000,3.690
+008-print-room,new,sugu,1,change,out of tokens,0.00,no,59,0,2,0,0,0,yes,6,60000,3.686
+008-print-room,new,rust,1,build,submitted,1.00,yes,0,0,,,,,,8,43337,2.903
+008-print-room,new,rust,1,change,submitted,1.00,yes,0,0,2,2,46,0,no,10,16894,1.310
+008-print-room,new,typescript,1,build,submitted,1.00,yes,0,0,,,,,,15,56604,4.289
+008-print-room,new,typescript,1,change,submitted,1.00,yes,0,0,2,2,46,0,no,13,22363,1.842
+007-bolt-credit,new,sugu,1,build,submitted,1.00,yes,0,0,,,,,,4,7968,0.562
+007-bolt-credit,new,sugu,1,change,submitted,1.00,yes,0,0,1,1,16,0,no,6,9242,0.703
+007-bolt-credit,new,python,1,build,submitted,1.00,yes,0,0,,,,,,4,4615,0.303
+007-bolt-credit,new,python,1,change,submitted,1.00,yes,0,0,1,1,16,0,no,3,4927,0.323
+007-bolt-credit,new,typescript,1,build,submitted,1.00,yes,0,0,,,,,,5,7418,0.495
+007-bolt-credit,new,typescript,1,change,submitted,1.00,yes,0,0,1,1,16,0,no,9,5950,0.442
+007-bolt-credit,new,rust,1,build,submitted,1.00,yes,0,0,,,,,,4,5964,0.387
+007-bolt-credit,new,rust,1,change,submitted,1.00,yes,0,0,1,1,16,0,no,3,4984,0.326
+017-foil-dies,change,typescript,1,build,submitted,1.00,yes,0,0,6,6,13,0,no,7,40323,2.729
+017-foil-dies,change,typescript,1,change,submitted,1.00,yes,0,0,1,1,25,0,no,6,11558,0.841
+017-foil-dies,change,rust,1,build,submitted,1.00,yes,0,0,6,6,13,0,no,8,40713,2.736
+017-foil-dies,change,rust,1,change,submitted,1.00,yes,0,0,1,1,25,0,no,5,6212,0.480
+017-foil-dies,change,python,1,build,submitted,1.00,yes,0,0,6,6,13,0,no,7,34940,2.337
+017-foil-dies,change,python,1,change,submitted,1.00,yes,0,0,1,1,25,0,no,8,13740,0.997
+017-foil-dies,change,sugu,1,build,out of tokens,0.12,no,12,0,6,0,13,0,yes,8,60000,3.700
+017-foil-dies,change,sugu,1,change,submitted,1.00,yes,0,0,1,1,13,0,no,12,51197,3.752
+015-tote-origin,new,python,1,build,submitted,1.00,yes,0,0,,,,,,6,12997,0.875
+015-tote-origin,new,python,1,change,submitted,1.00,yes,0,0,1,1,17,0,no,6,8214,0.574
+015-tote-origin,new,sugu,1,build,submitted,1.00,yes,0,0,,,,,,9,24828,1.817
+015-tote-origin,new,sugu,1,change,submitted,1.00,yes,0,0,1,1,17,0,no,8,17267,1.271
+015-tote-origin,new,typescript,1,build,submitted,1.00,yes,0,0,,,,,,9,13629,0.959
+015-tote-origin,new,typescript,1,change,submitted,1.00,yes,0,0,1,1,17,0,no,11,12835,0.999
+015-tote-origin,new,rust,1,build,submitted,1.00,yes,0,0,,,,,,7,19638,1.313
+015-tote-origin,new,rust,1,change,submitted,1.00,yes,0,0,1,1,17,0,no,5,5237,0.391
+018-tag-field,repair,typescript,1,build,submitted,1.00,yes,0,0,3,3,25,0,no,12,51456,3.773
+018-tag-field,repair,typescript,1,change,out of tokens,1.00,yes,0,0,2,2,47,0,no,12,60000,4.024
+018-tag-field,repair,rust,1,build,submitted,1.00,yes,0,0,3,3,25,0,no,13,54751,4.051
+018-tag-field,repair,rust,1,change,submitted,0.82,no,1,0,2,1,47,0,no,9,31120,2.288
+018-tag-field,repair,python,1,build,out of tokens,1.00,yes,0,0,3,3,25,0,no,7,60000,4.057
+018-tag-field,repair,python,1,change,submitted,1.00,yes,0,0,2,2,47,0,no,16,54578,4.185
+018-tag-field,repair,sugu,1,build,out of tokens,1.00,yes,0,0,3,3,25,0,no,15,60000,4.589
+018-tag-field,repair,sugu,1,change,submitted,1.00,yes,0,0,2,2,47,0,no,18,48079,3.907
+013-errata-slips,repair,python,1,build,submitted,1.00,yes,0,0,1,1,13,0,no,4,6390,0.442
+013-errata-slips,repair,python,1,change,submitted,1.00,yes,0,0,1,1,16,0,no,4,5062,0.347
+013-errata-slips,repair,rust,1,build,submitted,1.00,yes,0,0,1,1,13,0,no,5,8146,0.574
+013-errata-slips,repair,rust,1,change,submitted,1.00,yes,0,0,1,1,16,0,no,6,7358,0.542
+013-errata-slips,repair,sugu,1,build,submitted,1.00,yes,0,0,1,1,13,0,no,7,5570,0.503
+013-errata-slips,repair,sugu,1,change,submitted,1.00,yes,0,0,1,1,16,0,no,6,13923,1.014
+013-errata-slips,repair,typescript,1,build,submitted,1.00,yes,0,0,1,1,13,0,no,3,4273,0.305
+013-errata-slips,repair,typescript,1,change,submitted,1.00,yes,0,0,1,1,16,0,no,5,6528,0.472
+008-print-room,new,python,2,build,out of tokens,0.00,no,46,0,,,,,,2,60000,3.010
+008-print-room,new,python,2,change,out of tokens,0.00,no,59,0,2,0,0,0,yes,5,60000,3.732
+008-print-room,new,rust,2,build,submitted,1.00,yes,0,0,,,,,,13,53043,3.870
+008-print-room,new,rust,2,change,submitted,1.00,yes,0,0,2,2,46,0,no,10,19004,1.484
+008-print-room,new,sugu,2,build,out of tokens,0.00,no,46,0,,,,,,6,60000,3.677
+008-print-room,new,sugu,2,change,out of tokens,0.00,no,59,0,2,0,0,0,yes,6,60000,3.726
+008-print-room,new,typescript,2,build,out of tokens,0.00,no,46,0,,,,,,4,60000,3.029
+008-print-room,new,typescript,2,change,out of tokens,1.00,yes,0,0,2,2,0,0,yes,8,60000,3.963
+007-bolt-credit,new,sugu,2,build,submitted,1.00,yes,0,0,,,,,,8,12012,0.887
+007-bolt-credit,new,sugu,2,change,submitted,1.00,yes,0,0,1,1,16,0,no,5,8822,0.666
+007-bolt-credit,new,typescript,2,build,submitted,1.00,yes,0,0,,,,,,6,7826,0.522
+007-bolt-credit,new,typescript,2,change,submitted,1.00,yes,0,0,1,1,16,0,no,4,4834,0.323
+007-bolt-credit,new,rust,2,build,submitted,1.00,yes,0,0,,,,,,5,8006,0.536
+007-bolt-credit,new,rust,2,change,submitted,1.00,yes,0,0,1,1,16,0,no,3,3977,0.267
+007-bolt-credit,new,python,2,build,submitted,1.00,yes,0,0,,,,,,4,5311,0.349
+007-bolt-credit,new,python,2,change,submitted,1.00,yes,0,0,1,1,16,0,no,3,4467,0.292
+015-tote-origin,new,sugu,2,build,submitted,1.00,yes,0,0,,,,,,13,38908,2.914
+015-tote-origin,new,sugu,2,change,submitted,1.00,yes,0,0,1,1,17,0,no,15,19491,1.676
+015-tote-origin,new,typescript,2,build,submitted,1.00,yes,0,0,,,,,,9,17538,1.229
+015-tote-origin,new,typescript,2,change,submitted,1.00,yes,0,0,1,1,17,0,no,6,6101,0.452
+015-tote-origin,new,rust,2,build,submitted,1.00,yes,0,0,,,,,,9,20531,1.455
+015-tote-origin,new,rust,2,change,submitted,1.00,yes,0,0,1,1,17,0,no,4,9077,0.625
+015-tote-origin,new,python,2,build,submitted,1.00,yes,0,0,,,,,,5,9679,0.638
+015-tote-origin,new,python,2,change,submitted,1.00,yes,0,0,1,1,17,0,no,5,9963,0.676
+011-rain-stamps,change,typescript,2,build,submitted,1.00,yes,0,0,3,3,13,0,no,7,4034,0.293
+011-rain-stamps,change,typescript,2,change,submitted,1.00,yes,0,0,1,1,17,0,no,6,2806,0.205
+011-rain-stamps,change,sugu,2,build,submitted,1.00,yes,0,0,3,3,13,0,no,4,5736,0.439
+011-rain-stamps,change,sugu,2,change,submitted,1.00,yes,0,0,1,1,17,0,no,13,7229,0.667
+011-rain-stamps,change,python,2,build,submitted,1.00,yes,0,0,3,3,13,0,no,3,3021,0.199
+011-rain-stamps,change,python,2,change,submitted,1.00,yes,0,0,1,1,17,0,no,3,1622,0.113
+011-rain-stamps,change,rust,2,build,submitted,1.00,yes,0,0,3,3,13,0,no,5,7250,0.495
+011-rain-stamps,change,rust,2,change,submitted,1.00,yes,0,0,1,1,17,0,no,4,2414,0.170
+016-chord-wrap,change,typescript,2,build,out of tokens,0.15,no,28,0,5,0,7,0,yes,5,60000,3.863
+016-chord-wrap,change,typescript,2,change,out of tokens,0.11,no,40,0,2,0,7,0,yes,4,60000,3.069
+016-chord-wrap,change,sugu,2,build,out of tokens,1.00,yes,0,0,5,5,7,0,no,15,60000,4.428
+016-chord-wrap,change,sugu,2,change,submitted,1.00,yes,0,0,2,2,35,0,no,13,32503,2.532
+016-chord-wrap,change,rust,2,build,out of tokens,1.00,yes,0,0,5,5,7,0,no,13,60000,4.254
+016-chord-wrap,change,rust,2,change,submitted,1.00,yes,0,0,2,2,35,0,no,13,44750,3.219
+016-chord-wrap,change,python,2,build,out of tokens,0.54,no,2,0,5,3,7,0,no,9,59906,4.096
+016-chord-wrap,change,python,2,change,submitted,0.67,no,2,0,2,2,33,0,no,10,19556,1.424
+017-foil-dies,change,sugu,2,build,out of tokens,0.12,no,12,0,6,0,13,0,yes,7,60000,3.912
+017-foil-dies,change,sugu,2,change,submitted,1.00,yes,0,0,1,1,13,0,no,13,48468,3.626
+017-foil-dies,change,typescript,2,build,submitted,1.00,yes,0,0,6,6,13,0,no,6,39400,2.585
+017-foil-dies,change,typescript,2,change,submitted,1.00,yes,0,0,1,1,25,0,no,6,9625,0.716
+017-foil-dies,change,rust,2,build,submitted,1.00,yes,0,0,6,6,13,0,no,8,52442,3.562
+017-foil-dies,change,rust,2,change,submitted,1.00,yes,0,0,1,1,25,0,no,7,12484,0.930
+017-foil-dies,change,python,2,build,submitted,1.00,yes,0,0,6,6,13,0,no,6,38938,2.576
+017-foil-dies,change,python,2,change,submitted,1.00,yes,0,0,1,1,25,0,no,7,11637,0.854
+003-spine-break,repair,python,2,build,submitted,1.00,yes,0,0,1,1,15,0,no,6,4642,0.338
+003-spine-break,repair,python,2,change,submitted,1.00,yes,0,0,1,1,18,0,no,7,9830,0.665
+003-spine-break,repair,rust,2,build,submitted,1.00,yes,0,0,1,1,15,0,no,4,6349,0.435
+003-spine-break,repair,rust,2,change,submitted,1.00,yes,0,0,1,1,18,0,no,4,7478,0.493
+003-spine-break,repair,sugu,2,build,submitted,1.00,yes,0,0,1,1,15,0,no,6,7944,0.638
+003-spine-break,repair,sugu,2,change,submitted,1.00,yes,0,0,1,1,18,0,no,13,17709,1.359
+003-spine-break,repair,typescript,2,build,submitted,1.00,yes,0,0,1,1,15,0,no,5,4621,0.337
+003-spine-break,repair,typescript,2,change,submitted,1.00,yes,0,0,1,1,18,0,no,7,8005,0.571
+013-errata-slips,repair,typescript,2,build,submitted,1.00,yes,0,0,1,1,13,0,no,5,5083,0.356
+013-errata-slips,repair,typescript,2,change,submitted,1.00,yes,0,0,1,1,16,0,no,4,6664,0.434
+013-errata-slips,repair,sugu,2,build,submitted,1.00,yes,0,0,1,1,13,0,no,5,6284,0.477
+013-errata-slips,repair,sugu,2,change,submitted,1.00,yes,0,0,1,1,16,0,no,6,8584,0.646
+013-errata-slips,repair,python,2,build,submitted,1.00,yes,0,0,1,1,13,0,no,4,4558,0.314
+013-errata-slips,repair,python,2,change,submitted,1.00,yes,0,0,1,1,16,0,no,4,4284,0.303
+013-errata-slips,repair,rust,2,build,submitted,1.00,yes,0,0,1,1,13,0,no,4,3344,0.242
+013-errata-slips,repair,rust,2,change,submitted,1.00,yes,0,0,1,1,16,0,no,5,5135,0.366
+018-tag-field,repair,sugu,2,build,out of tokens,1.00,yes,0,0,3,3,25,0,no,16,60000,4.669
+018-tag-field,repair,sugu,2,change,submitted,1.00,yes,0,0,2,2,47,0,no,17,51273,4.125
+018-tag-field,repair,python,2,build,submitted,1.00,yes,0,0,3,3,25,0,no,13,52425,3.893
+018-tag-field,repair,python,2,change,submitted,1.00,yes,0,0,2,2,47,0,no,8,32355,2.251
+018-tag-field,repair,typescript,2,build,submitted,1.00,yes,0,0,3,3,25,0,no,12,49041,3.564
+018-tag-field,repair,typescript,2,change,submitted,1.00,yes,0,0,2,2,47,0,no,12,29951,2.106
+018-tag-field,repair,rust,2,build,submitted,0.75,no,1,0,3,2,25,0,no,14,51327,3.800
+018-tag-field,repair,rust,2,change,submitted,1.00,yes,0,0,2,2,46,0,no,11,37197,2.664

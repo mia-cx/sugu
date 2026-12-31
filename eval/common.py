@@ -26,6 +26,7 @@ PRICES = {
     "claude-opus-5-6": (4.00, 0.20, 20.00),
 }
 MAX_REQUESTS = 300
+MEMORY = "2G"  # for one command with everything it starts
 TSC = ["/opt/node/bin/node", "/opt/typescript/lib/tsc.js", "--noEmit", "--strict", "--pretty", "false",
        "--target", "esnext", "--module", "nodenext", "--allowImportingTsExtensions", "--erasableSyntaxOnly"]
 
@@ -132,8 +133,10 @@ def build_tools():
 
 
 def sandbox(work, command, timeout):
-    """Return (exit status or None, stdout, stderr) of a command run without network or files."""
-    process = subprocess.Popen([str(EVAL / "sandbox.sh"), str(work), str(TOOLS), *command],
+    """Return (exit status or None, stdout, stderr) of a command run without network or files.
+    A process that takes too much memory is killed, and only that one."""
+    limit = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", f"MemoryMax={MEMORY}", "-p", "MemorySwapMax=0"]
+    process = subprocess.Popen([*limit, str(EVAL / "sandbox.sh"), str(work), str(TOOLS), *command],
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
                                start_new_session=True)
     try:

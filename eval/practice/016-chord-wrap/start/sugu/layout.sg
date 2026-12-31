@@ -1,0 +1,40 @@
+// Break lines of text between words.
+
+import std::text
+
+/// The number of code points.
+export fn length(source: String) -> Int {
+    return Array#len(&text#codePoints(source))
+}
+
+/// Return the rows for one line. `first` and `rest` are what the rows start with.
+export fn wrap(line: String, width: Int, first: String, rest: String) -> Array<String> {
+    let rows: Array<String> = []
+    let row = first
+    let empty = true
+    for word in &text#split(line, " ") {
+        if word == "" {
+            continue
+        }
+        if not empty and length(row) + 1 + length(word) > width {
+            Array#push(&mut rows, row)
+            row = rest
+            empty = true
+        }
+        if not empty {
+            row += " "
+        }
+        row += word
+        empty = false
+    }
+    Array#push(&mut rows, trimEnd(row))
+    return move rows
+}
+
+fn trimEnd(row: String) -> String {
+    let end = String#len(row)
+    while end > 0 and String#byteAt(row, end - 1) == 32 {
+        end -= 1
+    }
+    return String#slice(row, 0, end)
+}

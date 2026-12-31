@@ -154,8 +154,9 @@ searched, and scripts can list a folder, take paths apart and read JSON. HTTP be
 package. What comes next is decided by [real scripts](docs/research/real-scripts.md) and
 [agents' programs](https://github.com/mia-cx/sugu/issues/307) that had to work around a gap,
 not by what other languages have.
-The [comparison of whole programs](docs/eval-plan.md) needs a practice run next, to learn
-what a useful one costs.
+In the [practice comparison](docs/research/build-pilot.md#round-three) a complete program cost
+a small model 1.4 times as much in Sugu as in Rust, from only nine tasks. More public tasks
+come next.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.
 

@@ -1,20 +1,24 @@
 # Can we measure whether agents build better software with Sugu?
 
-**Method check for [#45](https://github.com/mia-cx/sugu/issues/45), December 31, 2026.** Yes, for what
-a change costs and what it breaks. Not yet for how complete the result is: Haiku 5.5 solves nearly
-everything we gave it. Two rounds in Sugu, Rust, TypeScript and Python cost $1.59.
+**Method check for [#45](https://github.com/mia-cx/sugu/issues/45), December 31, 2026.** Yes, but nine
+tasks are too few to say by how much. In the third round a complete program cost Haiku 5.5
+**1.40 times as much in Sugu as in Rust**. With other tasks of the same kind it could be anything
+from 0.97 to 2.37 times. Three rounds in Sugu, Rust, TypeScript and Python cost $4.05 at list price,
+plus an interrupted run.
 
 - **[Round one](#round-one)** built small and large programs from nothing. The money ran out in the
   middle, unevenly, and 22 of the 25 finished builds were complete.
 - **[Round two](#round-two)** ran one task in all four languages before the next. A large change and a
   large repair were solved in every language, and nothing that worked before was broken.
+- **[Round three](#round-three)** ran nine tasks twice. Sugu's agents never handed in a wrong program.
+  In six sessions they used up their tokens before they had written one.
 - **[The programs themselves](#speed-memory-and-compile-time)** were measured as well. After an edit,
   `sugu run` answers in 6 ms, and Rust needs 91 ms. Finished programs are about as fast as Rust's
   on small inputs, and slower on a large one.
 
-**This is no evidence that agents build better software in one language.** The tasks are public, and
-round two has one run for each task and language. It did give a
-[lead for Sugu's library](#a-lead-for-sugus-library).
+**This is no evidence that agents build better software in one language.** The tasks are public and
+few. The rounds did give a [lead for Sugu's library](#a-lead-for-sugus-library) and one for
+[how agents work with a language they don't know](#two-long-replies).
 
 ## Round one
 
@@ -96,6 +100,63 @@ runners. A plain search was as fast there and a third of the length. So the libr
 queue until a real program picks from thousands of items again and again
 ([#307](https://github.com/mia-cx/sugu/issues/307)).
 
+## Round three
+
+Nine tasks, one for each kind and size, ran twice in each language, as
+[planned](../eval-plan.md#what-to-spend-next). That makes 144 sessions, and all of them finished.
+
+| | Sugu | Rust | TypeScript | Python |
+| --- | ---: | ---: | ---: | ---: |
+| First attempts that meet every requirement, of 18 | 14 | 16 | 15 | 15 |
+| Still complete after the later change, too | 14 | 15 | 15 | 15 |
+| Cents for each complete first attempt, failures included | 3.00 | 2.14 | 2.19 | 2.04 |
+| Cents for a later change | 2.16 | 1.06 | 1.31 | 1.36 |
+
+No case that worked before a change failed after it.
+
+**What the rules decide: more public tasks first.** We wrote [the rules](../../eval/forecast.py) before
+the run. A blind run of 72 tasks should tell the ratio of 1.40 to within a factor of 1.15, so between
+1.22 and 1.61. In the simulation it lands between 1.21 and 1.64, which just misses that. Without task 008,
+or without 017, it would pass. So the answer still hangs on single tasks.
+
+### What fell short
+
+20 of the 144 sessions ended with an incomplete program. 16 of them had used up their 60,000 tokens.
+
+| Task | Language | What happened |
+| --- | --- | --- |
+| `008-print-room`, from nothing | Sugu four times, Python three times, TypeScript once | Out of tokens with no program, or an empty file |
+| `017-foil-dies`, a change | Sugu twice | Out of tokens, the old program unchanged. The next agent then did both changes |
+| `016-chord-wrap`, a change | Rust twice, TypeScript twice | Out of tokens, the old program unchanged |
+| | TypeScript twice, Python twice | One or two spaces too few around a chord in a pause |
+| `018-tag-field`, a repair | Rust twice | Accents and joined characters counted wrongly |
+
+### Two long replies
+
+In 11 of Sugu's 36 sessions, two or more replies had over 10,000 tokens each. In the 108 sessions of the
+other languages that never happened: 44 had one such reply and 64 had none. All six incomplete Sugu
+sessions had at least two.
+
+We can see the commands between replies, but not how agents spent those tokens. So this is a pattern
+without a known cause. Between the long replies, the agents mostly read the reference. They looked up JSON
+with mixed types, arrays inside arrays, `replace`, and how to check a program of several files. Our guide
+didn't say that last one. It does since [#340](https://github.com/mia-cx/sugu/pull/340).
+
+Where Sugu and Rust were both complete, a first attempt cost 1.25 times as much in Sugu (12 pairs), and
+a later change 2.12 times (14 pairs). A later change starts with a fresh agent that has to get to know
+Sugu again.
+
+### What we would change in the setup
+
+- The later change says that the folder holds a program. After five of the runs of `008` it held none.
+- In TypeScript, 9 commands started `npx`, which waits for a network until its 60 seconds are over. That
+  costs an agent time, but no tokens. Another 3 were long checks.
+- **Memory.** A first try broke off after six of the 18 blocks, because an agent's own Python script used up
+  the machine's memory. Now a command gets 2 GB. GPT-6.3 Astra decided to start all blocks again without
+  having seen a score. The [six blocks and one language of the seventh](build-pilot/runs-3-interrupted.csv)
+  aren't part of any number here. They cost $0.81. Our request counter shows another 64 requests, tests of
+  the setup included, that we have no price for.
+
 ## Speed, memory and compile time
 
 These programs are correct and exist already, so measuring them cost nothing. Four tasks have a
@@ -141,13 +202,11 @@ the four tasks. Behind it is the median of seven runs, or five for building, aft
 
 ## What comes next
 
-1. **Write down the assumptions for a full run:** the mix of tasks, how precise it must be, and what
-   it may cost. Neither round measured how much tasks differ from one another, so there is no honest
-   price yet.
-2. **Compare what a complete result and a later change cost.** With this model, completeness won't
-   separate the languages.
+1. **More public tasks,** as the rules say, picked by a rule and not by how anyone did on them.
+2. **Test one sentence** that asks agents to look up unfamiliar syntax and calls before they plan. That
+   tells us whether the order matters, not what a long reply holds.
 
-The blind set stays closed until then.
+The blind set and larger models wait until then.
 
 ## How it was measured
 
@@ -161,3 +220,10 @@ Sugu `7fda342`. A session had 40 replies, 60,000 tokens and 20 minutes, also for
 handed in once. It cost $0.60. In both rounds a single reply could have at most 16,000 tokens, which cut off every
 Sugu build of `008` twice. Now only the budget for the whole session counts.
 [One row for each session](build-pilot/runs-2.csv).
+
+**Round three** ran at commit [`9664ee4`](https://github.com/mia-cx/sugu/blob/9664ee4/eval/compare.py) with
+Sugu `0c0b929`. A session had 40 replies, 60,000 tokens and 20 minutes, with no separate limit for a
+single reply. It cost $2.46. The setup probe used 125 more input tokens than the counter predicted. Claude Opus 5.6 built the harness. GPT-6.3 Astra reviewed it before
+the run. Afterwards it graded all 144 programs again and got the same result for each of 4,496 cases,
+and it matched every request with the journal of costs.
+[One row for each session](build-pilot/runs-3.csv).

@@ -1,0 +1,140 @@
+// Locate the printer's slips against the unchanged page proof.
+
+import std::input
+import std::json
+import std::math
+import std::text
+
+move struct Bundle {
+    page: String
+    /// Each a quote, the notes to its left and right, and a replacement.
+    slips: Array<Array<String>>
+}
+
+struct Mark {
+    start: Int
+    end: Int
+    text: String
+}
+
+struct Ranked {
+    mark: Mark
+    sum: Int
+    smaller: Int
+}
+
+fn overlaps(mark: &Mark, other: &Mark) -> Bool {
+    return mark.start < other.end and other.start < mark.end
+}
+
+/// Count consecutive matching characters from the start.
+fn matching(left: String, right: String) -> Int {
+    let shorter = math#min(String#len(left), String#len(right))
+    for count in 0..shorter {
+        if String#byteAt(left, count) != String#byteAt(right, count) {
+            return count
+        }
+    }
+    return shorter
+}
+
+fn reversed(source: String) -> String {
+    let chars = text#codePoints(source)
+    Array#reverse(&mut chars)
+    return String#join(&chars, "")
+}
+
+fn score(page: String, mark: Mark, left: String, right: String) -> Ranked {
+    let before = matching(reversed(String#slice(page, 0, mark.start)), reversed(left))
+    let after = matching(String#slice(page, mark.end, String#len(page)), right)
+    return Ranked(mark: mark, sum: before + after, smaller: math#min(before, after))
+}
+
+fn matches(page: String, quote: String, replacement: String) -> Array<Mark> {
+    let found: Array<Mark> = []
+    let from = 0
+    while true {
+        let start = try text#findFrom(page, quote, from) else break
+        Array#push(
+            &mut found,
+            Mark(start: start, end: start + String#len(quote), text: replacement),
+        )
+        from = start + 1
+    }
+    return move found
+}
+
+fn isFree(mark: &Mark, accepted: &Array<Mark>) -> Bool {
+    for old in &accepted {
+        if overlaps(&mark, &old) {
+            return false
+        }
+    }
+    return true
+}
+
+fn locate(page: String, slip: &Array<String>, accepted: &Array<Mark>) -> Result<Mark, String> {
+    let quote = slip[0]
+    if quote == "" {
+        return Err("blank")
+    }
+    let candidates = matches(page, quote, slip[3])
+    if Array#len(&candidates) == 0 {
+        return Err("absent")
+    }
+    let ranked: Array<Ranked> = []
+    for mark in &candidates {
+        if isFree(&mark, &accepted) {
+            Array#push(&mut ranked, score(page, mark, slip[1], slip[2]))
+        }
+    }
+    if Array#len(&ranked) == 0 {
+        return Err("taken")
+    }
+    Array#sortBy(&mut ranked, by: .smaller, descending: true)
+    Array#sortBy(&mut ranked, by: .sum, descending: true)
+    let best = ranked[0]
+    if Array#len(&ranked) > 1 and ranked[1].sum == best.sum and ranked[1].smaller == best.smaller {
+        return Err("tie")
+    }
+    return Ok(best.mark)
+}
+
+/// Apply non-overlapping edits from left to right.
+fn printPage(page: String, accepted: &Array<Mark>) -> String {
+    let marks = Array#copy(&accepted)
+    Array#sortBy(&mut marks, by: .start)
+    let cursor = 0
+    let pieces: Array<String> = []
+    for mark in &marks {
+        Array#push(&mut pieces, String#slice(page, cursor, mark.start))
+        Array#push(&mut pieces, mark.text)
+        cursor = mark.end
+    }
+    Array#push(&mut pieces, String#slice(page, cursor, String#len(page)))
+    return String#join(&pieces, "")
+}
+
+/// Return the revised proof and one finding per slip, as JSON.
+fn solve(bundle: &Bundle) -> String {
+    let accepted: Array<Mark> = []
+    let findings: Array<String> = []
+    for slip in &bundle.slips {
+        match locate(bundle.page, &slip, &accepted) {
+            Ok(mark) => {
+                Array#push(&mut findings, String#fromInt(mark.start + 1))
+                Array#push(&mut accepted, mark)
+            }
+            Err(reason) => Array#push(&mut findings, json#quote(reason))
+        }
+    }
+    let page = json#quote(printPage(bundle.page, &accepted))
+    return "{\"page\":\(page),\"results\":[\(String#join(&findings, ","))]}"
+}
+
+fn main() -> Result<Nothing, String> {
+    let line = try input#line() else Err("no input")
+    let bundle: Bundle = try json#decode(line) else e => Err(e.reason)
+    print(solve(&bundle))
+    return Ok()
+}
