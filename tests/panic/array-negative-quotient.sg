@@ -1,0 +1,14 @@
+struct Row {
+    a: Int
+    b: Int
+}
+
+fn half(n: Int) -> Int {
+    return n / 2
+}
+
+fn main() {
+    let rows = [Row(a: 1, b: 2), Row(a: 3, b: 4)]
+    print(rows[half(3)].b)
+    print(rows[half(-2)].b)
+}
