@@ -137,12 +137,11 @@ const insert = (m, key, k, v, at) => {
     else grow(() => m.set(key, { k, v }), at);
 };
 const index = (xs, i, at) => i >= 0 && i < xs.length ? i : panic(INDEX, at);
-const get = (xs, i, at) => xs[index(xs, i, at)];
 const push = (xs, x, at) => { if (xs.length === 2147483647) panic(MEMORY, at); xs.push(x); };
 const remove = (xs, i, at) => xs.splice(index(xs, i, at), 1)[0];
 const swap = (xs, a, b, at) => {
     index(xs, a, at);
-    const held = get(xs, b, at);
+    const held = xs[index(xs, b, at)];
     xs[b] = xs[a];
     xs[a] = held;
 };
@@ -490,6 +489,12 @@ fn word(name: &str) -> String {
     name.chars().map(safe).collect()
 }
 
+/// An `Int`, checked in place. Engines stop inlining a function's calls after some number
+/// of them, so a call for each sum is slow in a loop. `| 0` also turns -0 into 0.
+fn whole(js: &str, at: &str) -> String {
+    format!("((t = {js}) | 0) === t ? t | 0 : panic(OVERFLOW, {at})")
+}
+
 fn literal(text: &str) -> String {
     let mut js = String::from("\"");
     for c in text.chars() {
@@ -521,7 +526,8 @@ impl Key {
         match self {
             Self::Whole => owner.into(),
             Self::Field(name) => format!("{owner}.{name}"),
-            Self::Index(i, at) => format!("get({owner}, {i}, {at})"),
+            // An array has no holes, and nothing outside of its indexes.
+            Self::Index(i, at) => format!("({owner}[{i}] ?? panic(INDEX, {at}))"),
         }
     }
 }
@@ -553,15 +559,13 @@ impl Body<'_> {
                 self.line(1, &format!("{0} = {{ v: {0} }};", self.name(id)));
             }
         }
-        let locals: Vec<_> = (count..self.f.locals.len())
-            .map(|id| match self.lent[id] {
-                true => format!("{} = {{ v: 0 }}", self.name(id)),
-                false => self.name(id),
-            })
-            .collect();
-        if !locals.is_empty() {
-            self.line(1, &format!("let {};", locals.join(", ")));
-        }
+        let locals = (count..self.f.locals.len()).map(|id| match self.lent[id] {
+            true => format!("{} = {{ v: 0 }}", self.name(id)),
+            false => self.name(id),
+        });
+        // `whole` keeps its unchecked number in `t`.
+        let locals: Vec<_> = std::iter::once("t".into()).chain(locals).collect();
+        self.line(1, &format!("let {};", locals.join(", ")));
         self.block(&self.f.body, 1)?;
         self.js.push_str("}\n");
         Ok(())
@@ -724,7 +728,7 @@ impl Body<'_> {
             }
             Rvalue::Neg { operand, span } => {
                 // Parentheses keep a negative constant from becoming `--`.
-                format!("int(-({}), {})", self.operand(*operand)?, self.at(*span))
+                whole(&format!("-({})", self.operand(*operand)?), &self.at(*span))
             }
             Rvalue::Binary { op, lhs, rhs, span } => {
                 let (mut a, mut b) = (self.operand(*lhs)?, self.operand(*rhs)?);
@@ -742,9 +746,9 @@ impl Body<'_> {
                     BinOp::Mul if float => format!("float({a} * {b}, {at})"),
                     BinOp::Div if float => format!("divide({a}, {b}, {at})"),
                     BinOp::Rem if float => format!("modulo({a}, {b}, {at})"),
-                    BinOp::Add => format!("int({a} + {b}, {at})"),
-                    BinOp::Sub => format!("int({a} - {b}, {at})"),
-                    BinOp::Mul => format!("int({a} * {b}, {at})"),
+                    BinOp::Add => whole(&format!("{a} + {b}"), &at),
+                    BinOp::Sub => whole(&format!("{a} - {b}"), &at),
+                    BinOp::Mul => whole(&format!("{a} * {b}"), &at),
                     BinOp::Div => format!("div({a}, {b}, {at})"),
                     BinOp::Rem => format!("rem({a}, {b}, {at})"),
                     BinOp::Lt => compare("<"),
