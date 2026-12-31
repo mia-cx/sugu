@@ -30,26 +30,35 @@ PACKAGE = 'Package {\n    name: "gen"\n    version: "0.1.0"\n    entry: "gen.mai
 TESTS, TESTS_PER_FILE = 1000, 50
 
 
-def run(command, cwd, env=None):
+def run(command, cwd, env=None, compare_with=None):
     """Runs one command. Returns seconds and the peak bytes of its largest process."""
-    with tempfile.TemporaryFile() as errors:
+    with tempfile.TemporaryFile() as log:
+        # A direct build also runs the program. Keep stdout for comparison
+        # after timing and let any compiler errors go straight to the terminal.
+        stdout, stderr = (log, None) if compare_with else (subprocess.DEVNULL, log)
         start = time.perf_counter()
-        child = subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.DEVNULL, stderr=errors)
+        child = subprocess.Popen(command, cwd=cwd, env=env, stdout=stdout, stderr=stderr)
         _, status, usage = os.wait4(child.pid, 0)
         seconds = time.perf_counter() - start
         child.returncode = os.waitstatus_to_exitcode(status)
         if child.returncode:
-            errors.seek(0)
-            sys.exit(f"{command} failed:\n{errors.read().decode()[-800:]}")
+            log.seek(0)
+            sys.exit(f"{command} failed:\n{log.read().decode()[-800:]}")
+        if compare_with:
+            log.seek(0)
+            actual = log.read()
+            expected = subprocess.check_output([compare_with])
+            if actual != expected:
+                sys.exit(f"{command} printed {actual!r}, release build printed {expected!r}")
     return seconds, usage.ru_maxrss * KB
 
 
-def repeat(command, cwd, env=None, before=lambda: None, runs=5, enough=6):
+def repeat(command, cwd, env=None, before=lambda: None, runs=5, enough=6, compare_with=None):
     """Median seconds and peak bytes. Stops after `enough` seconds, once it has two runs."""
     samples = []
     while len(samples) < runs and (len(samples) < 2 or sum(s for s, _ in samples) < enough):
         before()
-        samples.append(run(command, cwd, env))
+        samples.append(run(command, cwd, env, compare_with))
     return statistics.median(s for s, _ in samples), max(m for _, m in samples)
 
 
@@ -90,10 +99,23 @@ def measure_sugu(work):
     got = {"release compiler": Path(compiler).name}
     got["check"], check_memory = repeat(check, big, env, before=forget)
     _, emit_memory = repeat([SUGU, "emit", "c", "."], big)
-    got["memory"] = max(check_memory, emit_memory)
     got["release"], got["release memory"] = repeat(build(".", output), big, env, before=forget)
     got["answer"] = answer(output)
     got["release again"], _ = repeat(build(".", output), big, env)
+    direct = [SUGU, "direct", "."]
+    dev_env = env.copy()
+
+    def cold_direct():
+        # Leave the release objects alone. The edits reuse the last cold run's cache.
+        dev_env["XDG_CACHE_HOME"] = tempfile.mkdtemp(dir=work)
+
+    def edit_direct():
+        edit()
+        run(build(".", output), big, env)
+
+    got["dev"], dev_memory = repeat(direct, big, dev_env, before=cold_direct, compare_with=output)
+    got["dev edit"], edit_memory = repeat(direct, big, dev_env, before=edit_direct, compare_with=output)
+    got["memory"] = max(check_memory, emit_memory, dev_memory, edit_memory)
     run(check, big, env)
     got["check again"], _ = repeat(check, big, env)
     got["check edit"], _ = repeat(check, big, env, before=edit)
@@ -331,14 +353,14 @@ def main():
     print_table(sugu, blood)
     print(f"\nLoad average {load:.1f} before and {os.getloadavg()[0]:.1f} after, on {os.cpu_count()} processors. "
           f"Took {time.perf_counter() - started:.0f} s.")
-    print("Compiler memory isn't like for like yet: Sugu's is for checking and emitting C, Blood's for a development build.")
+    print("Sugu's development times include running the program. Blood's stop after building it.")
+    print("Compiler memory covers checking, emitting C and direct builds for Sugu, development builds for Blood.")
     if blood:
         ranges = [(name.lower(), *sugu[f"{name} range"]) for name, _, _ in SPEED]
         print("Sugu's time as a share of Blood's: " + ", ".join(
             f"{name} {low:.1%} to {high:.1%}" for name, low, high in ranges) + ".")
     print(f"Sugu checks the unchanged package in {seconds(sugu['check again'])}.")
     print(f"Sugu's release builds use {sugu['release compiler']}, and take {seconds(sugu['release again'])} when nothing changed. The largest compiler process took {size(sugu['release memory'])}.")
-    print("Sugu is unavailable where it has no development build yet.")
 
 
 if __name__ == "__main__":
