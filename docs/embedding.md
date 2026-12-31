@@ -38,6 +38,11 @@ Run `node examples/counter/build.mjs` from the repository root and open
 `target/counter.html` in a browser. Each click calls Sugu to add one. Sugu then
 calls the page to show the new number. The page works offline.
 
+For a slider that keeps its focus as you drag, run `node examples/strength/build.mjs`
+and open `target/strength.html`. [Sugu](../examples/strength/app/main.sg) chooses
+the strength and describes the controls. The [page](../examples/strength/dom.mjs)
+keeps the same elements by key and applies the changes once the view is complete.
+
 To get just the module that the [counter](../examples/counter/index.html) imports,
 run this from `examples/counter` with `sugu` on your path.
 
