@@ -130,6 +130,15 @@ impl Code {
         });
     }
 
+    /// Lets go of what a slot owns. An empty one needs no helper.
+    fn clear(&mut self, base: u8, slot: usize, kind: Kind) {
+        self.load(A, base, slot);
+        let empty = self.branch(Branch::Zero);
+        self.constant(0);
+        self.put(base, slot, kind, false);
+        self.patch(empty);
+    }
+
     // ARGS[1] points to the destination and ARGS[2] to the source.
     // Helpers can clobber both, so keep them in the idle outgoing area.
     fn transfer(&mut self, layout: &Layout, take: bool) {
@@ -369,8 +378,7 @@ impl Object {
         // slot is always safe to release, even before initialization.
         self.code.store(A, SP, STATUS);
         for (slot, kind) in owned {
-            self.code.constant(0);
-            self.code.put(SP, slot, kind, false);
+            self.code.clear(SP, slot, kind);
         }
         self.code.load(A, SP, STATUS);
         if fuel == Fuel::Entry {
@@ -839,8 +847,7 @@ impl<'p> Body<'_, 'p> {
         let layout = self.layouts.get(&self.f.locals[id].ty);
         for (i, &kind) in layout.words.iter().enumerate() {
             if kind != Kind::Word {
-                self.code.constant(0);
-                self.code.put(SP, self.locals[id] + i, kind, false);
+                self.code.clear(SP, self.locals[id] + i, kind);
             }
         }
     }

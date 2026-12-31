@@ -202,6 +202,39 @@ fn large_calls_run_out_of_stack_at_the_same_reborrow() {
 }
 
 #[test]
+fn a_function_that_never_repeats_still_counts_towards_the_stack() {
+    let path =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("once-{}.sg", std::process::id()));
+    let fill =
+        |count: usize| -> String { (0..count).map(|i| format!("let v{i} = {i}\n")).collect() };
+    // With 205 numbers, 9,991 calls of `down` leave room for one large function but not for three.
+    let source = format!(
+        "fn down(n: Int) {{\n{}if n == 0 {{ first() }} else {{ down(n - 1) }}\n}}\n\
+         fn first() {{\n{large}print(1)\nsecond()\n}}\n\
+         fn second() {{\n{large}print(2)\nthird()\n}}\n\
+         fn third() {{\n{large}print(3)\n}}\n\
+         fn main(args: Array<String>) {{\nif Array#len(&args) == 0 {{ down(9000) }} else {{ down(9990) }}\n}}\n",
+        fill(205),
+        large = fill(3900),
+    );
+    fs::write(&path, source).unwrap();
+    let run = |lane: &str, given: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sugu"));
+        command.arg(lane).arg(&path).args(given).output().unwrap()
+    };
+    let fits = run("direct", &[]);
+    let full = run("direct", &["x"]);
+    let expected = run("--interpret", &["x"]);
+    fs::remove_file(path).unwrap();
+    assert!(fits.status.success(), "{fits:?}");
+    assert_eq!(fits.stdout, b"1\n2\n3\n");
+    assert_eq!(full.stdout, b"1\n");
+    assert_eq!(full.status.code(), Some(101), "{full:?}");
+    assert!(String::from_utf8_lossy(&full.stderr).starts_with("panic: out of stack space\n"));
+    assert_eq!(full, expected);
+}
+
+#[test]
 fn temporary_texts_fit_across_statements_without_replacing_loop_state() {
     let path =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("temps-{}.sg", std::process::id()));

@@ -1457,7 +1457,7 @@ impl<'a> FnLower<'a> {
                         Self::discardable(&ty, expr.span)?;
                     }
                 }
-                // The parser lets only calls and `try` through, so this makes a struct or a map.
+                // The parser lets only calls and `try` through, so this constructs a value.
                 _ => {
                     self.operand(expr, out)?;
                     return Err(error(Code::UnusedValue, expr.span, crate::diag::ALONE));

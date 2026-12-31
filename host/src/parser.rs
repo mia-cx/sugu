@@ -1383,8 +1383,6 @@ impl Parser {
         error_at(code, self.span(), message)
     }
 
-    /// Reports the token at the cursor. An `Invalid` token reports the lexer's
-    /// error, since no rule can accept it.
     /// An operator at the start of a line is most often meant to continue the line before.
     fn no_expression(&self) -> Box<Diagnostic> {
         let mut error = self.unexpected("an expression");
@@ -1398,6 +1396,8 @@ impl Parser {
         error
     }
 
+    /// Reports the token at the cursor. An `Invalid` token reports the lexer's
+    /// error, since no rule can accept it.
     fn unexpected(&self, expected: &str) -> Box<Diagnostic> {
         let found = match self.peek() {
             Tok::Invalid(error) => return error.clone(),

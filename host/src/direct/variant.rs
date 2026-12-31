@@ -18,8 +18,7 @@ impl Body<'_, '_> {
         for (i, &kind) in layout.words.iter().enumerate().skip(1) {
             if !(start..start + width).contains(&i) {
                 self.pointer(B, dst);
-                self.code.constant(0);
-                self.code.put(B, i, kind, false);
+                self.code.clear(B, i, kind);
             }
         }
         if let Some(value) = value {

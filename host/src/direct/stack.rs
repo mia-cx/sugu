@@ -1,6 +1,7 @@
 //! Count the same bytes as the interpreter even though native frames are
 //! smaller. A forwarded reference still carries its path from the owner.
 use super::{MAX_PARAMS, Result, Runtime};
+use crate::gather::Gather;
 use crate::interp::{STACK, call_memory};
 use crate::ir::{Argument, Function, MAX_CALL_DEPTH, Mode, Step, Symbol};
 use std::collections::BTreeMap;
@@ -72,24 +73,18 @@ impl Stack {
     ) -> Result<Sizes> {
         let mut sizes = Sizes::new();
         let mut pending = vec![entry.clone()];
-        let mut largest = 0;
-        let mut deepest = 0;
-        let mut most_borrows = 0;
+        let mut functions = Vec::new();
         while let Some(symbol) = pending.pop() {
-            let functions = sizes.entry(symbol.module.clone()).or_default();
-            if functions.contains_key(&symbol.name) {
+            let module = sizes.entry(symbol.module.clone()).or_default();
+            if module.contains_key(&symbol.name) {
                 continue;
             }
             let f = summary(&symbol)?;
-            functions.insert(symbol.name, f.size);
-            largest = largest.max(f.size);
-            deepest = deepest.max(f.depth);
-            most_borrows = most_borrows.max(f.borrows);
-            pending.extend(f.callees);
+            module.insert(symbol.name.clone(), f.size);
+            pending.extend(f.callees.iter().cloned());
+            functions.push((symbol, f));
         }
-        // Even a reborrow can't be deeper than the type of its owner.
-        // Small programs only need the ordinary depth check.
-        if largest + deepest * most_borrows * size_of::<Step>() > STACK / MAX_CALL_DEPTH as usize {
+        if !always_fits(&functions) {
             self.frames.push(Frame {
                 used: sizes[&entry.module][&entry.name],
                 ..Frame::default()
@@ -107,6 +102,62 @@ impl Stack {
         self.sites.push((size, loans));
         id as u32
     }
+}
+
+/// Whether the depth check alone keeps every chain of calls within the stack.
+fn always_fits(functions: &[(Symbol, Summary)]) -> bool {
+    // Even a reborrow can't be deeper than the type of its owner.
+    let deepest = functions.iter().map(|(_, f)| f.depth).max().unwrap_or(0);
+    let bounds: Vec<_> = functions
+        .iter()
+        .map(|(_, f)| f.size + f.borrows * deepest * size_of::<Step>())
+        .collect();
+    let calls = MAX_CALL_DEPTH as usize;
+    if bounds.iter().all(|bound| bound * calls <= STACK) {
+        return true;
+    }
+    // A function outside every cycle can be active only once.
+    let repeats = repeating(functions);
+    let mut once = 0;
+    let mut largest = 0;
+    for (bound, repeats) in bounds.into_iter().zip(repeats) {
+        if repeats {
+            largest = largest.max(bound);
+        } else {
+            once += bound;
+        }
+    }
+    once + largest * calls <= STACK
+}
+
+/// Marks the functions on a cycle of calls. Those between two cycles count too.
+fn repeating(functions: &[(Symbol, Summary)]) -> Vec<bool> {
+    let ids: BTreeMap<_, _> = functions.iter().map(|(s, _)| s).zip(0..).gather();
+    let (mut callees, mut callers) = (vec![vec![]; ids.len()], vec![vec![]; ids.len()]);
+    for (caller, (_, f)) in functions.iter().enumerate() {
+        for callee in &f.callees {
+            callees[caller].push(ids[callee]);
+            callers[ids[callee]].push(caller);
+        }
+    }
+    let after = behind_cycle(&callees, &callers);
+    let before = behind_cycle(&callers, &callees);
+    after.into_iter().zip(before).map(|(a, b)| a && b).collect()
+}
+
+/// Marks what a cycle leads to, itself included, by removing whatever nothing leads to.
+fn behind_cycle(next: &[Vec<usize>], previous: &[Vec<usize>]) -> Vec<bool> {
+    let mut left: Vec<_> = previous.iter().map(Vec::len).collect();
+    let mut remove: Vec<_> = (0..left.len()).filter(|&i| left[i] == 0).collect();
+    while let Some(i) = remove.pop() {
+        for &j in &next[i] {
+            left[j] -= 1;
+            if left[j] == 0 {
+                remove.push(j);
+            }
+        }
+    }
+    left.into_iter().map(|left| left > 0).collect()
 }
 
 // The remaining depth indexes the caller, so returning needs no helper.
