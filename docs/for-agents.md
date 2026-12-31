@@ -1,6 +1,6 @@
 # Writing Sugu
 
-Save as `app.sg`. Run `sugu check app.sg`, `sugu test app.sg`, then `sugu app.sg`.
+Save this example as `main.sg`. Run `sugu check main.sg`, `sugu test main.sg`, then `sugu main.sg`.
 
 ```sugu
 fn halfPrice(prices: &Array<Int>) -> Array<Int> {
