@@ -63,11 +63,14 @@ and how to choose between two words when `if` gives no value.
 
 ## Two more tests
 
-Both rules were fixed before the runs too, and neither was met, so nothing changes.
-[One row for each of the 260 runs](guide-length/later-runs.csv), for 25 cents.
+Both rules were fixed before the runs too, and neither was met, so nothing changes. Each task counts
+equally, however many runs it had. [One row for each of the 260 runs](guide-length/later-runs.csv),
+for 25 cents.
 
-**Low instead of medium effort** is cheaper, but had more scripts refused or wrong, five against
-three of 25. Rust gets cheaper by about as much, so Sugu stays at 1.4 times its price.
+**Low instead of medium effort.** The rule: cheaper over all tasks together in Sugu, with no more
+answers refused or wrong. It is cheaper, but the compiler refused four scripts instead of two. At each
+effort one more script of 25 failed at the end, because its command wasn't a plain `sugu` command. All
+changes were right the first time. Rust gets cheaper by about as much, so Sugu stays at 1.4 times its price.
 
 | Price per 1,000 correct answers, fixed part cached | Low | Medium |
 | --- | ---: | ---: |
@@ -76,25 +79,29 @@ three of 25. Rust gets cheaper by about as much, so Sugu stays at 1.4 times its 
 | Five scripts in Sugu | $1.61 | $1.78 |
 
 **One more example in the guide,** by GPT-6.3 Astra, of a `main` that turns a missing line and a
-wrong number into its own errors. In `report-errors`, which it was meant for, 20 runs each cost 8%
-less. The middle 95% of resampled ratios are 0.85 to 0.98. All ten jobs together cost $1.20 instead
-of $1.18, with four answers refused instead of two.
+wrong number into its own errors. The rule: `report-errors`, which it was meant for, gets cheaper in
+20 runs each, with the middle 95% of resampled ratios below 1, and all ten tasks together get no
+dearer and have no more answers refused or wrong. The first half holds: 8% cheaper, with ratios from
+0.85 to 0.98. The second doesn't: $1.20 instead of $1.18, and four answers refused instead of two.
 
 ## What the compiler refused
 
-In 486 answers of that day to these jobs, with any of the guides, the compiler refused 33 times:
+All 486 answers in Sugu that day, to changes and scripts with the compilers from `f0ff3c7` on, in 17
+sets of runs. [One row for each refusal](guide-length/refusals.csv).
 
-| Times | Refused | Example |
-| ---: | --- | --- |
-| 10 | a loop over a call without `&` | `for line in text#lines(s)` |
-| 5 | a module without its import | `input#line()` |
-| 4 | `match` as a value | `let text = match files#read(name) {` |
-| 4 | a copy of an array | |
-| 4 | `_` as the name of a payload | `Err(_) =>` |
-| 6 | something else | |
+| Refused | Shipped guide, 276 answers | Drafts, 210 answers |
+| --- | ---: | ---: |
+| A loop over a call without `&`, as in `for line in text#lines(s)` | 1 | 9 |
+| A module without its import | 1 | 4 |
+| `match` as a value, as in `let text = match files#read(name) {` | 3 | 1 |
+| A copy of an array | 0 | 4 |
+| `_` as the name of a payload, as in `Err(_) =>` | 1 | 3 |
+| Something else | 6 | 1 |
 
-A guide can't rule these out, because the shipped one covers the first four. Each costs another
-request, and in a script often the whole program again.
+With the shipped guide the compiler refused 12 times, about once in 23 answers. The drafts were
+refused 22 times, about once in ten. Most of those left out the rule or the example that the
+answer then missed. So the shipped guide prevents most of these mistakes, and nothing stands out in
+what is left except `match` as a value.
 
 ## How the test was kept fair
 
