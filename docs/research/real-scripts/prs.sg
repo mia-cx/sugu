@@ -34,12 +34,8 @@ fn report(pr: &Pull) -> Result<Bool, String> {
     // A check that ran again is in the list twice.
     let newest: Map<String, Check> = Map()
     for check in &pr.statusCheckRollup {
-        let name = ""
-        if let Some(value) = check.name {
-            name = value
-        } else {
-            name = try check.context else Err("#\(pr.number): check needs name or context")
-        }
+        let name = check.name ??
+            try check.context else Err("#\(pr.number): check needs name or context")
         if let Some(earlier) = Map#get(&newest, name) {
             if check.startedAt < earlier.startedAt {
                 continue

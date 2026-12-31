@@ -68,7 +68,8 @@ test "round down" {
   Reach `expect(actual, expected)` in each test. Write out the expected value.
 - Change the failure with `let s = try files#read(path) else e => Err("\(path): \(e)")`,
   `else Err("missing")` or `else None`. In loops use `else continue` or `else break`.
-- Use `if let Some(x) = opt { ... }` or cover both cases in `match`.
+- `opt ?? 0` replaces `None`. `try opt else return x` leaves with `x`. Otherwise use
+  `if let Some(x) = opt { ... }` or cover both cases in `match`.
   For `Result<Nothing, E>`, write `return Ok()` and match with `Ok =>` and `Err(e) =>`.
   For move-only payloads use `try move r`, `match move r` or read with `match &r`.
 
