@@ -143,15 +143,18 @@ def main():
     if args.report:
         return report(args.report)
     if args.self_test:
+        failed = False
         for task in TASKS:
             said = judge(args.version, task, (task / "command").read_text().strip(), (task / "solution.sg").read_text())
             empty = judge(args.version, task, "sugu main.sg", "fn main() {}\n")
             print(task.name, said or "ok", "" if empty else "BUT AN EMPTY SCRIPT PASSES")
-        return
+            failed |= bool(said) or not empty
+        raise SystemExit(failed)
     guides = dict(pair.split("=", 1) for pair in args.guides.split(","))
     guides = {name: pathlib.Path(path).read_text() for name, path in guides.items()}
     common.MAX_REQUESTS = args.max_requests
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    RESULTS.mkdir(exist_ok=True)
     out = RESULTS / f"scripts-{stamp}-{args.model}.jsonl"
     jobs = [(task, arm, guide, trial) for task in TASKS if task.name in args.tasks.split(',') for arm, guide in guides.items() for trial in range(1, args.trials + 1)]
     random.Random(stamp).shuffle(jobs)
