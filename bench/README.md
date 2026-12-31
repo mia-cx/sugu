@@ -26,10 +26,18 @@ a half on Linux amd64, and needs Python, Cargo, GCC and curl.
   comes and goes. The lines below the table give the range.
 - Each speed program prints an answer that was worked out separately. A wrong
   answer stops the benchmark.
-- Sugu checks and builds use a private cache. A full check or build starts
-  with that cache empty. Before timing an edit, the benchmark also measures
-  a check or build with no changes. Release builds use Clang when available.
+- Each full check or build starts with an empty private cache. For an edit,
+  the benchmark changes one constant and keeps the previous build's cache.
+  Release builds use Clang when available.
+- Development times include running the program in Sugu. `sugu direct .`
+  requires machine code, so falling back to the interpreter would fail the
+  benchmark. Every result must match the release executable for the same
+  source. Building and running that executable happens outside the timer.
+  Blood's development times end when the build finishes.
 - It doesn't run in CI, where timings vary too much.
+
+See the [stage 2 measurements](../docs/research/stage-2-direct.md) for the
+results and a breakdown of the compiler's size.
 
 ## Maps
 
