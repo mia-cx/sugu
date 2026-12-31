@@ -101,15 +101,11 @@ class Case:
         if self.arm == "sugu-guide":
             status, out, err = self.sugu({}, "guide")
             assert status == 0, err
-            lines, own = [out.strip()], ""
+            lines = [out.strip()]
         elif self.arm == "sugu-short":
-            lines, own = [common.reference("short").strip()], ""
+            lines = [common.reference("short").strip()]
         else:
-            lines, own = [], common.reference("today")
-        for line in own.splitlines():
-            only = re.match(r"([abc]+)\|", line)
-            if not only or MARKS[self.version] in only[1]:
-                lines.append(line[only.end():] if only else line)
+            lines = common.versioned(MARKS[self.version])
         imported = re.findall(r"(?m)^import std::(\w+)", self.files.get(self.path, ""))
         for module in sorted({*imported, *self.meta.get("std", [])}):
             status, out, err = self.sugu({}, "interface", "--no-docs", f"std::{module}")

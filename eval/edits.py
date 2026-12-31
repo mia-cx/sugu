@@ -333,7 +333,7 @@ def system(lang, refs, variant):
         with Work({}) as work:
             status, library, err = sandbox(work, [COMPILER, "interface", "std"], 20)
         assert status == 0, err
-        return text + "\n" + common.reference("today") + library
+        return text + "\n" + "\n".join(common.versioned("c")) + "\n" + library
     parts = {"short": ("core", "modules"), "tiny": ("tiny",)}[refs]
     full = common.reference(*parts)
     return text + "\n" + (variant.reference(full) if refs == "short" else full)

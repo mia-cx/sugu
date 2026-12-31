@@ -164,5 +164,15 @@ def extract(reply):
     return blocks[0] if blocks else reply
 
 
+def versioned(mark):
+    """`today.md` for one version: the lines without a mark before `|`, and those with its own."""
+    lines = []
+    for line in reference("today").splitlines():
+        only = re.match(r"([abc]+)\|", line)
+        if not only or mark in only[1]:
+            lines.append(line[only.end():] if only else line)
+    return lines
+
+
 def reference(*parts):
     return "".join((EVAL / "reference" / f"{p}.md").read_text() for p in parts)
