@@ -47,11 +47,39 @@ direct builds. Blood's is for a development build. The separate C compiler
 peaked at 102.4 MiB. Across 40 pairs, Sugu was faster at error diffusion.
 The ranges for calls and prime counting included a tie.
 
-**The edited release build is borderline.** It took 354 and 359 ms in
-the two comparisons, then 362 and 350 ms with `--sugu`. One run exceeded
-the 360 ms limit. With no change it took 89–100 ms. Next, time Clang on the
-changed module separately from the cache lookup and link on a quiet machine.
 Apple silicon still needs its own measurements.
+
+## Where an edited release build spends its time
+
+**The comparison with Blood is mixed.** After a one-line edit, Sugu took
+354 ms against Blood's 339 ms in the first run and 359 ms against 418 ms
+in the second. With `--sugu` it took 362 and 350 ms. A fifth run took
+363 ms. Two runs missed the 360 ms limit by 2 and 3 ms. With no change,
+the first four runs took 89–100 ms. We keep the limit and will measure
+both compilers together when judging it.
+
+At `65fe2fd` we timed 36 more edits to `m25.sg` on heph. We built each edit
+twice, once normally and once with a timer around each invocation of Clang.
+The builds used separate warm caches and took turns going first. The answers
+matched for every edit. The table gives medians in ms for
+each set of 12 edits. Load is the one-minute average at the start and end.
+
+| Load | Normal build | With timers | Before Clang | Toolchain queries | Rest of compilation | Link | Other |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 19.8 → 17.2 | 397 | 398 | 10 | 40 | 297 | 49 | 4 |
+| 11.0 → 9.6 | 361 | 366 | 9 | 36 | 273 | 46 | 3 |
+| 6.1 → 5.6 | 374 | 370 | 9 | 36 | 276 | 46 | 3 |
+
+The normal builds missed by 1 and 14 ms in the two lighter sets and by
+37 ms in the busiest. The last five columns split the build with timers.
+Clang starts while Sugu checks which compiler and headers it has, so we
+count that overlap once, under queries. Other time falls between compiling
+and linking and after the link. Medians needn't add up to the total.
+
+**Compiling one changed module takes most of the time.** Clang recompiles
+all 50 functions in it. Compiling just that generated C with the same flags
+produced a byte-for-byte match for the cached object. The median of nine
+runs was 285 ms. We'll leave the build unchanged for now.
 
 ## What fits beside the generator
 
