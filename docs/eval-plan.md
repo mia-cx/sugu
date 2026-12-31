@@ -141,9 +141,14 @@ Use the [round three rules](#what-to-spend-next) for the 95% intervals, the fact
 - For the forecast, draw eight families per cell with replacement. Pick one trial at
   random per draw, keeping all four languages together. Quote the mean and 95th percentile
   of spend across both stages, and what concurrent requests can reserve.
-- Repeat the forecast drawing from one pool, where every family is equally likely as in
-  round three. Publish this check on sensitivity to the mix. Only the first forecast
-  decides whether to run. Use 10,000 draws and seed 45 throughout.
+- Repeat both calculations drawing from one pool, where every family is equally likely
+  as in round three. Use 10,000 draws and seed 45 throughout.
+
+With just two or three families in a cell, drawing inside it understates how much
+families vary. Pooling lets the mix vary more than it will in the real run. **Require
+both methods to agree** before running or stopping. Each uses its own observed ratio,
+completion rates and intervals. Require the same decision after leaving out any one
+family. Otherwise get more public data.
 
 ### Does looking things up first help?
 
@@ -154,6 +159,7 @@ the same starting folder in a fresh session. Change only the start of the user m
 
 Run the pair in Sugu's slot, in an order drawn separately with seed 45 in task number
 order. Use the same cache policy for both. They can share the tools and guide prefix.
+The extra sentence goes first nine times. Report each arm's mean spend by position.
 Only the ordinary attempt gets a later change or enters the language comparison.
 
 Give each pair equal weight. Count **all** first-attempt spend in each arm, including
@@ -170,10 +176,15 @@ A drop in long replies can't tell us what the agent was thinking.
 
 48 blocks plus 15 extra attempts make 399 sessions. Expect about $6.90 at list price,
 stop at $10 including the setup probe, and allow 16,000 requests above the model's
-existing ledger count. A budget shortfall or an unknown request cost stops the decision.
-After an interruption, `compare.py --resume FILE` checks the same setup, carries forward
-whole blocks and charges all previous attempts and outstanding reservations. Keep the
-interrupted file. Give only the newest file to `forecast.py`.
+existing ledger count. A budget shortfall stops the decision.
+
+Time spent on rejected requests and retry delays doesn't count against the agent. Allow up
+to eight tries per reply and five minutes of retry time per session. A lost reply might
+have cost money. Charge its full reservation, interrupt the whole block and start no
+new block. Do the same for an exhausted retry allowance. After an interruption,
+`compare.py --resume FILE` checks the setup, carries forward whole blocks and charges
+all previous attempts and outstanding reservations. Repeat the interrupted block in all
+four languages. Keep the interrupted file. Give only the newest file to `forecast.py`.
 
 ## What to spend next
 

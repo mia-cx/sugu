@@ -13,6 +13,36 @@ import compare
 
 
 class Comparison(unittest.TestCase):
+    def test_gateway_delay_does_not_spend_agent_time(self):
+        body = {"model": "claude-haiku-5-5", "max_tokens": 2000}
+        now = 0
+
+        def wait(seconds):
+            nonlocal now
+            now += seconds
+
+        def busy_then_ok(*args, **kwargs):
+            wait(4)
+            if now == 4:
+                raise compare.common.Refused(503, "busy")
+            return {"usage": {"input_tokens": 10, "output_tokens": 4}}
+
+        with patch.object(compare.common, "spend"), patch.object(compare.time, "monotonic", lambda: now), \
+                patch.object(compare.time, "sleep", wait), patch.object(compare.common, "api", busy_then_ok):
+            clock = compare.Clock(6)
+            _, usage = compare.reply(body, compare.Purse(1), [], 0, clock)
+            self.assertEqual(clock.left(), 2)
+            self.assertEqual(usage["failed_tries"], 1)
+
+    def test_lost_reply_keeps_its_reservation_and_invalidates_the_block(self):
+        purse, lost = compare.Purse(1), []
+        with patch.object(compare.common, "spend"), patch.object(compare.common, "api", side_effect=TimeoutError):
+            with self.assertRaises(TimeoutError):
+                compare.reply({"model": "claude-haiku-5-5", "max_tokens": 2000}, purse, lost, 0, compare.Clock(6))
+        self.assertEqual(len(lost), 1)
+        self.assertAlmostEqual(purse.left, 1 - lost[0])
+        self.assertFalse(compare.whole({"change": {"end": "out of time", "lost": lost}}))
+
     def test_pair_and_resume(self):
         prompts = []
 

@@ -162,14 +162,22 @@ def judge(families, draws=DRAWS, pooled=False):
     return "run", numbers
 
 
+def both(families, draws):
+    """A narrow interval within small cells alone can't justify using the blind tasks."""
+    grouped, numbers = judge(families, draws)
+    pooled, numbers["pooled"] = judge(families, draws, pooled=True)
+    if grouped != pooled:
+        return f"more: within cells ({grouped}), pooled ({pooled})", numbers
+    return grouped, numbers
+
+
 def decide(families, wrong=(), draws=DRAWS):
     """The decision, which needs the whole plan and must not depend on one family alone."""
     if wrong:
         return "more: " + "; ".join(wrong), None
-    decision, numbers = judge(families, draws)
-    numbers["pooled"] = judge(families, draws, pooled=True)[1]
+    decision, numbers = both(families, draws)
     if decision in ("run", "stop"):
-        other = {name: judge({n: b for n, b in families.items() if n != name}, draws)[0] for name in families}
+        other = {name: both({n: b for n, b in families.items() if n != name}, draws)[0] for name in families}
         changed = [f"{name} ({what})" for name, what in other.items() if what != decision]
         if changed:
             return f"more: `{decision}` depends on " + ", ".join(changed), numbers
@@ -194,7 +202,8 @@ def self_test():
         assert got.startswith(want), (want, got, numbers)
     # Only the two large new tasks cost extra. Equal cells give them 1/9, pooling gives 2/24.
     uneven = {name: [block(10 if cell == ("new", "large") else 1, 1)] * 2 for name, cell in CELLS.items()}
-    _, estimate = decide(uneven, draws=200)
+    choice, estimate = decide(uneven, draws=200)
+    assert choice.startswith("more: within cells (run), pooled (more:"), choice
     assert estimate["ratio"] == 2 and estimate["interval"] == estimate["forecast"] == (2, 2)
     assert estimate["pooled"]["ratio"] == 1.75 and estimate["pooled"]["forecast"] != (2, 2)
     assert middle([None] + [1] * 9999) is None
@@ -246,11 +255,11 @@ def main():
     if n:
         span = lambda pair: f"{pair[0]:.2f} to {pair[1]:.2f}" if pair else "undefined"
         held = len(LANGS) * compare.dearest_request("claude-haiku-5-5", compare.LONGEST_PROMPT, compare.OUTPUT_TOKENS)
-        print("Complete first attempts: " + ", ".join(f"{lang} {part:.0%}" for lang, part in n["complete"].items()))
-        print(f"Sugu's cost per complete result divided by Rust's: {n['ratio'] and round(n['ratio'], 2)}, middle 95%: {span(n['interval'])}")
-        print(f"With {FAMILIES} families: {span(n['forecast'])}")
-        print(f"With all families pooled for comparison: {span(n['pooled']['forecast'])}")
-        print(f"Spent on them at list price: ${n['mean']:.2f} on average, ${n['p95']:.2f} or less in 95% of the runs. On top, one block of requests can set aside ${held:.2f} at the very most")
+        for label, study in (("Within cells", n), ("Pooled", n["pooled"])):
+            print(f"{label}, complete first attempts: " + ", ".join(f"{lang} {part:.1%}" for lang, part in study["complete"].items()))
+            print(f"Sugu's cost per complete result divided by Rust's: {study['ratio'] and round(study['ratio'], 3)}, middle 95%: {span(study['interval'])}")
+            print(f"With {FAMILIES} families: {span(study['forecast'])}")
+        print(f"Balanced run at list price: ${n['mean']:.2f} on average, ${n['p95']:.2f} or less in 95% of the runs. On top, one block of requests can set aside ${held:.2f} at the very most")
     print(f"Decision: {decision}")
     if not wrong:
         outcome, arms = experiment(pairs)

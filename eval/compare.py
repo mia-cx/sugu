@@ -68,6 +68,7 @@ LANGS = ("sugu", "rust", "typescript", "python")
 REQUESTS, OUTPUT_TOKENS, SECONDS = 40, 60_000, 1200
 LONGEST_PROMPT = 1_000_000  # what the model accepts
 COMMAND_SECONDS, SHOWN = 60, 8000
+TRIES, RETRY_SECONDS = 8, 300
 
 SYSTEM = """You build a program in {name}. Work in the current folder with the `bash` tool. There is no network. Only the current folder is kept between commands, and `/tmp` is empty each time.
 
@@ -243,10 +244,11 @@ class Late(Exception):
 
 
 class Clock:
-    """The time an agent has. Waiting for money that others hold doesn't count."""
+    """Time at work, excluding failed requests, backoff and waits for other agents' reservations."""
 
     def __init__(self, seconds):
         self.start, self.seconds, self.paused = time.monotonic(), seconds, 0
+        self.failures, self.retry_seconds = 0, 0
 
     def used(self):
         return time.monotonic() - self.start - self.paused
@@ -257,7 +259,7 @@ class Clock:
 
 def reply(body, purse, lost, written, clock):
     """One answer and its usage. `lost` gets what a request may have cost whose answer never came."""
-    for attempt in range(8):
+    for attempt in range(TRIES):
         if clock.left() <= 0:
             raise Late
         reserved, waited = purse.reserve(body, written)
@@ -265,33 +267,37 @@ def reply(body, purse, lost, written, clock):
         if clock.left() <= 0:
             purse.settle(reserved, 0)
             raise Late
+        start = time.monotonic()
         try:
             common.spend(body["model"])
             response = common.api("messages", body, attempts=1, timeout=max(1, min(600, clock.left())))
         except common.Refused as error:
             purse.settle(reserved, 0)
-            if clock.left() <= 0:
-                raise Late from None
-            if error.code not in common.BUSY or attempt == 7:
+            clock.failures += 1
+            delay = 2**attempt
+            waiting = clock.retry_seconds + (time.monotonic() - start) + delay
+            if error.code not in common.BUSY or attempt + 1 == TRIES or waiting > RETRY_SECONDS:
                 raise
+            time.sleep(delay)
         except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, ValueError):
+            # The provider might have billed this request. A new block must start from scratch.
+            clock.failures += 1
             lost.append(reserved)
             purse.settle(reserved, reserved)
-            if clock.left() <= 0:
-                raise Late from None
-            if attempt == 7:
-                raise
+            raise
         except BaseException:
             purse.settle(reserved, 0)
             raise
         else:
             u = response["usage"]
-            usage = {"input": u["input_tokens"], "cache_write": u.get("cache_creation_input_tokens") or 0,
+            usage = {"failed_tries": attempt, "input": u["input_tokens"], "cache_write": u.get("cache_creation_input_tokens") or 0,
                      "cache_read": u.get("cache_read_input_tokens") or 0, "output": u["output_tokens"]}
             usage["cost"] = cost_of(body["model"], usage)
             purse.settle(reserved, usage["cost"])
             return response, usage
-        time.sleep(max(0, min(2**attempt, clock.left())))
+        elapsed = time.monotonic() - start
+        clock.paused += elapsed
+        clock.retry_seconds += elapsed
 
 
 def system(task, lang, version, exists):
@@ -379,7 +385,8 @@ def session(task, lang, args, purse, files, request, exists):
                 break
             talk.append({"role": "user", "content": results or "Go on, and call `submit` when you are done."})
         left = snapshot(work)
-    return {"files": left, "requests": requests, "commands": commands, "lost": lost, "end": end, "seconds": round(clock.used(), 1)}
+    return {"files": left, "requests": requests, "commands": commands, "lost": lost, "end": end,
+            "seconds": round(clock.used(), 1), "failed_tries": clock.failures, "retry_seconds": round(clock.retry_seconds, 3)}
 
 
 def python_program(folder, task):
@@ -439,7 +446,7 @@ def added(args, purse):
     lost = []
     response, usage = reply(body | {"max_tokens": 2000, "output_config": {"effort": args.effort}, "cache_control": {"type": "ephemeral"}}, purse, lost, 0, Clock(300))
     return {"counted": counted, "used": usage["input"] + usage["cache_write"] + usage["cache_read"],
-            "cost": usage["cost"], "model": response.get("model"), "lost": lost}
+            "cost": usage["cost"], "model": response.get("model"), "failed_tries": usage["failed_tries"], "lost": lost}
 
 
 def setup(args, tasks):
@@ -575,7 +582,7 @@ def table(head, rows):
 
 def whole(record):
     """A session limit still counts. A stopped request or a missing follow-up doesn't."""
-    return "change" in record and not any(s["end"].startswith("stopped") for s in stages(record))
+    return "change" in record and not any(s["lost"] or s["end"].startswith("stopped") for s in stages(record))
 
 
 def full_blocks(records, langs):
@@ -727,14 +734,18 @@ def main():
                     continue
                 block = f"{task.name} #{trial}"
                 before = purse.left
+                complete = True
                 with concurrent.futures.ThreadPoolExecutor(len(langs)) as pool:
                     for record in pool.map(lambda lang: judge(attempt(task, lang, trial, args, purse)), shuffled):
                         file.write(json.dumps(record) + "\n")
                         file.flush()
+                        complete &= whole(record)
                         dearest = max(dearest, spent(record))
                         first = record.get("build") or record["lookup"]
                         print(f"{block} {record['lang']}: {first['result']['score']:.0%} {first['end']}, ${spent(record):.3f}", flush=True)
                 print(f"{block} took ${before - purse.left:.3f}", flush=True)
+                if not complete:
+                    raise SystemExit(f"Interrupted at {block}. Resume with --resume {out}")
     print(f"Wrote {out}. At most ${args.max_dollars - purse.left:.2f} spent.")
 
 
