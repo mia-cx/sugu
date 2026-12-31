@@ -3,7 +3,7 @@ static size_t sugu_input_at, sugu_input_len;
 static bool sugu_input_ended;
 
 /* Gives false at the end of the input. */
-static bool sugu_read_line(sugu_str *text, int line, int col) {
+static bool sugu_read_input(sugu_str *text, bool all, int line, int col) {
     unsigned char *held = NULL, *from = NULL;
     size_t len = 0;
     bool ended = false;
@@ -22,7 +22,7 @@ static bool sugu_read_line(sugu_str *text, int line, int col) {
         }
         unsigned char *part = sugu_input + sugu_input_at;
         size_t rest = sugu_input_len - sugu_input_at;
-        unsigned char *end = __builtin_memchr(part, '\n', rest);
+        unsigned char *end = all ? NULL : __builtin_memchr(part, '\n', rest);
         size_t size = end ? (size_t)(end - part) : rest;
         sugu_input_at += size + (end != NULL);
         ended = end != NULL;
@@ -31,9 +31,8 @@ static bool sugu_read_line(sugu_str *text, int line, int col) {
             len = size;
             break;
         }
-        /* The line goes on in the next part of the input. */
         /* A carriage return at the end may still belong to the line end. */
-        bool pending = size ? part[size - 1] == '\r' : len && held[len - 1] == '\r';
+        bool pending = !all && (size ? part[size - 1] == '\r' : len && held[len - 1] == '\r');
         if (len + size > (size_t)INT32_MAX + pending) sugu_panic(SUGU_MEMORY, line, col);
         unsigned char *more = realloc(held, len + size + 1);
         if (!more) sugu_panic(SUGU_MEMORY, line, col);

@@ -388,7 +388,7 @@ impl Checker<'_> {
                 Ok(Ty::Variant(Variants::result(Some(Ty::Int), Ty::Int).into()))
             }
             Rvalue::ProgramText { .. } => Ok(Ty::String),
-            Rvalue::ReadLine(_) => Ok(Ty::Variant(Variants::option(Ty::String).into())),
+            Rvalue::ReadInput { .. } => Ok(Ty::Variant(Variants::option(Ty::String).into())),
             Rvalue::EmptyArray(item, _) => Ok(Ty::Array(item.clone().into())),
             Rvalue::Len(place) => match self.place(place)? {
                 Ty::Array(_) | Ty::Map(_) => Ok(Ty::Int),

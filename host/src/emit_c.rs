@@ -239,9 +239,9 @@ static inline {written} sugu_write_file(sugu_str name, sugu_str text, bool overw
     }
     if reads {
         c.push_str(
-            "static inline sugu_option_sugu_str sugu_next_line(int line, int col) {
+            "static inline sugu_option_sugu_str sugu_next_input(bool all, int line, int col) {
     sugu_option_sugu_str next = {0};
-    next.tag = !sugu_read_line(&next.f0, line, col);
+    next.tag = !sugu_read_input(&next.f0, all, line, col);
     return next;
 }
 ",
@@ -499,7 +499,7 @@ fn reads(stmts: &[Stmt]) -> Services {
     };
     let each = stmts.iter().map(|stmt| match stmt {
         Stmt::Assign {
-            value: Rvalue::ReadLine(_),
+            value: Rvalue::ReadInput { .. },
             ..
         } => Services::INPUT,
         Stmt::Assign {
@@ -1450,9 +1450,9 @@ impl Emitter<'_> {
                 self.operand(*name),
                 self.operand(*text)
             ),
-            Rvalue::ReadLine(span) => {
+            Rvalue::ReadInput { all, span } => {
                 let at = span.at(self.function.origin);
-                format!("sugu_next_line({}, {})", at.line, at.col)
+                format!("sugu_next_input({all}, {}, {})", at.line, at.col)
             }
             Rvalue::EmptyArray(item, _) => format!("(sugu_array_{}){{0}}", c_type(item)),
             Rvalue::EmptyMap(types, _) => format!("({}){{0}}", c_type(&Ty::Map(types.clone()))),

@@ -834,7 +834,7 @@ fn checks_something(stmts: &[ast::Stmt]) -> bool {
 fn reaches(callee: &ast::Callee, module: &str) -> Option<Services> {
     let (alias, _) = callee.qualifier.as_ref()?;
     match (module, alias.as_str(), callee.name.as_str()) {
-        ("std::input", "Input", "readLine") => Some(Services::INPUT),
+        ("std::input", "Input", "readLine" | "readAll") => Some(Services::INPUT),
         ("std::files", "Files", "read") => Some(Services::FILE_READ),
         ("std::files", "Files", "create" | "overwrite") => Some(Services::FILE_WRITE),
         ("std::process", "Programs", "run" | "output" | "errors") => Some(Services::PROGRAMS),
@@ -1655,7 +1655,8 @@ impl<'a> FnLower<'a> {
             Ty::Variant(Rc::new(Variants { value, error }))
         };
         if services == Services::INPUT {
-            return Ok((Rvalue::ReadLine(at), result(None)));
+            let all = callee.name == "readAll";
+            return Ok((Rvalue::ReadInput { all, span: at }, result(None)));
         }
         if services == Services::PROGRAMS {
             if callee.name != "run" {

@@ -4,6 +4,21 @@ export fn line() -> Option<String> needs {Input} {
     return Input#readLine()
 }
 
+/// All remaining input as text, including line endings, or "" at the end.
+/// Bytes that aren't UTF-8 become `�`.
+export fn all() -> String needs {Input} {
+    return Input#readAll() ?? ""
+}
+
+test "all starts where line stopped" {
+    provide {Input = "first\r\nsecond\r\nlast\n"} {
+        expect(line(), Some("first"))
+        expect(all(), "second\r\nlast\n")
+        expect(line(), None)
+        expect(all(), "")
+    }
+}
+
 test "gives one line after another" {
     provide {Input = "a\r\n\nb"} {
         expect(line(), Some("a"))

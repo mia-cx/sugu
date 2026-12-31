@@ -136,6 +136,31 @@ fn lines_end_as_the_language_says() {
 }
 
 #[test]
+fn all_keeps_the_unread_input_including_line_ends() {
+    let program = Program::new(
+        "all",
+        r#"
+import std::input
+fn main() {
+    print(input#line() ?? "end")
+    print(input#all())
+    print(input#all(), input#line() ?? "end")
+}
+"#,
+    );
+    // Cross a buffer boundary after the first line. An incomplete UTF-8 sequence
+    // counts as one replacement character.
+    let body = "x".repeat(65_536);
+    let mut input = format!("head\r\n{body}\r\n\0").into_bytes();
+    input.extend_from_slice(b"\xe2\x82\n");
+    let expected = format!("head\n{body}\r\n\0�\n\n end\n");
+    for (status, stdout, stderr) in program.run(&[], &input) {
+        assert_eq!((status, stderr.as_str()), (Some(0), ""));
+        assert!(stdout == expected.as_bytes());
+    }
+}
+
+#[test]
 fn arguments_and_the_exit_status_go_through_main() {
     let program = Program::new(
         "status",

@@ -11,10 +11,10 @@ use std::mem::MaybeUninit;
 /// Where the text and the number of `Result<String, Int>` stand.
 pub const FILE_RESULT: [usize; 2] = [1, 2];
 
-/// The destination of a line, as an option. A fresh frame clears only what owns something,
+/// The destination of input, as an option. A fresh frame clears only what owns something,
 /// so the plain words may hold anything until they are written.
 #[repr(C)]
-pub struct Line {
+pub struct InputText {
     tag: MaybeUninit<usize>,
     text: usize,
 }
@@ -73,10 +73,10 @@ impl Runtime<'_> {
 }
 
 /// Gives zero if it fails. A message other than the one for memory is kept for the panic.
-pub extern "C" fn read_line(rt: &mut Runtime, to: &mut Line) -> usize {
+pub extern "C" fn read_input(rt: &mut Runtime, all: usize, to: &mut InputText) -> usize {
     let most = rt.longest();
     let World { input, out, .. } = rt.world.as_mut().expect("CLI services");
-    let line = match input.line(most, || out.flush()) {
+    let line = match input.read(all != 0, most, || out.flush()) {
         Ok(line) => line,
         Err(error) => {
             match error {

@@ -220,7 +220,7 @@ pub struct Env<'e> {
     pub out: &'e mut dyn Write,
     /// Receives `printError` output. Without it, that goes to `out` as well.
     pub err: Option<&'e mut dyn Write>,
-    /// What `input#line()` reads. Whoever starts a function that needs input has it.
+    /// What `std::input` reads. Whoever starts a function that needs input has it.
     pub input: Option<&'e mut Input>,
     /// What `files#read()` asks for the text of a file, after it has checked the name.
     pub files: Option<&'e mut ReadFile<'e>>,
@@ -993,8 +993,8 @@ impl<'a> Interp<'a, '_> {
                                 value: Some(Box::new(value)),
                             }
                         }
-                        Rvalue::ReadLine(span) => {
-                            let line = self.read_line(span.at(origin))?;
+                        Rvalue::ReadInput { all, span } => {
+                            let line = self.read_input(*all, span.at(origin))?;
                             Value::Variant {
                                 tag: usize::from(line.is_none()),
                                 value: line.map(|line| Box::new(Value::Str(line))),
@@ -1218,15 +1218,15 @@ impl<'a> Interp<'a, '_> {
         }
     }
 
-    fn read_line(&mut self, span: Span) -> Result<Option<Text>, Trap> {
+    fn read_input(&mut self, all: bool, span: Span) -> Result<Option<Text>, Trap> {
         let mut provided = self.provided.iter_mut().rev();
         let line = if let Some(provided) = provided.find_map(|p| p.input.as_mut()) {
-            provided.line()
+            provided.read(all)
         } else {
             let input = self.env.input.as_mut();
             let input = input.expect("the caller checked what the function needs");
             let most = text::longest(&self.remaining);
-            let line = input.line(most, || self.env.out.flush());
+            let line = input.read(all, most, || self.env.out.flush());
             line.map_err(|error| match error {
                 ReadError::Unwritten(error) => Trap::Output(error),
                 ReadError::Failed => panic(PANIC_INPUT, span),
@@ -1640,7 +1640,7 @@ fn rvalue(locals: Slots, rvalue: &Rvalue, origin: Span) -> Result<Value, Trap> {
             unreachable!("assignments consume their inputs")
         }
         Rvalue::Text(..)
-        | Rvalue::ReadLine(_)
+        | Rvalue::ReadInput { .. }
         | Rvalue::ReadFloat(..)
         | Rvalue::ReadFile(..)
         | Rvalue::WriteFile { .. }
