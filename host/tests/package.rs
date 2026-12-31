@@ -36,6 +36,22 @@ impl Drop for Package {
 }
 
 #[test]
+fn checking_one_module_points_to_the_folder_to_check() {
+    let dir = Package::new("check-folder");
+    dir.write("main.sg", "import lib\nfn main() { lib#go() }");
+    dir.write("lib.sg", "export fn go() {}");
+    let result = sugu("check", &dir.0.join("main.sg"));
+    let message = String::from_utf8(result.stderr).unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    let folder = dir.0.canonicalize().unwrap();
+    assert!(
+        message.contains(&format!("folder `{}`", folder.display())),
+        "{message}"
+    );
+    assert!(sugu("check", &folder).status.success());
+}
+
+#[test]
 fn an_import_can_call_back_into_the_entry_module() {
     let dir = Package::new("cycle");
     dir.write(

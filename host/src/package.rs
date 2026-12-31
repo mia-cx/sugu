@@ -569,7 +569,18 @@ fn package_interfaces(root: &Path, scope: Scope) -> Result<lower::Interfaces, Er
 
 fn in_file(path: &Path, error: CompileError) -> Error {
     match error {
-        CompileError::Source(errors) => Problem::Source(path.into(), errors).into(),
+        CompileError::Source(mut errors) => {
+            if let [error] = errors.as_mut_slice()
+                && error.code == Code::NeedsPackage
+                && let Some((root, _)) = enclosing_module(path)
+            {
+                error.message = format!(
+                    "for local imports and exports, pass the folder `{}`",
+                    root.display()
+                );
+            }
+            Problem::Source(path.into(), errors).into()
+        }
         CompileError::Internal(message) => Error::Internal(message),
     }
 }
