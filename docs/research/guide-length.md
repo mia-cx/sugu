@@ -74,8 +74,9 @@ which are subtracted.
 
 One script was right, but its command ended in `< log.txt`, although the job says that the input is
 piped and no such file exists. We count it as correct. Taken literally, the shipped guide has 49 of
-50 correct and the shorter one all 50, and the decision is the same. [One row for each run](guide-
-length/runs.csv) has every count that the prices need, and what was paid.
+50 correct and the shorter one all 50, and the decision is the same.
+[One row for each run](guide-length/runs.csv) has every count that the prices need, and what was
+paid.
 
 ```sh
 python3 eval/pilot.py --arms sugu-guide,sugu-compact --tasks rank-issues,test-times,report-errors,fix-undo,shift-markers
