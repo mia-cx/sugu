@@ -13,6 +13,7 @@ and [what the library and a shorter guide saved](../docs/research/agent-tokens-2
 | `edits.py` | Makes one of six [changes](edits/tasks/) to a project of several modules | Sugu, Rust, TypeScript |
 | `pilot.py` | Makes one of four [small changes](today/tasks/) with the real compiler | Two versions of Sugu, Rust, TypeScript |
 | `scripts.py` | Writes one of five [scripts](today/scripts/) and the command that runs it | Sugu, with different guides |
+| `compare.py` | Builds one of eight [practice programs](practice/) and changes it later, with a shell | Sugu, Rust, TypeScript, Python |
 
 In `run.py` the agent sees compiler errors and the first wrong output line. In `edits.py`
 it sees compiler errors only. A hidden check runs once, after the project compiles.
@@ -34,6 +35,10 @@ each toolchain in `~/.cache/sugu-eval/tools`, or in the folder `SUGU_EVAL_TOOLS`
 | `typescript` | `node_modules/typescript`, version 5.9.3 |
 | `lua` | a folder with a `lua` 5.4 binary |
 | `sugu` | an empty folder; the evals build into it |
+| `compare` | [`compare/`](compare/) in this checkout, for `compare.py` as are the next three |
+| `types` | `node_modules/@types`, with `@types/node` 24.19.5 |
+| `crates` | the `.rlib` and `.so` files that `cargo build --release` leaves in `target/release/deps` for a crate with `serde` 1.0.230 (`derive`) and `serde_json` 1.0.145 (`preserve_order`) |
+| `docs` | a folder with `alpha.md` and `cookbook.md` of the Sugu version that is measured |
 
 Everything a model writes runs in [`sandbox.sh`](sandbox.sh): no network, no environment,
 and no files except the system's `/usr`, these toolchains and a temporary folder.
