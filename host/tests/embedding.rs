@@ -651,36 +651,35 @@ let z = 0
         )
     };
     let expressions = [
-        ("Map#getOr(&m, 1, ", ")", 197),
-        ("xs[", "]", 197),
-        ("m[", "]", 197),
-        ("Array#len(&[", "])", 98),
-        ("first(Array#find(&xs, ", "))", 98),
-        ("first(Map#get(&m, ", "))", 98),
-        ("first(Some(", "))", 98),
-        ("String#len(String#fromInt(", "))", 98),
-        ("Float#round(Float#fromInt(", "))", 98),
-        ("of(&S(v: ", "))", 98),
-        ("Array#len(&text#split(\"a\", String#fromInt(", ")))", 65),
+        ("Map#getOr(&m, 1, ", ")", 198),
+        ("xs[", "]", 198),
+        ("m[", "]", 198),
+        ("Array#len(&[", "])", 99),
+        ("first(Array#find(&xs, ", "))", 99),
+        ("first(Map#get(&m, ", "))", 99),
+        ("first(Some(", "))", 99),
+        ("String#len(String#fromInt(", "))", 99),
+        ("Float#round(Float#fromInt(", "))", 99),
+        ("of(&S(v: ", "))", 99),
+        ("Array#len(&text#split(\"a\", String#fromInt(", ")))", 66),
     ];
     let statements = [
         ("for i@ in 0..1 {\n", "}\n"),
         ("for x@ in &xs {\n", "}\n"),
         ("for k@, v@ in &m {\n", "}\n"),
-        ("if let Some(v@) = Map#get(&m, 1) {\n", "}\n"),
-        ("if true { z = 1 } else {\n", "}\n"),
+        ("if let Some(v@) = Map#get(&m, 1) { z = 1 } else {\n", "}\n"),
     ];
     let expressions = expressions.into_iter().map(move |(open, close, n)| {
         let value = format!("{}0{}", open.repeat(n), close.repeat(n));
         (open, program(format!("z = {value}\n")))
     });
     let statements = statements.into_iter().map(move |(open, close)| {
-        let opened: String = (0..197)
+        let opened: String = (0..198)
             .map(|i| open.replace('@', &i.to_string()))
             .collect();
         (
             open,
-            program(format!("{opened}z = 2\n{}", close.repeat(197))),
+            program(format!("{opened}z = 2\n{}", close.repeat(198))),
         )
     });
     expressions.chain(statements)
