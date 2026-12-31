@@ -341,4 +341,5 @@ def main():
     print("Sugu is unavailable where it has no development build yet.")
 
 
-main()
+if __name__ == "__main__":
+    main()
