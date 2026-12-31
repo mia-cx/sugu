@@ -1,7 +1,8 @@
 //! JavaScript emitter for validated IR. It writes one ES module that runs in Node and browsers.
 //!
 //! Each IR statement becomes one JavaScript statement, so the order of evaluation is the
-//! interpreter's. Numbers and booleans are JavaScript's own. A string never changes, so copies
+//! interpreter's. Numbers and booleans are JavaScript's own, but decimal numbers are spelled
+//! as `float.rs` does. A string never changes, so copies
 //! share one object: its text in `s`, and in `b` its UTF-8 bytes once something needs them.
 //! Lengths and positions count those bytes. A struct is an object
 //! with a field `f0`, `f1` and so on. An enum, option or result is one with the number of its
@@ -21,10 +22,10 @@ use std::fmt::Write;
 use std::rc::Rc;
 
 use crate::ir::{
-    Argument, BinOp, Callee, Function, LocalId, MAX_CALL_DEPTH, MapOp, MatchMode, Mode, Offset,
-    Operand, PANIC_BOUNDARY, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_KEY,
-    PANIC_MEMORY, PANIC_OVERFLOW, PANIC_SLICE, PANIC_STACK, PANIC_STATUS, Place, Program, Rvalue,
-    Step, Stmt, Symbol, TextOp, Ty,
+    Argument, BinOp, Callee, FloatOp, Function, LocalId, MAX_CALL_DEPTH, MapOp, MatchMode, Mode,
+    Offset, Operand, PANIC_BOUNDARY, PANIC_CALL_DEPTH, PANIC_DIGITS, PANIC_DIVIDE_BY_ZERO,
+    PANIC_FLOAT, PANIC_INDEX, PANIC_KEY, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_ROOT, PANIC_SLICE,
+    PANIC_STACK, PANIC_STATUS, Place, Program, Rvalue, Step, Stmt, Symbol, TextOp, Ty,
 };
 
 /// `site` is the call that ran last, for a stack that ends before the limit on calls does.
@@ -36,6 +37,57 @@ const call = (at) => { site = at; if (++depth > MAX_CALLS) panic(CALL_DEPTH, at)
 const int = (n, at) => { const small = n | 0; if (small !== n) panic(OVERFLOW, at); return small; };
 const div = (a, b, at) => b === 0 ? panic(DIVISION, at) : int(Math.trunc(a / b), at);
 const rem = (a, b, at) => b === 0 ? panic(DIVISION, at) : (a % b) | 0;
+// Adding zero takes the sign from a negative one.
+const float = (x, at) => Number.isFinite(x) ? x + 0 : panic(FLOAT, at);
+const divide = (a, b, at) => b === 0 ? panic(DIVISION, at) : float(a / b, at);
+const modulo = (a, b, at) => b === 0 ? panic(DIVISION, at) : a % b + 0;
+const round = (x) => Math.sign(x) * Math.round(Math.abs(x));
+const root = (x, at) => x < 0 ? panic(ROOT, at) : Math.sqrt(x);
+// The fewest digits that read back when the number is rounded to them, and a half to even.
+const spell = (value) => {
+    if (value === 0) return "0.0";
+    const x = Math.abs(value), all = x.toExponential(100);
+    let digits, exponent;
+    for (let n = x.toExponential().replace(/e.*|\./g, "").length - 1; ; n++) {
+        [digits, exponent] = x.toExponential(n).split("e");
+        // Halfway, JavaScript takes the larger one.
+        const half = new RegExp(`^.{${n + 2 - (n === 0)}}${n === 0 ? "\\." : ""}50*e`).test(all);
+        if (half && digits.at(-1) % 2 === 1) digits = digits.slice(0, -1) + (digits.at(-1) - 1);
+        if (n >= 16 || Number(`${digits}e${exponent}`) === x) break;
+    }
+    const sign = value < 0 ? "-" : "", e = Number(exponent);
+    digits = digits.replace(".", "");
+    if (e < 0 && e >= -4) return `${sign}0.${"0".repeat(-e - 1)}${digits}`;
+    if (e >= 0 && e <= 15) {
+        digits = digits.padEnd(e + 1, "0");
+        return `${sign}${digits.slice(0, e + 1)}.${digits.slice(e + 1) || "0"}`;
+    }
+    return `${sign}${digits[0]}${digits.length > 1 ? "." : ""}${digits.slice(1)}e${e}`;
+};
+// The exact value of the number, rounded to this many digits after the point.
+const fixed = (x, count, at) => {
+    if (count < 0 || count > 100) panic(DIGITS, at);
+    const bits = new DataView(new ArrayBuffer(8));
+    bits.setFloat64(0, Math.abs(x));
+    const all = bits.getBigUint64(0), e = Number(all >> 52n), part = all & (1n << 52n) - 1n;
+    const scaled = (e ? part | 1n << 52n : part) * 10n ** BigInt(count);
+    const shift = BigInt(1075 - (e || 1));
+    let whole = shift > 0n ? scaled >> shift : scaled << -shift;
+    if (shift > 0n) {
+        const rest = scaled - (whole << shift), half = 1n << shift - 1n;
+        if (rest > half || rest === half && whole % 2n === 1n) whole++;
+    }
+    const digits = String(whole).padStart(count + 1, "0"), point = digits.length - count;
+    const after = count ? "." + digits.slice(point) : "";
+    return text((x < 0 && whole ? "-" : "") + digits.slice(0, point) + after);
+};
+// A number as JSON writes it. 1 means that it isn't one, and 2 that it is too large.
+const read = (x) => {
+    const valid = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/.test(x.s);
+    const n = Number(x.s) + 0;
+    if (valid && Number.isFinite(n)) return { t: 0, v: n };
+    return { t: 1, v: valid ? 2 : 1 };
+};
 const text = (s) => ({ s, b: undefined });
 const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 const bytes = (x) => x.b ??= encoder.encode(x.s);
@@ -162,6 +214,9 @@ pub fn emit(
         ("OVERFLOW", PANIC_OVERFLOW),
         ("DIVISION", PANIC_DIVIDE_BY_ZERO),
         ("INDEX", PANIC_INDEX),
+        ("FLOAT", PANIC_FLOAT),
+        ("ROOT", PANIC_ROOT),
+        ("DIGITS", PANIC_DIGITS),
         ("KEY", PANIC_KEY),
         ("MEMORY", PANIC_MEMORY),
         ("SLICE", PANIC_SLICE),
@@ -235,8 +290,7 @@ impl Names {
     /// Looks at each named type once, because types that share others have many paths to them.
     fn supported(&mut self, ty: &Ty) -> Result<()> {
         match ty {
-            Ty::Int | Ty::Bool | Ty::String => Ok(()),
-            Ty::Float => Err("Float"),
+            Ty::Int | Ty::Float | Ty::Bool | Ty::String => Ok(()),
             Ty::Array(item) => self.supported(item),
             Ty::Map(types) => self.supported(&types.value),
             Ty::Variant(types) => types.payloads().try_for_each(|ty| self.supported(ty)),
@@ -493,7 +547,7 @@ impl Body<'_> {
             Operand::Int(n) => n.to_string(),
             Operand::Bool(b) => b.to_string(),
             Operand::Str(id) => self.names.literal(&self.strings[id]),
-            Operand::Float(_) => return Err("Float"),
+            Operand::Float(bits) => format!("{:?}", f64::from_bits(bits)),
         })
     }
 
@@ -528,6 +582,9 @@ impl Body<'_> {
                 js + "}"
             }
             Rvalue::Not(op) => format!("!{}", self.operand(*op)?),
+            Rvalue::Neg { operand, .. } if self.f.operand_ty(*operand) == Ty::Float => {
+                format!("0 - {}", self.operand(*operand)?)
+            }
             Rvalue::Neg { operand, span } => {
                 // Parentheses keep a negative constant from becoming `--`.
                 format!("int(-({}), {})", self.operand(*operand)?, self.at(*span))
@@ -541,7 +598,13 @@ impl Body<'_> {
                 }
                 let at = self.at(*span);
                 let compare = |sign| format!("{a} {sign} {b}");
+                let float = self.f.operand_ty(*lhs) == Ty::Float;
                 match op {
+                    BinOp::Add if float => format!("float({a} + {b}, {at})"),
+                    BinOp::Sub if float => format!("float({a} - {b}, {at})"),
+                    BinOp::Mul if float => format!("float({a} * {b}, {at})"),
+                    BinOp::Div if float => format!("divide({a}, {b}, {at})"),
+                    BinOp::Rem if float => format!("modulo({a}, {b}, {at})"),
                     BinOp::Add => format!("int({a} + {b}, {at})"),
                     BinOp::Sub => format!("int({a} - {b}, {at})"),
                     BinOp::Mul => format!("int({a} * {b}, {at})"),
@@ -559,7 +622,17 @@ impl Body<'_> {
                 let at = self.at(*span);
                 self.text(op, &at)?
             }
-            Rvalue::Float(..) | Rvalue::ReadFloat(..) => return Err("Float"),
+            Rvalue::Float(op, x, span) => {
+                let (x, at) = (self.operand(*x)?, self.at(*span));
+                match op {
+                    FloatOp::FromInt => x,
+                    FloatOp::Round => format!("int(round({x}), {at})"),
+                    FloatOp::Floor => format!("int(Math.floor({x}), {at})"),
+                    FloatOp::Ceil => format!("int(Math.ceil({x}), {at})"),
+                    FloatOp::Sqrt => format!("root({x}, {at})"),
+                }
+            }
+            Rvalue::ReadFloat(x, _) => format!("read({})", self.operand(*x)?),
             Rvalue::ReadLine(_)
             | Rvalue::ReadFile(..)
             | Rvalue::WriteFile { .. }
@@ -621,7 +694,14 @@ impl Body<'_> {
                 let not = if less { "" } else { "!" };
                 format!("{not}less({}, {})", self.operand(a)?, self.operand(b)?)
             }
-            TextOp::FromFloat(_) | TextOp::Fixed(..) => return Err("Float"),
+            TextOp::FromFloat(x) => format!("text(spell({}))", self.operand(x)?),
+            TextOp::Fixed(x, count) => {
+                format!(
+                    "fixed({}, {}, {at})",
+                    self.operand(x)?,
+                    self.operand(count)?
+                )
+            }
         })
     }
 
@@ -771,6 +851,9 @@ impl Body<'_> {
                         Operand::Str(id) => Ok(literal(&self.strings[*id])),
                         _ if self.f.operand_ty(*op) == Ty::String => {
                             Ok(format!("{}.s", self.operand(*op)?))
+                        }
+                        _ if self.f.operand_ty(*op) == Ty::Float => {
+                            Ok(format!("spell({})", self.operand(*op)?))
                         }
                         _ => Ok(format!("String({})", self.operand(*op)?)),
                     });
