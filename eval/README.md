@@ -5,7 +5,8 @@ languages, as [agent authoring](../docs/agent-authoring.md) defines it: tokens p
 change, including the language reference, compiler messages and repairs.
 
 Results so far: [which language choices save agents tokens](../docs/research/agent-tokens.md),
-and [what the library and a shorter guide saved](../docs/research/agent-tokens-2.md).
+[what the library and a shorter guide saved](../docs/research/agent-tokens-2.md)
+and [whether building programs can tell languages apart](../docs/research/build-pilot.md).
 
 | Eval | What the agent does | Languages |
 | --- | --- | --- |
@@ -13,7 +14,7 @@ and [what the library and a shorter guide saved](../docs/research/agent-tokens-2
 | `edits.py` | Makes one of six [changes](edits/tasks/) to a project of several modules | Sugu, Rust, TypeScript |
 | `pilot.py` | Makes one of four [small changes](today/tasks/) with the real compiler | Two versions of Sugu, Rust, TypeScript |
 | `scripts.py` | Writes one of five [scripts](today/scripts/) and the command that runs it | Sugu, with different guides |
-| `compare.py` | Builds one of eight [practice programs](practice/) and changes it later, with a shell | Sugu, Rust, TypeScript, Python |
+| `compare.py` | Builds, changes or repairs a [practice program](practice/) with a shell, and makes a later change | Sugu, Rust, TypeScript, Python |
 
 In `run.py` the agent sees compiler errors and the first wrong output line. In `edits.py`
 it sees compiler errors only. A hidden check runs once, after the project compiles.

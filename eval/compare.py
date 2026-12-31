@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""The pilot for docs/eval-plan.md: agents build the same programs in four languages.
+"""The pilot for docs/eval-plan.md: agents build, change and repair programs in four languages.
 
 An agent gets a brief that names no language, a folder, a shell without network and the same
-budget in every language. It submits twice: when it thinks it is done, and after it was told to
-look again. It never learns whether the hidden cases pass. Both answers are graded, and so is a
-later change that a fresh agent makes to the last one.
+budget in every language, and submits once. It never learns whether the hidden cases pass. Then
+a fresh agent makes a later change to the result, with the same budget again.
+
+A block is one task in every language. Blocks run one after the other, and one starts only if
+the money covers all of it at the highest price seen so far.
 
     python3 eval/compare.py --self-test      # graders and toolchains; no API calls
     python3 eval/compare.py --show           # the prompts; no API calls
@@ -14,8 +16,7 @@ later change that a fresh agent makes to the last one.
 The tasks are public practice tasks, so this shows whether the method works, and what a full
 run costs. It is no evidence for or against a language.
 
-It departs from the plan in four ways. The tasks are only new programs, because changes and
-repairs have starting code in Python only. There is one model. Only Sugu comes with a local
+It departs from the plan in three ways. There is one model. Only Sugu comes with a local
 reference. Rust gets `serde`, because it has no JSON of its own.
 
 What differs between the languages, on purpose: `check` finds type errors in all but Python,
@@ -36,6 +37,7 @@ import json
 import os
 import pathlib
 import random
+import re
 import shutil
 import statistics
 import subprocess
@@ -52,28 +54,26 @@ sys.path.insert(0, str(EVAL / "practice"))
 import check as rules  # noqa: E402
 
 PRACTICE = EVAL / "practice"
-# The tasks that start from nothing, by size. Changes and repairs have a start in Python only.
-NEW = {"small": ["002-seed-tags", "007-bolt-credit", "019-bell-strips"],
-       "medium": ["014-night-market", "015-tote-origin", "020-scarf-window"],
-       "large": ["005-listening-booth", "008-print-room"]}
+# The first pilot drew six of the tasks that start from nothing (docs/research/build-pilot.md).
+# These are one of them as a bridge, and a large change and a large repair drawn with this seed.
 SEED = 45
-_draw = random.Random(SEED)
-TASKS = [name for size in NEW for name in sorted(_draw.sample(NEW[size], 2))]
+TASKS = ["008-print-room", "017-foil-dies", "018-tag-field"]
 LANGS = ("sugu", "rust", "typescript", "python")
 
-# The same for every language. The later change gets half.
+# The same for every language, and again for the later change.
 REQUESTS, OUTPUT_TOKENS, SECONDS = 40, 60_000, 1200
 COMMAND_SECONDS, SHOWN = 60, 8000
 
 SYSTEM = """You build a program in {name}. Work in the current folder with the `bash` tool. There is no network. Everything outside the current folder is read-only or temporary.
 
-- The program starts in `{main}`. You may add other files.
+- The program starts in `{main}`. You may add other files.{exists}
 - It reads the whole input from standard input and writes only the output to standard output. {form}
 - `check` checks the program and must pass. `run < FILE` runs it as it will be judged.
 - Hidden cases judge every requirement in the brief, also odd ones that its examples don't show.
 - Call `submit` when you are done. You have at most {requests} replies and {tokens:,} tokens of output.
 
 {notes}"""
+CHANGE = "\n- The current folder already holds the program that the request is about."
 FORMS = {
     ("json", "json"): "The input is one JSON value on one line. The output is one JSON value, whose spacing and order of keys don't matter.",
     ("text", "json"): "The input is plain text. The output is one JSON value, whose spacing and order of keys don't matter.",
@@ -87,8 +87,8 @@ NOTES = {
     "sugu": "Sugu, a small language you may not know. This is its guide. `/opt/docs` has the full reference in `alpha.md` and longer examples in `cookbook.md`.\n\n",
 }
 NAMES = {"python": "Python", "typescript": "TypeScript", "rust": "Rust", "sugu": "Sugu"}
+SOURCE = {"python": ".py", "typescript": ".ts", "rust": ".rs", "sugu": ".sg"}
 MAIN = {"python": "main.py", "typescript": "main.ts", "rust": "main.rs", "sugu": "main.sg"}
-AGAIN = "Recorded. Now read the brief again, line by line, and test what you haven't tested yet. Then call `submit` once more, whether or not you changed something."
 TOOLS = [
     {"name": "bash", "description": "Runs a command in the current folder and shows its output and exit status.",
      "input_schema": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}},
@@ -250,7 +250,7 @@ def reply(body, purse, lost, written):
         time.sleep(2**attempt)
 
 
-def system(task, lang, version, share=1):
+def system(task, lang, version, exists):
     notes = NOTES[lang]
     if lang == "sugu":
         with Work({}) as work:
@@ -258,21 +258,21 @@ def system(task, lang, version, share=1):
         assert status == 0, err
         notes += guide
     form = FORMS[task.meta["input"], task.meta["output"]]
-    return SYSTEM.format(name=NAMES[lang], main=MAIN[lang], form=form, notes=notes, requests=REQUESTS // share, tokens=OUTPUT_TOKENS // share)
+    return SYSTEM.format(name=NAMES[lang], main=MAIN[lang], form=form, notes=notes, requests=REQUESTS, tokens=OUTPUT_TOKENS, exists=CHANGE if exists else "")
 
 
-def session(task, lang, args, purse, files, request, submits, share=1):
-    """One agent at work. Returns what it submitted each time, and what that took."""
-    head = [{"type": "text", "text": system(task, lang, args.version, share), "cache_control": {"type": "ephemeral"}}]
+def session(task, lang, args, purse, files, request, exists):
+    """One agent at work. Returns what it submitted, or else what it left, and what that took."""
+    head = [{"type": "text", "text": system(task, lang, args.version, exists), "cache_control": {"type": "ephemeral"}}]
     talk = [{"role": "user", "content": request}]
-    answers, requests, commands, lost, end, start = [], [], [], [], "out of replies", time.monotonic()
+    requests, commands, lost, end, start = [], [], [], "out of replies", time.monotonic()
     # Waiting for money that others hold isn't the agent's time.
     paused = 0
-    late = lambda: time.monotonic() - start - paused > SECONDS / share
+    late = lambda: time.monotonic() - start - paused > SECONDS
     with Work(files) as work:
-        while len(requests) < REQUESTS // share:
+        while len(requests) < REQUESTS and end != "submitted":
             written = sum(q["output"] for q in requests)
-            tokens = min(16000, OUTPUT_TOKENS // share - written)
+            tokens = min(16000, OUTPUT_TOKENS - written)
             if tokens < 200:
                 end = "out of tokens"
                 break
@@ -297,7 +297,7 @@ def session(task, lang, args, purse, files, request, submits, share=1):
                 break
             if response["content"]:
                 talk.append({"role": "assistant", "content": response["content"]})
-            results, handed_in = [], False
+            results = []
             for block in response["content"]:
                 if block["type"] != "tool_use":
                     continue
@@ -305,11 +305,11 @@ def session(task, lang, args, purse, files, request, submits, share=1):
                     break
                 if response["stop_reason"] != "tool_use":
                     shown = "This call was cut off. Send it again in smaller parts."
-                elif block["name"] == "submit" and handed_in:
-                    shown = "You have just done that."
                 elif block["name"] == "submit":
-                    answers.append({"files": snapshot(work), "requests": len(requests)})
-                    shown, handed_in = AGAIN, True
+                    if (pathlib.Path(work) / MAIN[lang]).is_file():
+                        end = "submitted"
+                        break
+                    shown = f"There is no `{MAIN[lang]}` in the current folder, so there is nothing to hand in."
                 else:
                     command = str(block["input"].get("command", ""))
                     status, out, err = shell(work, lang, args.version, command, COMMAND_SECONDS)
@@ -319,46 +319,62 @@ def session(task, lang, args, purse, files, request, submits, share=1):
                     shown = f"{text}\n[exit status {status}]"
                     commands.append([command, status])
                 results.append({"type": "tool_result", "tool_use_id": block["id"], "content": shown})
-            if len(answers) >= submits:
-                end = "submitted"
+            if end == "submitted":
                 break
             if late():
                 end = "out of time"
                 break
             talk.append({"role": "user", "content": results or "Go on, and call `submit` when you are done."})
         left = snapshot(work)
-    return {"answers": answers, "left": left, "requests": requests, "commands": commands, "lost": lost, "end": end, "seconds": round(time.monotonic() - start - paused, 1)}
+    return {"files": left, "requests": requests, "commands": commands, "lost": lost, "end": end, "seconds": round(time.monotonic() - start - paused, 1)}
 
 
-def starter(lang):
-    return {"package.json": '{"type": "module"}\n'} if lang == "typescript" else {}
+def python_program(folder, task):
+    """The practice tasks have a function `solve`. This makes it a program that reads and writes."""
+    files = {str(p.relative_to(folder)): p.read_text() for p in folder.rglob("*.py")}
+    read = "json.load(sys.stdin)" if task.meta["input"] == "json" else "sys.stdin.buffer.read().decode()"
+    write = "print(json.dumps(result))" if task.meta["output"] == "json" else "sys.stdout.buffer.write(result.encode())"
+    files["main.py"] = files["main.py"].rstrip() + f'\n\n\nif __name__ == "__main__":\n    import json\n    import sys\n\n    result = solve({read})\n    {write}\n'
+    return files
+
+
+def starter(task, lang):
+    """What the folder holds at first. A change or a repair has code to begin with."""
+    files = {"package.json": '{"type": "module"}\n'} if lang == "typescript" else {}
+    if task.meta["kind"] != "new":
+        files |= python_program(task.folder / "start/python", task) if lang == "python" else snapshot(task.folder / "start" / lang)
+    return files
 
 
 def attempt(task, lang, trial, args, purse):
-    record = {"task": task.name, "size": task.meta["size"], "lang": lang, "trial": trial, "model": args.model, "effort": args.effort,
-              "version": args.version, "harness": args.harness}
-    build = session(task, lang, args, purse, starter(lang), task.brief, 2)
-    record["build"] = build
-    final = build["answers"][-1]["files"] if build["answers"] else build["left"]
-    if not build["end"].startswith("stopped") and args.followup:
-        request = f"The program in the current folder was built from this brief:\n\n<brief>\n{task.brief}\n</brief>\n\nChange it as follows. Everything that this doesn't mention stays as it is.\n\n<change>\n{task.followup}\n</change>"
-        record["change"] = session(task, lang, args, purse, final, request, 1, share=2)
+    record = {"task": task.name, "kind": task.meta["kind"], "size": task.meta["size"], "lang": lang, "trial": trial, "model": args.model,
+              "effort": args.effort, "version": args.version, "harness": args.harness, "block": args.block}
+    record["build"] = build = session(task, lang, args, purse, starter(task, lang), task.brief, task.meta["kind"] != "new")
+    if not build["end"].startswith("stopped"):
+        request = f"The program in the current folder was made for this request:\n\n<request>\n{task.brief}\n</request>\n\nChange it as follows. Everything that this doesn't mention stays as it is.\n\n<change>\n{task.followup}\n</change>"
+        record["change"] = session(task, lang, args, purse, build["files"], request, True)
     return record
 
 
+def progress(task, lang, version, before, session, later):
+    """Grades a result. If there was a program before, also what it fixed and what it broke."""
+    result = grade(task, lang, version, session["files"], later)
+    if before:
+        cases = task.later if later else task.cases
+        old, new = grade(task, lang, version, before, later)["failed"], result["failed"]
+        needs = {cases[n]["requirement"] for n in old}
+        source = {n: t for n, t in before.items() if n.endswith(SOURCE[lang])}
+        result |= {"untouched": all(session["files"].get(n) == t for n, t in source.items()),
+                   "added": sorted(n for n in session["files"] if n.endswith(SOURCE[lang]) and n not in before), "wanted": len(needs), "gained": len(needs - {cases[n]["requirement"] for n in new}),
+                   "passed_before": len(cases) - len(old), "broke": sorted(set(new) - set(old))}
+    session["result"] = result
+
+
 def judge(record):
-    """Grades every answer. Without one, what is in the folder at the end counts as the first and
-    the last, and the run is marked."""
-    task, lang, version = Task(record["task"]), record["lang"], record["version"]
-    build = record["build"]
-    answers = [a["files"] for a in build["answers"]] or [build["left"]]
-    build["submitted"] = len(build["answers"])
-    build["first"] = grade(task, lang, version, answers[0])
-    build["last"] = build["first"] if answers[-1] == answers[0] else grade(task, lang, version, answers[-1])
+    task, lang, version, build = Task(record["task"]), record["lang"], record["version"], record["build"]
+    progress(task, lang, version, starter(task, lang) if record["kind"] != "new" else None, build, False)
     if "change" in record:
-        change = record["change"]
-        change["submitted"] = len(change["answers"])
-        change["last"] = grade(task, lang, version, change["answers"][-1]["files"] if change["answers"] else change["left"], later=True)
+        progress(task, lang, version, build["files"], record["change"], True)
     return record
 
 
@@ -372,14 +388,7 @@ ECHO = {
 }
 
 
-def oracle(folder, task):
-    """A reference solution as a program that reads and writes like the agents' ones."""
-    files = {p.name: p.read_text() for p in folder.glob("*.py")}
-    files["oracle_main.py"] = files.pop("main.py")
-    read = "json.load(sys.stdin)" if task.meta["input"] == "json" else "sys.stdin.buffer.read().decode()"
-    write = "print(json.dumps(result))" if task.meta["output"] == "json" else "sys.stdout.buffer.write(result.encode())"
-    files["main.py"] = f"import json, sys\nfrom oracle_main import solve\nresult = solve({read})\n{write}\n"
-    return files
+PLAIN = {lang: {"package.json": '{"type": "module"}\n'} if lang == "typescript" else {} for lang in LANGS}
 
 
 def self_test(version):
@@ -391,30 +400,35 @@ def self_test(version):
         print("ok  " if ok else "FAIL", text)
 
     for lang in LANGS:
-        with Work(starter(lang) | {MAIN[lang]: ECHO[lang]}) as work:
+        with Work(PLAIN[lang] | {MAIN[lang]: ECHO[lang]}) as work:
             status, out, err = shell(work, lang, version, "check && run", 120, '{"n": 41, "s": "caf\\u00e9 \\"q\\""}')
         say(status == 0 and json.loads(out or "0") == {"n": 42, "s": 'café "q"'}, f"{lang} reads and writes JSON {'' if status == 0 else err[-500:]}")
-        with Work(starter(lang) | {MAIN[lang]: "this is no program"}) as work:
+        with Work(PLAIN[lang] | {MAIN[lang]: "this is no program"}) as work:
             say(shell(work, lang, version, "check", 120)[0] != 0, f"{lang} refuses nonsense")
     for lang, stray in {"python": "scratch.py", "typescript": "scratch.ts", "rust": "scratch.rs", "sugu": "scratch.sg"}.items():
-        with Work(starter(lang) | {MAIN[lang]: ECHO[lang], stray: "this is no program", "test-1" + stray[-3:]: "nor this"}) as work:
+        with Work(PLAIN[lang] | {MAIN[lang]: ECHO[lang], stray: "this is no program", "test-1" + stray[-3:]: "nor this"}) as work:
             say(shell(work, lang, version, "check && run", 120, '{"n": 1, "s": ""}')[0] == 0, f"{lang} ignores a stray file")
     with Work({"main.sg": "import part\n\nfn main() {\n    print(part#n())\n}\n", "part.sg": "export fn n() -> Int {\n    return 7\n}\n"}) as work:
         say(shell(work, "sugu", version, "check && run", 60, "")[:2] == (0, "7\n"), "sugu runs a program of two files")
     with Work({"a.py": "1"}) as work:
         os.symlink("/etc/passwd", f"{work}/b.py")
         say(snapshot(work) == {"a.py": "1"}, "a link out of the folder isn't read")
-    for name in [n for names in NEW.values() for n in names]:
+    for name in TASKS:
         task = Task(name)
-        result = grade(task, "python", version, oracle(task.folder / "oracle", task))
+        if task.meta["kind"] != "new":
+            wanted = json.loads(re.search(r"(?m)^fails = (\[.*\])$", (task.folder / "contract.md").read_text())[1])
+            for lang in LANGS:
+                result = grade(task, lang, version, starter(task, lang))
+                say(sorted(result["failed"]) == sorted(wanted), f"{name}: the start in {lang} fails exactly the {len(wanted)} cases of the contract {result.get('error') or sorted(set(result['failed']) ^ set(wanted)) or ''}")
+        result = grade(task, "python", version, python_program(task.folder / "oracle", task))
         say(result["complete"] and result["score"] == 1, f"{name}: the reference passes {len(task.cases)} cases {result['failed'] or ''}")
-        result = grade(task, "python", version, oracle(task.folder / "followup-oracle", task), later=True)
+        result = grade(task, "python", version, python_program(task.folder / "followup-oracle", task), later=True)
         say(result["complete"], f"{name}: so does the changed one, {len(task.later)} cases {result['failed'] or ''}")
         for patch, caught in rules.read_json(task.folder / "mutants/caught.json").items():
             with tempfile.TemporaryDirectory(prefix="sugu-eval-") as copy:
                 shutil.copytree(task.folder / "oracle", copy, dirs_exist_ok=True)
                 subprocess.run(["patch", "-sp1", "-i", str(task.folder / "mutants" / patch)], cwd=copy, check=True)
-                result = grade(task, "python", version, oracle(pathlib.Path(copy), task))
+                result = grade(task, "python", version, python_program(pathlib.Path(copy), task))
             say(sorted(result["failed"]) == sorted(caught) and result["score"] < 1, f"{name}: {patch} scores {result['score']:.2f}")
     return good
 
@@ -432,70 +446,43 @@ def report(path):
     records = [json.loads(line) for line in open(path)]
     mean = statistics.mean
     cost = lambda s: sum(q["cost"] for q in s["requests"])
-    fresh = lambda s: sum(q["input"] + q["cache_write"] for q in s["requests"])
-    cached = lambda s: sum(q["cache_read"] for q in s["requests"])
-    written = lambda s: sum(q["output"] for q in s["requests"])
     langs = [lang for lang in LANGS if any(r["lang"] == lang for r in records)]
     print("A method check on public practice tasks, not evidence for or against a language.\n")
-
-    def comparable(part):
-        """The runs of one part that nothing stopped, for the tasks where every language has equally many."""
-        whole = [r for r in records if part in r and not r[part]["end"].startswith("stopped")]
-        for r in records:
-            if r not in whole:
-                print(f"- Left out of the {part}: {r['task']} {r['lang']} #{r['trial']}, {r[part]['end'] if part in r else 'never started'}")
-        count = lambda task, lang: sum((r["task"], r["lang"]) == (task, lang) for r in whole)
-        even = [t for t in dict.fromkeys(r["task"] for r in records) if len({count(t, lang) for lang in langs}) == 1 and count(t, langs[0])]
-        for t in sorted({r["task"] for r in whole} - set(even)):
-            print(f"- {t} isn't compared in the {part}, because the languages have {', '.join(f'{count(t, lang)} {lang}' for lang in langs)} runs")
-        return [r for r in whole if r["task"] in even]
-
-    def by_task(runs, value):
-        """Every task counts the same."""
-        return mean(mean(value(r) for r in runs if r["task"] == t) for t in sorted({r["task"] for r in runs}))
-
-    def stopped_cases(runs, part, which):
-        return sum(why == "stopped at the time limit" for r in runs for why in r[part][which]["failed"].values())
-
-    runs = comparable("build")
-    print()
-    rows = []
-    for lang in langs if runs else []:
-        own = [r for r in runs if r["lang"] == lang]
-        done, spent = sum(r["build"]["last"]["complete"] for r in own), sum(cost(r["build"]) for r in own)
-        rows.append([NAMES[lang], len(own), f"{by_task(own, lambda r: r['build']['first']['score']):.0%}", f"{by_task(own, lambda r: r['build']['last']['score']):.0%}",
-                     sum(r["build"]["first"]["complete"] for r in own), done, sum(not r["build"]["submitted"] for r in own), stopped_cases(own, "build", "last"),
-                     f"{mean(len(r['build']['requests']) for r in own):.1f}", f"{mean(fresh(r['build']) for r in own):,.0f}", f"{mean(cached(r['build']) for r in own):,.0f}", f"{mean(written(r['build']) for r in own):,.0f}",
-                     f"{100 * spent / len(own):.2f}", f"{100 * spent / done:.2f}" if done else "none"])
-    table(["Building", "Runs", "Requirements met, first answer", "Last answer", "Complete, first", "Complete, last", "Never submitted", "Cases stopped by the clock",
-           "Replies", "Tokens read", "Read from the cache", "Written", "Cents per run", "Cents per complete run"], rows)
-    pairs = [r for r in runs if r["build"]["submitted"] == 2]
-    table(["Reading the brief again", "Runs with two answers", "Changed something", "Better", "Worse"],
-          [[NAMES[lang], len(own), sum(r["build"]["answers"][0]["files"] != r["build"]["answers"][1]["files"] for r in own),
-            sum(r["build"]["last"]["score"] > r["build"]["first"]["score"] for r in own), sum(r["build"]["last"]["score"] < r["build"]["first"]["score"] for r in own)]
-           for lang in langs for own in [[r for r in pairs if r["lang"] == lang]]])
-    table(["Last answer of each run", *(NAMES[lang] for lang in langs)],
-          [[task, *(", ".join(f"{r['build']['last']['score']:.0%}" for r in sorted(records, key=lambda r: r["trial"])
-                              if (r["task"], r["lang"]) == (task, lang) and not r["build"]["end"].startswith("stopped")) or "none" for lang in langs)]
-           for task in sorted({r["task"] for r in records}, key=lambda t: ([*NEW].index(Task(t).meta["size"]), t))])
-    if any("change" in r for r in records):
-        runs = comparable("change")
-        print()
-        rows = []
-        for lang in langs if runs else []:
-            own = [r for r in runs if r["lang"] == lang]
-            before = [r for r in own if r["build"]["last"]["complete"]]
-            rows.append([NAMES[lang], len(own), f"{by_task(own, lambda r: r['change']['last']['score']):.0%}", sum(r["change"]["last"]["complete"] for r in own),
-                         f"{sum(r['change']['last']['complete'] for r in before)} of {len(before)}", sum(not r["change"]["submitted"] for r in own),
-                         stopped_cases(own, "change", "last"), f"{100 * mean(cost(r['change']) for r in own):.2f}"])
-        table(["Later change", "Runs", "Requirements met", "Complete", "Complete, of those complete before", "Never submitted", "Cases stopped by the clock", "Cents per run"], rows)
-    parts = [r[p] for r in records for p in ("build", "change") if p in r]
-    ends = {}
+    # Only whole blocks count: the same task and trial in every language, with nothing stopped.
+    whole = lambda r: "change" in r and not any(r[p]["end"].startswith("stopped") for p in ("build", "change"))
+    blocks = {}
     for r in records:
-        ends[r["build"]["end"]] = ends.get(r["build"]["end"], 0) + 1
-    print("How the building ended:", ", ".join(f"{end} {n}" for end, n in sorted(ends.items())))
-    unknown = sum(sum(p["lost"]) for p in parts)
-    print(f"{len(records)} runs, ${sum(map(cost, parts)):.2f}" + (f", and at most ${unknown:.2f} for requests whose answer never came." if unknown else "."))
+        blocks.setdefault((r["task"], r["trial"]), []).append(r)
+    full = {key: runs for key, runs in blocks.items() if len(runs) == len(langs) and all(map(whole, runs))}
+    for (task, trial), runs in blocks.items():
+        if (task, trial) not in full:
+            print(f"- Left out: {task} #{trial}, " + ", ".join(f"{r['lang']} {'finished' if whole(r) else (r.get('change') or r['build'])['end']}" for r in runs))
+    print(f"\n{len(full)} whole blocks: " + ", ".join(f"{task} #{trial}" for task, trial in full) + ".\n")
+    parts = {"new programs": [], "changes and repairs": [], "later changes": []}
+    for runs in full.values():
+        for r in runs:
+            parts["new programs" if r["kind"] == "new" else "changes and repairs"].append((r["lang"], r["build"]))
+            parts["later changes"].append((r["lang"], r["change"]))
+    for name, sessions in parts.items():
+        if not sessions:
+            continue
+        rows, started = [], name != "new programs"
+        for lang in langs:
+            own = [s for of, s in sessions if of == lang]
+            results = [s["result"] for s in own]
+            row = [NAMES[lang], len(own), f"{mean(r['score'] for r in results):.0%}", sum(r["complete"] for r in results)]
+            if started:
+                row += [f"{sum(r['gained'] for r in results)} of {sum(r['wanted'] for r in results)}", f"{sum(len(r['broke']) for r in results)} of {sum(r['passed_before'] for r in results)}", sum(r["untouched"] for r in results), sum(bool(r["added"]) for r in results)]
+            row += [sum(s["end"] != "submitted" for s in own), sum(why == "stopped at the time limit" for r in results for why in r["failed"].values()), f"{mean(len(s['requests']) for s in own):.1f}"]
+            row += [f"{mean(sum(value(q) for q in s['requests']) for s in own):,.0f}" for value in (lambda q: q["input"] + q["cache_write"], lambda q: q["cache_read"], lambda q: q["output"])]
+            rows.append(row + [f"{100 * mean(map(cost, own)):.2f}"])
+        table([name.capitalize(), "Runs", "Requirements met", "Complete", *(["Missing requirements gained", "Working cases broken", "Left every old file as it was", "Added files"] if started else []), "Never submitted",
+               "Cases stopped by the clock", "Replies", "Tokens read", "Read from the cache", "Written", "Cents"], rows)
+    table(["Task", *(NAMES[lang] for lang in langs)], [[f"{task} #{trial}", *(next(f"{r['build']['result']['score']:.0%}, then {r['change']['result']['score']:.0%}" for r in runs if r["lang"] == lang) for lang in langs)]
+                                                      for (task, trial), runs in full.items()])
+    every = [r[p] for r in records for p in ("build", "change") if p in r]
+    unknown = sum(sum(s["lost"]) for s in every)
+    print(f"{len(records)} runs, ${sum(map(cost, every)):.2f}" + (f", and at most ${unknown:.2f} for requests whose answer never came." if unknown else "."))
 
 
 def main():
@@ -505,11 +492,9 @@ def main():
     parser.add_argument("--version", default="1d89ef4", help="the commit of the Sugu compiler")
     parser.add_argument("--model", default="claude-haiku-5-5")
     parser.add_argument("--effort", default="medium")
-    parser.add_argument("--trials", type=int, default=2)
+    parser.add_argument("--trials", type=int, default=1)
     parser.add_argument("--max-dollars", type=float, default=1.0)
     parser.add_argument("--max-requests", type=int, default=6000, help="for this model, with all earlier evals")
-    parser.add_argument("--jobs", type=int, default=6)
-    parser.add_argument("--no-followup", dest="followup", action="store_false")
     parser.add_argument("--self-test", action="store_true")
     parser.add_argument("--show", action="store_true")
     parser.add_argument("--report", metavar="FILE")
@@ -522,27 +507,30 @@ def main():
     if args.show:
         for task in tasks:
             for lang in langs:
-                print(f"######## {task.name} {lang}\n{system(task, lang, args.version)}\n---- user\n{task.brief}\n")
+                print(f"######## {task.name} {lang}\n{system(task, lang, args.version, task.meta["kind"] != "new")}\n---- user\n{task.brief}\n")
         return
     args.harness = hashlib.sha256(b"".join(p.read_bytes() for p in [pathlib.Path(__file__), *sorted((EVAL / "compare").rglob("*")), EVAL / "sandbox.sh"] if p.is_file())).hexdigest()[:12]
     common.MAX_REQUESTS = args.max_requests
     purse, stamp = Purse(args.max_dollars), datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     RESULTS.mkdir(exist_ok=True)
     out = RESULTS / f"compare-{stamp}-{args.model}.jsonl"
-    jobs = [(task, lang, trial) for trial in range(1, args.trials + 1) for task in tasks for lang in langs]
-    random.Random(SEED).shuffle(jobs)
-    with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool, open(out, "w") as file:
-        futures = {pool.submit(lambda job: judge(attempt(*job, args, purse)), job): job for job in jobs}
-        for future in concurrent.futures.as_completed(futures):
-            task, lang, trial = futures[future]
-            try:
-                record = future.result()
-            except Exception as error:
-                print(f"{task.name} {lang} #{trial}: the harness failed: {error!r}")
-                continue
-            file.write(json.dumps(record) + "\n")
-            file.flush()
-            print(f"{task.name} {lang} #{trial}: {record['build']['last']['score']:.0%}, {len(record['build']['requests'])} replies, {record['build']['end']}")
+    order, dearest = random.Random(SEED), 0
+    with open(out, "w") as file:
+        for trial in range(1, args.trials + 1):
+            for task in order.sample(tasks, len(tasks)):
+                if purse.left < dearest * len(langs):
+                    print(f"{task.name} #{trial} isn't started, because ${purse.left:.2f} may not cover it")
+                    continue
+                args.block = f"{task.name} #{trial}"
+                before = purse.left
+                with concurrent.futures.ThreadPoolExecutor(len(langs)) as pool:
+                    for record in pool.map(lambda lang: judge(attempt(task, lang, trial, args, purse)), order.sample(langs, len(langs))):
+                        file.write(json.dumps(record) + "\n")
+                        file.flush()
+                        spent = sum(q["cost"] for p in ("build", "change") if p in record for q in record[p]["requests"])
+                        dearest = max(dearest, spent)
+                        print(f"{args.block} {record['lang']}: {record['build']['result']['score']:.0%} {record['build']['end']}, ${spent:.3f}", flush=True)
+                print(f"{args.block} took ${before - purse.left:.3f}", flush=True)
     print(f"Wrote {out}. At most ${args.max_dollars - purse.left:.2f} spent.")
 
 
