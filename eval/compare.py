@@ -182,35 +182,49 @@ class Purse:
     can cost is set aside first, and what it didn't use comes back."""
 
     def __init__(self, dollars):
-        self.left, self.lock = dollars, threading.Lock()
+        self.left, self.held, self.changed = dollars, 0, threading.Condition()
 
-    def reserve(self, model, body):
-        fresh, _, out = PRICES[model]
-        # No text here has more than one token in two bytes. Beyond 100,000 tokens, Haiku costs
-        # five times as much.
-        tokens = len(json.dumps(body)) / 2
-        most = (tokens * 1.25 * fresh + body["max_tokens"] * out) * (5 if tokens > 100_000 else 1) / 1e6
-        with self.lock:
+    def reserve(self, body, written):
+        """Waits while others may still give something back. Returns the sum and the seconds waited.
+        `written` is what the model wrote so far, whose hidden thinking counts as input again."""
+        fresh, _, out = PRICES[body["model"]]
+        # A token is at least one byte. The rest is for what the API adds.
+        tokens = min(len(json.dumps(body)) + written + 4000, 1_000_000)
+        most = (tokens * 1.25 * fresh + body["max_tokens"] * out) * dear(tokens) / 1e6
+        start = time.monotonic()
+        with self.changed:
+            self.changed.wait_for(lambda: most <= self.left or not self.held)
             if most > self.left:
                 raise Broke
             self.left -= most
-        return most
+            self.held += 1
+        return most, time.monotonic() - start
 
     def settle(self, reserved, cost):
-        with self.lock:
+        with self.changed:
             self.left += reserved - cost
+            self.held -= 1
+            self.changed.notify_all()
+
+
+def dear(tokens):
+    """Haiku 5.5 costs five times as much for a prompt of more than 100,000 tokens."""
+    return 5 if tokens > 100_000 else 1
 
 
 def cost_of(model, usage):
     fresh, read, out = PRICES[model]
     prompt = usage["input"] + usage["cache_write"] + usage["cache_read"]
-    return (usage["input"] * fresh + usage["cache_write"] * 1.25 * fresh + usage["cache_read"] * read + usage["output"] * out) * (5 if prompt > 100_000 else 1) / 1e6
+    return (usage["input"] * fresh + usage["cache_write"] * 1.25 * fresh + usage["cache_read"] * read + usage["output"] * out) * dear(prompt) / 1e6
 
 
-def reply(body, purse, lost):
-    """One answer and its usage. `lost` gets what a request may have cost whose answer never came."""
+def reply(body, purse, lost, written):
+    """One answer, its usage and the seconds spent waiting for money. `lost` gets what a request
+    may have cost whose answer never came."""
+    waited = 0
     for attempt in range(8):
-        reserved = purse.reserve(body["model"], body)
+        reserved, seconds = purse.reserve(body, written)
+        waited += seconds
         try:
             common.spend(body["model"])
             response = common.api("messages", body, attempts=1)
@@ -220,6 +234,7 @@ def reply(body, purse, lost):
                 raise
         except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, ValueError):
             lost.append(reserved)
+            purse.settle(reserved, reserved)
             if attempt == 7:
                 raise
         except BaseException:
@@ -231,7 +246,7 @@ def reply(body, purse, lost):
                      "cache_read": u.get("cache_read_input_tokens") or 0, "output": u["output_tokens"]}
             usage["cost"] = cost_of(body["model"], usage)
             purse.settle(reserved, usage["cost"])
-            return response, usage
+            return response, usage, waited
         time.sleep(2**attempt)
 
 
@@ -251,10 +266,13 @@ def session(task, lang, args, purse, files, request, submits, share=1):
     head = [{"type": "text", "text": system(task, lang, args.version, share), "cache_control": {"type": "ephemeral"}}]
     talk = [{"role": "user", "content": request}]
     answers, requests, commands, lost, end, start = [], [], [], [], "out of replies", time.monotonic()
-    late = lambda: time.monotonic() - start > SECONDS / share
+    # Waiting for money that others hold isn't the agent's time.
+    paused = 0
+    late = lambda: time.monotonic() - start - paused > SECONDS / share
     with Work(files) as work:
         while len(requests) < REQUESTS // share:
-            tokens = min(16000, OUTPUT_TOKENS // share - sum(q["output"] for q in requests))
+            written = sum(q["output"] for q in requests)
+            tokens = min(16000, OUTPUT_TOKENS // share - written)
             if tokens < 200:
                 end = "out of tokens"
                 break
@@ -262,9 +280,10 @@ def session(task, lang, args, purse, files, request, submits, share=1):
                 end = "out of time"
                 break
             try:
-                response, usage = reply({
+                response, usage, waited = reply({
                     "model": args.model, "max_tokens": tokens, "output_config": {"effort": args.effort},
-                    "cache_control": {"type": "ephemeral"}, "system": head, "tools": TOOLS, "messages": talk}, purse, lost)
+                    "cache_control": {"type": "ephemeral"}, "system": head, "tools": TOOLS, "messages": talk}, purse, lost, written)
+                paused += waited
             except Broke:
                 end = "stopped: the money is spent"
                 break
@@ -308,7 +327,7 @@ def session(task, lang, args, purse, files, request, submits, share=1):
                 break
             talk.append({"role": "user", "content": results or "Go on, and call `submit` when you are done."})
         left = snapshot(work)
-    return {"answers": answers, "left": left, "requests": requests, "commands": commands, "lost": lost, "end": end, "seconds": round(time.monotonic() - start, 1)}
+    return {"answers": answers, "left": left, "requests": requests, "commands": commands, "lost": lost, "end": end, "seconds": round(time.monotonic() - start - paused, 1)}
 
 
 def starter(lang):
