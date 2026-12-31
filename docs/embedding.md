@@ -57,6 +57,9 @@ const count = counter.update(0, 1);
 counter.view(count); // prints 1
 ```
 
+- Check and test the package with the same options, as in
+  `sugu test --lib --host view=view.sg app`. A test has no page. It fails at a call into
+  one, with the name of the function and the place of the call.
 - `--lib` takes a package directory. Only the `export fn` declarations in `main.sg`
   are available to JavaScript. A function named `main` is optional and ordinary.
   Importing the module runs no Sugu code and leaves the process exit status alone.

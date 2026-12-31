@@ -570,6 +570,79 @@ fn javascript_refuses_a_borrow_at_the_export() {
 }
 
 #[test]
+fn a_library_is_checked_and_tested_without_its_page() {
+    let scratch = Scratch::new("check-library");
+    let root = scratch.subdirectory("app");
+    let file = scratch.0.join("page.sg");
+    fs::write(&file, "fn show(text: String)").unwrap();
+    let write = |more: &str| {
+        // `main` is an ordinary function here, also for planted faults.
+        let source = "import host::page
+
+export fn main(count: Int) -> Int {
+    return count + 1
+}
+
+export fn view(count: Int) {
+    page#show(String#fromInt(count))
+}
+";
+        fs::write(root.join("main.sg"), format!("{source}{more}")).unwrap();
+    };
+    let binding = format!("page={}", file.display());
+    let library = |command: &[&str]| {
+        let args = [
+            command,
+            &["--lib", "--host", &binding, root.to_str().unwrap()],
+        ]
+        .concat();
+        let mut run = sugu(&args);
+        run.stdout = run.stdout.replace(root.to_str().unwrap(), "app");
+        run.stderr = run.stderr.replace(root.to_str().unwrap(), "app");
+        run
+    };
+
+    write("\ntest \"adds\" {\n    expect(main(2), 3)\n}\n");
+    assert_eq!(library(&["check"]).to_string(), "status 0\n");
+    assert_eq!(
+        library(&["test"]).to_string(),
+        "status 0\n--- stdout\n1 passed, 0 failed\n"
+    );
+    // Planting a fault compiles the whole module again, with the call into the page.
+    let faults = library(&["test", "--faults"]).to_string();
+    for part in ["no test reaches `view`", "2 faults planted, 0 not noticed"] {
+        assert!(faults.contains(part), "{faults}");
+    }
+
+    // A call into the page ends the test that makes it, and no other.
+    write(
+        "\ntest \"adds\" {\n    expect(main(2), 3)\n}
+\ntest \"shows\" {\n    view(1)\n    expect(main(1), 2)\n}\n",
+    );
+    let run = library(&["test"]);
+    assert_eq!(run.status, Some(1), "{run}");
+    for part in ["1 passed, 1 failed", "app/main.sg:8:5", "`host::page#show`"] {
+        assert!(run.to_string().contains(part), "{run}");
+    }
+
+    // `check` also finds what only JavaScript lacks, at the function that needs it.
+    write(
+        "\nexport fn ask() -> Int needs {Input} {\n    return String#len(input#line() ?? \"\")\n}\n",
+    );
+    let source = fs::read_to_string(root.join("main.sg")).unwrap();
+    fs::write(root.join("main.sg"), format!("import std::input\n{source}")).unwrap();
+    let (checked, emitted) = (library(&["check"]), library(&["emit", "js"]));
+    assert_eq!(checked.status, Some(COMPILE_ERROR), "{checked}");
+    assert!(
+        checked.stderr.contains("JavaScript output can't do yet"),
+        "{checked}"
+    );
+    assert_eq!(checked.to_string(), emitted.to_string());
+    let json = library(&["check", "--json"]).stdout;
+    assert!(json.contains("\"code\":\"unsupported-feature\""), "{json}");
+}
+
+#[test]
 fn javascript_names_the_export_that_uses_a_host_type() {
     let scratch = Scratch::new("host-type");
     let root = scratch.subdirectory("package");

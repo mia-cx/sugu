@@ -13,7 +13,7 @@ use sugu::interface::Interface;
 use sugu::interp::{self, Trap};
 use sugu::package::{self, Problem};
 use sugu::testing::{self, Failure};
-use sugu::{emit_c, emit_js, ir, native};
+use sugu::{emit_c, ir, native};
 
 use sugu::direct::{self, Refused, World};
 
@@ -38,7 +38,8 @@ Usage:
   sugu emit js PATH           print a JavaScript module to stdout. Programs can't
                               use input, files or other programs there yet
   sugu emit js --lib [--host NAME=FILE]... DIR
-                              export the functions of main.sg for JavaScript
+                              export the functions of main.sg for JavaScript.
+                              `check` and `test` take the same options
   sugu build PATH -o OUTPUT   compile a program to a native executable
   sugu guide                  print a short guide to the language, with examples
   sugu help                   show this help
@@ -91,6 +92,7 @@ struct Grants {
 enum Cli {
     Check {
         source: PathBuf,
+        library: Library,
         json: bool,
         reuse: bool,
         no_alloc: bool,
@@ -105,6 +107,7 @@ enum Cli {
     },
     Test {
         source: PathBuf,
+        library: Library,
         json: bool,
         faults: bool,
     },
@@ -117,8 +120,7 @@ enum Cli {
         docs: bool,
     },
     EmitC(PathBuf),
-    EmitJs(PathBuf),
-    JsLibrary(PathBuf, Vec<(String, PathBuf)>),
+    EmitJs(PathBuf, Library),
     Build {
         source: PathBuf,
         output: PathBuf,
@@ -160,10 +162,14 @@ fn execute(args: &[OsString]) -> ExitCode {
         Cli::Version => write_stdout(format!("sugu {}\n", env!("CARGO_PKG_VERSION")).as_bytes()),
         Cli::Check {
             source,
+            library,
             json,
             reuse,
             no_alloc,
-        } => match (package::check(&source, reuse, no_alloc), json) {
+        } => match (
+            package::check(&source, library.as_deref(), reuse, no_alloc),
+            json,
+        ) {
             (Ok(()), false) => ExitCode::SUCCESS,
             (Ok(()), true) => write_stdout(b"[]\n"),
             (Err(error), false) => report(error),
@@ -181,9 +187,10 @@ fn execute(args: &[OsString]) -> ExitCode {
         },
         Cli::Test {
             source,
+            library,
             json,
             faults: true,
-        } => match faults::find(&source) {
+        } => match faults::find(&source, library.as_deref()) {
             Ok(Outcome::Failing { passed, failures }) => {
                 test_result(passed, failures, &source, json)
             }
@@ -193,7 +200,12 @@ fn execute(args: &[OsString]) -> ExitCode {
             }
             Err(error) => report(error),
         },
-        Cli::Test { source, json, .. } => match package::compile_tests(&source) {
+        Cli::Test {
+            source,
+            library,
+            json,
+            ..
+        } => match package::compile_tests(&source, library.as_deref()) {
             Ok(program) => {
                 let (passed, failures) = testing::run(program);
                 test_result(passed, failures, &source, json)
@@ -223,12 +235,8 @@ fn execute(args: &[OsString]) -> ExitCode {
             Ok(program) => write_stdout(units(&program, &path).join("\n").as_bytes()),
             Err(error) => report(error),
         },
-        Cli::EmitJs(path) => match package::compile(&path) {
-            Ok(program) => javascript(&program, &path),
-            Err(error) => report(error),
-        },
-        Cli::JsLibrary(path, hosts) => match package::js_library(&path, &hosts) {
-            Ok(program) => javascript(&program, &path),
+        Cli::EmitJs(path, library) => match package::javascript(&path, library.as_deref()) {
+            Ok(module) => write_stdout(module.as_bytes()),
             Err(error) => report(error),
         },
         Cli::Build {
@@ -256,6 +264,7 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
             command.to_string_lossy()
         )),
         Some("check") => {
+            let (library, rest) = library(&rest)?;
             let (off, args): (Vec<_>, Vec<_>) =
                 rest.into_iter().partition(|arg| *arg == "--no-cache");
             let (no_alloc, args): (Vec<_>, Vec<_>) =
@@ -263,6 +272,7 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
             let (json, source) = flag_and_path("check", "--json", &args)?;
             Ok(Cli::Check {
                 source,
+                library,
                 json,
                 reuse: off.is_empty(),
                 no_alloc: !no_alloc.is_empty(),
@@ -273,11 +283,13 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
             parse_run(&args.iter().collect::<Vec<_>>(), Lane::Fastest)
         }
         Some("test") => {
+            let (library, rest) = library(&rest)?;
             let (faults, args): (Vec<_>, Vec<_>) =
                 rest.into_iter().partition(|arg| *arg == "--faults");
             let (json, source) = flag_and_path("test", "--json", &args)?;
             Ok(Cli::Test {
                 source,
+                library,
                 json,
                 faults: !faults.is_empty(),
             })
@@ -300,7 +312,10 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
             Some((target, rest)) if target.to_str() == Some("c") => {
                 Ok(Cli::EmitC(single_path("emit c", rest)?))
             }
-            Some((target, rest)) if target.to_str() == Some("js") => parse_js(rest),
+            Some((target, rest)) if target.to_str() == Some("js") => {
+                let (library, rest) = library(rest)?;
+                Ok(Cli::EmitJs(single_path("emit js", &rest)?, library))
+            }
             Some((target, _)) => Err(format!(
                 "unknown emit target `{}`; this alpha emits `c` and `js`",
                 target.to_string_lossy()
@@ -432,26 +447,32 @@ fn allow(programs: &mut interp::Programs, given: &OsString) -> Result<(), String
     Ok(())
 }
 
-fn parse_js(rest: &[&OsString]) -> Result<Cli, String> {
-    let Some((_, mut args)) = rest.split_first().filter(|(flag, _)| **flag == "--lib") else {
-        return Ok(Cli::EmitJs(single_path("emit js", rest)?));
-    };
-    let mut hosts = Vec::new();
-    while let [option, tail @ ..] = args
-        && *option == "--host"
-    {
-        let Some((name, file)) = tail
-            .first()
-            .and_then(|binding| binding.to_str())
-            .and_then(|s| s.split_once('='))
-            .filter(|(name, file)| !name.is_empty() && !file.is_empty())
-        else {
-            return Err("`--host` needs NAME=FILE".into());
-        };
-        hosts.push((name.into(), file.into()));
-        args = &tail[1..];
+/// What `--host NAME=FILE` names, if the arguments have `--lib`.
+type Library = Option<Vec<(String, PathBuf)>>;
+
+/// Takes `--lib` and each `--host NAME=FILE` out of the arguments, wherever they stand.
+fn library<'a>(rest: &[&'a OsString]) -> Result<(Library, Vec<&'a OsString>), String> {
+    let (mut lib, mut hosts, mut others) = (false, Vec::new(), Vec::new());
+    let mut args = rest.iter();
+    while let Some(&arg) = args.next() {
+        if arg == "--lib" {
+            lib = true;
+        } else if arg == "--host" {
+            let binding = args.next().and_then(|s| s.to_str()?.split_once('='));
+            let Some((name, file)) =
+                binding.filter(|(name, file)| !name.is_empty() && !file.is_empty())
+            else {
+                return Err("`--host` needs NAME=FILE".into());
+            };
+            hosts.push((name.into(), file.into()));
+        } else {
+            others.push(arg);
+        }
     }
-    Ok(Cli::JsLibrary(single_path("emit js --lib", args)?, hosts))
+    if !lib && !hosts.is_empty() {
+        return Err("`--host` needs `--lib`".into());
+    }
+    Ok((lib.then_some(hosts), others))
 }
 
 fn single_path(command: &str, rest: &[&OsString]) -> Result<PathBuf, String> {
@@ -547,24 +568,6 @@ fn units(program: &ir::Program, root: &Path) -> Vec<String> {
         let path = package::source_path(root, module);
         path.to_string_lossy().into_owned()
     })
-}
-
-fn javascript(program: &ir::Program, root: &Path) -> ExitCode {
-    let path = |module: &str| {
-        let path = package::source_path(root, module);
-        path.to_string_lossy().into_owned()
-    };
-    match emit_js::emit(program, path) {
-        Ok(module) => write_stdout(module.as_bytes()),
-        Err(missing) => {
-            let (path, ir::Span { line, col }) = (path(&missing.module), missing.origin);
-            complain(&format!(
-                "{path}:{line}:{col}: error: `{}` needs {}, which JavaScript output can't do yet",
-                missing.function, missing.what
-            ));
-            ExitCode::from(PROGRAM_ERROR)
-        }
-    }
 }
 
 fn build(root: &Path, output: &Path, reuse: bool, no_alloc: bool) -> ExitCode {

@@ -130,16 +130,18 @@ plugins from stage 3 already run.
   runs, builds and tests programs. It gives diagnostics as JSON and shows what
   tests miss with `sugu test --faults`.
 - **Execution.** The interpreter is the reference. On Linux x86-64 and macOS on
-  Apple silicon, `sugu run` generates machine code in memory where it can.
-  `sugu build` goes through C, and `sugu emit js` writes JavaScript for everything but
-  input, files and other programs. [Fuzzers](fuzz/README.md) compare the first three
-  with each other and with independent models. [sugu.sh](https://sugu.sh)
-  runs the interpreter in WebAssembly.
+  Apple silicon, `sugu run` generates machine code in memory where it can. `sugu
+  build` goes through C, and `sugu emit js` writes JavaScript for everything but
+  input, files and other programs. With `--lib` a web page calls Sugu and Sugu
+  calls the page, as in the [counter](examples/counter).
+  [Fuzzers](fuzz/README.md) compare the first three with each other and with
+  independent models. [sugu.sh](https://sugu.sh) runs the interpreter in
+  WebAssembly.
 - **Embedding.** [Rust apps](docs/embedding.md) can supply their own modules
   and limit a script's work and memory. Trusted functions that process integer
   arrays can run as machine code. The [photo app](examples/photo) uses Sugu
   plugins to halve and dither a picture. The runtime offers no sandbox.
-- **Still ahead.** Plugin isolation and distribution, the rest of JavaScript output,
+- **Still ahead.** Plugin isolation and distribution, an interface library,
   Windows support and a compiler written in Sugu.
 
 ## Immediate priority

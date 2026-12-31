@@ -27,6 +27,7 @@ sugu emit c PATH                check, then print the generated C to stdout
 sugu emit js PATH               check, then print a JavaScript module to stdout
 sugu emit js --lib [--host NAME=FILE]... DIR
                                 let JavaScript call the exports of main.sg
+                                (check and test take --lib and --host, too)
 sugu build PATH -o OUTPUT       check, generate C, and compile it to a native executable
                                 (--no-cache compiles every module again)
 sugu guide                      print a short guide to the language, with examples
@@ -148,6 +149,9 @@ the function that does so.
 With [`--lib`](embedding.md#javascript), the directory still needs `main.sg` but the file
 needs no `main` function. Importing the module runs no Sugu code. Call `create()` to
 get its exported functions. A page can supply functions of its own with `--host`.
+`check` and `test` take the same options for such a package. A test has no page, so it
+fails at a call into one. Keep what decides apart from what shows, as `update` and `view`
+in the [counter](../examples/counter/app/main.sg), and test the first.
 
 ### Exit status
 
@@ -1369,7 +1373,8 @@ a.sg:5:8: `n > high` can be `false` and no test fails
 ```
 
 - A fault is another operator, number or text, a `not` or `-` left out, a condition that is
-  always `true` or `false`, or an assignment or call left out. `main` gets none.
+  always `true` or `false`, or an assignment or call left out. The `main` of a
+  program gets none.
 - The tests must pass first. A function that no test runs is listed once, with nothing
   planted in it.
 - Some faults change nothing that anyone could see, such as `<` for `<=` where both give the

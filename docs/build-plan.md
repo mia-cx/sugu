@@ -62,9 +62,12 @@ Layers, a project format and the other features of a full image editor are dropp
   ([measurements](research/stage-2-direct.md)).
 - **JavaScript output** covers the language. `sugu emit js` gives the expected result for
   every program in `tests/`, and refuses only programs that use input, files or other
-  programs. It takes 63 KB, and the compiler has 44 KB left below its limit. Next come
-  calls between Sugu and the page. The browser interface will call Ditherette's engine as
-  it is, in WebAssembly. Sugu writes no WebAssembly of its own yet.
+  programs. With `--lib` a page calls the exports of a package, and Sugu calls the
+  functions that the page supplies. Numbers, booleans and text can cross so far. The first
+  page is a [counter](../examples/counter). Next comes a panel with a slider for the
+  strength of the Bayer dither, then arrays of whole numbers at that border for its live
+  preview. The page will call Ditherette's engine as it is, in WebAssembly. Sugu writes no
+  WebAssembly of its own yet. The compiler has 38 KB left below its limit.
 - **Open questions:** sharing the GPU with the engine
   ([#30](https://github.com/mia-cx/sugu/issues/30)) before stage 6, plugin reload
   ([#24](https://github.com/mia-cx/sugu/issues/24)) before stage 5, registries

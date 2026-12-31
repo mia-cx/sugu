@@ -125,7 +125,14 @@ fn run_one(
 ) -> Result<(u64, Vec<bool>), Problem> {
     let mut checks = 0u64;
     let mut difference = None;
-    let mut expect = |kind, values: Vec<Value>| {
+    let supplied = lower::expectations().len();
+    let mut expect = |kind: usize, values: Vec<Value>| {
+        if kind >= supplied {
+            let name = &program.hosts[kind].name;
+            return Err(format!(
+                "`{name}` belongs to the host, which a test doesn't have"
+            ));
+        }
         checks += 1;
         let [actual, expected, field] = values.as_slice() else {
             unreachable!("the validator checks argument counts");

@@ -96,11 +96,25 @@ fn require_no_alloc(root: &Path, program: &Program) -> Result<(), Error> {
     }
 }
 
-/// Checks even files the entry point doesn't use yet.
-pub fn check(path: &Path, reuse: bool, no_alloc: bool) -> Result<(), Error> {
-    let program = if path.is_dir() {
-        let checks = (reuse && !no_alloc).then(Checks::open).flatten();
-        package(path, Purpose::Check, checks.as_ref())?.program
+/// The interface file for each `host::` module that a page or another caller supplies.
+/// Without any, a library still has the exports of main.sg as its entry points.
+pub type Hosts = [(String, PathBuf)];
+
+/// Checks even files the entry point doesn't use yet. A library must also fit JavaScript.
+pub fn check(
+    path: &Path,
+    library: Option<&Hosts>,
+    reuse: bool,
+    no_alloc: bool,
+) -> Result<(), Error> {
+    let program = if path.is_dir() || library.is_some() {
+        // The cache doesn't know what the caller supplies.
+        let checks = (reuse && !no_alloc && library.is_none()).then(Checks::open);
+        let program = package(path, Purpose::Check, library, checks.flatten().as_ref())?.program;
+        if library.is_some() {
+            javascript(path, library)?;
+        }
+        program
     } else {
         file_with_tests(path, true)?.program
     };
@@ -111,12 +125,8 @@ pub fn check(path: &Path, reuse: bool, no_alloc: bool) -> Result<(), Error> {
 }
 
 /// Compiles a file or a whole package, with its tests. Neither needs a `main`.
-pub fn compile_tests(path: &Path) -> Result<Program, Error> {
-    if path.is_dir() {
-        Ok(package(path, Purpose::Test, None)?.program)
-    } else {
-        Ok(file_with_tests(path, false)?.program)
-    }
+pub fn compile_tests(path: &Path, library: Option<&Hosts>) -> Result<Program, Error> {
+    Ok(parts(path, library)?.program)
 }
 
 /// A program with its tests, and what is needed to compile a module of it again.
@@ -125,13 +135,13 @@ pub struct Parts {
     pub interfaces: lower::Interfaces,
 }
 
-pub fn parts(path: &Path) -> Result<Parts, Error> {
-    if path.is_dir() {
+pub fn parts(path: &Path, library: Option<&Hosts>) -> Result<Parts, Error> {
+    if path.is_dir() || library.is_some() {
         let Compiled {
             program,
             interfaces,
             ..
-        } = package(path, Purpose::Test, None)?;
+        } = package(path, Purpose::Test, library, None)?;
         return Ok(Parts {
             program,
             interfaces,
@@ -157,22 +167,33 @@ fn file_with_tests(path: &Path, require_main: bool) -> Result<Parts, Error> {
 /// Compiles a single file or the modules reachable from a package's main.sg.
 pub fn compile(path: &Path) -> Result<Program, Error> {
     if path.is_dir() {
-        Ok(package(path, Purpose::Run, None)?.program)
+        Ok(package(path, Purpose::Run, None, None)?.program)
     } else {
         compile_file(path)
     }
 }
 
-/// Checks a package whose entry points are the exports of main.sg. Each host supplies
-/// an interface file for one `host::` module, resolved before checking the bodies.
-pub fn js_library(root: &Path, hosts: &[(String, PathBuf)]) -> Result<Program, Error> {
-    Ok(package(root, Purpose::Library(hosts), None)?.program)
+/// Generates the JavaScript module for a program or a library.
+pub fn javascript(path: &Path, library: Option<&Hosts>) -> Result<String, Error> {
+    let program = match library {
+        Some(_) => package(path, Purpose::Run, library, None)?.program,
+        None => compile(path)?,
+    };
+    let file = |module: &str| source_path(path, module);
+    crate::emit_js::emit(&program, |module| {
+        file(module).to_string_lossy().into_owned()
+    })
+    .map_err(|missing| {
+        let message = format!(
+            "`{}` needs {}, which JavaScript output can't do yet",
+            missing.function, missing.what
+        );
+        let problem = Diagnostic::new(Code::UnsupportedFeature, missing.origin, message);
+        Problem::Source(file(&missing.module), vec![problem]).into()
+    })
 }
 
-fn js_hosts(
-    files: &[(String, PathBuf)],
-    interfaces: &mut lower::Interfaces,
-) -> Result<Vec<HostSig>, Error> {
+fn js_hosts(files: &Hosts, interfaces: &mut lower::Interfaces) -> Result<Vec<HostSig>, Error> {
     let mut hosts = Vec::new();
     for (name, path) in files {
         let module = format!("{}{name}", library::HOST);
@@ -246,7 +267,7 @@ fn plan_with(path: &Path, checks: Option<&Checks>, reuse: bool) -> Result<Plan, 
         sources,
         unchanged,
         ..
-    } = package(path, Purpose::Run, checks)?;
+    } = package(path, Purpose::Run, None, checks)?;
     let mut identities = BTreeMap::new();
     if let Some(compiler) = reuse.then(|| incremental::compiler("run-v1")).flatten() {
         let mut identify = |name: &Rc<str>, used: &[Digest]| {
@@ -400,7 +421,7 @@ pub fn build_inputs(path: &Path, reuse: bool, no_alloc: bool) -> Result<Inputs, 
         });
     }
     let checks = reuse.then(Checks::open).flatten();
-    let compiled = package(path, Purpose::Build, checks.as_ref())?;
+    let compiled = package(path, Purpose::Build, None, checks.as_ref())?;
     Ok(compiled.into_inputs(path))
 }
 
@@ -522,7 +543,7 @@ fn enclosing_module(path: &Path) -> Option<(PathBuf, String)> {
 }
 
 fn package_interfaces(root: &Path, scope: Scope) -> Result<lower::Interfaces, Error> {
-    let mut loaded = load(root, scope, None)?;
+    let mut loaded = load(root, scope, &[], None)?;
     // The full checker diagnoses missing imports when checking each body.
     // Here only the imports used in public declarations matter.
     for (name, file) in &loaded.files {
@@ -626,15 +647,18 @@ enum Scope<'a> {
     All,
     /// What `main` reaches, to build it.
     Main,
-    /// The main module and its imports, with interfaces from the host.
-    Library(&'a [(String, PathBuf)]),
     /// The same, to run it.
     Run,
     /// Just the named module and imports used in public declarations.
     Interface(&'a str),
 }
 
-fn load(root: &Path, scope: Scope, checks: Option<&Checks>) -> Result<Loaded, Error> {
+fn load(
+    root: &Path,
+    scope: Scope,
+    hosts: &Hosts,
+    checks: Option<&Checks>,
+) -> Result<Loaded, Error> {
     let all = matches!(scope, Scope::All);
     let mut pending = BTreeSet::new();
     let mut cached = Vec::new();
@@ -697,7 +721,7 @@ fn load(root: &Path, scope: Scope, checks: Option<&Checks>) -> Result<Loaded, Er
             let kind = match scope {
                 Scope::All => Kind::Check,
                 Scope::Run => Kind::Run,
-                Scope::Main | Scope::Interface(_) | Scope::Library(_) => Kind::Build,
+                Scope::Main | Scope::Interface(_) => Kind::Build,
             };
             lookup(checks, &mut inputs, kind);
         }
@@ -751,14 +775,12 @@ fn load(root: &Path, scope: Scope, checks: Option<&Checks>) -> Result<Loaded, Er
     }
     // A public signature can name a host type. Resolve it before deciding whether
     // JavaScript can pass it.
-    if let Scope::Library(bindings) = scope {
-        loaded.hosts = js_hosts(bindings, &mut loaded.interfaces)?;
-    }
+    loaded.hosts = js_hosts(hosts, &mut loaded.interfaces)?;
     if publish(root, &mut loaded, &cached).is_none()
         || (!cached.is_empty() && reuse(&mut loaded, cached, scope).is_none())
     {
         // An unreadable cached interface is a miss, never a source error.
-        return load(root, scope, None);
+        return load(root, scope, hosts, None);
     }
     // A folder that can't be listed may well hold what is imported from it.
     let imports = loaded.files.values().flat_map(|file| &file.imports);
@@ -911,7 +933,7 @@ impl Compiled {
 
 /// What a package is compiled for.
 #[derive(Clone, Copy, PartialEq)]
-enum Purpose<'a> {
+enum Purpose {
     /// Every file, with its tests.
     Check,
     /// The same, but a package of functions alone will do.
@@ -919,30 +941,33 @@ enum Purpose<'a> {
     /// What `main` can reach, without tests.
     Run,
     Build,
-    /// What the package exports to a JavaScript caller, with the caller's interfaces.
-    Library(&'a [(String, PathBuf)]),
 }
 
-fn package(root: &Path, purpose: Purpose<'_>, checks: Option<&Checks>) -> Result<Compiled, Error> {
+/// The entry point is `main`, or the exports of main.sg if this is a `library`.
+fn package(
+    root: &Path,
+    purpose: Purpose,
+    library: Option<&Hosts>,
+    checks: Option<&Checks>,
+) -> Result<Compiled, Error> {
     // Tests are checked with everything else, and left out of what runs.
     let tests = matches!(purpose, Purpose::Check | Purpose::Test);
     let scope = match purpose {
         Purpose::Check | Purpose::Test => Scope::All,
         Purpose::Run => Scope::Run,
         Purpose::Build => Scope::Main,
-        Purpose::Library(bindings) => Scope::Library(bindings),
     };
     let Loaded {
         cached_text,
         files,
         interfaces,
-        mut hosts,
+        hosts: supplied,
         keys,
         sources,
         unchanged,
         mut units,
         mut problems,
-    } = load(root, scope, checks)?;
+    } = load(root, scope, library.unwrap_or_default(), checks)?;
     if purpose != Purpose::Test && !interfaces.contains_key("main") {
         problems.push(Problem::File {
             code: Code::MissingMainFile,
@@ -951,11 +976,13 @@ fn package(root: &Path, purpose: Purpose<'_>, checks: Option<&Checks>) -> Result
         });
     }
 
-    let require_main = !matches!(purpose, Purpose::Test | Purpose::Library(_));
+    let require_main = purpose != Purpose::Test && library.is_none();
+    let mut hosts = Vec::new();
     if tests {
         hosts = lower::expectations();
     }
-    if matches!(purpose, Purpose::Library(_))
+    hosts.extend(supplied);
+    if library.is_some()
         && let Some(Some(interface)) = interfaces.get("main")
     {
         crate::emit_js::boundary(interface)
@@ -1213,7 +1240,7 @@ mod tests {
         fs::create_dir(&root).unwrap();
         let cache = crate::cache::Cache::at(root.join(".checks"), 1 << 20).unwrap();
         let checks = Checks::new(cache).unwrap();
-        let prepare = || package(&root, Purpose::Build, Some(&checks)).unwrap();
+        let prepare = || package(&root, Purpose::Build, None, Some(&checks)).unwrap();
         fs::write(
             root.join("main.sg"),
             "import lib\nfn main() { print(lib#f()) }",
@@ -1246,7 +1273,7 @@ mod tests {
         let cache = crate::cache::Cache::at(root.join(".cache"), 1 << 20).unwrap();
         let checks = Checks::new(cache).unwrap();
         let checked = || {
-            let program = package(&root, Purpose::Check, Some(&checks))
+            let program = package(&root, Purpose::Check, None, Some(&checks))
                 .unwrap()
                 .program;
             program
@@ -1287,7 +1314,7 @@ mod tests {
         let cache = crate::cache::Cache::at(root.join(".cache"), 1 << 20).unwrap();
         let checks = Checks::new(cache).unwrap();
         let checked = || {
-            let program = package(&root, Purpose::Check, Some(&checks))
+            let program = package(&root, Purpose::Check, None, Some(&checks))
                 .unwrap()
                 .program;
             program
@@ -1329,10 +1356,10 @@ mod tests {
             .unwrap();
         }
         assert!(matches!(
-            package(&root, Purpose::Check, Some(&checks)),
+            package(&root, Purpose::Check, None, Some(&checks)),
             Err(Error::Program(_))
         ));
-        let loaded = load(&root, Scope::All, Some(&checks)).unwrap();
+        let loaded = load(&root, Scope::All, &[], Some(&checks)).unwrap();
         assert_eq!(
             loaded
                 .files
@@ -1439,7 +1466,7 @@ mod tests {
         write("lib.sg", "export fn f(m: Int) -> Int { return m }\n");
         assert_eq!(lowered(&prepare()), ["lib", "main"]);
         // A build keeps results of its own.
-        let build = || package(&root, Purpose::Build, Some(&checks)).unwrap();
+        let build = || package(&root, Purpose::Build, None, Some(&checks)).unwrap();
         assert_eq!(build().program.modules.len(), 3);
         assert!(build().program.modules.is_empty());
         assert!(lowered(&prepare()).is_empty());
