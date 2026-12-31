@@ -18,6 +18,7 @@ export fn view(strength: Int) {
     ui#slider("strength", "Bayer strength", 0, 1000, strength)
     ui#output("value", "Current strength", String#fromInt(strength))
     ui#button("reset", "Reset")
+    ui#preview(strength)
 }
 
 test "choose a strength, ignore a bad edit and reset" {
