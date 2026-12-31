@@ -1,5 +1,11 @@
 # @sugu/web
 
+## 0.4.3
+
+### Patch Changes
+
+- 053ef0c: Programs in the editor can use `text#codePoints("café")` to get one string per Unicode code point, `["c", "a", "f", "é"]`.
+
 ## 0.4.2
 
 ### Patch Changes
