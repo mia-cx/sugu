@@ -2,8 +2,8 @@
 
 **Answer for [#27](https://github.com/mia-cx/sugu/issues/27), December 31, 2026.** Yes, both do,
 and Sugu still costs more than Rust. On four small changes to existing code, Haiku 5.5 used
-**31% fewer tokens** than with the Sugu of a day before, not counting the guide. That is 1.3
-times what the same changes took in Rust or TypeScript. All 220 runs ended correct.
+**31% fewer tokens** with today's compiler and guide together than with those of a day before.
+That leaves out the tokens of the guide itself, but not what it taught. It is 1.3 times what the same changes took in Rust or TypeScript. All 220 runs ended correct.
 
 The guide is now the largest part. It goes along with every request, and the one we shipped
 was twice as long as it had to be. A [first draft](../../eval/reference/short.md) of a short one
@@ -18,14 +18,15 @@ uses, replies with edits and sees compiler errors. A hidden check then runs once
 
 | Average of four tasks | Without the guide | With the guide | Written by the model | Price of 1,000 changes |
 | --- | ---: | ---: | ---: | ---: |
-| Sugu before, guide of 1,987 tokens | 2,525 | 4,783 | 1,547 | $0.89 |
-| Sugu of December 30, guide of 2,302 tokens | 1,868 | 4,191 | 1,085 | $0.64 |
-| Sugu of December 31, shipped guide | 2,061 | 6,532 | 1,158 | $0.71 |
-| Sugu of December 31, first draft of the short guide | **1,737** | 3,934 | 954 | $0.58 |
+| Sugu before, guide of 1,987 tokens (a) | 2,525 | 4,783 | 1,547 | $0.89 |
+| Sugu of December 30, guide of 2,302 tokens (b) | 1,868 | 4,191 | 1,085 | $0.64 |
+| Sugu of December 31, shipped guide (c) | 2,061 | 6,532 | 1,158 | $0.71 |
+| Sugu of December 31, first draft of the short guide (c) | **1,737** | 3,934 | 954 | $0.58 |
 | Rust | 1,379 | 1,379 | 594 | $0.38 |
 | TypeScript | 1,349 | 1,349 | 594 | $0.37 |
 
-The price counts the guide as read from the prompt cache and everything else as new.
+The compilers are (a) `c869368`, but `df771e9` with a guide of 2,158 tokens for `report-errors`,
+(b) `344b0c7` and (c) `f0ff3c7`. The price counts the guide as read from the prompt cache and everything else as new.
 
 | Without the guide | Sugu before | Sugu now, first draft | Rust | TypeScript |
 | --- | ---: | ---: | ---: | ---: |
@@ -67,7 +68,8 @@ that runs it, so permissions are part of the answer. It may ask for `sugu interf
 ## Limits
 
 - **Three of the four changes were chosen because they need what is new.** So the 31% shows what
-  the new library can save, not what it saves on average. `fix-undo` is the one that needs none.
+  can be saved, not what is saved on average. The guides differ as well as the compilers, so
+  part of it may come from the guide. `fix-undo` is the one that needs none.
 - One small model, five runs each, and small tasks. Everything passed, so this says nothing about
   correctness on harder work.
 - The scripts have no version in Python to compare with. The [seven real
@@ -80,7 +82,8 @@ that runs it, so permissions are part of the answer. It may ask for `sugu interf
 ## How it was measured
 
 220 runs at medium effort. Another 45 were lost, because two tests wrote to one file, and
-were run again. All of them together cost about 40 cents. The third version ran with the compiler
+were run again. The kept runs cost 27 cents, and
+the lost ones about 9 more. The third version ran with the compiler
 of [#297](https://github.com/mia-cx/sugu/pull/297), which has `??`, though no script used it. The API gateway adds 125 tokens to each
 request, which are subtracted. [One row for each run](agent-tokens-2/runs.csv).
 
