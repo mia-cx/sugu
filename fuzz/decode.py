@@ -242,7 +242,7 @@ def fit(ty, value, path):
             if re.search(r"[.eE]", content):
                 raise wrong("number with a fraction or exponent")
             if not -2**31 <= int(content) < 2**31:
-                raise wrong("number out of range")
+                raise wrong("number out of range. A Float is exact up to 2^53, and json#number keeps the text")
             return [str(int(content))]
         case "Float":
             if float(content) in (float("inf"), float("-inf")):
