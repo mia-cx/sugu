@@ -30,10 +30,12 @@ from common import RESULTS, Work, ask, compare, sandbox
 
 edits.today = True
 NOW = "344b0c7"
-GUIDE = "f0ff3c7"
+GUIDE = "4352d4b"
 # What `reference/today.md` calls each version at the start of a line.
 MARKS = {"c869368": "a", "df771e9": "b", NOW: "c"}
-ARMS = ("sugu-before", "sugu-now", "sugu-guide", "sugu-short", "rust", "typescript")
+# Guides that `sugu-guide`, which has the shipped one, is compared with.
+DRAFTS = {"sugu-short": "short", "sugu-compact": "compact"}
+ARMS = ("sugu-before", "sugu-now", "sugu-guide", *DRAFTS, "rust", "typescript")
 TASKS = ("rank-issues", "test-times", "report-errors", "fix-undo")
 
 
@@ -44,7 +46,7 @@ class Case:
         self.name, self.arm, self.folder = name, arm, edits.TODAY / "tasks" / name
         self.lang = arm.split("-")[0]
         self.meta = json.loads((self.folder / "task.json").read_text())
-        self.version = {"sugu-before": self.meta.get("before", "c869368"), "sugu-guide": GUIDE, "sugu-short": GUIDE}.get(arm, NOW)
+        self.version = {"sugu-before": self.meta.get("before", "c869368"), "sugu-guide": GUIDE, **dict.fromkeys(DRAFTS, GUIDE)}.get(arm, NOW)
         self.path = edits.path_of(self.lang, self.meta["edit"])
         own = self.folder / self.lang
         api = own / "api.txt"
@@ -102,8 +104,8 @@ class Case:
             status, out, err = self.sugu({}, "guide")
             assert status == 0, err
             lines = [out.strip()]
-        elif self.arm == "sugu-short":
-            lines = [common.reference("short").strip()]
+        elif self.arm in DRAFTS:
+            lines = [common.reference(DRAFTS[self.arm]).strip()]
         else:
             lines = common.versioned(MARKS[self.version])
         imported = re.findall(r"(?m)^import std::(\w+)", self.files.get(self.path, ""))

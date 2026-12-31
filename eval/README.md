@@ -5,7 +5,8 @@ languages, as [agent authoring](../docs/agent-authoring.md) defines it: tokens p
 change, including the language reference, compiler messages and repairs.
 
 Results so far: [which language choices save agents tokens](../docs/research/agent-tokens.md),
-[what the library and a shorter guide saved](../docs/research/agent-tokens-2.md)
+[what the library and a shorter guide saved](../docs/research/agent-tokens-2.md),
+[whether an even shorter guide pays](../docs/research/guide-length.md)
 and [whether building programs can tell languages apart](../docs/research/build-pilot.md).
 
 | Eval | What the agent does | Languages |

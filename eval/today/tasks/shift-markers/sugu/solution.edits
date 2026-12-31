@@ -1,0 +1,23 @@
+FILE timeline.sg
+<<<<<<< SEARCH
+    for marker in &mut markers {
+        if marker.selected {
+            marker.frame += delta
+            if marker.frame < 0 {
+                marker.frame = 0
+            }
+        }
+    }
+=======
+    let offset = delta
+    for marker in &markers {
+        if marker.selected and offset < -marker.frame {
+            offset = -marker.frame
+        }
+    }
+    for marker in &mut markers {
+        if marker.selected {
+            marker.frame += offset
+        }
+    }
+>>>>>>> REPLACE

@@ -224,10 +224,11 @@ These decisions guide the design. The [alpha reference](docs/alpha.md) records w
 - **Marks at a call.** `&x`, `&mut x` and `move x` are always written, because a
   bare `x` can mean a copy. The compiler suggests a missing mark.
 - **Tokens.** Sugu costs more tokens than Rust or TypeScript today. On four small edits
-  it took about 1.3 times as many without its guide, and 2.9 times with it. The
+  it took about 1.2 times as many as Rust without its guide, and three times with it. With
+  a cached prompt an edit cost 1.4 times as much. A shorter guide saved nothing there. The
   [build plan](docs/build-plan.md#does-sugu-save-tokens) says when that is measured
   again, and what result means the goal has failed.
-  ([research](docs/research/agent-tokens-2.md))
+  ([research](docs/research/guide-length.md))
 - **Native interop.** Other languages connect through the C ABI with generated
   wrappers, Rust and C first. ([research](docs/research/native-interop.md))
 - **Ditherette's core.** Every image feature is a plugin. Plugin loading, the
