@@ -140,9 +140,9 @@ node app.mjs
 It runs in Node and in browsers. `print` writes to the console, and a panic gives the same
 message and place as elsewhere, with status 101 in Node. What `main` returns becomes the
 status there, too. `emit js` can do `Int`, `Bool`, structs, enums, options, results,
-arrays, text, functions, borrows and loops, with the arguments that Node gets. A program
-that needs maps, `Float`, input, files or other programs is refused with the function that
-needs them.
+arrays, maps, text, functions, borrows and loops, with the arguments that Node gets. A
+program that needs `Float`, input, files or other programs is refused with the function
+that needs them.
 
 ### Exit status
 
@@ -1170,6 +1170,7 @@ and reinserting a key puts it last. [`Map#sortBy`](#sorting-a-map) changes the o
   Compare string lengths first. Equal lengths cost a further unit per
   started 64 bytes of one key. For example, a lookup among seven keys
   comparing 100-byte strings costs at most 18 extra units for the search.
+  JavaScript output uses the engine's own map, which promises no such limit.
 - Length takes constant time. Both loops take time proportional to the number
   of entries still present. Reading `value` needs no lookup. Reading `m[key]`
   adds one lookup.

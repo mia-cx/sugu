@@ -6,8 +6,10 @@
 //! Lengths and positions count those bytes. A struct is an object
 //! with a field `f0`, `f1` and so on. An enum, option or result is one with the number of its
 //! case in `t` and the payload in `v`, which is `undefined` without one. Both are copied
-//! wherever the IR uses their value. An array is JavaScript's own. It has one owner, so it
-//! moves and is never copied by accident.
+//! wherever the IR uses their value. An array is JavaScript's own. A map is one, too,
+//! from a number or the text of a string to an entry, which holds the key in `k` and the value
+//! in `v`. The IR's slots are these entries. Arrays and maps have one owner, so they move and
+//! are never copied by accident.
 //!
 //! A borrowed object is the owner's own. So is a borrowed number, boolean or string that
 //! only gets read, because nothing can change it meanwhile. One that can change, and an array
@@ -19,10 +21,10 @@ use std::fmt::Write;
 use std::rc::Rc;
 
 use crate::ir::{
-    Argument, BinOp, Callee, Function, LocalId, MAX_CALL_DEPTH, MatchMode, Mode, Offset, Operand,
-    PANIC_BOUNDARY, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_MEMORY,
-    PANIC_OVERFLOW, PANIC_SLICE, PANIC_STACK, PANIC_STATUS, Place, Program, Rvalue, Step, Stmt,
-    Symbol, TextOp, Ty,
+    Argument, BinOp, Callee, Function, LocalId, MAX_CALL_DEPTH, MapOp, MatchMode, Mode, Offset,
+    Operand, PANIC_BOUNDARY, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_KEY,
+    PANIC_MEMORY, PANIC_OVERFLOW, PANIC_SLICE, PANIC_STACK, PANIC_STATUS, Place, Program, Rvalue,
+    Step, Stmt, Symbol, TextOp, Ty,
 };
 
 /// `site` is the call that ran last, for a stack that ends before the limit on calls does.
@@ -54,17 +56,32 @@ const less = (x, y) => {
 // Whether calls filled the engine's own stack. Firefox has an error of its own for this.
 const full = (error) => error instanceof RangeError && /call stack/.test(error.message)
     || error?.name === "InternalError" && /recursion/.test(error.message);
-// The engine refuses a string that is too long for it.
-const build = (make, at) => {
+// The engine refuses a string or a map that is too large for it.
+const grow = (make, at) => {
     try {
-        return text(make());
+        return make();
     } catch (error) {
         if (full(error)) throw error;
         panic(MEMORY, at);
     }
 };
+const build = (make, at) => text(grow(make, at));
 const join = (xs, x, at) => build(() => xs.map((x) => x.s).join(x.s), at);
 const character = (n) => text(n >= 0 && n < 0x110000 && (n < 0xd800 || n > 0xdfff) ? String.fromCodePoint(n) : "\ufffd");
+const entry = (m, key, at) => m.get(key) ?? panic(KEY, at);
+const found = (e, copy) => e === undefined ? { t: 1, v: undefined } : { t: 0, v: copy(e.v) };
+const take = (m, key) => {
+    const e = m.get(key);
+    m.delete(key);
+    return found(e, same);
+};
+const same = (x) => x;
+const insert = (m, key, k, v, at) => {
+    const e = m.get(key);
+    if (e !== undefined) e.v = v;
+    else if (m.size === 2147483647) panic(MEMORY, at);
+    else grow(() => m.set(key, { k, v }), at);
+};
 const index = (xs, i, at) => i >= 0 && i < xs.length ? i : panic(INDEX, at);
 const get = (xs, i, at) => xs[index(xs, i, at)];
 const push = (xs, x, at) => { if (xs.length === 2147483647) panic(MEMORY, at); xs.push(x); };
@@ -145,6 +162,7 @@ pub fn emit(
         ("OVERFLOW", PANIC_OVERFLOW),
         ("DIVISION", PANIC_DIVIDE_BY_ZERO),
         ("INDEX", PANIC_INDEX),
+        ("KEY", PANIC_KEY),
         ("MEMORY", PANIC_MEMORY),
         ("SLICE", PANIC_SLICE),
         ("BOUNDARY", PANIC_BOUNDARY),
@@ -220,7 +238,7 @@ impl Names {
             Ty::Int | Ty::Bool | Ty::String => Ok(()),
             Ty::Float => Err("Float"),
             Ty::Array(item) => self.supported(item),
-            Ty::Map(_) => Err("maps"),
+            Ty::Map(types) => self.supported(&types.value),
             Ty::Variant(types) => types.payloads().try_for_each(|ty| self.supported(ty)),
             Ty::Named(def) => {
                 let known = self.supported.entry(def.module.clone()).or_default();
@@ -453,11 +471,15 @@ impl Body<'_> {
                     Key::Index(self.operand(i)?, self.at(span)),
                     (**item).clone(),
                 ),
+                (Step::Index(entry, _), Ty::Map(types)) => {
+                    owner = self.operand(entry)?;
+                    (Key::Field("v".into()), types.value.clone())
+                }
                 (Step::Payload(tag), _) => {
                     let payload = ty.case(tag).1.expect("validated payload");
                     (Key::Field("v".into()), payload.clone())
                 }
-                _ => return Err("maps"),
+                _ => unreachable!("validated projection"),
             };
         }
         Ok((owner, key, ty))
@@ -552,8 +574,8 @@ impl Body<'_> {
             }
             Rvalue::EmptyArray(..) => "[]".into(),
             Rvalue::Len(place) => match self.place(place)? {
-                (js, Ty::Array(_)) => format!("{js}.length"),
-                _ => return Err("maps"),
+                (js, Ty::Map(_)) => format!("{js}.size"),
+                (js, _) => format!("{js}.length"),
             },
             Rvalue::CopyArray { place, .. } => match self.place(place)? {
                 (js, Ty::Array(item)) if object(&item) => {
@@ -566,7 +588,8 @@ impl Body<'_> {
                 let index = self.operand(*index)?;
                 format!("remove({js}, {index}, {})", self.at(*span))
             }
-            Rvalue::EmptyMap(..) | Rvalue::Map { .. } => return Err("maps"),
+            Rvalue::EmptyMap(..) => "new Map()".into(),
+            Rvalue::Map { place, op, span } => self.map(place, *op, *span)?,
             Rvalue::Call { .. } => unreachable!("a call is a statement"),
         })
     }
@@ -599,6 +622,41 @@ impl Body<'_> {
                 format!("{not}less({}, {})", self.operand(a)?, self.operand(b)?)
             }
             TextOp::FromFloat(_) | TextOp::Fixed(..) => return Err("Float"),
+        })
+    }
+
+    /// What a JavaScript map finds this key by.
+    fn key(&mut self, op: Operand) -> Result<String> {
+        let js = self.operand(op)?;
+        Ok(match self.f.operand_ty(op) {
+            Ty::String => format!("{js}.s"),
+            _ => js,
+        })
+    }
+
+    fn map(&mut self, place: &Place, op: MapOp, span: Offset) -> Result<String> {
+        let (map, ty) = self.place(place)?;
+        let Ty::Map(types) = ty else {
+            unreachable!("validated map")
+        };
+        let mut copy = String::from("same");
+        if object(&types.value) && !types.value.move_only() {
+            copy = self.names.copy(&types.value);
+        }
+        Ok(match op {
+            MapOp::Has(key) => format!("{map}.has({})", self.key(key)?),
+            MapOp::Get(key) => format!("found({map}.get({}), {copy})", self.key(key)?),
+            MapOp::GetOr(key, fallback) => {
+                let (key, fallback) = (self.key(key)?, self.owned(fallback)?);
+                match object(&types.value) {
+                    true => format!("{map}.has({key}) ? {copy}({map}.get({key}).v) : {fallback}"),
+                    false => format!("({map}.get({key}) ?? {{ v: {fallback} }}).v"),
+                }
+            }
+            MapOp::Remove(key) => format!("take({map}, {})", self.key(key)?),
+            MapOp::Index(key) => format!("entry({map}, {}, {})", self.key(key)?, self.at(span)),
+            MapOp::Key(entry) => format!("{}.k", self.operand(entry)?),
+            MapOp::First | MapOp::Next(_) => unreachable!("a loop stores it"),
         })
     }
 
@@ -667,6 +725,24 @@ impl Body<'_> {
                     self.line(depth, &format!("call({at});"));
                     self.store(depth, *dst, &js);
                     self.line(depth, "depth--;");
+                }
+                // Both store into the same local, which only the loop has. `var` declares the
+                // iterator for the whole function.
+                Stmt::Assign {
+                    dst,
+                    value:
+                        Rvalue::Map {
+                            place,
+                            op: op @ (MapOp::First | MapOp::Next(_)),
+                            ..
+                        },
+                } => {
+                    let entries = format!("{}i", self.name(*dst));
+                    if *op == MapOp::First {
+                        let (map, _) = self.place(place)?;
+                        self.line(depth, &format!("var {entries} = {map}.values();"));
+                    }
+                    self.store(depth, *dst, &format!("{entries}.next().value ?? -1"));
                 }
                 Stmt::Assign { dst, value } => {
                     let js = self.rvalue(value)?;
@@ -739,7 +815,7 @@ impl Body<'_> {
                     };
                     self.line(depth, &format!("return {js};"));
                 }
-                // Let the collector have an array. Nothing else that is dropped is large.
+                // Let the collector have an array or a map now, and text when the function ends.
                 Stmt::Drop(id) => {
                     if self.f.locals[*id].ty.owns_collection() {
                         self.store(depth, *id, "undefined");
@@ -818,7 +894,19 @@ impl Body<'_> {
                         self.line(depth, "}");
                     }
                 }
-                Stmt::Insert { .. } => return Err("maps"),
+                Stmt::Insert {
+                    place,
+                    key,
+                    value,
+                    span,
+                } => {
+                    let (map, _) = self.place(place)?;
+                    let (primitive, key) = (self.key(*key)?, self.operand(*key)?);
+                    let value = self.owned(*value)?;
+                    let at = self.at(*span);
+                    let line = format!("insert({map}, {primitive}, {key}, {value}, {at});");
+                    self.line(depth, &line);
+                }
                 Stmt::CompareOwned { .. } | Stmt::Fail { .. } | Stmt::Provide { .. } => {
                     unreachable!("tests are interpreted")
                 }
