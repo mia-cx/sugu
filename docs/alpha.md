@@ -1582,6 +1582,36 @@ whose value is `null` gives `Some(json::Value#Null)`.
 | `json#int(v)` | an `Int` for a number written without a fraction or exponent |
 | `json#float(v)` | the number rounded to a `Float` |
 
+**Numbers beyond 32 bits.** An `Int` ends at 2147483647. IDs and times in milliseconds are
+often larger. Keep an ID as text with `json#number`, because it only has to stay the same.
+Read a time as a `Float`, which holds every whole number up to 2^53 exactly. That is
+enough for milliseconds, but not for nanoseconds.
+
+```sugu
+import std::json
+
+struct Job {
+    started: Float
+    ended: Float
+}
+
+fn seconds(source: String) -> Result<Float, String> {
+    let job: Job = try json#decode(source) else e => Err(e.reason)
+    return Ok((job.ended - job.started) / 1000.0)
+}
+
+fn id(source: String) -> Option<String> {
+    let doc = try json#parse(source) else None
+    return json#number(try json#field(&doc, doc.root, "id"))
+}
+
+test "a job" {
+    let source = "{\"id\":53054879138,\"started\":1767225600000,\"ended\":1767225601500}"
+    expect(seconds(source), Ok(1.5))
+    expect(id(source), Some("53054879138"))
+}
+```
+
 Empty arrays and objects give `Some([])` for `items` and `keys` respectively.
 To write a JSON string, use `json#quote(text)`. It includes the surrounding quotes
 and escapes double quotes, backslashes and control characters.
