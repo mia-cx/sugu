@@ -238,6 +238,8 @@ class Clock:
 def reply(body, purse, lost, written, clock):
     """One answer and its usage. `lost` gets what a request may have cost whose answer never came."""
     for attempt in range(8):
+        if clock.left() <= 0:
+            raise Late
         reserved, waited = purse.reserve(body, written)
         clock.paused += waited
         if clock.left() <= 0:
@@ -248,6 +250,8 @@ def reply(body, purse, lost, written, clock):
             response = common.api("messages", body, attempts=1, timeout=max(1, min(600, clock.left())))
         except common.Refused as error:
             purse.settle(reserved, 0)
+            if clock.left() <= 0:
+                raise Late from None
             if error.code not in common.BUSY or attempt == 7:
                 raise
         except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, ValueError):
