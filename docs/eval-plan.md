@@ -1,23 +1,20 @@
 # Do agents build better software with Sugu?
 
-> **Status:** Proposed on 2026-12-29 by GPT-6.3 Astra and Claude Opus 5.6 for
-> [#45](https://github.com/mia-cx/sugu/issues/45). Two [small pilots](research/build-pilot.md) on
-> 2026-12-31 showed that the method works for costs and later changes, and that Haiku 5.5 completes
-> nearly everything. They also measured speed, memory and compile time. The full run needs Mia's approval of its cost.
-
-Agents build the same things in several languages, from many different prompts, and
-every result is measured the same way.
+GPT-6.3 Astra and Claude Opus 5.6 propose [one more public run](#what-to-spend-next)
+for [#45](https://github.com/mia-cx/sugu/issues/45). **Expect $3.60, stop at $5.**
+The [two pilots](research/build-pilot.md) tell us what agents spent. We still need to
+know how much that varies from task to task before pricing the blind comparison.
 
 ## What is measured
 
 | Measure | How |
 | --- | --- |
-| Cost per finished task | All spending, failed attempts included, divided by the results that were fully accepted. Dividing by attempts would reward giving up. |
-| Time to finish | Until the hidden checks first pass, kept apart from when the agent says it is done. Model, build, test and waiting time are split. |
+| Cost per complete result | Divide total spend on first attempts, failures included, by the number passing every case. Show dollars and successes out of attempts for each language. An unsolved family still adds its cost. With no successes overall, report no estimate. |
+| Later changes | A fresh agent changes each result, even an incomplete one. Report extra spend per attempt, new requirements met and how many attempts pass both stages. Of the previously passing cases that still apply, how many now fail? |
+| Time to finish | Time to submission or the session limit. Split model, build, test and waiting time. Grade once afterwards. |
 | Completeness | A list of requirements with weights, written before any run. Each counts once, however many tests it has. "Fully complete" is reported separately. |
 | Speed and memory of the result | Only between correct solutions, on the same data, with optimised builds. |
 | Compile time | From nothing, and after a small edit. |
-| Later changes | A hidden follow-up to the finished work: its extra cost, what it breaks, and the share of attempts that finish both parts. The first part is also reported alone, so building too much too early shows. |
 | Help needed | How often a person had to step in. |
 | Reach | The share of tasks possible without the host filling a gap in the language. |
 
@@ -25,24 +22,22 @@ There is no overall score. One number would hide which of these Sugu wins and lo
 
 ## Languages
 
-Sugu, Rust, TypeScript and Python, and C or Go where a task suits them.
-**Blood** too, as a second language that models know less well. If Sugu and Blood
-both trail Rust, unfamiliarity is one possible explanation. Blood also differs in
-its libraries, tools and design, so it can't prove it.
+The main result is **Sugu's cost per complete result divided by Rust's**. Both are compiled
+and statically checked. Report TypeScript and Python alongside them.
 
-Two comparisons are kept apart:
+The price covers the [pilot setup](../eval/compare.py). Pin the tools and use standard
+libraries, plus `serde` and `serde_json` for Rust. Supplying every language with the same
+building blocks would be a separate comparison.
 
-- **Same building blocks.** Whatever a language lacks is supplied to all of them in
-  the same form. This compares the languages.
-- **As people really use it.** Ordinary, pinned libraries are allowed. This compares
-  the products, and shows what Sugu's missing library costs.
+Future comparisons could add C, Go or **Blood**, another language models know less well.
+If Sugu and Blood both trail Rust, unfamiliarity is one possible explanation. Blood also
+differs in its libraries, tools and design, so it can't prove it.
 
 ## Tasks
 
-- **Pilot:** six. Two new programs, two changes to working code, and two repairs where
-  the agent has to find the cause.
-- **Full run:** 60 to 100, covering text handling, data transformation, state and undo,
-  scheduled work, calls to a host, and later interfaces.
+- **Proposed blind run.** 72 independent [task families](../eval/AUTHORING.md#the-mix).
+  Take eight per combination of kind (new, change, repair) and size (small, medium, large).
+  Once in each of four languages gives 288 first attempts and 288 later changes per model.
 - Each task starts as a brief that names no language, with examples and the outcomes it
   requires. A separate, hidden checker is written before any run.
 - Checks cover ordinary behaviour, odd inputs, failures halfway, and a later change.
@@ -59,14 +54,12 @@ Mia decided this on 2026-12-29.
 | Seen by | Everyone, including the agents that build Sugu | Nobody who builds Sugu |
 | Its scores | Show whether a change helped | Are the only ones that count as evidence |
 
-Both sets cover the same kinds of tasks and aim for the same difficulty. A large gap
-between their scores needs an explanation: Sugu may be tuned to the practice set, or one
-set may be harder. Languages that weren't tuned show which.
+Both sets aim for the same mix and difficulty. A large gap might mean Sugu is tuned to
+the practice set or that one set is harder. Languages that weren't tuned help tell which.
 
 ## Keeping it honest
 
-- **Everything is frozen first:** the compiler, tools, scoring and budgets, and then the
-  eval tasks are opened.
+- Freeze the compiler, tools, scoring and budgets before opening the eval tasks.
 - **Used eval tasks move to the practice set.** New ones replace them.
 - **Rewordings of one task count as one,** so a hundred versions of a question can't pass
   for a hundred tasks.
@@ -78,42 +71,29 @@ set may be harder. Languages that weren't tuned show which.
   solutions still can. If more separation is needed, a separate blind set of harder tasks
   is written by a rule fixed beforehand. Tasks are never picked or dropped by which
   language or model failed them, and the first result stays published.
-- **Two kinds of spread are kept apart:** how much attempts at one task vary, and how sure
-  the difference between two languages is. The second comes from comparing languages on the
-  same tasks.
 
 ## How agents work
 
-The same models at the same effort, with the same sandboxed shell, editing, search,
-compiler and tests, and no network. Every language comes with local documentation. Sugu's
-short reference is counted in its cost, with cached tokens shown separately. The order of
-runs is random, and each starts from a clean copy.
+Start with Claude Haiku 5.5 at medium effort. Each session gets 40 replies, 60,000 output
+tokens, 20 minutes and one submission. Use the same shell without network access. Count
+Sugu's guide in the cost and show cached tokens separately. Shuffle tasks and run each in
+all four languages together, each from a clean copy. Those four attempts and their four
+later changes make one block.
 
-## Size and cost
+Results apply to this model and setup. Before adding a second small model, test its tool use
+on the same public tasks and measure its own cost and spread. Report it separately.
 
-- **Pilot:** 6 tasks, 3 languages, 2 models and 2 attempts each, so 72 runs, plus 24 with
-  Blood. Limits on cost, tokens, tool calls and time are set beforehand.
-- The pilot shows what a run costs and how much results vary. From that comes the price of
-  a full run that can detect a difference worth having, such as 15% in cost or 10
-  percentage points in completion.
-- More tasks are worth more than more repeats of the same task.
-
-## When
-
-| After | Tasks that become possible |
-| --- | --- |
-| Stage 2 | The pilot, on programs that work in memory, with input and output supplied |
-| Stage 3 | Images, host calls, permissions and cancelling |
-| Stage 4, the web prototype | Interfaces with real input and undo, and the full comparison |
+This comparison covers programs that work in memory with input and output supplied.
+Real host calls, permissions, cancellation and user interfaces come later, scored separately.
 
 ## Finding out why
 
 Mia's [CRITICAL pillars](https://github.com/mia-cx/skills/blob/main/skills/critical-thinking/SKILL.md)
 each name one kind of help a model should manage without. Taking away one kind at a time
-can show what holds agents back in Sugu. On practice tasks only, after the pilot, the same
-task runs twice: once with the language rule it needs in the prompt, and once with only the
-ordinary reference. The difference points to better documentation, a better error message or
-a simpler rule. It doesn't prove which.
+can show what holds agents back in Sugu. In a separate practice test, run the same task
+once with the language rule it needs in the prompt and once with only the ordinary
+reference. A difference points to better documentation, a better error message or a
+simpler rule. It doesn't prove which.
 
 A second practice test shows which examples belong in Sugu's reference. The same model does
 the same task with no worked programs in the prompt, and with three that are unrelated to
@@ -130,3 +110,42 @@ built, and report only counts.
 They run on the same models that build Sugu, so they may think of the same kinds of tasks.
 Real briefs published after Sugu's version is frozen would be stronger evidence, and can be
 added before the full run.
+
+## What to spend next
+
+The first pilot ran out of money. The second spent **$0.6006 for three large blocks**.
+At that rate, expect $3.60 for 18 blocks. The same calculation gives $14.41 for 72,
+but three tasks tried once can't tell us whether 72 would give a useful answer.
+
+Run nine [public tasks](../eval/practice/README.md) twice under the revised prompt and limits.
+Keep the three large tasks from round two. For the other six cells, seed Python's
+`random.Random(45)` once and use `choice` on sorted task IDs, reading across each row.
+
+| | Small | Medium | Large |
+| --- | --- | --- | --- |
+| New | 007 | 015 | 008 |
+| Change | 011 | 016 | 017 |
+| Repair | 003 | 013 | 018 |
+
+Use the repeats to separate variation between attempts from variation between families.
+With just one family per cell, the forecast assumes the public mix represents the blind one.
+Draw nine families with replacement 10,000 times, keeping each family's languages and
+repeats together. Recompute the Sugu/Rust cost ratio from the totals each time.
+The middle 95% of those ratios gives the practice interval.
+
+- **Stop** if both languages complete over 95% of first attempts and the whole interval lies
+  between 1/1.15 and 1.15. A blind run would buy little. Practice alone can't establish a tie.
+- **Otherwise, simulate 10,000 runs** of 72 families drawn with replacement. Pick one of
+  the two blocks at random per draw. For the observed ratio R, the middle 95% of simulated
+  ratios should fit inside [R / 1.15, R × 1.15]. Quote the mean spend across both stages
+  and all four languages, with a cap covering the 95th percentile and request reservations.
+- **Get more public data first** if the budget cuts the run short, a ratio is undefined,
+  the simulation misses that precision or leaving out one family changes the decision.
+
+Four practice tasks have starting code only in Python. Once Mia approves the practice run,
+write the 12 missing versions and check that each fails exactly the same cases as its
+Python counterpart. The blind set stays closed until the method is fixed and Mia approves
+a separate price.
+
+**Mia, spend up to $5 on Haiku for 18 public blocks (144 sessions), expected $3.60,
+to find out whether the full run is worth buying and what it would cost?**
