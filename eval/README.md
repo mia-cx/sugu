@@ -66,8 +66,22 @@ python3 eval/report.py syntax               # length of the same code; counts to
 `pilot.py` and `scripts.py` need the compilers they compare as `sugu-COMMIT` in the folder that
 the link `sugu` points to. Build each with `cargo build --release` at that commit.
 
-`forecast.py` takes repeated runs of `compare.py` and decides, by the rules of
-[the plan](../docs/eval-plan.md#what-to-spend-next), whether a blind run is worth it.
+For [round four](../docs/eval-plan.md#round-four), put the compiler in `sugu/sugu-560dec1`
+under the tools folder, with matching reference files in `docs`. Run these checks offline.
+
+```sh
+cd eval
+python3 -m unittest test_compare
+python3 forecast.py --self-test
+python3 compare.py --self-test
+```
+
+For the paid run, set `LIMIT` to Haiku's existing request count in `results/ledger.json`
+plus 16,000. Run `python3 compare.py --trials 2 --paired --max-dollars 10 --max-requests "$LIMIT"`.
+If interrupted, keep the setup and request journal next to the results file and run
+`python3 compare.py --resume FILE`. It writes a new file that includes every earlier
+whole block. Use the latest file alone with `python3 compare.py --report FILE` and
+`python3 forecast.py FILE` for the scores and the decision about a blind run.
 
 `measure.py` takes the finished programs of `compare.py` and measures their speed, memory and
 compile time, without a model.

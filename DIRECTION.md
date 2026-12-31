@@ -154,9 +154,10 @@ searched, and scripts can list a folder, take paths apart and read JSON. HTTP be
 package. What comes next is decided by [real scripts](docs/research/real-scripts.md) and
 [agents' programs](https://github.com/mia-cx/sugu/issues/307) that had to work around a gap,
 not by what other languages have.
-In the [practice comparison](docs/research/build-pilot.md#round-three) a complete program cost
-a small model 1.4 times as much in Sugu as in Rust, from only nine tasks. More public tasks
-come next.
+In the [practice comparison](docs/research/build-pilot.md#round-four) of all 24 public tasks, a
+complete program cost a small model 1.6 times as much in Sugu as in Rust. Most of the
+extra spending came before the first edit. Removing [what gets in the way](docs/research/build-pilot.md#what-gets-in-the-way)
+comes before a blind run or larger models.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.
 
@@ -225,8 +226,10 @@ These decisions guide the design. The [alpha reference](docs/alpha.md) records w
 - **Reading other modules.** Files import a module and then call
   `files#read(...)`. Writing the full path in a call, as in
   `std::files#read(...)`, is tested with agents before Sugu commits to both.
-- **Marks at a call.** `&x`, `&mut x` and `move x` are always written, because a
-  bare `x` can mean a copy. The compiler suggests a missing mark.
+- **Marks at a call.** `move x` and `&mut x` are always written, so every place that can
+  change or give away a value shows it. Lending a value you own to a reader takes `&x`. A
+  borrowed parameter goes on to a reader as plain `x`, because its type already says so.
+  Agents left out the mark there most. The compiler suggests a missing mark.
 - **Tokens.** Sugu costs more tokens than Rust or TypeScript today. On four small edits
   it took about 1.2 times as many as Rust without its guide, and three times with it. With
   a cached prompt an edit cost 1.4 times as much. A shorter guide saved nothing there. The

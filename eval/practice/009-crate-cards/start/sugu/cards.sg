@@ -1,0 +1,163 @@
+// Plan moves against the cards as they stand at the start of a command.
+
+export move struct Card {
+    capacity: Int
+    contents: Array<String>
+    seal: Option<String>
+}
+
+export move struct Change {
+    before: Map<String, Card>
+    after: Map<String, Card>
+}
+
+export move struct Register {
+    cards: Map<String, Card>
+    /// The first crate of each object.
+    origin: Map<String, String>
+}
+
+export move struct Move {
+    source: String
+    target: String
+    items: Array<String>
+}
+
+fn copy(card: &Card) -> Card {
+    return Card(capacity: card.capacity, contents: Array#copy(&card.contents), seal: card.seal)
+}
+
+export fn hasSeal(card: &Card, serial: String) -> Bool {
+    let seal = try card.seal else return false
+    return seal == serial
+}
+
+fn isSealed(card: &Card) -> Bool {
+    let seal = try card.seal else return false
+    return true
+}
+
+/// Serial numbers can pass between crates. Track both ends of a change.
+export fn resources(change: &Change) -> Array<String> {
+    let keys: Array<String> = []
+    for name, card in &change.before {
+        Array#push(&mut keys, "crate \(name)")
+        if let Some(seal) = card.seal {
+            Array#push(&mut keys, "seal \(seal)")
+        }
+    }
+    for name, card in &change.after {
+        if let Some(seal) = card.seal {
+            Array#push(&mut keys, "seal \(seal)")
+        }
+    }
+    return move keys
+}
+
+/// Return the new crate only if the object moved.
+export fn destination(change: &Change, item: String) -> Option<String> {
+    for name, card in &change.after {
+        if Array#contains(&card.contents, item) and
+                not Array#contains(&change.before[name].contents, item) {
+            return Some(name)
+        }
+    }
+    return None
+}
+
+/// Put cards in place of the ones with the same names.
+export fn update(register: &mut Register, cards: &Map<String, Card>) {
+    for name, card in &cards {
+        register.cards[name] = copy(&card)
+    }
+}
+
+fn lookup(register: &Register, name: String) -> Result<Card, String> {
+    if not Map#has(&register.cards, name) {
+        return Err("crate")
+    }
+    return Ok(copy(&register.cards[name]))
+}
+
+/// The change of a single card to one with this seal.
+fn reseal(name: String, card: Card, seal: Option<String>) -> Change {
+    let change = Change(before: Map(), after: Map())
+    change.after[name] = copy(&card)
+    change.after[name].seal = seal
+    change.before[name] = move card
+    return move change
+}
+
+export fn fasten(register: &Register, name: String, serial: String) -> Result<Change, String> {
+    let card = try lookup(&register, name)
+    if isSealed(&card) {
+        return Err("sealed")
+    }
+    if Array#len(&card.contents) == 0 {
+        return Err("empty")
+    }
+    for other, otherCard in &register.cards {
+        if hasSeal(&otherCard, serial) {
+            return Err("used")
+        }
+    }
+    return Ok(reseal(name, move card, Some(serial)))
+}
+
+export fn open(register: &Register, name: String, serial: String) -> Result<Change, String> {
+    let card = try lookup(&register, name)
+    if not hasSeal(&card, serial) {
+        return Err("seal")
+    }
+    return Ok(reseal(name, move card, None))
+}
+
+/// Validate all rows against the same snapshot, then check final loads.
+export fn pack(register: &Register, moves: &Array<Move>) -> Result<Change, String> {
+    let touched: Map<String, Card> = Map()
+    let incoming: Map<String, Array<String>> = Map()
+    let moved: Array<String> = []
+    for row in &moves {
+        let start = try lookup(&register, row.source)
+        let end = try lookup(&register, row.target)
+        if row.source == row.target {
+            return Err("same")
+        }
+        if isSealed(&start) or isSealed(&end) {
+            return Err("sealed")
+        }
+        if not Map#has(&incoming, row.target) {
+            incoming[row.target] = []
+        }
+        for item in &row.items {
+            if Array#contains(&moved, item) {
+                return Err("twice")
+            }
+            if not Array#contains(&start.contents, item) {
+                return Err("object")
+            }
+            Array#push(&mut moved, item)
+            Array#push(&mut incoming[row.target], item)
+        }
+        touched[row.source] = move start
+        touched[row.target] = move end
+    }
+
+    let after: Map<String, Card> = Map()
+    for name, card in &touched {
+        let contents: Array<String> = []
+        for item in &card.contents {
+            if not Array#contains(&moved, item) {
+                Array#push(&mut contents, item)
+            }
+        }
+        if Map#has(&incoming, name) {
+            Array#append(&mut contents, &incoming[name])
+        }
+        if Array#len(&contents) > card.capacity {
+            return Err("full")
+        }
+        after[name] = Card(capacity: card.capacity, contents: move contents, seal: card.seal)
+    }
+    return Ok(Change(before: move touched, after: move after))
+}

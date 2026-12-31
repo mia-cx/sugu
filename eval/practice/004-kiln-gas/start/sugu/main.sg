@@ -1,0 +1,33 @@
+// Replay an evening in the pottery studio.
+
+import desk
+import std::input
+import std::json
+
+fn list(items: &Array<String>) -> String {
+    return "[" + String#join(&items, ",") + "]"
+}
+
+fn solve(evening: &json::Document) -> Option<String> {
+    let desk = desk#desk(
+        shelves: try json#intField(&evening, evening.root, "shelves"),
+        valves: try json#intField(&evening, evening.root, "valves"),
+        probes: try json#intField(&evening, evening.root, "probes"),
+    )
+    let pages: Array<String> = []
+    for command in &(try json#arrayField(&evening, evening.root, "commands")) {
+        let page = desk#do(&mut desk, &evening, &(try json#items(&evening, command)))
+        for row in &mut page {
+            row = json#quote(row)
+        }
+        Array#push(&mut pages, list(&page))
+    }
+    return Some(list(&pages))
+}
+
+fn main() -> Result<Nothing, String> {
+    let line = try input#line() else Err("no input")
+    let evening = try json#parse(line) else e => Err(e.reason)
+    print(try solve(&evening) else Err("not an evening"))
+    return Ok()
+}

@@ -1,0 +1,96 @@
+// The active slips keep their original command numbers.
+
+import cards
+
+export move struct Journal {
+    register: cards::Register
+    /// By number, in increasing order.
+    active: Map<Int, cards::Change>
+}
+
+export struct Visit {
+    number: Int
+    crate: String
+}
+
+export struct Event {
+    number: Int
+    action: String
+    crate: String
+}
+
+/// Apply one successful slip.
+export fn record(journal: &mut Journal, number: Int, change: cards::Change) -> String {
+    cards#update(&mut journal.register, &change.after)
+    journal.active[number] = move change
+    return "ok"
+}
+
+/// A card's route includes only transfers still on the books.
+export fn route(journal: &Journal, item: String) -> Array<Visit> {
+    let visits: Array<Visit> = []
+    let origin = try Map#get(&journal.register.origin, item) else return move visits
+    Array#push(&mut visits, Visit(number: 0, crate: origin))
+    for number, change in &journal.active {
+        if let Some(destination) = cards#destination(&change, item) {
+            Array#push(&mut visits, Visit(number: number, crate: destination))
+        }
+    }
+    return move visits
+}
+
+/// Show each surviving use and release of this particular seal.
+export fn sealLog(journal: &Journal, serial: String) -> Array<Event> {
+    let events: Array<Event> = []
+    for number, change in &journal.active {
+        for name, card in &change.before {
+            if cards#hasSeal(&card, serial) {
+                Array#push(&mut events, Event(number: number, action: "open", crate: name))
+            }
+            if cards#hasSeal(&change.after[name], serial) {
+                Array#push(&mut events, Event(number: number, action: "seal", crate: name))
+            }
+        }
+    }
+    return move events
+}
+
+fn intersects(resources: &Array<String>, used: &Array<String>) -> Bool {
+    for resource in &used {
+        if Array#contains(&resources, resource) {
+            return true
+        }
+    }
+    return false
+}
+
+/// Find the active slips that must be taken back with this one.
+fn affected(journal: &Journal, number: Int) -> Array<Int> {
+    let resources = cards#resources(&journal.active[number])
+    let result = [number]
+    for later, change in &journal.active {
+        if later <= number {
+            continue
+        }
+        let used = cards#resources(&change)
+        if intersects(&resources, &used) {
+            Array#push(&mut result, later)
+        }
+    }
+    return move result
+}
+
+/// Roll back newest first so an earlier card wins on overlap.
+export fn undo(journal: &mut Journal, number: Int) -> Result<Array<Int>, String> {
+    if not Map#has(&journal.active, number) {
+        return Err("inactive")
+    }
+    let numbers = affected(&journal, number)
+    let newestFirst = Array#copy(&numbers)
+    Array#reverse(&mut newestFirst)
+    for key in &newestFirst {
+        cards#update(&mut journal.register, &journal.active[key].before)
+        Map#remove(&mut journal.active, key)
+    }
+    return Ok(move numbers)
+}

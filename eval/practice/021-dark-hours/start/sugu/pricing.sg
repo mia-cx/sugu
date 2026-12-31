@@ -1,0 +1,42 @@
+// Price an observing run on a single night, with 18:00 as minute zero.
+
+import std::math
+import std::text
+
+export struct Tariff {
+    minimum: Int
+    rate: Int
+}
+
+/// The last minute of the night.
+export fn night() -> Int {
+    return 12 * 60
+}
+
+/// Translate a wall time to a minute on the desk's overnight scale.
+export fn minute(clock: String) -> Int {
+    let day = 24 * 60
+    let dusk = 18 * 60
+    let hour = number(String#slice(clock, 0, 2))
+    let mins = number(String#slice(clock, 3, 5))
+    return (hour * 60 + mins - dusk + day) % day
+}
+
+// The shape of the input is guaranteed, so the fallback below is never used.
+
+fn number(digits: String) -> Int {
+    match text#parseInt(digits) {
+        Ok(value) => return value
+        Err(reason) => return 0
+    }
+}
+
+/// One minimum per booking and a flat rate for each started block.
+export fn charge(tariff: Tariff, start: Int, end: Int) -> Int {
+    if start == end {
+        return 0
+    }
+    let block = 15
+    let blocks = (end - start + block - 1) / block
+    return math#max(tariff.minimum, blocks * tariff.rate)
+}

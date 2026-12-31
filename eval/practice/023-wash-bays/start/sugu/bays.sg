@@ -1,0 +1,141 @@
+// Physical bays and the two queues leading into them.
+
+import std::json
+
+export struct Vehicle {
+    name: String
+    wash: Int
+    rinse: Int
+    brush: Option<Int>
+}
+
+export struct Run {
+    vehicle: Vehicle
+    ends: Int
+}
+
+/// A numbered bank of identical bays, with some bays out of service.
+export move struct Bank {
+    stage: String
+    capacity: Int
+    down: Array<Int>
+    running: Map<Int, Run>
+    line: Array<Vehicle>
+}
+
+fn duration(vehicle: &Vehicle, stage: String) -> Int {
+    if stage == "W" {
+        return vehicle.wash
+    }
+    return vehicle.rinse
+}
+
+export fn bank(stage: String, capacity: Int) -> Bank {
+    return Bank(stage: stage, capacity: capacity, down: [], running: Map(), line: [])
+}
+
+export fn nextDue(bank: &Bank) -> Array<Int> {
+    let due: Array<Int> = []
+    for bay, run in &bank.running {
+        Array#push(&mut due, run.ends)
+    }
+    return move due
+}
+
+/// Return working, unoccupied bays in dispatch order.
+export fn vacancies(bank: &Bank) -> Array<Int> {
+    let free: Array<Int> = []
+    for n in 1..bank.capacity + 1 {
+        if not Array#contains(&bank.down, n) and not Map#has(&bank.running, n) {
+            Array#push(&mut free, n)
+        }
+    }
+    return move free
+}
+
+/// Detach this tick's completed vehicles in bay order.
+export fn finish(bank: &mut Bank, tick: Int) -> Array<Vehicle> {
+    let vehicles: Array<Vehicle> = []
+    for n in 1..bank.capacity + 1 {
+        let run = try Map#get(&bank.running, n) else continue
+        if run.ends == tick {
+            Array#push(&mut vehicles, run.vehicle)
+            Map#remove(&mut bank.running, n)
+        }
+    }
+    return move vehicles
+}
+
+export fn accept(bank: &mut Bank, vehicle: Vehicle) {
+    Array#push(&mut bank.line, vehicle)
+}
+
+/// Move the front of the queue into an available bay.
+export fn start(bank: &mut Bank, tick: Int, bay: Int) {
+    let vehicle = Array#remove(&mut bank.line, 0)
+    bank.running[bay] = Run(vehicle: vehicle, ends: tick + duration(&vehicle, bank.stage))
+}
+
+/// Return whether a queue entry was withdrawn.
+export fn removeWaiting(bank: &mut Bank, name: String) -> Bool {
+    for index in 0..Array#len(&bank.line) {
+        if bank.line[index].name == name {
+            Array#remove(&mut bank.line, index)
+            return true
+        }
+    }
+    return false
+}
+
+/// Pull a running vehicle out of its bay.
+export fn interrupt(bank: &mut Bank, name: String) -> Option<Vehicle> {
+    for n in &Map#keys(&bank.running) {
+        let vehicle = bank.running[n].vehicle
+        if vehicle.name == name {
+            Map#remove(&mut bank.running, n)
+            return Some(vehicle)
+        }
+    }
+    return None
+}
+
+/// A failure ends the current run. A repair only restores capacity.
+export fn setOnline(bank: &mut Bank, bay: Int, online: Bool) -> Option<Vehicle> {
+    if online {
+        Array#remove(&mut bank.down, try Array#find(&bank.down, bay))
+        return None
+    }
+    Array#push(&mut bank.down, bay)
+    return Some((try Map#remove(&mut bank.running, bay)).vehicle)
+}
+
+/// Each occupied bay as JSON.
+export fn occupied(bank: &Bank) -> Array<String> {
+    let bays = Map#keys(&bank.running)
+    Array#sort(&mut bays)
+    let rows: Array<String> = []
+    for bay in &bays {
+        let run = bank.running[bay]
+        let vehicle = "\(json#quote(run.vehicle.name)),\(brushJson(&run.vehicle))"
+        Array#push(&mut rows, "[\"\(bank.stage)\",\(bay),\(vehicle),\(run.ends)]")
+    }
+    return move rows
+}
+
+/// Each bay out of service as JSON.
+export fn unavailable(bank: &Bank) -> Array<String> {
+    let bays = Array#copy(&bank.down)
+    Array#sort(&mut bays)
+    let rows: Array<String> = []
+    for bay in &bays {
+        Array#push(&mut rows, "[\"\(bank.stage)\",\(bay)]")
+    }
+    return move rows
+}
+
+export fn brushJson(vehicle: &Vehicle) -> String {
+    if let Some(brush) = vehicle.brush {
+        return String#fromInt(brush)
+    }
+    return "null"
+}

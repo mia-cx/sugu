@@ -1,0 +1,111 @@
+// Carries out the commands of one evening.
+
+import firings
+import std::json
+import stock
+
+export move struct Desk {
+    page: Array<String>
+    stock: stock::Stock
+    firings: Map<String, firings::Firing>
+}
+
+export fn desk(shelves: Int, valves: Int, probes: Int) -> Desk {
+    return Desk(page: [], stock: stock#stock(shelves, valves, probes), firings: Map())
+}
+
+fn log(desk: &mut Desk, row: String) {
+    Array#push(&mut desk.page, row)
+}
+
+/// Carry out one command and return what was logged.
+export fn do(desk: &mut Desk, doc: &json::Document, command: &Array<json::Value>) -> Array<String> {
+    let action = string(command[0])
+    if Array#contains(&["bisque", "glaze", "tile"], action) {
+        start(&mut desk, action, &command)
+    } else if action == "list" {
+        list(&mut desk)
+    } else {
+        tend(&mut desk, action, &doc, &command)
+    }
+    return replace(&mut desk.page, [])
+}
+
+fn start(desk: &mut Desk, kind: String, command: &Array<json::Value>) {
+    let name = string(command[1])
+    if Map#has(&desk.firings, name) {
+        log(&mut desk, "busy")
+        return
+    }
+    let firing = prepare(kind, &command)
+    if firings#light(&mut firing, &mut desk.stock, &mut desk.page) {
+        desk.firings[name] = move firing
+    }
+}
+
+fn prepare(kind: String, command: &Array<json::Value>) -> firings::Firing {
+    if kind == "bisque" {
+        return firings#firing(firings::Kind#Bisque(int(command[2])), target: int(command[3]))
+    }
+    if kind == "glaze" {
+        let glaze = firings::Glaze(shelves: int(command[2]), spread: int(command[4]))
+        return firings#firing(firings::Kind#Glaze(glaze), target: int(command[3]))
+    }
+    return firings#firing(firings::Kind#Tile, target: int(command[2]))
+}
+
+fn tend(desk: &mut Desk, action: String, doc: &json::Document, command: &Array<json::Value>) {
+    let name = string(command[1])
+    if not Map#has(&desk.firings, name) {
+        log(&mut desk, "not firing")
+        return
+    }
+    if action == "read" {
+        let readings = ints(&doc, command[2])
+        firings#read(&mut desk.firings[name], &mut desk.stock, &mut desk.page, &readings)
+    } else if action == "swap" {
+        firings#swap(&mut desk.firings[name], &mut desk.stock, &mut desk.page, int(command[2]))
+    } else if action == "stop" {
+        firings#finish(&mut desk.firings[name], &mut desk.stock, &mut desk.page, "stopped")
+    }
+    if desk.firings[name].state == firings::State#Out {
+        Map#remove(&mut desk.firings, name)
+    }
+}
+
+fn list(desk: &mut Desk) {
+    for name, firing in &desk.firings {
+        let heat = "-"
+        if let Some(degrees) = firing.heat {
+            heat = String#fromInt(degrees)
+        }
+        let probes = String#join(&firing.probes, " ")
+        Array#push(&mut desk.page, "\(name) \(word(firing.state)) \(heat) \(probes)")
+    }
+}
+
+fn word(state: firings::State) -> String {
+    match state {
+        Burning => return "burning"
+        Cooling => return "cooling"
+        Out => return "out"
+    }
+}
+
+// The shape of the input is guaranteed, so the fallbacks below are never used.
+
+fn int(value: json::Value) -> Int {
+    return json#int(value) ?? 0
+}
+
+fn string(value: json::Value) -> String {
+    return json#string(value) ?? ""
+}
+
+fn ints(doc: &json::Document, value: json::Value) -> Array<Int> {
+    let found: Array<Int> = []
+    for item in &(json#items(&doc, value) ?? []) {
+        Array#push(&mut found, int(item))
+    }
+    return move found
+}

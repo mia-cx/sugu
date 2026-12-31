@@ -138,10 +138,10 @@ the case.
 fails = ["quarter-second", "cast-change"]
 ```
 
-**`start/sugu/`, `start/rust/` and `start/typescript/`** are whole programs, unlike the Python one,
-that read one line of JSON or a text and write the answer. Two tasks have them so far, for
-[`compare.py`](compare.py). A fresh agent wrote all three from the contract and the Python code,
-without seeing the cases. `compare.py --self-test` checks that they fail exactly the same ones.
+**`start/sugu/`, `start/rust/` and `start/typescript/`** are whole programs that read one line
+of JSON or a text and write the answer. A fresh agent writes them from the contract and
+the Python starter without seeing the cases. [`compare.py --self-test`](compare.py) checks
+that all four starters fail exactly the cases in the contract.
 
 **`mutants/`** holds one patch per wrong solution, made against `oracle/`, and `caught.json`,
 which lists every case each patch fails: `{"strict-gap.patch": ["quarter-second"]}`.

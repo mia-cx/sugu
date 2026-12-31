@@ -1,0 +1,125 @@
+// Plan stencilled walls.
+
+import std::input
+import std::json
+import std::text
+
+struct Place {
+    row: Int
+    column: Int
+}
+
+move struct Stencil {
+    sheet: Array<String>
+    /// A row and a column.
+    pin: Array<Int>
+}
+
+move struct Stamp {
+    stencil: String
+    /// A row and a column.
+    at: Array<Int>
+    back: Bool
+    turns: Int
+    paint: String
+}
+
+move struct Plan {
+    wall: Array<String>
+    stencils: Map<String, Stencil>
+    stamps: Array<Stamp>
+}
+
+/// The squares of each row.
+fn grid(rows: &Array<String>) -> Array<Array<String>> {
+    let squares: Array<Array<String>> = []
+    for row in &rows {
+        Array#push(&mut squares, text#codePoints(row))
+    }
+    return move squares
+}
+
+fn turnBack(sheet: &mut Array<Array<String>>, pin: &mut Place) {
+    for line in &mut sheet {
+        Array#reverse(&mut line)
+    }
+    pin.column = Array#len(&sheet[0]) - 1 - pin.column
+}
+
+/// Turn clockwise. The bottom row becomes the left column.
+fn turn(sheet: &mut Array<Array<String>>, pin: &mut Place, turns: Int) {
+    let height = Array#len(&sheet)
+    for i in 0..turns {
+        Array#reverse(&mut sheet)
+        let turned: Array<Array<String>> = []
+        for at in 0..Array#len(&sheet[0]) {
+            let line: Array<String> = []
+            for old in &sheet {
+                Array#push(&mut line, old[at])
+            }
+            Array#push(&mut turned, move line)
+        }
+        sheet = move turned
+        pin = Place(row: pin.column, column: height - 1 - pin.row)
+    }
+}
+
+/// The wall squares that this stamp paints, counted from 0.
+fn holes(stencil: &Stencil, stamp: &Stamp) -> Array<Place> {
+    let sheet = grid(&stencil.sheet)
+    let pin = Place(row: stencil.pin[0] - 1, column: stencil.pin[1] - 1)
+    if stamp.back {
+        turnBack(&mut sheet, &mut pin)
+    }
+    turn(&mut sheet, &mut pin, stamp.turns)
+    let top = stamp.at[0] - 1 - pin.row
+    let left = stamp.at[1] - 1 - pin.column
+    let squares: Array<Place> = []
+    for row in 0..Array#len(&sheet) {
+        for column in 0..Array#len(&sheet[row]) {
+            if sheet[row][column] == "#" {
+                Array#push(&mut squares, Place(row: top + row, column: left + column))
+            }
+        }
+    }
+    return move squares
+}
+
+fn fits(squares: &Array<Place>, height: Int, width: Int) -> Bool {
+    for square in &squares {
+        if square.row < 0 or square.row >= height or square.column < 0 or square.column >= width {
+            return false
+        }
+    }
+    return true
+}
+
+/// The wall and the refused stamps, as JSON.
+fn solve(plan: &Plan) -> String {
+    let wall = grid(&plan.wall)
+    let refused: Array<String> = []
+    let number = 0
+    for stamp in &plan.stamps {
+        number += 1
+        let squares = holes(&plan.stencils[stamp.stencil], &stamp)
+        if not fits(&squares, height: Array#len(&wall), width: Array#len(&wall[0])) {
+            Array#push(&mut refused, String#fromInt(number))
+            continue
+        }
+        for square in &squares {
+            wall[square.row][square.column] = stamp.paint
+        }
+    }
+    let rows: Array<String> = []
+    for row in &wall {
+        Array#push(&mut rows, json#quote(String#join(&row, "")))
+    }
+    return "{\"wall\":[\(String#join(&rows, ","))],\"refused\":[\(String#join(&refused, ","))]}"
+}
+
+fn main() -> Result<Nothing, String> {
+    let line = try input#line() else Err("no input")
+    let plan: Plan = try json#decode(line) else e => Err(e.reason)
+    print(solve(&plan))
+    return Ok()
+}

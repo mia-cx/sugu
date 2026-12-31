@@ -1,0 +1,78 @@
+// Answer a list of commands to the hive ledger.
+
+import ledger
+import std::input
+import std::json
+
+/// Carry out one command. Gives its result as JSON, or the problem.
+fn perform(ledger: &mut ledger::Ledger, command: &Array<json::Value>) -> Result<String, String> {
+    let name = string(command[0])
+    if name == "add" {
+        let frame = try ledger#add(&mut ledger, string(command[1]), int(command[2]))
+        return Ok(String#fromInt(frame))
+    } else if name == "move" {
+        try ledger#moveFrame(&mut ledger, int(command[1]), string(command[2]), int(command[3]))
+    } else if name == "melt" {
+        try ledger#melt(&mut ledger, int(command[1]))
+    } else if name == "open" {
+        ledger#open(&mut ledger)
+    } else if name == "close" {
+        try ledger#close(&mut ledger)
+    } else if name == "abandon" {
+        try ledger#abandon(&mut ledger)
+    } else if name == "undo" {
+        try ledger#undo(&mut ledger)
+    } else if name == "redo" {
+        try ledger#redo(&mut ledger)
+    } else if name == "show" {
+        return Ok(ledger#show(&ledger))
+    }
+    return Ok(json#quote("ok"))
+}
+
+fn answer(ledger: &mut ledger::Ledger, command: &Array<json::Value>) -> String {
+    match perform(&mut ledger, &command) {
+        Ok(result) => return result
+        Err(problem) => return "{\"problem\":\(json#quote(problem))}"
+    }
+}
+
+// The shape of the input is guaranteed, so the fallbacks below are never used.
+
+fn int(value: json::Value) -> Int {
+    return json#int(value) ?? 0
+}
+
+fn string(value: json::Value) -> String {
+    return json#string(value) ?? ""
+}
+
+fn readHives(doc: &json::Document) -> Option<Map<String, Array<Int>>> {
+    let value = try json#field(&doc, doc.root, "hives")
+    let hives: Map<String, Array<Int>> = Map()
+    for name in &(try json#keys(&doc, value)) {
+        let frames: Array<Int> = []
+        for frame in &(try json#arrayField(&doc, value, name)) {
+            Array#push(&mut frames, int(frame))
+        }
+        hives[name] = move frames
+    }
+    return Some(move hives)
+}
+
+fn solve(doc: &json::Document) -> Option<String> {
+    let hives = try readHives(&doc)
+    let ledger = ledger#ledger(move hives, try json#intField(&doc, doc.root, "room"))
+    let answers: Array<String> = []
+    for command in &(try json#arrayField(&doc, doc.root, "commands")) {
+        Array#push(&mut answers, answer(&mut ledger, &(try json#items(&doc, command))))
+    }
+    return Some("[\(String#join(&answers, ","))]")
+}
+
+fn main() -> Result<Nothing, String> {
+    let line = try input#line() else Err("no input")
+    let doc = try json#parse(line) else e => Err(e.reason)
+    print(try solve(&doc) else Err("not a ledger"))
+    return Ok()
+}

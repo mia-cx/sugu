@@ -1,0 +1,65 @@
+// Replay the control desk's event list, including gaps between commands.
+
+import std::input
+import std::json
+import yard
+
+move struct Batch {
+    tick: Int
+    events: Array<Array<json::Value>>
+}
+
+/// Keep the original order of external commands at each tick.
+fn batches(doc: &json::Document, events: &Array<json::Value>) -> Option<Array<Batch>> {
+    let found: Array<Batch> = []
+    for item in &events {
+        let event = try json#items(&doc, item)
+        let tick = try json#int(event[0])
+        let last = Array#len(&found) - 1
+        if last >= 0 and found[last].tick == tick {
+            Array#push(&mut found[last].events, move event)
+        } else {
+            Array#push(&mut found, Batch(tick: tick, events: [move event]))
+        }
+    }
+    return Some(move found)
+}
+
+/// Report the yard immediately after the final tick's dispatch.
+fn solve(doc: &json::Document) -> Option<String> {
+    let yard = yard#yard(
+        wash: try json#intField(&doc, doc.root, "wash"),
+        rinse: try json#intField(&doc, doc.root, "rinse"),
+        brushes: try json#intField(&doc, doc.root, "brushes"),
+        delay: try json#intField(&doc, doc.root, "delay"),
+    )
+    let until = try json#intField(&doc, doc.root, "until")
+    let requests = try batches(&doc, &(try json#arrayField(&doc, doc.root, "events")))
+    while true {
+        let due = yard#deadlines(&yard)
+        if Array#len(&requests) > 0 {
+            Array#push(&mut due, requests[0].tick)
+        }
+        let tick = try Array#min(&due) else break
+        if tick > until {
+            break
+        }
+        yard.tick = tick
+        yard#complete(&mut yard)
+        if Array#len(&requests) > 0 and requests[0].tick == tick {
+            let batch = Array#remove(&mut requests, 0)
+            for event in &batch.events {
+                yard#handle(&mut yard, &event)
+            }
+        }
+        yard#dispatch(&mut yard)
+    }
+    return Some(yard#report(&yard))
+}
+
+fn main() -> Result<Nothing, String> {
+    let line = try input#line() else Err("no input")
+    let doc = try json#parse(line) else e => Err(e.reason)
+    print(try solve(&doc) else Err("not a yard"))
+    return Ok()
+}
