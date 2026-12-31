@@ -1,0 +1,20 @@
+FILE timeline.sg
+<<<<<<< SEARCH
+=======
+export struct Marker {
+    frame: Int
+    selected: Bool
+}
+
+/// Moves the selected markers by a signed number of frames.
+export fn shift(markers: &mut Array<Marker>, delta: Int) {
+    for marker in &mut markers {
+        if marker.selected {
+            marker.frame += delta
+            if marker.frame < 0 {
+                marker.frame = 0
+            }
+        }
+    }
+}
+>>>>>>> REPLACE

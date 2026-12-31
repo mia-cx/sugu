@@ -19,6 +19,7 @@ import pilot
 import scripts
 
 NEEDED = 0.7
+OVERHEAD = 125  # What the API adds to each request, from `common.overhead`. No agent wrote it.
 
 
 def head(record):
@@ -43,7 +44,7 @@ def main():
             runs = [r for r in records if (r["task"], r["arm"]) == (task, arm)]
             size = common.count(runs[0]["model"], head(runs[0]))
             asked = [q for r in runs for q in r["requests"]]
-            prompt = sum(q["input"] + q["cache_write"] + q["cache_read"] for q in asked)
+            prompt = sum(q["input"] + q["cache_write"] + q["cache_read"] - OVERHEAD for q in asked)
             output = sum(q["output"] for q in asked)
             good = sum(r["outcome"] == "passed" for r in runs)
             cost = lambda guide: (size * len(asked) * guide + (prompt - size * len(asked)) * fresh + output * written) / 1e3
