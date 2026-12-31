@@ -839,6 +839,24 @@ impl<'a> Interp<'a, '_> {
                     let b = locals.project(b, origin)?;
                     compare(a, b, ty, field, &mut self.env, span.at(origin))?;
                 }
+                Stmt::Fail { error, span } => {
+                    let mut message = String::from("`try` got ");
+                    if let Some(id) = *error {
+                        let ty = &call.function.code.locals[id].ty;
+                        let mut got = String::from("Err(");
+                        describe(locals.get(id), ty, &mut got);
+                        if got.len() > DESCRIBED {
+                            got.truncate(got.floor_char_boundary(DESCRIBED));
+                            got.push('…');
+                        } else {
+                            got.push(')');
+                        }
+                        message.push_str(&got);
+                    } else {
+                        message.push_str("None");
+                    }
+                    return Err(unexpected(message, span.at(origin)));
+                }
                 Stmt::Swap { place, a, b, span } => {
                     let index = |operand| match read(locals, operand) {
                         Value::Int(index) => index as usize,
@@ -1971,6 +1989,55 @@ fn compare(
         }
     }
     Ok(())
+}
+
+/// How much of an error the message of a test shows.
+const DESCRIBED: usize = 1000;
+
+/// Any value for the message of a test, with the names of its type. It stops when `out` is
+/// full, because a small value can hold the same long text many times.
+fn describe(value: &Value, ty: &Ty, out: &mut String) {
+    if out.len() > DESCRIBED {
+        return;
+    }
+    match (value, ty) {
+        (Value::Array(array), Ty::Array(item)) => {
+            out.push('[');
+            for (at, value) in array.items.iter().enumerate() {
+                if out.len() > DESCRIBED {
+                    return;
+                }
+                out.push_str(if at > 0 { ", " } else { "" });
+                describe(value, item, out);
+            }
+            out.push(']');
+        }
+        (Value::Struct(values), Ty::Named(def)) => {
+            out.push_str(&format!("{ty}("));
+            for (at, (value, (name, ty))) in values.iter().zip(def.members.fields()).enumerate() {
+                out.push_str(if at > 0 { ", " } else { "" });
+                out.push_str(name);
+                out.push_str(": ");
+                describe(value, ty, out);
+            }
+            out.push(')');
+        }
+        (Value::Variant { tag, value }, ty) => {
+            let (name, ty) = ty.case(*tag);
+            out.push_str(name);
+            if let (Some(value), Some(ty)) = (value, ty) {
+                out.push('(');
+                describe(value, ty, out);
+                out.push(')');
+            }
+        }
+        (Value::Map(_), _) => out.push_str("a map"),
+        (Value::Str(text), _) if text.len() > DESCRIBED => {
+            let start = text[..text.floor_char_boundary(DESCRIBED)].into();
+            out.push_str(&crate::testing::written(&Value::Str(start)));
+        }
+        (value, _) => out.push_str(&crate::testing::written(value)),
+    }
 }
 
 fn panic(message: &'static str, span: Span) -> Trap {

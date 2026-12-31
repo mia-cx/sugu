@@ -184,6 +184,7 @@ impl Checker<'_> {
                 }
                 Ok(())
             }
+            Stmt::Fail { error, .. } => error.map_or(Ok(()), |id| self.local(id).map(|_| ())),
             Stmt::Swap { place, a, b, .. } => {
                 self.writable(place.root)?;
                 self.item(place)?;
@@ -648,10 +649,10 @@ fn expect(expected: Ty, found: Ty, what: &str) -> Result<(), String> {
     }
 }
 
-/// Every path through `stmts` ends in a `Return`. Loops never count.
+/// Every path through `stmts` ends the function. Loops never count.
 fn returns(stmts: &[Stmt]) -> bool {
     stmts.iter().any(|stmt| match stmt {
-        Stmt::Return(_) => true,
+        Stmt::Return(_) | Stmt::Fail { .. } => true,
         Stmt::Match { arms, .. } => arms.iter().all(|arm| returns(&arm.body)),
         Stmt::Provide { body, .. } => returns(body),
         Stmt::If {
