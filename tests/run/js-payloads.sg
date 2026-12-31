@@ -1,0 +1,45 @@
+struct Point {
+    x: Int
+}
+
+fn fallback() -> Point {
+    print("fallback")
+    return Point(x: 9)
+}
+
+fn takeCopy(slot: &mut Option<Point>) {
+    match slot {
+        Some(saved) => {
+            saved.x += 1
+            match &slot {
+                Some(original) => print(original.x, saved.x)
+                None => print("missing")
+            }
+            slot = None
+            print(saved.x)
+        }
+        None => print("empty")
+    }
+}
+
+fn read(input: &Result<Option<Option<Point>>, String>) -> Int {
+    let outer = try input else return -1
+    let inner = outer ?? Some(Point(x: 0))
+    return (inner ?? fallback()).x
+}
+
+fn main() {
+    let slot: Option<Point> = Some(Point(x: 4))
+    let input: Result<Option<Option<Point>>, String> = Ok(Some(slot))
+    takeCopy(&mut slot)
+    match &input {
+        Ok(nested) => print(((nested ?? None) ?? fallback()).x, (slot ?? Point(x: 0)).x)
+        Err(e) => print(e)
+    }
+    input = Ok(Some(None))
+    print(read(&input))
+    input = Ok(None)
+    print(read(&input))
+    input = Err("gone")
+    print(read(&input))
+}

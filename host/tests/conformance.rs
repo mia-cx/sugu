@@ -324,6 +324,7 @@ const JAVASCRIPT: &[&str] = &[
     "run/js-enums.sg",
     "run/js-moves.sg",
     "run/js-names.sg",
+    "run/js-payloads.sg",
     "run/js-status.sg",
     "run/move.sg",
     "run/mutable-loop.sg",
