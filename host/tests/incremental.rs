@@ -248,6 +248,7 @@ fn no_alloc_sees_private_cleanup_in_a_cached_module_and_accepts_borrowed_reads()
         "\"\" + \"\"",
         "String#slice(\"\", 0, 0)",
         "String#fromInt(0)",
+        "String#fromCodePoint(65)",
         "String#join(&parts, \"\")",
     ] {
         project.write(

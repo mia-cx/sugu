@@ -1,37 +1,34 @@
 # Embedding Sugu
 
-> **Status:** prototype on the `0.1.0-alpha.1` language. The API may
-> change in any release. It runs trusted host code with untrusted-script
-> limits on fuel, stack use and heap storage. It is not a sandbox.
+The [`sugu` crate](../host) lets Rust apps compile [Sugu](alpha.md) in memory,
+register host functions and call script functions by name. It interprets by
+default and can generate [machine code](#machine-code) for trusted functions.
+Neither path needs a C compiler.
 
-The `sugu` crate in `host/` is a library as well as the CLI. A Rust
-application compiles Sugu source in memory, registers host functions that
-scripts may call, and calls script functions by name. The interpreter runs them,
-or [machine code](#machine-code) if the application asks for it. No C compiler is
-involved. The language is the one
-[the alpha contract](alpha.md) describes.
+The API is a prototype for `0.1.0-alpha.1` and may change. The runtime limits
+work and memory, but provides [no sandbox](#trust-model).
 
 ```rust
 use sugu::{CallError, Runtime, Value};
 
-let mut runtime = Runtime::new();
-runtime.register("double", |n: i32| -> Result<i32, String> {
-    n.checked_mul(2).ok_or_else(|| "too large".into())
-})?;
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut runtime = Runtime::new();
+    runtime.register("double", |n: i32| -> Result<i32, String> {
+        n.checked_mul(2).ok_or_else(|| "too large".into())
+    })?;
 
-let script = runtime.compile("fn quadruple(n: Int) -> Int {\n return double(double(n))\n}")?;
-assert_eq!(runtime.call(&script, "quadruple", &[5.into()])?, Some(Value::Int(20)));
+    let script = runtime.compile("fn quadruple(n: Int) -> Int { return double(double(n)) }")?;
+    assert_eq!(runtime.call(&script, "quadruple", &[5.into()])?, Some(Value::Int(20)));
 
-match runtime.call(&script, "quadruple", &[i32::MAX.into()]) {
-    Err(CallError::Host { function, message, span }) => { /* "double", "too large", 2:16 */ }
-    other => { /* ... */ }
+    let large = runtime.call(&script, "quadruple", &[i32::MAX.into()]);
+    assert!(matches!(large, Err(CallError::Host { message, .. }) if message == "too large"));
+    Ok(())
 }
 ```
 
-`host/examples/embed.rs` is a complete program with a stateful wallet
-capability, a host error, an arithmetic panic, fuel exhaustion, and a
-successful call afterwards. Run it from `host/` with
-`cargo run --example embed`.
+Run `cargo run --example embed` from the repository root to see a
+[wallet](../host/examples/embed.rs) handle a failed withdrawal, a panic
+and fuel exhaustion, then accept another payment.
 
 ## API
 
@@ -42,13 +39,13 @@ successful call afterwards. Run it from `host/` with
 | `runtime.register(name, f)` | Lets scripts compiled afterwards call `f` as `name`. |
 | `runtime.compile(source)` | Checks source into a `Script`, or returns `CompileError`. |
 | `runtime.compile_entry(source, name)` | The same, and makes [machine code](#machine-code) for calls of that function where it can. `script.generated()` says whether it did. For scripts that you trust. |
-| `runtime.call(&script, name, &args)` | Calls a script function; returns `Option<Value>` or `CallError`. |
-| `runtime.call_as::<R>(&script, name, args)` | The same with Rust types, including `Vec<i32>` for `Array<Int>`. The arguments form a tuple and `R` gives the result type. `()` stands for no result. |
+| `runtime.call(&script, name, &args)` | Calls a script function and returns `Option<Value>` or `CallError`. |
+| `runtime.call_as::<R>(&script, name, args)` | The same with Rust types, including `Vec<i32>` for `Array<Int>`. Pass up to four arguments as a tuple. `R` gives the result type. `()` stands for no result. |
 | `runtime.module(path, interface)` | Starts a [module of the host](#host-modules). `bind` adds a function, and `register` checks everything and adds the module. |
 | `runtime.set_fuel(n)` | Sets the fuel each later call starts with. |
-| `runtime.set_heap_limit(bytes)` | Sets the shared budget for arrays, maps and computed text for each later call. |
+| `runtime.set_heap_limit(bytes)` | Sets the budget for collections, computed text and host-owned values per call. |
 | `runtime.set_files(read)` | Offers files to later calls. `read` gets a name that follows the [rules](alpha.md#reading-a-file) and gives the text or a `FileError`. `sugu::Folder` reads in one folder on disk. |
-| `runtime.set_lister(list)` | Lets later calls list folders, beside `set_files`. `list` gets `"."` or a name and gives each `Entry` with its name and kind, or a `ListError`. `Folder::list` does it for a real folder. Without it, `files#list` gives `Failed`. |
+| `runtime.set_lister(list)` | Adds folder listings to `set_files` for `files#list` and `files#walk`. `list` gets `"."` or a name and gives each `Entry` with its name and kind, or a `ListError`. `Folder::list` does it for a real folder. Without it, `files#list` gives `Failed`. |
 | `runtime.set_writer(write)` | Lets later calls write files. `write` gets a name that follows the same rules, the text and a `WriteMode`, and gives `Ok(())` or a `WriteError`. `Folder::write` is one for a folder on disk. |
 | `runtime.set_programs(run)` | Lets later calls start programs. `run` gets a name and the arguments, and gives a `Ran` with the status and both outputs, or a `RunError`. `Programs` starts real ones, which can do everything that your app can. |
 | `runtime.take_output()` | Returns and clears the text `print` has written. |
@@ -60,13 +57,12 @@ return type returns `None`. Returned strings are owned by the caller.
 
 ### Libraries
 
-`compile` accepts a library of structs and functions with no required `main`.
-Scripts can use structs, arrays, maps and borrows internally. `call` passes and
-receives scalar values. `call_as` also accepts [types of the host](#host-modules),
-`Option`, `Result` and whole integer arrays. A call
-taking a borrow, or with a type that the host can't pass or receive, fails with `CallError::Arguments` before the body runs.
-`main` is an ordinary function name there. The CLI still requires
-`fn main()`.
+`compile` checks a single file. It can import standard and [host modules](#host-modules).
+No entry point is required. A function named `main` works like any other.
+
+`call` takes and returns scalars. `call_as` also accepts host types, `Option`,
+`Result` and whole integer arrays. Both pass arguments by value. A borrowed
+parameter or an unsupported type gives `CallError::Arguments` before the body runs.
 
 ### Integer arrays
 
@@ -91,8 +87,8 @@ still use the types described below.
 
 ### Machine code
 
-`compile_entry` makes a function that works on whole rows of numbers much faster. It makes the
-code while it compiles, before the first call, and never changes it later.
+For a trusted script, `compile_entry` can generate machine code once, before the
+first call. Check `script.generated()` to see whether `call_as` will use it.
 
 ```rust
 let script = runtime.compile_entry("fn half(row: Array<Int>) -> Array<Int> {
@@ -100,31 +96,34 @@ let script = runtime.compile_entry("fn half(row: Array<Int>) -> Array<Int> {
     return move row
 }", "half")?;
 let row: Vec<i32> = runtime.call_as(&script, "half", (vec![8, 6],))?;
+assert_eq!(row, [4, 3]);
 ```
 
-Only functions like these can get machine code:
+Machine code requires the default `direct` feature, Linux x86-64 or macOS on
+Apple silicon, and permission to allocate executable memory.
 
-- It takes up to four parameters, each an `Int` or an `Array<Int>`, and returns an
-  `Array<Int>`. None of them is a borrow.
-- Every function that it calls is in the same source, takes up to eight parameters that are
-  not borrows, and works with the same rules. Calls go at most 16 functions deep, the first
-  one included, with no recursion.
-- They use only `Int`, `Bool` and `Array<Int>`, with arithmetic, comparisons, `if`, loops, and
-  lists that they make, read, change, append to and measure. Copying a list or removing an
-  item from one isn't included yet.
-- They use no text, input, files or programs, and no functions or types of the host.
-- The app builds the crate with its feature `direct`, which is on by default. It covers Linux
-  on x86-64 and macOS on Apple silicon.
-- The system allows new executable memory.
+- The entry takes up to four `Int` or `Array<Int>` arguments by value and returns
+  an `Array<Int>`.
+- It can call functions in the same file with up to eight parameters by value.
+  Calls go at most 16 functions deep, including the entry. Recursion is excluded.
+- The code can use `Int`, `Bool` and `Array<Int>`, arithmetic, comparisons, `if`
+  and loops. It can create, read, change, append to and measure arrays. Copying
+  an array, removing an element, using services or calling the host requires
+  the interpreter.
 
-Functions that it never calls don't matter. A function with very many variables or a lot of
-code can still be too large. In that and every other case, also if no function has that name,
-the script compiles as usual and the interpreter runs it. Results, fuel, limits and errors
-are the same both ways. The generated functions use at most 64 KiB of the calling thread's
-stack, plus what the runtime's own helpers need.
+Only the entry and the functions it calls need to qualify. If the entry is
+missing, too large or otherwise ineligible, valid source still compiles.
+The interpreter handles calls with the same results, fuel, limits and Sugu errors.
+Calling a missing function gives `UnknownFunction`.
 
-`compile` never makes executable memory, also in a build that has the generator. The
-[trust model](#trust-model) says when to prefer it.
+Generated functions use at most 64 KiB of the calling thread's stack, plus
+what the runtime helpers need. `compile` never requests executable memory.
+
+- A Rust panic inside a runtime helper called by generated code aborts the process,
+  while a Sugu panic returns `CallError::Panic`.
+- On Apple silicon, generating code leaves JIT write protection enabled on the
+  calling thread, and an app with its own JIT must keep it enabled while running
+  Sugu machine code.
 
 ### Host functions
 
@@ -138,10 +137,10 @@ type is fixed by Rust.
 - An `f64` that is infinite or "not a number" is refused, as an argument and as the result of
   a host function. Every [`Float`](alpha.md#decimal-numbers) in a script is finite.
 - Scripts call host functions by bare name, positionally. Host parameters
-  have no names; diagnostics call them `#1`, `#2`, and so on.
+  have no names. Diagnostics call them `#1`, `#2`, and so on.
 - `register` rejects names that are not identifiers or are keywords or
-  reserved words (`RegisterError::InvalidName`), and `print`, `printError`, `replace`, `expect` or an already
-  registered name (`RegisterError::Taken`).
+  reserved words (`RegisterError::InvalidName`). A [built-in name](alpha.md#declarations-and-names)
+  or an already registered name gives `RegisterError::Taken`.
 - A script that defines a function with a host function's name does not
   compile.
 - Registrations are permanent and append-only. A script's host calls are
@@ -162,25 +161,22 @@ when there is one certain edit. `CompileError::Internal` reports a compiler bug.
 | Variant | Meaning | Did anything run? |
 | --- | --- | --- |
 | `UnknownFunction` | The script has no function by that name. | No |
-| `Arguments` | Wrong argument count, unsupported types, a string over 2,147,483,647 bytes, or an integer array over 2,147,483,647 items. | No |
+| `Arguments` | Wrong count or type, nonfinite number, oversized string or integer array. | No |
 | `ForeignScript` | Another runtime compiled the script. | No |
-| `MissingService` | The function [needs input or files](alpha.md#what-a-function-needs), itself or through what it calls, and the host set none. | No |
-| `Panic { message, span, module }` | `integer overflow`, `division by zero`, `index out of range`, `slice out of range`, `slice splits a character`, `call depth limit exceeded`, `out of memory`, `out of stack space` or `cannot read input`. | Yes |
+| `MissingService` | The host hasn't supplied a [required service](alpha.md#what-a-function-needs) for input, reading, writing or starting programs. | No |
+| `Panic { message, span, module }` | A [Sugu panic](alpha.md#runtime-behavior). `module` is empty for the script itself. | Yes |
 | `OutOfFuel` | The call used up its fuel. | Yes |
 | `Host { function, message, span }` | A host function returned `Err`. | Yes |
 
-Errors are values: nothing is printed and the process does not exit. A
-failed call's effects stay: host callbacks it already made and output it
-already printed are not rolled back. The runtime keeps no other state
-between calls, so the next call starts with fresh fuel and an empty call
-stack. A rejected source leaves the runtime unchanged.
+A failed call leaves earlier effects in place, including output, input
+already read and changes made by callbacks. The next call starts with fresh
+fuel and an empty call stack. A rejected source leaves the runtime unchanged.
 
 ### Output
 
 `print` appends to a buffer the runtime owns, never to the process's stdout
 or stderr. `printError` has a buffer of its own. `take_output` and `take_errors`
-return and clear them. The buffers grow until taken;
-fuel bounds how many lines one call can print.
+return and clear them. The buffers grow until taken.
 
 ## Execution limits
 
@@ -188,8 +184,8 @@ fuel bounds how many lines one call can print.
 | --- | --- | --- |
 | Fuel | 1,000,000 per call | One unit per IR statement executed and per loop iteration. Removing an element costs one extra unit for each group of up to 64 elements shifted. Copying an array costs one extra unit per element and per field, including nested fields. Copying a struct, enum, result or option of more than 8 values costs one extra unit per 8 further values, where a nested struct is one value plus its fields. So does a constructor, call or `print` with more than 8 of them. A `match` costs one extra unit for each arm skipped before the chosen one. Finding a key in a map costs one extra unit per key compared, and one more per started 64 bytes if both are texts of the same length. Configurable. |
 | Call depth | 10,000 active calls | The language's limit, counting the entry call and host calls. Not configurable. |
-| Call memory | 64 MB | What the variables of all active calls take together. Not configurable. |
-| Heap storage | 64 MiB per call | Capacity of all live arrays and maps, and bytes of computed text. Configurable. |
+| Call memory | 64 MiB | What the variables of all active calls take together. Not configurable. |
+| Heap storage | 64 MiB per call | Live array and map capacity, computed text and [host values](#what-it-costs). Configurable. |
 
 - **Fuel** is deterministic: the same script, arguments, and host results use
   the same fuel and fail at the same point, including loops whose conditions
@@ -352,10 +348,11 @@ from the cost of changing them.
 - Everything else follows the rules for a [struct that can only be moved](alpha.md#move-only-structs). A
   script can lend it, move it, replace it and keep it in its own structs, lists, maps,
   options and results. It can't copy it.
-- Functions can take and give `Int`, `Float`, `Bool`, `String`, these types, and enums whose cases
-  carry nothing. They can take the types that belong to the host as `&T`, `&mut T` or a
-  whole value, and everything else only as a whole value. They can give
-  an `Option` or a `Result` of what they can give. `Result<(), E>` is `Result<Nothing, E>`. They have at most four parameters.
+- Functions take up to four arguments and may return a value. Both directions
+  support `Int`, `Float`, `Bool`, `String`, opaque host types, enums without payloads
+  and `Option` or `Result` of these. `Result<(), E>` is `Result<Nothing, E>`.
+  Only opaque host types can be borrowed with `&T` or `&mut T`. Host functions
+  cannot declare `needs`.
 - Names, order and documentation of the parameters come from the interface. Calls may name
   them, as in `image#dither(&mut photo, strength: 4)`.
 - A Rust type has one name in one module. A type from another crate needs a small struct
@@ -372,7 +369,6 @@ from the cost of changing them.
 - `&T` and `&mut T` are borrowed for one call. The checker makes sure that nothing else uses
   the value during `&mut`, so the host's function can work on it in place.
 - A value that moves into a function, or back out of `call_as`, belongs to the host again.
-- Nothing stays behind in the runtime after a call.
 
 ### What it costs
 
@@ -396,26 +392,18 @@ from the cost of changing them.
   for `Runtime::register`. It is for what a script can't do anything about.
 - A function that needs both gives `Result<Result<Photo, OpenError>, sugu::Stop>`. The
   script only sees the inner result, `Result<Image, OpenError>`.
-- A panic in the host's function goes through to whoever called the script. The values that
-  the script had are dropped on the way.
-
-`Runtime::register` stays as it is, for single functions without a module.
-Native programs can't use host modules.
 
 ## Trust model
 
-Host callbacks are trusted code. They run synchronously on the calling thread,
-fuel cannot interrupt them, and they may block, loop, or panic. A callback
-panic unwinds out of `Runtime::call`; the runtime holds no partial state, so
-a host that catches the panic can keep using it. Callbacks cannot call back
-into the runtime, since `call` holds it mutably.
+Host callbacks run synchronously on the calling thread. They may block or
+panic. In a Rust build that unwinds, a callback panic unwinds through the
+call and drops the script's values. With `panic = "abort"` the process ends.
+Callbacks cannot reenter the same runtime because the call borrows it mutably.
 
-Scripts can affect the world only through registered host functions, the output
-buffers, the reader given to `set_input` and the functions given to `set_files`, `set_writer` and `set_programs`. All are
-trusted like a callback: they run on the calling thread and may block, and fuel doesn't count the wait. A read that fails
-costs hardly any fuel either, even if the reader went through a large file first. A failure to
-read is a `Panic` with `cannot read input`. The runtime does not limit total process memory or wall-clock time and gives no
-process isolation, so do not treat it as a security boundary.
+Scripts can use registered functions, output buffers and the services offered
+through `set_input`, `set_files`, `set_lister`, `set_writer` and `set_programs`.
+Fuel doesn't count time spent in host code. The runtime provides no process
+isolation or limit on total process memory or elapsed time.
 
 Prefer `compile` for scripts of people you don't know. A mistake in the interpreter gives a wrong
 result or ends the script. `compile_entry` runs machine code inside your app, where a mistake

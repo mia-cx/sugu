@@ -107,39 +107,39 @@ design decisions.
 
 ## Current state
 
-Stage 1 of the [build plan](docs/build-plan.md) is done, and
-[every limit it can be measured against is met](docs/research/stage-1.md). Stage 2,
-owned data, is under way.
+Stage 1 of the [build plan](docs/build-plan.md) is [done](docs/research/stage-1.md).
+[Stage 2](docs/research/stage-2.md) covers owned data. The first scripts and image
+plugins from stage 3 already run.
 
-- **Language.** Programs span several modules and use numbers, text, booleans, nested
-  structs, borrows for the length of a call, structs with a single owner, and lists that free
-  their own memory, text that programs can build, loops with `break` and `continue`, failures
-  with `Result` and `try`, values that may be missing with `Option`, a program's own enums, and
-  maps that look up values by key. Decimals are always finite and give the same digits on
-  every system. The
-  [alpha contract](docs/alpha.md) says exactly what works.
-- **Library.** Modules under `std::` ship inside the compiler: `std::files`, `std::input`,
-  `std::math`, `std::path`, `std::process` and `std::text`.
-- **Scripts.** A program takes arguments, reads its input line by line and chooses its exit
-  status, so [one](examples/errors.sg) can count the errors of a build in a pipe. Functions
-  say that they read with `needs {Input}`. A script lists and reads files only in one
-  folder that it was allowed to use, with `sugu --read FOLDER`, and writes them with
-  `--write FOLDER`. [This one](examples/keep.sg) keeps a report. It starts the programs
-  that it was allowed to use, with `--run NAME`. These are the first
-  [permissions](docs/research/permissions.md).
-- **Tools.** One program checks, runs, builds, formats and tests, and gives agents errors
-  and interfaces as data. `sugu test --faults` shows what tests miss.
-- **Running.** An interpreter is the reference. `sugu run` generates machine code itself,
-  without a C compiler, on Linux amd64 and Apple silicon. Release builds go through C. All
-  must agree, and [fuzzers](fuzz/README.md) compare them with each other, with a separate
-  model of the rules and with Python.
-  Modules that only calculate run without the C library.
-- **Embedding.** Rust programs can run Sugu functions with limits on work and memory, and
-  give them modules with types of their own. [One](examples/photo) lets a script decide how
-  the Ditherette engine dithers a photo. It
-  is a [prototype](docs/embedding.md) and not a sandbox.
-- **Not started:** JIT, plugins, web, Windows, and Sugu
-  written in Sugu.
+- **Language.** Programs span modules. Floats are finite and print the same digits
+  on every system. Structs and enums can own arrays, maps and
+  text. Calls can copy, borrow or take ownership. `Result` and `Option` cover failures
+  and missing values. Use `try` to return early or skip a loop iteration, `match`
+  to handle every case and `if let` to use an optional value. Strings can include
+  expressions such as `"total: \(n)"`. Maps keep insertion order until sorted by
+  key or value. See the [alpha reference](docs/alpha.md).
+- **Scripts.** A script can [filter a build log](examples/errors.sg), choose an
+  exit status and [write a report](examples/keep.sg). The caller grants folders
+  with `--read` and `--write`, or refuses writes with `--no-write`. Each program
+  allowed with `--run` has the caller's full access.
+- **Library.** Seven modules ship with the compiler. They cover input, files,
+  paths, processes, math, text and [JSON](docs/alpha.md#reading-json).
+  `json#decode` reads straight into a declared type.
+- **Tools.** `sugu guide` prints the [guide for agents](docs/for-agents.md).
+  `sugu interface` lists exports and built-in calls. The CLI checks, formats,
+  runs, builds and tests programs. It gives diagnostics as JSON and shows what
+  tests miss with `sugu test --faults`.
+- **Execution.** The interpreter is the reference. On Linux x86-64 and macOS on
+  Apple silicon, `sugu run` generates machine code in memory where it can.
+  `sugu build` goes through C. [Fuzzers](fuzz/README.md) compare the three
+  with each other and with independent models. [sugu.sh](https://sugu.sh)
+  runs the interpreter in WebAssembly.
+- **Embedding.** [Rust apps](docs/embedding.md) can supply their own modules
+  and limit a script's work and memory. Trusted functions that process integer
+  arrays can run as machine code. The [photo app](examples/photo) uses Sugu
+  plugins to halve and dither a picture. The runtime offers no sandbox.
+- **Still ahead.** Plugin isolation and distribution, JavaScript output,
+  Windows support and a compiler written in Sugu.
 
 ## Immediate priority
 
@@ -162,7 +162,7 @@ replaced-state measurements with the compiler's own output and on Apple silicon.
 
 ## Design decisions
 
-Mia settled these on 2026-12-29. Each links to the research behind it.
+These decisions guide the design. The [alpha reference](docs/alpha.md) records what runs today.
 
 - **Ownership.** A parameter is `T` (its own copy), `&T` (may read) or `&mut T`
   (may change). `move` hands over a value that can't be copied, such as a pixel
@@ -186,9 +186,8 @@ Mia settled these on 2026-12-29. Each links to the research behind it.
   it holds something that can't be copied. The words `export` and `opaque` are
   placeholders. ([research](docs/research/module-interface.md))
 - **Builds.** Development builds use Sugu's own machine-code generator, straight
-  into memory. Release builds emit one C file per module, compiled by Clang. If
-  the generator doesn't pass every test against the interpreter on both amd64 and
-  Apple silicon by the time structs and cleanup work, Cranelift replaces it.
+  into memory. Release builds emit one C file per module for GCC or Clang.
+  Cranelift is the fallback if the generator fails conformance on x86-64 or Apple silicon.
   ([research](docs/research/codegen.md))
 - **Failure and background work.** A plugin edits a private draft, and the app
   publishes it in one step once the whole edit succeeds. A panic, cancellation or
@@ -218,8 +217,8 @@ Mia settled these on 2026-12-29. Each links to the research behind it.
 - **Licence.** Sugu has no licence, so all rights are reserved until Mia decides.
   MIT and the Unlicense are the likely choices.
 - **Reading other modules.** Files import a module and then call
-  `fs#readFile(...)`. Writing the full path in a call, as in
-  `std::fs#readFile(...)`, is tested with agents before Sugu commits to both.
+  `files#read(...)`. Writing the full path in a call, as in
+  `std::files#read(...)`, is tested with agents before Sugu commits to both.
 - **Marks at a call.** `&x`, `&mut x` and `move x` are always written, because a
   bare `x` can mean a copy. The compiler suggests a missing mark.
 - **Tokens.** Sugu costs more tokens than Rust or TypeScript today. The
@@ -297,9 +296,8 @@ and JavaScript emitter. Preserve a rebuildable stage zero and compare later
 stages under a pinned toolchain. Bootstrap equality establishes a fixed point
 for those inputs; it does not establish compiler correctness.
 
-The [compiler plan](docs/compiler-plan.md) defines the milestones. Its additional
-subset rules remain subject to language design review. The scalar alpha has
-conformance evidence; ownership, memory, and self-hosting gates have not run.
+The [build plan](docs/build-plan.md) sets the milestones. The earlier
+[compiler plan](docs/compiler-plan.md) proposes a subset for self-hosting.
 
 Bend informs the separation of copyable data and affine resources, explicit
 effects, and independently checked contracts. Formal proofs are a later,
@@ -310,5 +308,5 @@ before implementation. [Behavior contracts](docs/behavior-contracts.md) records
 the proposal and open enforcement questions; it is not yet adopted semantics.
 
 [Agent authoring](docs/agent-authoring.md) records token-efficiency candidates,
-formatting measurements, and an illustrative HTTP server. Argument shorthand
-remains proposed; the scalar alpha does not implement imports or borrows.
+formatting measurements, and an illustrative HTTP server. [Same-name argument shorthand](docs/parameter-passing.md#same-name-shorthand)
+remains a proposal.
