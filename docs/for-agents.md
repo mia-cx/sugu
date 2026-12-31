@@ -3,20 +3,25 @@
 Save as `app.sg`. Run `sugu check app.sg`, `sugu test app.sg`, then `sugu app.sg`.
 
 ```sugu
-fn label(prices: &Array<Int>) -> String {
-    match Array#min(&prices) {
-        Some(price) => return "From $\(price)"
-        None => return "Sold out"
+fn halfPrice(prices: &Array<Int>) -> Array<Int> {
+    let sale: Array<Int> = []
+    for price in &prices {
+        Array#push(&mut sale, price / 2)
     }
+    return move sale
 }
 
 fn main() {
-    let prices = [9, 5]
-    print(label(&prices))
+    let prices = [10, 6]
+    let sale = halfPrice(&prices)
+    match Array#min(&sale) {
+        Some(price) => print("From $\(price)")
+        None => print("Sold out")
+    }
 }
 
-test "show the lowest price" {
-    expect(label(&[9, 5]), "From $5")
+test "round down" {
+    expect(halfPrice(&[9, 5]), [4, 2])
 }
 ```
 
@@ -43,7 +48,7 @@ test "show the lowest price" {
   reuse. Fresh values need no `move`. Take a field or element with `replace(&mut slot, next)`.
 - `x: &T` reads, `x: &mut T` can change the caller's value. Repeat `&` or `&mut`
   when passing it on. Borrows can't be stored or returned. A mutable borrow is exclusive.
-- `let xs: Array<Int> = []`, `Array#push(&mut xs, n)`, `Array#len(&xs)`, `xs[0]`.
+- Array indices start at zero. `xs[i]` panics outside `0..Array#len(&xs)`.
   `Array#remove(&mut xs, i)` returns the item. `Array#copy(&xs)` needs copyable items.
   `for x in &xs` reads, `for x in &mut xs` lets you change each item. Never resize while iterating.
 - `Array#sum(&xs)` returns a number. `Array#min(&xs)` and `Array#max(&xs)` return
