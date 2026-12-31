@@ -1096,16 +1096,17 @@ fn a_line_end_takes_no_memory() {
 }
 
 #[test]
-fn a_long_line_stops_at_the_heap_limit() {
+fn reading_stops_at_the_heap_limit_even_if_input_never_ends() {
     let mut runtime = Runtime::new();
-    let script = runtime
-        .compile("import std::input\nfn go() { input#line() }")
-        .unwrap();
     runtime.set_heap_limit(10_000);
-    // Without the limit, this line would never end.
-    runtime.set_input(std::io::repeat(b'x'));
-    let error = runtime.call(&script, "go", &[]).unwrap_err();
-    assert!(error.to_string().contains("out of memory"), "{error}");
+    for read in ["line", "all"] {
+        let script = runtime
+            .compile(&format!("import std::input\nfn go() {{ input#{read}() }}"))
+            .unwrap();
+        runtime.set_input(std::io::repeat(b'x'));
+        let error = runtime.call(&script, "go", &[]).unwrap_err();
+        assert!(error.to_string().contains("out of memory"), "{error}");
+    }
 }
 
 #[test]

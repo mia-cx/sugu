@@ -87,7 +87,8 @@ test "round down" {
 - Join with `a + b` or `String#join(&parts, ",")`. `String#len(s)` counts bytes.
   `text#trim(s)` returns text, `text#split(s, ",")` an array.
   Loop over a call with `&` too, as in `for line in &text#lines(s) { ... }`.
-- For stdin, put `let line = try input#line() else break` inside `while true { ... }`.
+- `input#all()` reads the rest of stdin as a string, keeping line endings. For one line
+  at a time, put `let line = try input#line() else break` inside `while true { ... }`.
 - `let out = try process#run("git", ["status"]) else Err("failed")` gives
   `.stdout`, `.stderr` and `.status`. Check the status even on success.
 - Give JSON a target type, e.g. `let rows: Array<Row> = try json#decode(s) else e => Err(e.reason)`.

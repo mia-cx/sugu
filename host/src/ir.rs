@@ -417,7 +417,7 @@ impl Module {
                     ..
                 } => op.result() == Ty::String,
                 Stmt::Assign {
-                    value: Rvalue::ReadLine(_) | Rvalue::ReadFile(..) | Rvalue::ProgramText { .. },
+                    value: Rvalue::ReadInput { .. } | Rvalue::ReadFile(..) | Rvalue::ProgramText { .. },
                     ..
                 } => true,
                 Stmt::If {
@@ -728,8 +728,11 @@ pub enum Rvalue {
     Float(FloatOp, Operand, Offset),
     /// The Float that a text spells, or a number that says why it doesn't.
     ReadFloat(Operand, Offset),
-    /// The next line of the input, as an option.
-    ReadLine(Offset),
+    /// One line or the entire unread text. Both give None at EOF.
+    ReadInput {
+        all: bool,
+        span: Offset,
+    },
     /// The text of the file with this name, or a number that says why not.
     ReadFile(Operand, Offset),
     /// Gives a file a text. The error is a number that says why not.
@@ -975,7 +978,7 @@ impl Function {
             } if op.result() == Ty::String => Some(span.at(self.origin)),
             Stmt::Assign {
                 value:
-                    Rvalue::ReadLine(span)
+                    Rvalue::ReadInput { span, .. }
                     | Rvalue::ReadFile(_, span)
                     | Rvalue::ProgramText { span, .. },
                 ..
@@ -1072,7 +1075,7 @@ impl Function {
             Stmt::Assign {
                 dst,
                 value:
-                    Rvalue::ReadLine(_)
+                    Rvalue::ReadInput { .. }
                     | Rvalue::ReadFile(..)
                     | Rvalue::WriteFile { .. }
                     | Rvalue::RunProgram { .. }
