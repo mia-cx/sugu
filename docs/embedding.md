@@ -67,10 +67,13 @@ counter.view(count); // prints 1
   the same interface syntax as Rust. `create` checks and binds the functions
   reachable from the exports once per instance. A method keeps its receiver,
   so `create({ view: new View() })` works too. With no host, use `create()`.
-- In either direction, pass exactly the declared arguments by value. `Int` takes
-  a whole number from −2,147,483,648 to 2,147,483,647, `Float` a finite number,
+- In either direction, pass exactly the declared arguments by value. `Int` takes a
+  whole number from −2,147,483,648 to 2,147,483,647, `Float` a finite number,
   `Bool` a boolean and `String` a string without unpaired surrogates. Both zeros
-  become positive zero. The compiler refuses other types and borrows at the declaration.
+  become positive zero. `Array<Int>` takes an array or a typed array of whole
+  numbers, such as `Uint8ClampedArray` for pixels, and gives an ordinary array.
+  Whoever receives one gets a copy of their own. The compiler refuses other types
+  and borrows at the declaration.
 - A Sugu function without a result returns `undefined`. If a host function declares
   no result, Sugu ignores whatever it returns. Sugu never waits for a promise.
 - Calls are synchronous. A callback can call another instance. Calling back into
