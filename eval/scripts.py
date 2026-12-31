@@ -81,7 +81,8 @@ def attempt(task, arm, guide, trial, args):
         found = re.search(r"(?ms)^COMMAND (.+?)$.*?^FILE main\.sg\s*\n```\w*\n(.*?)^```", reply)
         names = re.findall(r"(?m)^LOOK UP sugu interface ((?:--no-docs )?[\w:]+)\s*$", reply)
         if found:
-            command, script = found[1].strip().strip("`"), found[2]
+            quoted = re.match(r"`([^`]+)`", found[1].strip())
+            command, script = quoted[1] if quoted else found[1].strip(), found[2]
             status, _, err = compiler(args.version, {"main.sg": script}, "check", "main.sg")
             if status == 0:
                 record["outcome"] = judge(args.version, task, command, script) or "passed"
