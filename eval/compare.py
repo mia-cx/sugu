@@ -406,7 +406,7 @@ def setup(args, purse):
     with Work({}) as work:
         version = lambda command: sandbox(work, ["/bin/bash", "-c", command], 60)[1].strip()
         tools = {name: version(command) for name, command in {
-            "rust": "rustc --version", "node": "/opt/node/bin/node --version", "python": "python3 --version", "typescript": "/opt/node/bin/node /opt/typescript/lib/tsc.js --version"}.items()}
+            "rust": "rustc --version", "node": "node --version", "python": "python3 --version", "typescript": "node /opt/typescript/lib/tsc.js --version"}.items()}
     return {"options": vars(args), "commit": git("rev-parse", "HEAD"), "changed": git("status", "--short"), "tools": tools,
             "sugu": digest(common.TOOLS / "sugu" / f"sugu-{args.version}"), "docs": {p.name: digest(p) for p in sorted((common.TOOLS / "docs").iterdir())},
             "limits": {"replies": REQUESTS, "output_tokens": OUTPUT_TOKENS, "seconds": SECONDS, "command_seconds": COMMAND_SECONDS},
