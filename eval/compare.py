@@ -8,8 +8,12 @@ a fresh agent makes a later change to the result, with the same budget again.
 A block is one task in every language. Blocks run one after the other, and one starts only if
 the money covers all of it at the highest price seen so far.
 
+With --versions a block is two first attempts in Sugu, each with its own compiler, guide
+and references. No later changes. The same interruption and budget rules apply.
+
     python3 eval/compare.py --self-test      # graders and toolchains; no API calls
     python3 eval/compare.py --show           # the prompts; no API calls
+    python3 eval/compare.py --versions --self-test    # both Sugu builds and their starters
     python3 eval/compare.py --trials 2 --paired --max-dollars 10 --max-requests LIMIT
     python3 eval/compare.py --resume FILE
     python3 eval/compare.py --report FILE
@@ -50,6 +54,7 @@ import time
 import urllib.error
 
 import common
+import versions
 from common import EVAL, PRICES, RESULTS, ROOT, Work, sandbox
 
 sys.path.insert(0, str(EVAL / "practice"))
@@ -61,7 +66,7 @@ TASKS = sorted(p.parent.name for p in PRACTICE.glob("[0-9][0-9][0-9]-*/task.json
 ROUND_THREE = {3, 7, 8, 11, 13, 15, 16, 17, 18}
 PAIRS = [name for name in TASKS if int(name[:3]) not in ROUND_THREE]
 LOOKUP = "Check unfamiliar syntax and library calls before planning your solution."
-VERSION = "560dec1"
+VERSION = versions.OLD
 LANGS = ("sugu", "rust", "typescript", "python")
 
 # The same for every language, and again for the later change.
@@ -114,7 +119,7 @@ class Task:
         self.later = rules.after_followup(self.meta, self.cases, rules.load_cases(self.folder / "followup-cases"))
 
 
-def shell(work, lang, version, command, timeout, stdin=None):
+def shell(work, lang, version, command, timeout, stdin=None, *, tools=None):
     """Runs a command in the sandbox as the agent does."""
     setup = f"export PATH=/opt/compare/{lang}:$PATH; "
     if lang == "sugu":
@@ -124,7 +129,7 @@ def shell(work, lang, version, command, timeout, stdin=None):
     if stdin is not None:
         (pathlib.Path(work) / ".stdin").write_text(stdin)
         command = f"{command} < .stdin"
-    return sandbox(work, ["/bin/bash", "-c", setup + command], timeout)
+    return sandbox(work, ["/bin/bash", "-c", setup + command], timeout, tools=tools)
 
 
 def snapshot(work, suffix=""):
@@ -143,13 +148,13 @@ def snapshot(work, suffix=""):
     return files
 
 
-def grade(task, lang, version, files, later=False):
+def grade(task, lang, version, files, later=False, *, tools=None):
     """Which cases fail and why, and the weighted share of requirements whose cases all pass."""
     cases = task.later if later else task.cases
     needs = task.meta["requirements"] | (task.meta["followup"]["requirements"] if later else {})
     needs = {name: r["weight"] for name, r in needs.items() if any(c["requirement"] == name for c in cases.values())}
     with Work(files) as built:
-        status, out, err = shell(built, lang, version, "check", 120)
+        status, out, err = shell(built, lang, version, "check", 120, tools=tools)
         if status != 0:
             return {"score": 0.0, "complete": False, "failed": dict.fromkeys(cases, "does not compile"), "error": (err or out)[-1500:]}
 
@@ -160,7 +165,7 @@ def grade(task, lang, version, files, later=False):
                 shutil.copytree(built, own, dirs_exist_ok=True)
                 # Starting up and reading the input don't count towards a limit.
                 seconds = limit / 1000 if limit else rules.HANG_SECONDS
-                status, out, err = shell(own, lang, version, "run", seconds + rules.STARTUP_SECONDS, data)
+                status, out, err = shell(own, lang, version, "run", seconds + rules.STARTUP_SECONDS, data, tools=tools)
             if status is None:
                 return "stopped at the time limit"
             if status != 0:
@@ -300,23 +305,24 @@ def reply(body, purse, lost, written, clock):
         clock.retry_seconds += elapsed
 
 
-def system(task, lang, version, exists):
+def system(task, lang, version, exists, *, tools=None):
     notes = NOTES[lang]
     if lang == "sugu":
         with Work({}) as work:
-            status, guide, err = sandbox(work, [f"/opt/sugu/sugu-{version}", "guide"], 20)
+            status, guide, err = sandbox(work, [f"/opt/sugu/sugu-{version}", "guide"], 20, tools=tools)
         assert status == 0, err
         notes += guide
     form = FORMS[task.meta["input"], task.meta["output"]]
     return SYSTEM.format(name=NAMES[lang], main=MAIN[lang], form=form, notes=notes, requests=REQUESTS, tokens=OUTPUT_TOKENS, exists=CHANGE if exists else "")
 
 
-def session(task, lang, args, purse, files, request, exists):
+def session(task, lang, args, purse, files, request, exists, *, tools=None):
     """One agent at work. Returns what it submitted, or else what it left, and what that took."""
-    head = [{"type": "text", "text": system(task, lang, args.version, exists), "cache_control": {"type": "ephemeral"}}]
+    head = [{"type": "text", "text": system(task, lang, args.version, exists, tools=tools), "cache_control": {"type": "ephemeral"}}]
     talk = [{"role": "user", "content": request}]
     requests, commands, lost, end, clock = [], [], [], "out of replies", Clock(SECONDS)
     late = lambda: clock.left() <= 0
+    draft = None
     with Work(files) as work:
         source = snapshot(work, SOURCE[lang])
         while len(requests) < REQUESTS and end != "submitted":
@@ -367,9 +373,11 @@ def session(task, lang, args, purse, files, request, exists):
                     command = str(block["input"].get("command", ""))
                     # A command ends with the agent's time, so nothing is written after it.
                     start = clock.used()
-                    status, out, err = shell(work, lang, args.version, command, max(0, min(COMMAND_SECONDS, clock.left())))
+                    status, out, err = shell(work, lang, args.version, command, max(0, min(COMMAND_SECONDS, clock.left())), tools=tools)
                     elapsed = clock.used() - start
                     now = snapshot(work, SOURCE[lang])
+                    if args.versions and draft is None and now != source:
+                        draft = now
                     commands.append({"reply": len(requests), "command": command, "status": status,
                                      "seconds": round(elapsed, 3), "source_changed": now != source})
                     source = now
@@ -385,8 +393,11 @@ def session(task, lang, args, purse, files, request, exists):
                 break
             talk.append({"role": "user", "content": results or "Go on, and call `submit` when you are done."})
         left = snapshot(work)
-    return {"files": left, "requests": requests, "commands": commands, "lost": lost, "end": end,
-            "seconds": round(clock.used(), 1), "failed_tries": clock.failures, "retry_seconds": round(clock.retry_seconds, 3)}
+    result = {"files": left, "requests": requests, "commands": commands, "lost": lost, "end": end,
+              "seconds": round(clock.used(), 1), "failed_tries": clock.failures, "retry_seconds": round(clock.retry_seconds, 3)}
+    if args.versions:
+        result["draft"] = draft
+    return result
 
 
 def python_program(folder, task):
@@ -406,6 +417,12 @@ def starter(task, lang):
     return files
 
 
+def contract(task):
+    """Names of the cases the starter must fail, as agreed before porting it."""
+    text = (task.folder / "contract.md").read_text()
+    return json.loads(re.search(r"(?m)^fails = (\[.*\])$", text)[1])
+
+
 def pair_order():
     """Keep assignment independent of the shuffled order and of any interrupted blocks."""
     rng = random.Random(SEED)
@@ -414,14 +431,25 @@ def pair_order():
 
 def stages(record):
     """Sessions charged to this language, in the order they ran."""
+    if "attempts" in record:
+        return list(record["attempts"].values())
     names = ("lookup", "build", "change") if record.get("first") == "lookup" else ("build", "lookup", "change")
     return [record[name] for name in names if name in record]
 
 
-def attempt(task, lang, trial, args, purse):
+def attempt(task, lang, trial, args, purse, tools):
     record = {"task": task.name, "kind": task.meta["kind"], "size": task.meta["size"], "lang": lang, "trial": trial, "model": args.model,
               "effort": args.effort, "version": args.version, "harness": args.harness, "langs": args.langs}
     files = starter(task, lang)
+    if args.versions:
+        record["attempts"] = {}
+        for version in versions.order(args.tasks.split(","), trial, SEED)[task.name]:
+            options = argparse.Namespace(**(vars(args) | {"version": version}))
+            run = session(task, lang, options, purse, files, task.brief, task.meta["kind"] != "new", tools=tools[version])
+            record["attempts"][version] = run
+            if run["end"].startswith("stopped"):
+                break
+        return record
     arms = ["build"]
     if args.paired and lang == "sugu" and trial == 1 and task.name in PAIRS:
         record["first"] = pair_order()[task.name]
@@ -436,10 +464,10 @@ def attempt(task, lang, trial, args, purse):
     return record
 
 
-def added(args, purse):
+def added(args, purse, tools=None):
     """Tokens that the way to the API adds to a request of the kind that agents send, and the cost of asking.
     The mark in front keeps the prompts of the agents out of the cache."""
-    head = f"Probe {time.time_ns()}.\n" + system(Task(args.tasks.split(",")[0]), args.langs[0], args.version, False)
+    head = f"Probe {time.time_ns()}.\n" + system(Task(args.tasks.split(",")[0]), args.langs[0], args.version, False, tools=tools)
     body = {"model": args.model, "system": [{"type": "text", "text": head, "cache_control": {"type": "ephemeral"}}],
             "tools": TOOLS, "messages": [{"role": "user", "content": "Reply with ok."}]}
     counted = common.api("messages/count_tokens", body)["input_tokens"]
@@ -449,7 +477,7 @@ def added(args, purse):
             "cost": usage["cost"], "model": response.get("model"), "failed_tries": usage["failed_tries"], "lost": lost}
 
 
-def setup(args, tasks):
+def setup(args, tasks, compilers):
     """Everything that a run depends on, to repeat it or to explain a difference."""
     digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
     git = lambda *words: subprocess.run(["git", *words], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
@@ -463,13 +491,26 @@ def setup(args, tasks):
         for lang in args.langs:
             parts[lang] = dict(sorted(starter(task, lang).items()))
         inputs[task.name] = {key: hashlib.sha256(json.dumps(value).encode()).hexdigest() for key, value in parts.items()}
+    def documents(root):
+        return {p.name: digest(p) for p in sorted((root / "docs").iterdir())}
+
+    def prompts(version, root):
+        return {f"{task.name} {lang}": system(task, lang, version, task.meta["kind"] != "new", tools=root)
+                for task in tasks for lang in args.langs}
+
+    if compilers:
+        builds = {v: digest(root / "sugu" / f"sugu-{v}") for v, root in compilers.items()}
+        docs = {v: documents(root) for v, root in compilers.items()}
+        heads = {v: prompts(v, root) for v, root in compilers.items()}
+    else:
+        builds = digest(common.TOOLS / "sugu" / f"sugu-{args.version}")
+        docs, heads = documents(common.TOOLS), prompts(args.version, common.TOOLS)
     return {"options": vars(args), "commit": git("rev-parse", "HEAD"), "changed": git("status", "--short"), "tools": tools,
-            "sugu": digest(common.TOOLS / "sugu" / f"sugu-{args.version}"), "docs": {p.name: digest(p) for p in sorted((common.TOOLS / "docs").iterdir())},
+            "sugu": builds, "docs": docs, "prompts": heads,
             "limits": {"replies": REQUESTS, "output_tokens": OUTPUT_TOKENS, "seconds": SECONDS, "command_seconds": COMMAND_SECONDS, "command_memory": common.MEMORY, "cases_at_once": 1},
             "list_prices": list(PRICES[args.model]), "inputs": inputs,
             "timing": "Ordinary work on this machine may affect times. Compare only under like load.",
-            "lookup": {"sentence": LOOKUP, "first": pair_order()} if args.paired else None,
-            "prompts": {f"{task.name} {lang}": system(task, lang, args.version, task.meta["kind"] != "new") for task in tasks for lang in args.langs}}
+            "lookup": {"sentence": LOOKUP, "first": pair_order()} if args.paired else None}
 
 
 def touched(lang, before, after):
@@ -483,11 +524,18 @@ def unmet(cases, failed, requirements):
     return {name for name in requirements if any(cases[n]["requirement"] == name for n in failed)}
 
 
-def judge(record):
+def judge(record, tools=None):
     """Grades both sessions. For a program that existed before, `wanted` are the requirements that
     it didn't meet, or that the later change adds. `gained` of them are met now. `broke` lists old
     cases that passed before and still count, but fail now."""
     task, lang, version = Task(record["task"]), record["lang"], record["version"]
+    if "attempts" in record:
+        for version, run in record["attempts"].items():
+            run["result"] = grade(task, lang, version, run["files"], tools=tools[version])
+            draft = run["draft"]
+            if draft is not None:
+                run["draft_complete"] = grade(task, lang, version, draft, tools=tools[version])["complete"]
+        return record
     if "lookup" in record:
         extra = record["lookup"]
         extra["result"] = grade(task, lang, version, extra["files"])
@@ -554,7 +602,7 @@ def self_test(version, tasks):
     for name in tasks:
         task = Task(name)
         if task.meta["kind"] != "new":
-            wanted = json.loads(re.search(r"(?m)^fails = (\[.*\])$", (task.folder / "contract.md").read_text())[1])
+            wanted = contract(task)
             for lang in LANGS:
                 result = grade(task, lang, version, starter(task, lang))
                 say(sorted(result["failed"]) == sorted(wanted), f"{name}: the start in {lang} fails exactly the {len(wanted)} cases of the contract {result.get('error') or sorted(set(result['failed']) ^ set(wanted)) or ''}")
@@ -582,7 +630,12 @@ def table(head, rows):
 
 def whole(record):
     """A session limit still counts. A stopped request or a missing follow-up doesn't."""
-    return "change" in record and not any(s["lost"] or s["end"].startswith("stopped") for s in stages(record))
+    if "attempts" in record:
+        if set(record["attempts"]) != {versions.OLD, versions.NEW}:
+            return False
+    elif "change" not in record:
+        return False
+    return not any(s["lost"] or s["end"].startswith("stopped") for s in stages(record))
 
 
 def full_blocks(records, langs):
@@ -599,6 +652,10 @@ def full_blocks(records, langs):
 
 
 def report(path):
+    path = pathlib.Path(path)
+    setup_file = path.with_suffix(".setup.json")
+    if setup_file.exists() and (info := json.loads(setup_file.read_text()))["options"].get("versions"):
+        return versions.report(list(lines(path)), info["options"], charged(path), SEED)
     records = [json.loads(line) for line in open(path)]
     mean = statistics.mean
     cost = lambda s: sum(q["cost"] for q in s["requests"])
@@ -674,12 +731,13 @@ def spent(record):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--tasks", default=",".join(TASKS))
-    parser.add_argument("--langs", default=",".join(LANGS))
+    parser.add_argument("--tasks")
+    parser.add_argument("--langs")
     parser.add_argument("--version", default=VERSION, help="the commit of the Sugu compiler")
     parser.add_argument("--model", default="claude-haiku-5-5")
     parser.add_argument("--effort", default="medium")
-    parser.add_argument("--trials", type=int, default=1)
+    parser.add_argument("--trials", type=int)
+    parser.add_argument("--versions", action="store_true", help="compare two Sugu versions on first attempts only")
     parser.add_argument("--paired", action="store_true", help="also try the extra sentence on the new families in trial one")
     parser.add_argument("--resume", type=pathlib.Path, metavar="FILE", help="continue using the original options and remaining budget")
     parser.add_argument("--max-dollars", type=float, default=1.0)
@@ -690,36 +748,74 @@ def main():
     args = parser.parse_args()
     if args.report:
         return report(args.report)
-    if args.self_test:
-        raise SystemExit(0 if self_test(args.version, args.tasks.split(",")) else 1)
     path = args.resume
+    previous = None
     if path:
         if len(sys.argv) != 3:
             parser.error("--resume FILE takes all options from the original setup")
         previous = json.loads(path.with_suffix(".setup.json").read_text())
-        args = argparse.Namespace(**previous["options"])
+        args = argparse.Namespace(**({"versions": False} | previous["options"]))
+    elif args.versions:
+        if args.paired or args.langs or args.trials is not None or args.version != VERSION:
+            parser.error("--versions fixes the compilers, language, prompt and number of trials")
+        if args.model != versions.MODEL or args.effort != "medium":
+            parser.error("--versions uses Claude Haiku 5.5 at medium effort")
+        args.langs, args.trials = ["sugu"], versions.TRIALS
+        args.tasks = args.tasks or versions.families(PRACTICE)
     else:
-        args.langs = args.langs.split(",")
+        args.langs = args.langs.split(",") if args.langs else list(LANGS)
+        args.tasks = args.tasks or ",".join(TASKS)
+        args.trials = 1 if args.trials is None else args.trials
+    if args.self_test and not args.versions:
+        raise SystemExit(0 if self_test(args.version, args.tasks.split(",")) else 1)
+    with tempfile.TemporaryDirectory(prefix="sugu-tools-") as folder:
+        tools = versions.prepare(pathlib.Path(folder)) if args.versions else {}
+        run(args, path, previous, tools)
+
+
+def check_starters(tasks, tools):
+    """Check each port against the same contract with both compilers before paying for a pair."""
+    for task in tasks:
+        if task.meta["kind"] == "new":
+            continue
+        wanted, files = contract(task), starter(task, "sugu")
+        for version, root in tools.items():
+            result = grade(task, "sugu", version, files, tools=root)
+            if "error" in result or sorted(result["failed"]) != sorted(wanted):
+                raise SystemExit(f"{task.name} {version}: starter differs from contract: {result}")
+            print(f"{task.name} {version}: starter matches contract")
+
+
+def run(args, path, previous, tools):
     tasks, langs = [Task(name) for name in args.tasks.split(",")], args.langs
     if args.show:
-        for task in tasks:
-            for lang in langs:
-                print(f"######## {task.name} {lang}\n{system(task, lang, args.version, task.meta["kind"] != "new")}\n---- user\n{task.brief}\n")
+        for v, root in (tools or {args.version: common.TOOLS}).items():
+            for task in tasks:
+                for lang in langs:
+                    prompt = system(task, lang, v, task.meta["kind"] != "new", tools=root)
+                    label = f"{lang} {v}" if args.versions else lang
+                    print(f"######## {task.name} {label}\n{prompt}\n---- user\n{task.brief}\n")
         return
+    if args.versions:
+        check_starters(tasks, tools)
+        if args.self_test:
+            return
     for task in tasks:
         for lang in langs:
             assert task.meta["kind"] == "new" or MAIN[lang] in starter(task, lang), f"{task.name} has no start in {lang}"
     scripts = [pathlib.Path(__file__), EVAL / "common.py", PRACTICE / "check.py", EVAL / "sandbox.sh",
                *sorted((common.TOOLS / "compare").rglob("*"))]
+    if args.versions:
+        scripts.append(EVAL / "versions.py")
     args.harness = hashlib.sha256(b"".join(p.read_bytes() for p in scripts if p.is_file())).hexdigest()[:12]
     common.MAX_REQUESTS = args.max_requests
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     RESULTS.mkdir(exist_ok=True)
     out = RESULTS / f"compare-{stamp}-{args.model}.jsonl"
     purse = Purse(args.max_dollars, out.with_suffix(".requests.jsonl"))
-    info = setup(args, tasks)
+    info = setup(args, tasks, tools)
     kept = resume(path, previous, info, purse) if path else {}
-    info["prompt_tokens"] = previous["prompt_tokens"] if path else added(args, purse)
+    info["prompt_tokens"] = previous["prompt_tokens"] if path else added(args, purse, tools.get(args.version))
     if path:
         info["resumed_from"] = str(path)
     out.with_suffix(".setup.json").write_text(json.dumps(info, indent=1))
@@ -742,13 +838,14 @@ def main():
                 before = purse.left
                 complete = True
                 with concurrent.futures.ThreadPoolExecutor(len(langs)) as pool:
-                    for record in pool.map(lambda lang: judge(attempt(task, lang, trial, args, purse)), shuffled):
+                    for record in pool.map(lambda lang: judge(attempt(task, lang, trial, args, purse, tools), tools), shuffled):
                         file.write(json.dumps(record) + "\n")
                         file.flush()
                         complete &= whole(record)
                         dearest = max(dearest, spent(record))
-                        first = record.get("build") or record["lookup"]
-                        print(f"{block} {record['lang']}: {first['result']['score']:.0%} {first['end']}, ${spent(record):.3f}", flush=True)
+                        attempts = record.get("attempts") or {record["lang"]: record.get("build") or record["lookup"]}
+                        results = ", ".join(f"{label}: {s['result']['score']:.0%} {s['end']}" for label, s in attempts.items())
+                        print(f"{block} {results}, ${spent(record):.3f}", flush=True)
                 print(f"{block} took ${before - purse.left:.3f}", flush=True)
                 if not complete:
                     raise SystemExit(f"Interrupted at {block}. Resume with --resume {out}")

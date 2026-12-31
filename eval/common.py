@@ -132,11 +132,11 @@ def build_tools():
         fresh.replace(TOOLS / "sugu" / binary.name)
 
 
-def sandbox(work, command, timeout):
+def sandbox(work, command, timeout, *, tools=None):
     """Return (exit status or None, stdout, stderr) of a command run without network or files.
     A process that takes too much memory is killed, and only that one."""
     limit = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "-p", f"MemoryMax={MEMORY}", "-p", "MemorySwapMax=0"]
-    process = subprocess.Popen([*limit, str(EVAL / "sandbox.sh"), str(work), str(TOOLS), *command],
+    process = subprocess.Popen([*limit, str(EVAL / "sandbox.sh"), str(work), str(tools or TOOLS), *command],
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
                                start_new_session=True)
     try:
