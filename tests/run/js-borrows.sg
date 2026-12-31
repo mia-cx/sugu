@@ -1,0 +1,29 @@
+struct Cell {
+    count: Int
+    active: Bool
+}
+
+struct Row {
+    left: Cell
+    right: Cell
+}
+
+fn edit(count: &mut Int, active: &mut Bool) {
+    count = count + 1
+    active = not active
+}
+
+fn swap(row: &mut Row, saved: Row) -> Cell {
+    row = Row(left: row.right, right: row.left)
+    edit(&mut row.left.count, &mut row.right.active)
+    print(saved.left.count, saved.left.active, saved.right.count, saved.right.active)
+    return saved.left
+}
+
+fn main() {
+    let row = Row(left: Cell(count: 2, active: true), right: Cell(count: 7, active: false))
+    let old = swap(&mut row, row)
+    print(row.left.count, row.left.active, row.right.count, row.right.active)
+    edit(&mut old.count, &mut old.active)
+    print(old.count, old.active, row.right.count, row.right.active)
+}
