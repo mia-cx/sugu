@@ -37,6 +37,8 @@ Usage:
   sugu emit c PATH            print the generated C to stdout
   sugu emit js PATH           print a JavaScript module to stdout. Programs can't
                               use input, files or other programs there yet
+  sugu emit js --lib [--host NAME=FILE]... DIR
+                              export the functions of main.sg for JavaScript
   sugu build PATH -o OUTPUT   compile a program to a native executable
   sugu guide                  print a short guide to the language, with examples
   sugu help                   show this help
@@ -116,6 +118,7 @@ enum Cli {
     },
     EmitC(PathBuf),
     EmitJs(PathBuf),
+    JsLibrary(PathBuf, Vec<(String, PathBuf)>),
     Build {
         source: PathBuf,
         output: PathBuf,
@@ -224,6 +227,10 @@ fn execute(args: &[OsString]) -> ExitCode {
             Ok(program) => javascript(&program, &path),
             Err(error) => report(error),
         },
+        Cli::JsLibrary(path, hosts) => match package::js_library(&path, &hosts) {
+            Ok(program) => javascript(&program, &path),
+            Err(error) => report(error),
+        },
         Cli::Build {
             source,
             output,
@@ -293,9 +300,7 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
             Some((target, rest)) if target.to_str() == Some("c") => {
                 Ok(Cli::EmitC(single_path("emit c", rest)?))
             }
-            Some((target, rest)) if target.to_str() == Some("js") => {
-                Ok(Cli::EmitJs(single_path("emit js", rest)?))
-            }
+            Some((target, rest)) if target.to_str() == Some("js") => parse_js(rest),
             Some((target, _)) => Err(format!(
                 "unknown emit target `{}`; this alpha emits `c` and `js`",
                 target.to_string_lossy()
@@ -425,6 +430,28 @@ fn allow(programs: &mut interp::Programs, given: &OsString) -> Result<(), String
     };
     programs.allow(name, found);
     Ok(())
+}
+
+fn parse_js(rest: &[&OsString]) -> Result<Cli, String> {
+    let Some((_, mut args)) = rest.split_first().filter(|(flag, _)| **flag == "--lib") else {
+        return Ok(Cli::EmitJs(single_path("emit js", rest)?));
+    };
+    let mut hosts = Vec::new();
+    while let [option, tail @ ..] = args
+        && *option == "--host"
+    {
+        let Some((name, file)) = tail
+            .first()
+            .and_then(|binding| binding.to_str())
+            .and_then(|s| s.split_once('='))
+            .filter(|(name, file)| !name.is_empty() && !file.is_empty())
+        else {
+            return Err("`--host` needs NAME=FILE".into());
+        };
+        hosts.push((name.into(), file.into()));
+        args = &tail[1..];
+    }
+    Ok(Cli::JsLibrary(single_path("emit js --lib", args)?, hosts))
 }
 
 fn single_path(command: &str, rest: &[&OsString]) -> Result<PathBuf, String> {

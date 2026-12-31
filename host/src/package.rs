@@ -14,7 +14,7 @@ use crate::cache::{Digest, sha256};
 use crate::emit_c;
 use crate::incremental::{self, Checks, Entry, Kind};
 use crate::interface::{Interface, public_imports};
-use crate::ir::{Module, Program, Services, Symbol};
+use crate::ir::{HostSig, Module, Program, Services, Symbol};
 use crate::native::{Inputs, Unit};
 use crate::{
     Code, CompileError, Diagnostic, Span, ast, fmt, lexer, library, lower, parser, validate,
@@ -161,6 +161,50 @@ pub fn compile(path: &Path) -> Result<Program, Error> {
     } else {
         compile_file(path)
     }
+}
+
+/// Checks a package whose entry points are the exports of main.sg. Each host supplies
+/// an interface file for one `host::` module, resolved before checking the bodies.
+pub fn js_library(root: &Path, hosts: &[(String, PathBuf)]) -> Result<Program, Error> {
+    Ok(package(root, Purpose::Library(hosts), None)?.program)
+}
+
+fn js_hosts(
+    files: &[(String, PathBuf)],
+    interfaces: &mut lower::Interfaces,
+) -> Result<Vec<HostSig>, Error> {
+    let mut hosts = Vec::new();
+    for (name, path) in files {
+        let module = format!("{}{name}", library::HOST);
+        let problem = |code, message| Problem::File {
+            code,
+            path: path.clone(),
+            message,
+        };
+        if !lexer::is_identifier(name) {
+            return Err(problem(
+                Code::InvalidModulePath,
+                format!("invalid host module name `{name}`"),
+            )
+            .into());
+        }
+        if interfaces.contains_key(module.as_str()) {
+            return Err(problem(
+                Code::DuplicateName,
+                format!("host module `{module}` given twice"),
+            )
+            .into());
+        }
+        let interface = Interface::parse(&module, &read(path)?)
+            .map_err(|errors| Problem::Source(path.clone(), errors))?;
+        crate::emit_js::boundary(&interface).map_err(|d| Problem::Source(path.clone(), vec![d]))?;
+        for export in &interface.exports {
+            let full = lower::host_function(&module, &export.name);
+            hosts.push(export.signature.host(full));
+        }
+        interfaces.insert(module.into(), Some(interface));
+    }
+    Ok(hosts)
 }
 
 /// A checked program. Whoever runs it asks for its modules one by one, and only for those
@@ -514,6 +558,7 @@ fn in_file(path: &Path, error: CompileError) -> Error {
 #[derive(Default)]
 struct Loaded {
     cached_text: bool,
+    hosts: Vec<HostSig>,
     files: BTreeMap<Rc<str>, ast::File>,
     interfaces: lower::Interfaces,
     keys: BTreeMap<Rc<str>, Digest>,
@@ -581,6 +626,8 @@ enum Scope<'a> {
     All,
     /// What `main` reaches, to build it.
     Main,
+    /// The main module and its imports, with interfaces from the host.
+    Library(&'a [(String, PathBuf)]),
     /// The same, to run it.
     Run,
     /// Just the named module and imports used in public declarations.
@@ -650,7 +697,7 @@ fn load(root: &Path, scope: Scope, checks: Option<&Checks>) -> Result<Loaded, Er
             let kind = match scope {
                 Scope::All => Kind::Check,
                 Scope::Run => Kind::Run,
-                Scope::Main | Scope::Interface(_) => Kind::Build,
+                Scope::Main | Scope::Interface(_) | Scope::Library(_) => Kind::Build,
             };
             lookup(checks, &mut inputs, kind);
         }
@@ -701,6 +748,11 @@ fn load(root: &Path, scope: Scope, checks: Option<&Checks>) -> Result<Loaded, Er
             loaded.files.insert(name, file);
         }
         pending.retain(|name| !loaded.interfaces.contains_key(name.as_str()));
+    }
+    // A public signature can name a host type. Resolve it before deciding whether
+    // JavaScript can pass it.
+    if let Scope::Library(bindings) = scope {
+        loaded.hosts = js_hosts(bindings, &mut loaded.interfaces)?;
     }
     if publish(root, &mut loaded, &cached).is_none()
         || (!cached.is_empty() && reuse(&mut loaded, cached, scope).is_none())
@@ -753,8 +805,13 @@ fn publish(root: &Path, loaded: &mut Loaded, cached: &[Hit]) -> Option<()> {
     // Function signatures may cycle. Only the graph of fields has to be acyclic.
     let files = loaded.files.iter().chain(&external);
     let mut definitions = crate::structs::resolve(files.clone(), &loaded.interfaces, true, &[]);
-    let mut declarations: lower::Interfaces =
-        needed.into_iter().map(|name| (name.into(), None)).gather();
+    let mut declarations: lower::Interfaces = needed
+        .into_iter()
+        .map(|name| {
+            let host = loaded.interfaces.get(name.as_str()).cloned().flatten();
+            (name.into(), host)
+        })
+        .gather();
     for (name, file) in files.clone() {
         let local = definitions[name].as_ref().ok();
         if declarations.contains_key(name) {
@@ -854,7 +911,7 @@ impl Compiled {
 
 /// What a package is compiled for.
 #[derive(Clone, Copy, PartialEq)]
-enum Purpose {
+enum Purpose<'a> {
     /// Every file, with its tests.
     Check,
     /// The same, but a package of functions alone will do.
@@ -862,20 +919,24 @@ enum Purpose {
     /// What `main` can reach, without tests.
     Run,
     Build,
+    /// What the package exports to a JavaScript caller, with the caller's interfaces.
+    Library(&'a [(String, PathBuf)]),
 }
 
-fn package(root: &Path, purpose: Purpose, checks: Option<&Checks>) -> Result<Compiled, Error> {
+fn package(root: &Path, purpose: Purpose<'_>, checks: Option<&Checks>) -> Result<Compiled, Error> {
     // Tests are checked with everything else, and left out of what runs.
     let tests = matches!(purpose, Purpose::Check | Purpose::Test);
     let scope = match purpose {
         Purpose::Check | Purpose::Test => Scope::All,
         Purpose::Run => Scope::Run,
         Purpose::Build => Scope::Main,
+        Purpose::Library(bindings) => Scope::Library(bindings),
     };
     let Loaded {
         cached_text,
         files,
         interfaces,
+        mut hosts,
         keys,
         sources,
         unchanged,
@@ -890,15 +951,20 @@ fn package(root: &Path, purpose: Purpose, checks: Option<&Checks>) -> Result<Com
         });
     }
 
-    let hosts = if tests {
-        lower::expectations()
-    } else {
-        Vec::new()
-    };
+    let require_main = !matches!(purpose, Purpose::Test | Purpose::Library(_));
+    if tests {
+        hosts = lower::expectations();
+    }
+    if matches!(purpose, Purpose::Library(_))
+        && let Some(Some(interface)) = interfaces.get("main")
+    {
+        crate::emit_js::boundary(interface)
+            .map_err(|d| Problem::Source(source_path(root, "main"), vec![d]))?;
+    }
     let mut modules = BTreeMap::new();
     let mut entries = Vec::new();
     for (name, file) in files {
-        let main = purpose != Purpose::Test && name.as_ref() == "main";
+        let main = require_main && name.as_ref() == "main";
         // The library is tested with the compiler.
         let tests = tests && !library::owns(&name);
         match lower::module(&name, &file, &interfaces, &hosts, main, tests) {
@@ -915,7 +981,7 @@ fn package(root: &Path, purpose: Purpose, checks: Option<&Checks>) -> Result<Com
     }
     let program = Program {
         main: match modules.get("main") {
-            Some(main) if purpose != Purpose::Test => Some(Symbol {
+            Some(main) if require_main => Some(Symbol {
                 module: "main".into(),
                 name: lower::entry(&main.functions).into(),
             }),
