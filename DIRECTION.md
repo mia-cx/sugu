@@ -148,9 +148,11 @@ The language has what it needs for that, and an edited program of 50,000 lines r
 25 ms, as planned. The standard library comes next, because most of the tokens that Sugu
 costs more than Rust come from what it lacks there. Lists can be sorted, added up and
 searched, and scripts can list a folder, take paths apart and read JSON. HTTP belongs into a
-package. What comes next is decided by [real scripts](docs/research/real-scripts.md) that get
-in our way, not by what other languages have.
-Measure again whether Sugu saves tokens, with changes to existing code.
+package. What comes next is decided by [real scripts](docs/research/real-scripts.md) and
+[agents' programs](https://github.com/mia-cx/sugu/issues/307) that had to work around a gap,
+not by what other languages have.
+The [comparison of whole programs](docs/eval-plan.md) needs a practice run next, to learn
+what a useful one costs.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.
 
@@ -221,10 +223,11 @@ These decisions guide the design. The [alpha reference](docs/alpha.md) records w
   `std::files#read(...)`, is tested with agents before Sugu commits to both.
 - **Marks at a call.** `&x`, `&mut x` and `move x` are always written, because a
   bare `x` can mean a copy. The compiler suggests a missing mark.
-- **Tokens.** Sugu costs more tokens than Rust or TypeScript today. The
+- **Tokens.** Sugu costs more tokens than Rust or TypeScript today. On four small edits
+  it took about 1.3 times as many without its guide, and 2.9 times with it. The
   [build plan](docs/build-plan.md#does-sugu-save-tokens) says when that is measured
   again, and what result means the goal has failed.
-  ([research](docs/research/agent-tokens.md))
+  ([research](docs/research/agent-tokens-2.md))
 - **Native interop.** Other languages connect through the C ABI with generated
   wrappers, Rust and C first. ([research](docs/research/native-interop.md))
 - **Ditherette's core.** Every image feature is a plugin. Plugin loading, the
