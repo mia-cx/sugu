@@ -167,8 +167,8 @@ def grade(task, lang, version, files, later=False):
             if not rules.matches(out, case["expected"], task.meta["output"]):
                 return f"wrong: {str(out)[:200]}"
 
-        with concurrent.futures.ThreadPoolExecutor(4) as pool:
-            failed = {name: why for name, why in zip(cases, pool.map(one, cases)) if why}
+        # One after the other, so that four languages never need more memory than four commands may have.
+        failed = {name: why for name in cases if (why := one(name))}
     lost = {cases[name]["requirement"] for name in failed}
     return {"score": sum(w for n, w in needs.items() if n not in lost) / sum(needs.values()), "complete": not failed, "failed": failed}
 
@@ -183,8 +183,14 @@ class Purse:
     """Never spends more than it holds, also with several agents at once. The most that a request
     can cost is set aside first, and what it didn't use comes back."""
 
-    def __init__(self, dollars):
-        self.left, self.held, self.changed = dollars, 0, threading.Condition()
+    def __init__(self, dollars, journal=None):
+        """`journal` gets a line for each sum set aside and each one settled, which outlives a run that breaks off."""
+        self.left, self.held, self.changed, self.journal = dollars, 0, threading.Condition(), journal
+
+    def note(self, **entry):
+        if self.journal:
+            with open(self.journal, "a") as file:
+                file.write(json.dumps(entry) + "\n")
 
     def reserve(self, body, written):
         """Waits while others may still give something back. Returns the sum and the seconds waited.
@@ -198,12 +204,14 @@ class Purse:
                 raise Broke
             self.left -= most
             self.held += 1
+            self.note(reserved=most)
         return most, time.monotonic() - start
 
     def settle(self, reserved, cost):
         with self.changed:
             self.left += reserved - cost
             self.held -= 1
+            self.note(settled=reserved, cost=cost)
             self.changed.notify_all()
 
 
@@ -409,7 +417,7 @@ def setup(args, purse):
             "rust": "rustc --version", "node": "node --version", "python": "python3 --version", "typescript": "node /opt/typescript/lib/tsc.js --version"}.items()}
     return {"options": vars(args), "commit": git("rev-parse", "HEAD"), "changed": git("status", "--short"), "tools": tools,
             "sugu": digest(common.TOOLS / "sugu" / f"sugu-{args.version}"), "docs": {p.name: digest(p) for p in sorted((common.TOOLS / "docs").iterdir())},
-            "limits": {"replies": REQUESTS, "output_tokens": OUTPUT_TOKENS, "seconds": SECONDS, "command_seconds": COMMAND_SECONDS},
+            "limits": {"replies": REQUESTS, "output_tokens": OUTPUT_TOKENS, "seconds": SECONDS, "command_seconds": COMMAND_SECONDS, "command_memory": common.MEMORY, "cases_at_once": 1},
             "list_prices": PRICES[args.model], "prompt_tokens": added(args, purse),
             "prompts": {f"{name} {lang}": system(Task(name), lang, args.version, Task(name).meta["kind"] != "new") for name in args.tasks.split(",") for lang in args.langs}}
 
@@ -587,11 +595,12 @@ def main():
     for task in tasks:
         for lang in langs:
             assert task.meta["kind"] == "new" or MAIN[lang] in starter(task, lang), f"{task.name} has no start in {lang}"
-    args.harness = hashlib.sha256(b"".join(p.read_bytes() for p in [pathlib.Path(__file__), *sorted((EVAL / "compare").rglob("*")), EVAL / "sandbox.sh"] if p.is_file())).hexdigest()[:12]
+    args.harness = hashlib.sha256(b"".join(p.read_bytes() for p in [pathlib.Path(__file__), EVAL / "common.py", *sorted((EVAL / "compare").rglob("*")), EVAL / "sandbox.sh"] if p.is_file())).hexdigest()[:12]
     common.MAX_REQUESTS = args.max_requests
-    purse, stamp = Purse(args.max_dollars), datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     RESULTS.mkdir(exist_ok=True)
     out = RESULTS / f"compare-{stamp}-{args.model}.jsonl"
+    purse = Purse(args.max_dollars, out.with_suffix(".requests.jsonl"))
     out.with_suffix(".setup.json").write_text(json.dumps(setup(args, purse), indent=1))
     order, dearest = random.Random(SEED), 0
     with open(out, "w") as file:

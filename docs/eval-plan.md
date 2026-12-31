@@ -152,3 +152,13 @@ Expect $3.60 for the 18 blocks (144 sessions) and stop at $5. Every starting pro
 fail exactly the same cases in all four languages. [`forecast.py`](../eval/forecast.py)
 applies the rules above, and was written before the run. The blind set stays closed until
 the method is fixed.
+
+A first run on 2026-12-31 broke off after six blocks. An agent's own Python script used up
+the machine's memory, and the kernel ended the whole run. Its six blocks are kept as a
+separate pilot, and all 18 start again. Astra decided that without having seen a score.
+From now on:
+
+- A command gets 2 GB of memory. One that needs more is killed, and counts as a command
+  that failed, like any other. Nobody gets a new try for it.
+- If the machine or the network ends a run again, its whole blocks stay, and only the
+  missing ones run, with the same harness.
