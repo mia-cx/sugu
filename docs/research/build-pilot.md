@@ -18,7 +18,7 @@ plus an interrupted run.
 
 **This is no evidence that agents build better software in one language.** The tasks are public and
 few. The rounds did give a [lead for Sugu's library](#a-lead-for-sugus-library) and one for
-[how agents get to know Sugu](#planning-twice).
+[how agents work with a language they don't know](#two-long-replies).
 
 ## Round one
 
@@ -131,17 +131,16 @@ or without 017, it would pass. So the answer still hangs on single tasks.
 | | TypeScript twice, Python twice | One or two spaces too few around a chord in a pause |
 | `018-tag-field`, a repair | Rust twice | Accents and joined characters counted wrongly |
 
-### Planning twice
+### Two long replies
 
 In 11 of Sugu's 36 sessions, two or more replies had over 10,000 tokens each. In the 108 sessions of the
-other languages that never happened. There, agents write one long reply and then the program. In Sugu
-they often write a long one, look something up in the reference, and write another. All six incomplete
-Sugu sessions look like that.
+other languages that never happened: 44 had one such reply and 64 had none. All six incomplete Sugu
+sessions had at least two.
 
-That is a pattern and not yet a cause. We don't store what a model thinks, so we can't see what the second
-plan was for. The agents looked up JSON with mixed types, arrays inside arrays, `replace`, and how to
-check a program of several files. Our guide didn't say that last one. It does since
-[#340](https://github.com/mia-cx/sugu/pull/340).
+We can see the commands between replies, but not how agents spent those tokens. So this is a pattern
+without a known cause. Between the long replies, the agents mostly read the reference. They looked up JSON
+with mixed types, arrays inside arrays, `replace`, and how to check a program of several files. Our guide
+didn't say that last one. It does since [#340](https://github.com/mia-cx/sugu/pull/340).
 
 Where Sugu and Rust were both complete, a first attempt cost 1.25 times as much in Sugu (12 pairs), and
 a later change 2.12 times (14 pairs). A later change starts with a fresh agent that has to get to know
@@ -154,8 +153,9 @@ Sugu again.
   costs an agent time, but no tokens. Another 3 were long checks.
 - **Memory.** A first try broke off after six of the 18 blocks, because an agent's own Python script used up
   the machine's memory. Now a command gets 2 GB. GPT-6.3 Astra decided to start all blocks again without
-  having seen a score. The [six blocks](build-pilot/runs-3-interrupted.csv) aren't part of any number
-  here. They cost $0.81, plus 64 requests that we have no price for.
+  having seen a score. The [six blocks and one language of the seventh](build-pilot/runs-3-interrupted.csv)
+  aren't part of any number here. They cost $0.81. Our request counter shows another 64 requests, tests of
+  the setup included, that we have no price for.
 
 ## Speed, memory and compile time
 
@@ -203,7 +203,8 @@ the four tasks. Behind it is the median of seven runs, or five for building, aft
 ## What comes next
 
 1. **More public tasks,** as the rules say, picked by a rule and not by how anyone did on them.
-2. **Find out why agents plan twice in Sugu,** and whether we can save them that.
+2. **Test one sentence** that asks agents to look up unfamiliar syntax and calls before they plan. That
+   tells us whether the order matters, not what a long reply holds.
 
 The blind set and larger models wait until then.
 
@@ -221,8 +222,8 @@ Sugu build of `008` twice. Now only the budget for the whole session counts.
 [One row for each session](build-pilot/runs-2.csv).
 
 **Round three** ran at commit [`9664ee4`](https://github.com/mia-cx/sugu/blob/9664ee4/eval/compare.py) with
-Sugu `0c0b929` and the limits of round two. It cost $2.46. The way to the API adds 125 tokens to each
-request, the same in every language. Claude Opus 5.6 built the harness. GPT-6.3 Astra reviewed it before
+Sugu `0c0b929`. A session had 40 replies, 60,000 tokens and 20 minutes, with no separate limit for a
+single reply. It cost $2.46. The setup probe used 125 more input tokens than the counter predicted. Claude Opus 5.6 built the harness. GPT-6.3 Astra reviewed it before
 the run. Afterwards it graded all 144 programs again and got the same result for each of 4,496 cases,
 and it matched every request with the journal of costs.
 [One row for each session](build-pilot/runs-3.csv).

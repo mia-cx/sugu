@@ -156,7 +156,7 @@ package. What comes next is decided by [real scripts](docs/research/real-scripts
 not by what other languages have.
 In the [practice comparison](docs/research/build-pilot.md#round-three) a complete program cost
 a small model 1.4 times as much in Sugu as in Rust, from only nine tasks. More public tasks
-come next, and finding out why agents plan twice in Sugu.
+come next.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.
 
