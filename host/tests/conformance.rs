@@ -554,6 +554,62 @@ export fn zero() -> Float { return -0.0 }
 }
 
 #[test]
+fn javascript_copies_arrays_of_whole_numbers_in_both_directions() {
+    if !has_node() {
+        return;
+    }
+    let scratch = Scratch::new("arrays");
+    let root = scratch.subdirectory("app");
+    let host = scratch.0.join("page.sg");
+    let interface = "fn keep(row: Array<Int>)\nfn change(row: Array<Int>) -> Array<Int>";
+    fs::write(&host, interface).unwrap();
+    fs::write(
+        root.join("main.sg"),
+        r#"import host::page
+export fn double(row: Array<Int>) -> Array<Int> {
+    for n in &mut row { n *= 2 }
+    return move row
+}
+export fn total(row: Array<Int>) -> Int { return Array#sum(&row) }
+export fn round(row: Array<Int>) -> Int {
+    page#keep(Array#copy(&row))
+    let changed = page#change(Array#copy(&row))
+    return Array#sum(&changed) * 100 + Array#sum(&row)
+}
+"#,
+    )
+    .unwrap();
+    let check = r#"
+        import { create } from "./app.mjs";
+        import assert from "node:assert/strict";
+        let kept;
+        const app = create({page: {
+            keep(row) { kept = row; row[0] = 90; },
+            change: row => Uint8Array.from(row, n => n + 1),
+        }});
+        const mine = [1, 2];
+        const doubled = app.double(mine);
+        assert.deepEqual([doubled, mine], [[2, 4], [1, 2]]);
+        doubled[0] = 7;
+        assert.deepEqual(app.double(mine), [2, 4]);
+        assert.equal(app.round(mine), 503);
+        assert.deepEqual(kept, [90, 2]);
+        assert.deepEqual(app.double([]), []);
+        for (const Kind of [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array,
+            Int32Array, Uint32Array]) assert.deepEqual(app.double(Kind.of(3, 9)), [6, 18]);
+        for (const bad of [new Float32Array(0), new BigInt64Array(0), new ArrayBuffer(4),
+            "12", {length: 0}, null, 1])
+            assert.throws(() => app.total(bad), /total expected Array<Int>$/);
+        for (const [bad, index] of [[[1, , 3], 1], [["1"], 0], [[1, 2.5], 1], [[1, [2]], 1],
+            [Uint32Array.of(5, 2147483648), 1]])
+            assert.throws(() => app.total(bad), {name: "TypeError", message: `total expected an Int at index ${index}`});
+        assert.equal(app.total([1, 2]), 3);
+    "#;
+    let binding = format!("page={}", host.display());
+    check_library(&scratch, &binding, root.to_str().unwrap(), check);
+}
+
+#[test]
 fn javascript_refuses_a_borrow_at_the_export() {
     let scratch = Scratch::new("library");
     fs::write(

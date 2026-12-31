@@ -181,7 +181,9 @@ pub(crate) fn boundary(interface: &Interface) -> std::result::Result<(), Diagnos
             .map(|(_, ty)| ty)
             .zip(sig.modes.iter().copied());
         for (ty, mode) in args.chain(sig.ret.iter().map(|ty| (ty, Mode::Value))) {
-            if mode != Mode::Value || !matches!(ty, Ty::Int | Ty::Float | Ty::Bool | Ty::String) {
+            let whole = matches!(ty, Ty::Array(item) if **item == Ty::Int);
+            let plain = whole || matches!(ty, Ty::Int | Ty::Float | Ty::Bool | Ty::String);
+            if mode != Mode::Value || !plain {
                 return Err(error(format!(
                     "`{}` uses `{}{ty}`, which can't pass between Sugu and JavaScript",
                     export.name,
@@ -198,8 +200,22 @@ pub(crate) fn boundary(interface: &Interface) -> std::result::Result<(), Diagnos
 const LIBRARY: &str = r#"export function create(host = {}) {
 let running = false;
 class HostError { constructor(error) { this.error = error; } }
+const INTEGERS = /^\[object (Int|Uint)(8|8Clamped|16|32)Array\]$/;
+// The page keeps its array, and a hole in it is no number.
+const row = (x, name) => {
+    const typed = ArrayBuffer.isView(x) && INTEGERS.test(Object.prototype.toString.call(x));
+    if (!typed && !Array.isArray(x)) throw new TypeError(`${name} expected Array<Int>`);
+    const copy = [];
+    for (let i = 0; i < x.length; i++) {
+        const n = x[i];
+        if (!Number.isInteger(n) || (n | 0) !== n) throw new TypeError(`${name} expected an Int at index ${i}`);
+        copy.push(n | 0);
+    }
+    return copy;
+};
 const input = (x, type, name) => {
     switch (type) {
+        case "Array<Int>": return row(x, name);
         case "Int": if (Number.isInteger(x) && (x | 0) === x) return x | 0; break;
         case "Float": if (Number.isFinite(x)) return x + 0; break;
         case "Bool": if (typeof x === "boolean") return x; break;
@@ -207,7 +223,8 @@ const input = (x, type, name) => {
     }
     throw new TypeError(`${name} expected ${type}`);
 };
-const output = (x) => typeof x === "object" ? x.s : x;
+// An array has one owner. Whoever gets it from Sugu is the next one.
+const output = (x) => typeof x === "object" && !Array.isArray(x) ? x.s : x;
 const bind = (module, name, result) => {
     const path = `host::${module}#${name}`;
     const owner = Object.hasOwn(host, module) ? host[module] : undefined;
