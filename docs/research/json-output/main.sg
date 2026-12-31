@@ -1,0 +1,210 @@
+//! Each input yields one line per way of writing the same answer.
+import emit
+import std::input
+import std::json
+import std::text
+
+// Turn the test scheduler's output into a GitHub Actions matrix.
+fn matrixByHand(runners: &Map<Int, Array<String>>) -> String {
+    let jobs: Array<String> = []
+    for runner, groups in &runners {
+        let names: Array<String> = []
+        for group in &groups {
+            Array#push(&mut names, json#quote(group))
+        }
+        Array#push(&mut jobs, "{\"runner\":\(runner),\"groups\":[\(String#join(&names, ","))]}")
+    }
+    return "{\"include\":[\(String#join(&jobs, ","))]}"
+}
+
+fn matrixFromParts(runners: &Map<Int, Array<String>>) -> String {
+    let jobs: Array<String> = []
+    for runner, groups in &runners {
+        let names: Array<String> = []
+        for group in &groups {
+            Array#push(&mut names, json#quote(group))
+        }
+        Array#push(
+            &mut jobs,
+            emit#object(
+                &[emit#member("runner", "\(runner)"), emit#member("groups", emit#list(&names))],
+            ),
+        )
+    }
+    return emit#object(&[emit#member("include", emit#list(&jobs))])
+}
+
+fn matrixWithStrings(runners: &Map<Int, Array<String>>) -> String {
+    let jobs: Array<String> = []
+    for runner, groups in &runners {
+        Array#push(&mut jobs, "{\"runner\":\(runner),\"groups\":\(emit#strings(&groups))}")
+    }
+    return "{\"include\":[\(String#join(&jobs, ","))]}"
+}
+
+move struct Job {
+    runner: Int
+    groups: Array<String>
+}
+
+move struct Matrix {
+    include: Array<Job>
+}
+
+fn matrixTyped(runners: &Map<Int, Array<String>>) -> String {
+    let jobs: Array<Job> = []
+    for runner, groups in &runners {
+        Array#push(&mut jobs, Job(runner: runner, groups: Array#copy(&groups)))
+    }
+    return encodeMatrix(&Matrix(include: move jobs))
+}
+
+// 018 reports a point as a pair, although the editor stores it as a struct.
+struct Spot {
+    row: Int
+    column: Int
+}
+
+move struct Look {
+    rows: Array<String>
+    caret: Spot
+    selected: String
+}
+
+fn lookByHand(look: &Look) -> String {
+    let rows: Array<String> = []
+    for row in &look.rows {
+        Array#push(&mut rows, json#quote(row))
+    }
+    let caret = "[\(look.caret.row),\(look.caret.column)]"
+    return "{\"rows\":[\(String#join(&rows, ","))],\"caret\":\(caret),\"selected\":\(json#quote(look.selected))}"
+}
+
+fn lookFromParts(look: &Look) -> String {
+    let rows: Array<String> = []
+    for row in &look.rows {
+        Array#push(&mut rows, json#quote(row))
+    }
+    let caret = emit#list(&["\(look.caret.row)", "\(look.caret.column)"])
+    return emit#object(
+        &[
+            emit#member("rows", emit#list(&rows)),
+            emit#member("caret", caret),
+            emit#member("selected", json#quote(look.selected)),
+        ],
+    )
+}
+
+fn lookWithStrings(look: &Look) -> String {
+    let caret = "[\(look.caret.row),\(look.caret.column)]"
+    return "{\"rows\":\(emit#strings(&look.rows)),\"caret\":\(caret),\"selected\":\(json#quote(look.selected))}"
+}
+
+move struct View {
+    rows: Array<String>
+    caret: Array<Int>
+    selected: String
+}
+
+fn lookTyped(look: &Look) -> String {
+    return encodeView(
+        &View(
+            rows: Array#copy(&look.rows),
+            caret: [look.caret.row, look.caret.column],
+            selected: look.selected,
+        ),
+    )
+}
+
+// 015 mixes two strings and three integers in each row.
+struct Pair {
+    laundry: String
+    customer: String
+    count: Int
+    firstSerial: Int
+    lastSerial: Int
+}
+
+fn recallByHand(pairs: &Array<Pair>) -> String {
+    let parts: Array<String> = []
+    for p in &pairs {
+        Array#push(
+            &mut parts,
+            "[\(json#quote(p.laundry)),\(json#quote(p.customer)),\(p.count),\(p.firstSerial),\(p.lastSerial)]",
+        )
+    }
+    return "[\(String#join(&parts, ","))]"
+}
+
+fn recallFromParts(pairs: &Array<Pair>) -> String {
+    let parts: Array<String> = []
+    for p in &pairs {
+        Array#push(
+            &mut parts,
+            emit#list(
+                &[
+                    json#quote(p.laundry),
+                    json#quote(p.customer),
+                    "\(p.count)",
+                    "\(p.firstSerial)",
+                    "\(p.lastSerial)",
+                ],
+            ),
+        )
+    }
+    return emit#list(&parts)
+}
+
+// Stand-ins for encoding a whole value, specialised to the two output shapes.
+fn encodeMatrix(matrix: &Matrix) -> String {
+    let jobs: Array<String> = []
+    for job in &matrix.include {
+        Array#push(&mut jobs, "{\"runner\":\(job.runner),\"groups\":\(emit#strings(&job.groups))}")
+    }
+    return "{\"include\":[\(String#join(&jobs, ","))]}"
+}
+
+fn encodeView(view: &View) -> String {
+    let caret: Array<String> = []
+    for n in &view.caret {
+        Array#push(&mut caret, "\(n)")
+    }
+    return "{\"rows\":\(emit#strings(&view.rows)),\"caret\":\(emit#list(&caret)),\"selected\":\(json#quote(view.selected))}"
+}
+
+fn main(args: Array<String>) -> Result<Nothing, String> {
+    if Array#len(&args) != 1 {
+        return Err("usage: matrix|look|recall")
+    }
+    let runners: Map<Int, Array<String>> = Map()
+    while true {
+        let line = try input#line() else break
+        if args[0] == "matrix" {
+            let parts = try text#splitOnce(line, " ") else Err("need runner and group")
+            let runner = try text#parseInt(parts.before)
+            if not Map#has(&runners, runner) {
+                runners[runner] = []
+            }
+            Array#push(&mut runners[runner], parts.after)
+        } else if args[0] == "look" {
+            let look: Look = try json#decode(line) else e => Err(e.reason)
+            print(lookByHand(&look))
+            print(lookFromParts(&look))
+            print(lookWithStrings(&look))
+            print(lookTyped(&look))
+        } else if args[0] == "recall" {
+            let pairs: Array<Pair> = try json#decode(line) else e => Err(e.reason)
+            print(recallByHand(&pairs))
+            print(recallFromParts(&pairs))
+        } else {
+            return Err("usage: matrix|look|recall")
+        }
+    }
+    if args[0] == "matrix" {
+        print(matrixByHand(&runners))
+        print(matrixFromParts(&runners))
+        print(matrixWithStrings(&runners))
+        print(matrixTyped(&runners))
+    }
+    return Ok()
+}

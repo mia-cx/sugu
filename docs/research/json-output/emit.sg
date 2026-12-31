@@ -1,0 +1,26 @@
+//! Try building arrays and objects from pieces that are already JSON.
+import std::json
+
+/// Join finished JSON values, which may have different types.
+export fn list(values: &Array<String>) -> String {
+    return "[\(String#join(&values, ","))]"
+}
+
+/// Pair a key with a finished JSON value.
+export fn member(key: String, value: String) -> String {
+    return "\(json#quote(key)):\(value)"
+}
+
+/// Join the results of member.
+export fn object(members: &Array<String>) -> String {
+    return "{\(String#join(&members, ","))}"
+}
+
+/// The Array<String> case of an encoder, also usable on its own.
+export fn strings(values: &Array<String>) -> String {
+    let items: Array<String> = []
+    for value in &values {
+        Array#push(&mut items, json#quote(value))
+    }
+    return list(&items)
+}
