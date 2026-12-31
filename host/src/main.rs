@@ -35,8 +35,8 @@ Usage:
   sugu interface std          print what the standard library offers
   sugu interface TYPE         list calls on Array, Map, String or Float
   sugu emit c PATH            print the generated C to stdout
-  sugu emit js PATH           print a JavaScript module to stdout. Numbers, strings and
-                              structs so far
+  sugu emit js PATH           print a JavaScript module to stdout. No arrays, maps,
+                              Float or work with text yet
   sugu build PATH -o OUTPUT   compile a program to a native executable
   sugu guide                  print a short guide to the language, with examples
   sugu help                   show this help

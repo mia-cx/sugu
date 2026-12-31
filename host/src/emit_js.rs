@@ -2,9 +2,11 @@
 //!
 //! Each IR statement becomes one JavaScript statement, so the order of evaluation is the
 //! interpreter's. Numbers, booleans and strings are JavaScript's own. A struct is an object
-//! with a field `f0`, `f1` and so on, and is copied wherever the IR uses its value.
+//! with a field `f0`, `f1` and so on. An enum, option or result is one with the number of its
+//! case in `t` and the payload in `v`, which is `undefined` without one. Both are copied
+//! wherever the IR uses their value.
 //!
-//! A borrowed struct is the owner's object. So is a borrowed number, boolean or string that
+//! A borrowed object is the owner's own. So is a borrowed number, boolean or string that
 //! only gets read, because nothing can change it meanwhile. One that can change is passed as
 //! the object that holds it and the name of the field. A local that is lent this way lives in
 //! an object of its own, in the field `v`.
@@ -14,9 +16,9 @@ use std::fmt::Write;
 use std::rc::Rc;
 
 use crate::ir::{
-    Argument, BinOp, Callee, Definition, Function, LocalId, MAX_CALL_DEPTH, Mode, Offset, Operand,
-    PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, PANIC_STACK, Place, Program, Rvalue,
-    Step, Stmt, Symbol, Ty,
+    Argument, BinOp, Callee, Function, LocalId, MAX_CALL_DEPTH, MatchMode, Mode, Offset, Operand,
+    PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, PANIC_STACK, PANIC_STATUS, Place,
+    Program, Rvalue, Step, Stmt, Symbol, Ty,
 };
 
 /// `site` is the call that ran last, for a stack that ends before the limit on calls does.
@@ -31,7 +33,9 @@ const rem = (a, b, at) => b === 0 ? panic(DIVISION, at) : (a % b) | 0;
 "#;
 
 const START: &str = r#"try {
-    main();
+    const status = main() ?? 0;
+    if (status < 0 || status > 255) panic(STATUS, MAIN);
+    if (globalThis.process) process.exitCode = status;
 } catch (error) {
     // Firefox has an error of its own for this.
     const stack = error instanceof RangeError && /call stack/.test(error.message)
@@ -76,12 +80,11 @@ pub fn emit(
             lent: vec![false; function.locals.len()],
             f: function,
         };
-        let written =
-            if symbol == *main && (function.ret.is_some() || !function.param_modes.is_empty()) {
-                Err("arguments or a result")
-            } else {
-                body.function(&symbol)
-            };
+        let written = if symbol == *main && !function.param_modes.is_empty() {
+            Err("arguments")
+        } else {
+            body.function(&symbol)
+        };
         written.map_err(|what| Unsupported {
             module: symbol.module.clone(),
             // The one that starts the program can be the compiler's own, around the user's.
@@ -99,6 +102,7 @@ pub fn emit(
         ("OVERFLOW", PANIC_OVERFLOW),
         ("DIVISION", PANIC_DIVIDE_BY_ZERO),
         ("STACK", PANIC_STACK),
+        ("STATUS", PANIC_STATUS),
     ] {
         let _ = writeln!(js, "const {name} = {};", literal(message));
     }
@@ -106,7 +110,19 @@ pub fn emit(
     js.push_str(RUNTIME);
     js.push_str(&names.copies);
     js.push_str(&functions);
-    let _ = writeln!(js, "\nconst main = {};", names.of(main));
+    let origin = program.modules[&main.module].functions[&main.name].origin;
+    let at = format!(
+        "{}:{}:{}",
+        source_path(&main.module),
+        origin.line,
+        origin.col
+    );
+    let _ = writeln!(
+        js,
+        "\nconst main = {}, MAIN = {};",
+        names.of(main),
+        literal(&at)
+    );
     js.push_str(START);
     Ok(js)
 }
@@ -119,9 +135,8 @@ type Numbers = BTreeMap<Rc<str>, BTreeMap<Rc<str>, usize>>;
 struct Names {
     functions: Numbers,
     order: Vec<Symbol>,
-    structs: Numbers,
-    copied: usize,
-    /// A function for each struct that gets copied.
+    /// A function for each type that gets copied.
+    copied: Vec<String>,
     copies: String,
 }
 
@@ -136,29 +151,43 @@ impl Names {
         format!("${}_{id}", word(&symbol.name))
     }
 
-    fn copy(&mut self, def: &Definition) -> String {
-        if let Some(id) = self
-            .structs
-            .get(&def.module)
-            .and_then(|m| m.get(&*def.name))
-        {
-            return format!("copy_{id}");
+    /// The function that copies a value of this type, which is an object.
+    fn copy(&mut self, ty: &Ty) -> String {
+        let name = format!("copy_{}", crate::emit_c::c_type(ty));
+        if self.copied.contains(&name) {
+            return name;
         }
-        let fields = def.members.fields().iter().enumerate().map(|(i, (_, ty))| {
-            let value = match ty {
-                Ty::Named(inner) => format!("{}(s.f{i})", self.copy(inner)),
-                _ => format!("s.f{i}"),
-            };
-            format!("f{i}: {value}")
-        });
-        let fields = fields.collect::<Vec<_>>().join(", ");
-        let id = self.copied;
-        self.copied += 1;
-        let module = self.structs.entry(def.module.clone()).or_default();
-        module.insert(def.name.as_str().into(), id);
-        let _ = writeln!(self.copies, "const copy_{id} = (s) => ({{ {fields} }});");
-        format!("copy_{id}")
+        self.copied.push(name.clone());
+        let mut js = String::new();
+        if ty.case_count() == 0 {
+            let Ty::Named(def) = ty else { unreachable!() };
+            for (i, (_, ty)) in def.members.fields().iter().enumerate() {
+                let _ = write!(js, "f{i}: {}, ", self.part(&format!("s.f{i}"), ty));
+            }
+        } else {
+            js.push_str("t: s.t, v: ");
+            for tag in 0..ty.case_count() {
+                if let Some(payload) = ty.case(tag).1.filter(|ty| object(ty)) {
+                    let _ = write!(js, "s.t === {tag} ? {} : ", self.part("s.v", payload));
+                }
+            }
+            js.push_str("s.v ");
+        }
+        let _ = writeln!(self.copies, "const {name} = (s) => ({{ {js}}});");
+        name
     }
+
+    fn part(&mut self, js: &str, ty: &Ty) -> String {
+        match object(ty) {
+            true => format!("{}({js})", self.copy(ty)),
+            false => js.into(),
+        }
+    }
+}
+
+/// Whether a value of this type is an object, which has to be copied and can be borrowed.
+fn object(ty: &Ty) -> bool {
+    matches!(ty, Ty::Named(_) | Ty::Variant(_))
 }
 
 /// A name from the source as part of a JavaScript name. The compiler's own names can hold
@@ -241,8 +270,7 @@ impl Body<'_> {
 
     /// Whether this parameter comes as an object and the name of a field.
     fn reference(&self, id: LocalId) -> bool {
-        self.f.param_modes.get(id) == Some(&Mode::Mut)
-            && !matches!(self.f.locals[id].ty, Ty::Named(_))
+        self.f.param_modes.get(id) == Some(&Mode::Mut) && !object(&self.f.locals[id].ty)
     }
 
     fn find_lent(&mut self, body: &[Stmt]) {
@@ -261,6 +289,12 @@ impl Body<'_> {
                     self.find_lent(body);
                     continue;
                 }
+                Stmt::Match { arms, .. } => {
+                    for arm in arms {
+                        self.find_lent(&arm.body);
+                    }
+                    continue;
+                }
                 Stmt::Call { args, .. }
                 | Stmt::Assign {
                     value: Rvalue::Call { args, .. },
@@ -274,7 +308,7 @@ impl Body<'_> {
                     mutable: true,
                 } = arg
                     && place.path.is_empty()
-                    && !matches!(self.f.locals[place.root].ty, Ty::Named(_))
+                    && !object(&self.f.locals[place.root].ty)
                     && !self.reference(place.root)
                 {
                     self.lent[place.root] = true;
@@ -300,17 +334,29 @@ impl Body<'_> {
     }
 
     fn place(&self, place: &Place) -> Result<(String, Ty)> {
-        let mut js = self.local(place.root);
+        let ((owner, key), ty) = self.part_of(place)?;
+        Ok((format!("{owner}{key}"), ty))
+    }
+
+    /// The object that holds this place, the selector of the last step, and the type.
+    fn part_of(&self, place: &Place) -> Result<((String, String), Ty)> {
+        let mut owner = self.local(place.root);
+        let mut key = String::new();
         let mut ty = self.f.locals[place.root].ty.clone();
         for step in &place.path {
-            let (Step::Field(i), Ty::Named(def)) = (*step, &ty) else {
-                return Err("arrays, maps and enums");
+            owner.push_str(&key);
+            (key, ty) = match (*step, &ty) {
+                (Step::Field(i), Ty::Named(def)) => {
+                    (format!(".f{i}"), def.members.fields()[i].1.clone())
+                }
+                (Step::Payload(tag), _) => {
+                    let payload = ty.case(tag).1.expect("validated payload");
+                    (".v".into(), payload.clone())
+                }
+                _ => return Err("arrays and maps"),
             };
-            let _ = write!(js, ".f{i}");
-            let field = def.members.fields()[i].1.clone();
-            ty = field;
         }
-        Ok((js, ty))
+        Ok(((owner, key), ty))
     }
 
     /// Reads without a copy.
@@ -336,7 +382,7 @@ impl Body<'_> {
 
     fn copy(&mut self, js: String, ty: &Ty) -> String {
         match ty {
-            Ty::Named(def) => format!("{}({js})", self.names.copy(def)),
+            _ if object(ty) => format!("{}({js})", self.names.copy(ty)),
             _ => js,
         }
     }
@@ -361,7 +407,12 @@ impl Body<'_> {
                 format!("int(-({}), {})", self.operand(*operand)?, self.at(*span))
             }
             Rvalue::Binary { op, lhs, rhs, span } => {
-                let (a, b) = (self.operand(*lhs)?, self.operand(*rhs)?);
+                let (mut a, mut b) = (self.operand(*lhs)?, self.operand(*rhs)?);
+                if object(&self.f.operand_ty(*lhs)) {
+                    // Only enums without payloads can be compared.
+                    a.push_str(".t");
+                    b.push_str(".t");
+                }
                 let at = self.at(*span);
                 let compare = |sign| format!("{a} {sign} {b}");
                 match op {
@@ -385,13 +436,19 @@ impl Body<'_> {
             | Rvalue::WriteFile { .. }
             | Rvalue::RunProgram { .. }
             | Rvalue::ProgramText { .. } => return Err("input, files and programs"),
-            Rvalue::Variant { .. }
-            | Rvalue::EmptyArray(..)
+            Rvalue::Variant { tag, value, .. } => {
+                let value = match value {
+                    Some(op) => self.owned(*op)?,
+                    None => "undefined".into(),
+                };
+                format!("{{ t: {tag}, v: {value} }}")
+            }
+            Rvalue::EmptyArray(..)
             | Rvalue::EmptyMap(..)
             | Rvalue::Map { .. }
             | Rvalue::Len(_)
             | Rvalue::CopyArray { .. }
-            | Rvalue::Remove { .. } => return Err("arrays, maps and enums"),
+            | Rvalue::Remove { .. } => return Err("arrays and maps"),
             Rvalue::Call { .. } => unreachable!("a call is a statement"),
         })
     }
@@ -405,9 +462,9 @@ impl Body<'_> {
             js.push(match arg {
                 Argument::Value(op) => self.owned(*op)?,
                 Argument::Borrow { place, mutable } => {
-                    let (value, ty) = self.place(place)?;
-                    if !mutable || matches!(ty, Ty::Named(_)) {
-                        value
+                    let ((owner, key), ty) = self.part_of(place)?;
+                    if !mutable || object(&ty) {
+                        owner + &key
                     } else if place.path.is_empty() {
                         let name = self.name(place.root);
                         match self.reference(place.root) {
@@ -415,8 +472,7 @@ impl Body<'_> {
                             false => format!("{name}, \"v\""),
                         }
                     } else {
-                        let (owner, field) = value.rsplit_once('.').expect("a field");
-                        format!("{owner}, \"{field}\"")
+                        format!("{owner}, \"{}\"", &key[1..])
                     }
                 }
             });
@@ -534,11 +590,56 @@ impl Body<'_> {
                 Stmt::CheckBorrow(place) => {
                     self.place(place)?;
                 }
-                Stmt::Match { .. }
-                | Stmt::Unpack { .. }
-                | Stmt::Swap { .. }
-                | Stmt::Push { .. }
-                | Stmt::Insert { .. } => return Err("arrays, maps and enums"),
+                Stmt::Match { source, mode, arms } => {
+                    let (source, ty) = self.place(source)?;
+                    for (i, arm) in arms.iter().enumerate() {
+                        let start = if i == 0 { "" } else { "} else " };
+                        // A switch would take a `break` that is meant for a loop.
+                        let test = match arm.tag {
+                            Some(tag) if i + 1 < arms.len() => {
+                                format!("if ({source}.t === {tag}) ")
+                            }
+                            _ => String::new(),
+                        };
+                        self.line(depth, &format!("{start}{test}{{"));
+                        if let Some(id) = arm.binding {
+                            let mut payload = format!("{source}.v");
+                            if *mode == MatchMode::Copy {
+                                let tag = arm.tag.expect("a payload has a case");
+                                payload = self.copy(payload, ty.case(tag).1.expect("a payload"));
+                            }
+                            self.store(depth + 1, id, &payload);
+                        }
+                        self.block(&arm.body, depth + 1)?;
+                    }
+                    self.line(depth, "}");
+                }
+                Stmt::Unpack {
+                    value,
+                    tag,
+                    payloads,
+                } => {
+                    let source = self.operand(*value)?;
+                    self.store(depth, *tag, &format!("{source}.t === 0"));
+                    let ty = self.f.operand_ty(*value);
+                    for (i, dst) in payloads.iter().enumerate() {
+                        let Some(dst) = *dst else { continue };
+                        let mut payload = format!("{source}.v");
+                        if matches!(value, Operand::Local(_)) {
+                            payload = self.copy(payload, ty.case(i).1.expect("a payload"));
+                        }
+                        let tag = self.local(*tag);
+                        self.line(
+                            depth,
+                            &format!("if ({}{tag}) {{", if i == 0 { "" } else { "!" }),
+                        );
+                        self.store(depth + 1, dst, &payload);
+                        self.line(depth, "}");
+                    }
+                }
+                Stmt::Swap { .. } | Stmt::Push { .. } | Stmt::Insert { .. } => {
+                    return Err("arrays and maps");
+                }
                 Stmt::CompareOwned { .. } | Stmt::Fail { .. } | Stmt::Provide { .. } => {
                     unreachable!("tests are interpreted")
                 }
@@ -552,12 +653,12 @@ fn supported(ty: &Ty) -> Result<()> {
     match ty {
         Ty::Int | Ty::Bool | Ty::String => Ok(()),
         Ty::Float => Err("Float"),
-        Ty::Array(_) | Ty::Map(_) | Ty::Variant(_) => Err("arrays, maps and enums"),
-        Ty::Named(def) if def.members.cases().is_empty() => def
-            .members
-            .fields()
-            .iter()
-            .try_for_each(|(_, ty)| supported(ty)),
-        Ty::Named(_) => Err("arrays, maps and enums"),
+        Ty::Array(_) | Ty::Map(_) => Err("arrays and maps"),
+        Ty::Variant(types) => types.payloads().try_for_each(supported),
+        Ty::Named(def) => {
+            let cases = def.members.cases().iter().filter_map(|(_, ty)| ty.as_ref());
+            let fields = def.members.fields().iter().map(|(_, ty)| ty);
+            fields.chain(cases).try_for_each(supported)
+        }
     }
 }
