@@ -2,7 +2,7 @@
 
 The [run of nine public tasks](research/build-pilot.md#round-three) for
 [#45](https://github.com/mia-cx/sugu/issues/45) is done. By [the rules](#what-to-spend-next)
-fixed before it, more public tasks come next, and the blind comparison waits.
+fixed before it, [all 24 public tasks](#round-four) come next, and the blind comparison waits.
 
 Mia decided on 2026-12-31 that Haiku and other small models run without asking her. Larger
 ones, such as Terra, Sonnet, Opus and Sol, may follow once we trust both the method and the
@@ -114,7 +114,71 @@ They run on the same models that build Sugu, so they may think of the same kinds
 Real briefs published after Sugu's version is frozen would be stronger evidence, and can be
 added before the full run.
 
+## Round four
+
+Run **all 24 public families twice**. That gives every combination of kind and size at
+least two families. Leave the earlier rounds separate. Use Haiku 5.5 at medium effort and
+Sugu `560dec1`, the compiler in `c8909e9`. The compiler and the setup both changed,
+so a difference between rounds can't tell us what the compiler change did.
+
+The limits [above](#how-agents-work) stay. Grade what the agent left, even at the limit.
+Show how many sessions ran out of output tokens and how many of those passed, by language
+and stage. The later agent gets whatever the first one left, possibly nothing. TypeScript's
+`npx` can use the installed compiler and fails immediately for missing packages. The machine
+can do ordinary work during the run, so times aren't comparable to a quiet machine.
+
+### Deciding whether to run 72 families
+
+Give each of the nine cells equal weight. Within each, average first-attempt spend and
+the share complete across all families and both attempts. Divide mean spend across cells
+by mean share complete across cells, then divide Sugu's price by Rust's.
+
+Use the [round three rules](#what-to-spend-next) for the 95% intervals, the factor of
+1.15, stopping and leaving out one family at a time. Change how we sample.
+
+- For the practice interval, draw as many families as each cell contains, with replacement
+  inside that cell. Keep both trials and all languages together. Weight cells equally again.
+- For the forecast, draw eight families per cell with replacement. Pick one trial at
+  random per draw, keeping all four languages together. Quote the mean and 95th percentile
+  of spend across both stages, and what concurrent requests can reserve.
+- Repeat the forecast drawing from one pool, where every family is equally likely as in
+  round three. Publish this check on sensitivity to the mix. Only the first forecast
+  decides whether to run. Use 10,000 draws and seed 45 throughout.
+
+### Does looking things up first help?
+
+On the first trial of each of the 15 families new to this round, give a second Sugu agent
+the same starting folder in a fresh session. Change only the start of the user message.
+
+> Check unfamiliar syntax and library calls before planning your solution.
+
+Run the pair in Sugu's slot, in an order drawn separately with seed 45 in task number
+order. Use the same cache policy for both. They can share the tools and guide prefix.
+Only the ordinary attempt gets a later change or enters the language comparison.
+
+Give each pair equal weight. Count **all** first-attempt spend in each arm, including
+failures and the sentence, and divide by the number complete. Try the sentence again on
+independent tasks only if it saves at least 15% with at least as many complete programs.
+An undefined price or an incomplete set of pairs gives no decision. Keep this one wording
+throughout. Don't change Sugu's guide from these results.
+
+Also count sessions with at least two replies over 10,000 output tokens, and report
+the first reply whose commands changed a source file, including scratch files.
+A drop in long replies can't tell us what the agent was thinking.
+
+### Budget and interruptions
+
+48 blocks plus 15 extra attempts make 399 sessions. Expect about $6.90 at list price,
+stop at $10 including the setup probe, and allow 16,000 requests above the model's
+existing ledger count. A budget shortfall or an unknown request cost stops the decision.
+After an interruption, `compare.py --resume FILE` checks the same setup, carries forward
+whole blocks and charges all previous attempts and outstanding reservations. Keep the
+interrupted file. Give only the newest file to `forecast.py`.
+
 ## What to spend next
+
+These are the rules fixed before round three. Its [results](research/build-pilot.md#round-three)
+led to [round four](#round-four).
 
 The first pilot ran out of money. The second spent **$0.6006 for three large blocks**.
 At that rate, expect $3.60 for 18 blocks. The same calculation gives $14.41 for 72,
