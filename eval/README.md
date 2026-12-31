@@ -64,6 +64,9 @@ python3 eval/report.py syntax               # length of the same code; counts to
 `pilot.py` and `scripts.py` need the compilers they compare as `sugu-COMMIT` in the folder that
 the link `sugu` points to. Build each with `cargo build --release` at that commit.
 
+`measure.py` takes the finished programs of `compare.py` and measures their speed, memory and
+compile time, without a model.
+
 Raw replies go to `eval/results/`, which Git ignores. `results/ledger.json` counts
 requests, and each model stops at 300. Delete it to start a new budget.
 
