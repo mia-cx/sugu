@@ -40,10 +40,6 @@ struct Parser {
     enums: std::collections::BTreeSet<String>,
 }
 
-/// For a line that starts with an operator.
-const CONTINUE: &str =
-    ". To continue an expression, put the operator at the end of the line before";
-
 impl Parser {
     fn new(tokens: Vec<Token>) -> Self {
         let enums = tokens
@@ -589,7 +585,7 @@ impl Parser {
                 let first = &self.tokens[start];
                 let mut message = crate::diag::ALONE.to_string();
                 if first.tok == Tok::Minus {
-                    message += CONTINUE;
+                    message += ". To continue an expression, put `-` at the end of the line before";
                 }
                 return Err(error_at(Code::UnusedValue, first.span, message));
             }
@@ -1046,6 +1042,12 @@ impl Parser {
     fn primary(&mut self) -> PResult<Expr> {
         let span = self.span();
         let kind = match self.peek().clone() {
+            Tok::Match => {
+                return Err(self.error(
+                    Code::UnexpectedToken,
+                    "`match` is a statement. Use `return` in each arm, or initialize a variable before `match` (e.g. `let x = 0`) and assign to it in each arm",
+                ));
+            }
             Tok::Amp => {
                 return Err(self.error(
                     Code::InvalidBorrow,
@@ -1256,6 +1258,12 @@ impl Parser {
     fn expect(&mut self, tok: Tok, expected: &str) -> PResult<()> {
         if self.eat(&tok) {
             Ok(())
+        } else if tok == Tok::LBrace
+            && *self.peek() == Tok::Newline
+            && let Some(error) = leading_operator(&self.tokens[self.pos + 1])
+        {
+            // A split condition reaches the newline before we parse the next line.
+            Err(error)
         } else {
             Err(self.unexpected(expected))
         }
@@ -1383,17 +1391,14 @@ impl Parser {
         error_at(code, self.span(), message)
     }
 
-    /// An operator at the start of a line is most often meant to continue the line before.
     fn no_expression(&self) -> Box<Diagnostic> {
-        let mut error = self.unexpected("an expression");
-        let operator = matches!(
-            self.peek(),
-            Tok::Fallback | Tok::Or | Tok::And | Tok::Plus | Tok::Star | Tok::Slash | Tok::Percent
-        ) || comparison(self.peek()).is_some();
-        if operator && self.pos > 0 && self.tokens[self.pos - 1].tok == Tok::Newline {
-            error.message += CONTINUE;
+        if self.pos > 0
+            && self.tokens[self.pos - 1].tok == Tok::Newline
+            && let Some(error) = leading_operator(&self.tokens[self.pos])
+        {
+            return error;
         }
-        error
+        self.unexpected("an expression")
     }
 
     /// Reports the token at the cursor. An `Invalid` token reports the lexer's
@@ -1420,6 +1425,26 @@ impl Parser {
 
 fn error_at(code: Code, span: Span, message: impl Into<String>) -> Box<Diagnostic> {
     Box::new(Diagnostic::new(code, span, message))
+}
+
+/// An operator at the start of a line usually continues the expression above.
+fn leading_operator(token: &Token) -> Option<Box<Diagnostic>> {
+    let op = &token.tok;
+    let binary = matches!(op, Tok::Fallback | Tok::Or | Tok::And)
+        || matches!(
+            op,
+            Tok::Plus | Tok::Minus | Tok::Star | Tok::Slash | Tok::Percent
+        )
+        || comparison(op).is_some();
+    if !binary {
+        return None;
+    }
+    let name = keyword_or_symbol(op);
+    Some(error_at(
+        Code::UnexpectedToken,
+        token.span,
+        format!("put `{name}` at the end of the line before"),
+    ))
 }
 
 fn comparison(tok: &Tok) -> Option<BinOp> {

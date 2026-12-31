@@ -883,6 +883,22 @@ fn append_copies_from_a_lent_array_that_is_another_one() {
 }
 
 #[test]
+fn match_as_a_value_explains_where_to_put_the_assignment_or_return() {
+    for (before, after) in [("let x = ", ""), ("return ", ""), ("print(", ")")] {
+        let source =
+            format!("fn main() {{\n{before}match v {{ Some(n) => n\nNone => 0 }}{after}\n}}");
+        let diagnostics = errors(&source);
+        let error = &diagnostics[0];
+        assert_eq!(error.code, Code::UnexpectedToken);
+        assert_eq!(error.span.line, 2);
+        assert_eq!(error.span.col as usize, before.len() + 1);
+        for hint in ["`match` is a statement", "`return`", "let x = 0", "assign"] {
+            assert!(error.message.contains(hint), "{error}");
+        }
+    }
+}
+
+#[test]
 fn an_operator_at_the_start_of_a_line_says_where_it_belongs() {
     for operator in ["or", "and", "??", "+", "*", "==", "<"] {
         let source = format!("fn main() {{\nlet a = 1\n{operator} 2\n}}\n");
@@ -898,6 +914,21 @@ fn an_operator_at_the_start_of_a_line_says_where_it_belongs() {
         &[],
     );
     assert!(!json.contains("at the end of the line before"), "{json}");
+}
+
+#[test]
+fn a_split_condition_points_to_the_operator_instead_of_asking_for_a_brace() {
+    for (start, end) in [
+        ("if true", "or false"),
+        ("while true", "and false"),
+        ("if 2", "- 1 > 0"),
+    ] {
+        let diagnostics = errors(&format!("fn main() {{ {start}\n    {end} {{}} }}"));
+        let error = &diagnostics[0];
+        assert_eq!((error.span.line, error.span.col), (2, 5));
+        assert!(error.message.contains("end of the line before"), "{error}");
+    }
+    assert!(errors("fn main() { if (true\n or false) {} }").is_empty());
 }
 
 #[test]
