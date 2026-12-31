@@ -1,2 +1,2 @@
 #!/bin/sh
-exec python3 -B -c 'import ast, pathlib; [ast.parse(p.read_text(), str(p)) for p in pathlib.Path(".").glob("*.py")]'
+exec python3 -B -c 'compile(open("main.py", encoding="utf-8").read(), "main.py", "exec")'

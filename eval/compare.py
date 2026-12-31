@@ -13,12 +13,25 @@ later change that a fresh agent makes to the last one.
 
 The tasks are public practice tasks, so this shows whether the method works, and what a full
 run costs. It is no evidence for or against a language.
+
+It departs from the plan in four ways. The tasks are only new programs, because changes and
+repairs have starting code in Python only. There is one model. Only Sugu comes with a local
+reference. Rust gets `serde`, because it has no JSON of its own.
+
+What differs between the languages, on purpose: `check` finds type errors in all but Python,
+which only parses. Sugu's guide is part of the prompt and counts, and its reference lies in a
+folder, because models don't know the language. Any exit status but 0 fails a case.
+
+The practice rules count processor time without starting up. Here a case with a stated limit may
+take that long by the clock plus five seconds, starting included. A case without one gets ten
+plus five. The report counts the cases that were stopped.
 """
 
 import argparse
 import concurrent.futures
 import datetime
 import hashlib
+import http.client
 import json
 import os
 import pathlib
@@ -30,6 +43,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 
 import common
 from common import EVAL, PRICES, RESULTS, ROOT, Work, sandbox
@@ -55,20 +69,20 @@ SYSTEM = """You build a program in {name}. Work in the current folder with the `
 
 - The program starts in `{main}`. You may add other files.
 - It reads the whole input from standard input and writes only the output to standard output. {form}
-- `check` checks the program, and `run < FILE` runs it as it will be judged.
+- `check` checks the program and must pass. `run < FILE` runs it as it will be judged.
 - Hidden cases judge every requirement in the brief, also odd ones that its examples don't show.
 - Call `submit` when you are done. You have at most {requests} replies and {tokens:,} tokens of output.
 
 {notes}"""
 FORMS = {
-    ("json", "json"): "The input is one JSON value and so is the output. Spacing and the order of keys don't matter.",
-    ("text", "json"): "The input is plain text. The output is one JSON value. Spacing and the order of keys don't matter.",
+    ("json", "json"): "The input is one JSON value on one line. The output is one JSON value, whose spacing and order of keys don't matter.",
+    ("text", "json"): "The input is plain text. The output is one JSON value, whose spacing and order of keys don't matter.",
     ("text", "text"): "The input and the output are plain text.",
-    ("json", "text"): "The input is one JSON value. The output is plain text.",
+    ("json", "text"): "The input is one JSON value on one line. The output is plain text.",
 }
 NOTES = {
     "python": "Python 3.13 with its standard library.",
-    "typescript": "TypeScript 5.9 on Node 24, which runs it directly, so use only syntax that can be erased. The packages are Node's own, with their types.",
+    "typescript": "TypeScript 5.9 on Node 24, which runs it directly, so use only syntax that can be erased. `check` is strict about types. The packages are Node's own, with their types.",
     "rust": "Rust 1.97, edition 2024, with its standard library, `serde` 1.0.230 with `derive`, and `serde_json` 1.0.145. `check` builds with optimization.",
     "sugu": "Sugu, a small language you may not know. This is its guide. `/opt/docs` has the full reference in `alpha.md` and longer examples in `cookbook.md`.\n\n",
 }
@@ -159,18 +173,66 @@ def grade(task, lang, version, files, later=False):
 
 # ---- The agent ----
 
+class Broke(Exception):
+    """The next request could cost more than what is left."""
+
+
 class Purse:
-    """Stops everything when the money is spent."""
+    """Never spends more than it holds, also with several agents at once. The most that a request
+    can cost is set aside first, and what it didn't use comes back."""
 
     def __init__(self, dollars):
         self.left, self.lock = dollars, threading.Lock()
 
-    def pay(self, model, usage):
-        read, fresh, out = PRICES[model][1], PRICES[model][0], PRICES[model][2]
-        cost = (usage["input"] * fresh + usage["cache_write"] * 1.25 * fresh + usage["cache_read"] * read + usage["output"] * out) / 1e6
+    def reserve(self, model, body):
+        fresh, _, out = PRICES[model]
+        # No text here has more than one token in two bytes. Beyond 100,000 tokens, Haiku costs
+        # five times as much.
+        tokens = len(json.dumps(body)) / 2
+        most = (tokens * 1.25 * fresh + body["max_tokens"] * out) * (5 if tokens > 100_000 else 1) / 1e6
         with self.lock:
-            self.left -= cost
-        return cost
+            if most > self.left:
+                raise Broke
+            self.left -= most
+        return most
+
+    def settle(self, reserved, cost):
+        with self.lock:
+            self.left += reserved - cost
+
+
+def cost_of(model, usage):
+    fresh, read, out = PRICES[model]
+    prompt = usage["input"] + usage["cache_write"] + usage["cache_read"]
+    return (usage["input"] * fresh + usage["cache_write"] * 1.25 * fresh + usage["cache_read"] * read + usage["output"] * out) * (5 if prompt > 100_000 else 1) / 1e6
+
+
+def reply(body, purse, lost):
+    """One answer and its usage. `lost` gets what a request may have cost whose answer never came."""
+    for attempt in range(8):
+        reserved = purse.reserve(body["model"], body)
+        try:
+            common.spend(body["model"])
+            response = common.api("messages", body, attempts=1)
+        except common.Refused as error:
+            purse.settle(reserved, 0)
+            if error.code not in common.BUSY or attempt == 7:
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, ValueError):
+            lost.append(reserved)
+            if attempt == 7:
+                raise
+        except BaseException:
+            purse.settle(reserved, 0)
+            raise
+        else:
+            u = response["usage"]
+            usage = {"input": u["input_tokens"], "cache_write": u.get("cache_creation_input_tokens") or 0,
+                     "cache_read": u.get("cache_read_input_tokens") or 0, "output": u["output_tokens"]}
+            usage["cost"] = cost_of(body["model"], usage)
+            purse.settle(reserved, usage["cost"])
+            return response, usage
+        time.sleep(2**attempt)
 
 
 def system(task, lang, version, share=1):
@@ -188,40 +250,47 @@ def session(task, lang, args, purse, files, request, submits, share=1):
     """One agent at work. Returns what it submitted each time, and what that took."""
     head = [{"type": "text", "text": system(task, lang, args.version, share), "cache_control": {"type": "ephemeral"}}]
     talk = [{"role": "user", "content": request}]
-    answers, requests, commands, end, start = [], [], [], "out of replies", time.monotonic()
+    answers, requests, commands, lost, end, start = [], [], [], [], "out of replies", time.monotonic()
+    late = lambda: time.monotonic() - start > SECONDS / share
     with Work(files) as work:
         while len(requests) < REQUESTS // share:
-            if sum(q["output"] for q in requests) >= OUTPUT_TOKENS // share:
+            tokens = min(16000, OUTPUT_TOKENS // share - sum(q["output"] for q in requests))
+            if tokens < 200:
                 end = "out of tokens"
                 break
-            if time.monotonic() - start > SECONDS / share:
+            if late():
                 end = "out of time"
                 break
-            if purse.left <= 0:
+            try:
+                response, usage = reply({
+                    "model": args.model, "max_tokens": tokens, "output_config": {"effort": args.effort},
+                    "cache_control": {"type": "ephemeral"}, "system": head, "tools": TOOLS, "messages": talk}, purse, lost)
+            except Broke:
                 end = "stopped: the money is spent"
                 break
-            common.spend(args.model)
-            try:
-                response = common.api("messages", {
-                    "model": args.model, "max_tokens": 16000, "output_config": {"effort": args.effort},
-                    "cache_control": {"type": "ephemeral"}, "system": head, "tools": TOOLS, "messages": talk})
             except Exception as error:
-                end = f"stopped: {error}"
+                end = f"stopped: {error!r}"
                 break
-            u = response["usage"]
-            usage = {"input": u["input_tokens"], "cache_write": u.get("cache_creation_input_tokens") or 0,
-                     "cache_read": u.get("cache_read_input_tokens") or 0, "output": u["output_tokens"]}
-            requests.append(usage | {"cost": purse.pay(args.model, usage), "stop": response["stop_reason"], "at": round(time.monotonic() - start, 1)})
-            talk.append({"role": "assistant", "content": response["content"]})
-            results = []
+            requests.append(usage | {"stop": response["stop_reason"], "at": round(time.monotonic() - start, 1)})
+            if late():
+                # What came too late is neither run nor handed in.
+                end = "out of time"
+                break
+            if response["content"]:
+                talk.append({"role": "assistant", "content": response["content"]})
+            results, handed_in = [], False
             for block in response["content"]:
                 if block["type"] != "tool_use":
                     continue
+                if late():
+                    break
                 if response["stop_reason"] != "tool_use":
                     shown = "This call was cut off. Send it again in smaller parts."
+                elif block["name"] == "submit" and handed_in:
+                    shown = "You have just done that."
                 elif block["name"] == "submit":
                     answers.append({"files": snapshot(work), "requests": len(requests)})
-                    shown = AGAIN
+                    shown, handed_in = AGAIN, True
                 else:
                     command = str(block["input"].get("command", ""))
                     status, out, err = shell(work, lang, args.version, command, COMMAND_SECONDS)
@@ -234,9 +303,12 @@ def session(task, lang, args, purse, files, request, submits, share=1):
             if len(answers) >= submits:
                 end = "submitted"
                 break
+            if late():
+                end = "out of time"
+                break
             talk.append({"role": "user", "content": results or "Go on, and call `submit` when you are done."})
         left = snapshot(work)
-    return {"answers": answers, "left": left, "requests": requests, "commands": commands, "end": end, "seconds": round(time.monotonic() - start, 1)}
+    return {"answers": answers, "left": left, "requests": requests, "commands": commands, "lost": lost, "end": end, "seconds": round(time.monotonic() - start, 1)}
 
 
 def starter(lang):
@@ -256,16 +328,18 @@ def attempt(task, lang, trial, args, purse):
 
 
 def judge(record):
-    """Grades every answer. Without a submission, what is in the folder at the end counts."""
+    """Grades every answer. Without one, what is in the folder at the end counts as the first and
+    the last, and the run is marked."""
     task, lang, version = Task(record["task"]), record["lang"], record["version"]
     build = record["build"]
-    answers = [a["files"] for a in build["answers"]]
-    build["first"] = grade(task, lang, version, answers[0]) if answers else None
-    build["last"] = grade(task, lang, version, answers[-1] if answers else build["left"])
+    answers = [a["files"] for a in build["answers"]] or [build["left"]]
+    build["submitted"] = len(build["answers"])
+    build["first"] = grade(task, lang, version, answers[0])
+    build["last"] = build["first"] if answers[-1] == answers[0] else grade(task, lang, version, answers[-1])
     if "change" in record:
         change = record["change"]
-        files = change["answers"][-1]["files"] if change["answers"] else change["left"]
-        change["last"] = grade(task, lang, version, files, later=True)
+        change["submitted"] = len(change["answers"])
+        change["last"] = grade(task, lang, version, change["answers"][-1]["files"] if change["answers"] else change["left"], later=True)
     return record
 
 
@@ -303,6 +377,11 @@ def self_test(version):
         say(status == 0 and json.loads(out or "0") == {"n": 42, "s": 'café "q"'}, f"{lang} reads and writes JSON {'' if status == 0 else err[-500:]}")
         with Work(starter(lang) | {MAIN[lang]: "this is no program"}) as work:
             say(shell(work, lang, version, "check", 120)[0] != 0, f"{lang} refuses nonsense")
+    for lang, stray in {"python": "scratch.py", "typescript": "scratch.ts", "rust": "scratch.rs", "sugu": "scratch.sg"}.items():
+        with Work(starter(lang) | {MAIN[lang]: ECHO[lang], stray: "this is no program", "test-1" + stray[-3:]: "nor this"}) as work:
+            say(shell(work, lang, version, "check && run", 120, '{"n": 1, "s": ""}')[0] == 0, f"{lang} ignores a stray file")
+    with Work({"main.sg": "import part\n\nfn main() {\n    print(part#n())\n}\n", "part.sg": "export fn n() -> Int {\n    return 7\n}\n"}) as work:
+        say(shell(work, "sugu", version, "check && run", 60, "")[:2] == (0, "7\n"), "sugu runs a program of two files")
     with Work({"a.py": "1"}) as work:
         os.symlink("/etc/passwd", f"{work}/b.py")
         say(snapshot(work) == {"a.py": "1"}, "a link out of the folder isn't read")
@@ -323,48 +402,81 @@ def self_test(version):
 
 # ---- The results ----
 
+def table(head, rows):
+    print("| " + " | ".join(head) + " |\n| --- |" + " ---: |" * (len(head) - 1))
+    for row in rows:
+        print("| " + " | ".join(map(str, row)) + " |")
+    print()
+
+
 def report(path):
     records = [json.loads(line) for line in open(path)]
-    stopped = [r for r in records if any(r[part]["end"].startswith("stopped") for part in ("build", "change") if part in r)]
-    if stopped:
-        print(f"**{len(stopped)} of {len(records)} runs were stopped from outside and are left out.**\n")
-        records = [r for r in records if r not in stopped]
     mean = statistics.mean
     cost = lambda s: sum(q["cost"] for q in s["requests"])
-    tokens = lambda s: sum(q["input"] + q["cache_write"] + q["cache_read"] + q["output"] for q in s["requests"])
+    fresh = lambda s: sum(q["input"] + q["cache_write"] for q in s["requests"])
+    cached = lambda s: sum(q["cache_read"] for q in s["requests"])
     written = lambda s: sum(q["output"] for q in s["requests"])
+    langs = [lang for lang in LANGS if any(r["lang"] == lang for r in records)]
+    print("A method check on public practice tasks, not evidence for or against a language.\n")
+
+    def comparable(part):
+        """The runs of one part that nothing stopped, for the tasks where every language has equally many."""
+        whole = [r for r in records if part in r and not r[part]["end"].startswith("stopped")]
+        for r in records:
+            if r not in whole:
+                print(f"- Left out of the {part}: {r['task']} {r['lang']} #{r['trial']}, {r[part]['end'] if part in r else 'never started'}")
+        count = lambda task, lang: sum((r["task"], r["lang"]) == (task, lang) for r in whole)
+        even = [t for t in dict.fromkeys(r["task"] for r in records) if len({count(t, lang) for lang in langs}) == 1 and count(t, langs[0])]
+        for t in sorted({r["task"] for r in whole} - set(even)):
+            print(f"- {t} isn't compared in the {part}, because the languages have {', '.join(f'{count(t, lang)} {lang}' for lang in langs)} runs")
+        return [r for r in whole if r["task"] in even]
 
     def by_task(runs, value):
-        """Every task counts the same, however many runs it has."""
+        """Every task counts the same."""
         return mean(mean(value(r) for r in runs if r["task"] == t) for t in sorted({r["task"] for r in runs}))
 
-    print("| Language | Runs | Requirements met, first answer | Last answer | Complete, first | Complete, last | Replies | Tokens | Written | Cents per run | Cents per complete run |")
-    print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
-    for lang in LANGS:
-        runs = [r for r in records if r["lang"] == lang]
-        if not runs:
-            continue
-        first = lambda r: r["build"]["first"] or {"score": 0, "complete": False}
-        done = sum(r["build"]["last"]["complete"] for r in runs)
-        spent = sum(cost(r["build"]) for r in runs)
-        print(f"| {NAMES[lang]} | {len(runs)} | {by_task(runs, lambda r: first(r)['score']):.0%} | {by_task(runs, lambda r: r['build']['last']['score']):.0%} | "
-              f"{sum(first(r)['complete'] for r in runs)} | {done} | {mean(len(r['build']['requests']) for r in runs):.1f} | {mean(tokens(r['build']) for r in runs):,.0f} | "
-              f"{mean(written(r['build']) for r in runs):,.0f} | {100 * spent / len(runs):.2f} | {f'{100 * spent / done:.2f}' if done else 'none'} |")
-    print("\n| Task | " + " | ".join(NAMES[lang] for lang in LANGS) + " |\n| --- |" + " ---: |" * len(LANGS))
-    for task in dict.fromkeys(r["task"] for r in sorted(records, key=lambda r: TASKS.index(r["task"]))):
-        cells = [", ".join(f"{r['build']['last']['score']:.0%}" for r in sorted(records, key=lambda r: r["trial"]) if (r["task"], r["lang"]) == (task, lang)) for lang in LANGS]
-        print(f"| {task} | " + " | ".join(cells) + " |")
-    changed = [r for r in records if "change" in r]
-    if changed:
-        print("\n| Later change | Runs | Requirements met | Complete | Complete, of those complete before | Cents per run |\n| --- | ---: | ---: | ---: | ---: | ---: |")
-        for lang in LANGS:
-            runs = [r for r in changed if r["lang"] == lang]
-            before = [r for r in runs if r["build"]["last"]["complete"]]
-            if runs:
-                print(f"| {NAMES[lang]} | {len(runs)} | {by_task(runs, lambda r: r['change']['last']['score']):.0%} | {sum(r['change']['last']['complete'] for r in runs)} | "
-                      f"{sum(r['change']['last']['complete'] for r in before)} of {len(before)} | {100 * mean(cost(r['change']) for r in runs):.2f} |")
-    print("\nHow the building ended:", ", ".join(f"{end} {n}" for end, n in sorted({e: sum(r['build']['end'] == e for r in records) for e in {r['build']['end'] for r in records}}.items())))
-    print(f"{len(records)} runs, ${sum(cost(r[p]) for r in records for p in ('build', 'change') if p in r):.2f}.")
+    def stopped_cases(runs, part, which):
+        return sum(why == "stopped at the time limit" for r in runs for why in r[part][which]["failed"].values())
+
+    runs = comparable("build")
+    print()
+    rows = []
+    for lang in langs if runs else []:
+        own = [r for r in runs if r["lang"] == lang]
+        done, spent = sum(r["build"]["last"]["complete"] for r in own), sum(cost(r["build"]) for r in own)
+        rows.append([NAMES[lang], len(own), f"{by_task(own, lambda r: r['build']['first']['score']):.0%}", f"{by_task(own, lambda r: r['build']['last']['score']):.0%}",
+                     sum(r["build"]["first"]["complete"] for r in own), done, sum(not r["build"]["submitted"] for r in own), stopped_cases(own, "build", "last"),
+                     f"{mean(len(r['build']['requests']) for r in own):.1f}", f"{mean(fresh(r['build']) for r in own):,.0f}", f"{mean(cached(r['build']) for r in own):,.0f}", f"{mean(written(r['build']) for r in own):,.0f}",
+                     f"{100 * spent / len(own):.2f}", f"{100 * spent / done:.2f}" if done else "none"])
+    table(["Building", "Runs", "Requirements met, first answer", "Last answer", "Complete, first", "Complete, last", "Never submitted", "Cases stopped by the clock",
+           "Replies", "Tokens read", "Read from the cache", "Written", "Cents per run", "Cents per complete run"], rows)
+    pairs = [r for r in runs if r["build"]["submitted"] == 2]
+    table(["Reading the brief again", "Runs with two answers", "Changed something", "Better", "Worse"],
+          [[NAMES[lang], len(own), sum(r["build"]["answers"][0]["files"] != r["build"]["answers"][1]["files"] for r in own),
+            sum(r["build"]["last"]["score"] > r["build"]["first"]["score"] for r in own), sum(r["build"]["last"]["score"] < r["build"]["first"]["score"] for r in own)]
+           for lang in langs for own in [[r for r in pairs if r["lang"] == lang]]])
+    table(["Last answer of each run", *(NAMES[lang] for lang in langs)],
+          [[task, *(", ".join(f"{r['build']['last']['score']:.0%}" for r in sorted(records, key=lambda r: r["trial"])
+                              if (r["task"], r["lang"]) == (task, lang) and not r["build"]["end"].startswith("stopped")) or "none" for lang in langs)]
+           for task in sorted({r["task"] for r in records}, key=lambda t: ([*NEW].index(Task(t).meta["size"]), t))])
+    if any("change" in r for r in records):
+        runs = comparable("change")
+        print()
+        rows = []
+        for lang in langs if runs else []:
+            own = [r for r in runs if r["lang"] == lang]
+            before = [r for r in own if r["build"]["last"]["complete"]]
+            rows.append([NAMES[lang], len(own), f"{by_task(own, lambda r: r['change']['last']['score']):.0%}", sum(r["change"]["last"]["complete"] for r in own),
+                         f"{sum(r['change']['last']['complete'] for r in before)} of {len(before)}", sum(not r["change"]["submitted"] for r in own),
+                         stopped_cases(own, "change", "last"), f"{100 * mean(cost(r['change']) for r in own):.2f}"])
+        table(["Later change", "Runs", "Requirements met", "Complete", "Complete, of those complete before", "Never submitted", "Cases stopped by the clock", "Cents per run"], rows)
+    parts = [r[p] for r in records for p in ("build", "change") if p in r]
+    ends = {}
+    for r in records:
+        ends[r["build"]["end"]] = ends.get(r["build"]["end"], 0) + 1
+    print("How the building ended:", ", ".join(f"{end} {n}" for end, n in sorted(ends.items())))
+    unknown = sum(sum(p["lost"]) for p in parts)
+    print(f"{len(records)} runs, ${sum(map(cost, parts)):.2f}" + (f", and at most ${unknown:.2f} for requests whose answer never came." if unknown else "."))
 
 
 def main():
@@ -412,7 +524,7 @@ def main():
             file.write(json.dumps(record) + "\n")
             file.flush()
             print(f"{task.name} {lang} #{trial}: {record['build']['last']['score']:.0%}, {len(record['build']['requests'])} replies, {record['build']['end']}")
-    print(f"Wrote {out}. ${args.max_dollars - purse.left:.2f} spent.")
+    print(f"Wrote {out}. At most ${args.max_dollars - purse.left:.2f} spent.")
 
 
 if __name__ == "__main__":
