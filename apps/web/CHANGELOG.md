@@ -1,5 +1,49 @@
 # @sugu/web
 
+## 0.3.0
+
+### Minor Changes
+
+- 9263443: Agents can read a short guide to Sugu at `/llms.txt`.
+- 3a8e33e: The editor now supports decimal numbers. Write `1.5` or `2e10` for a `Float`, turn whole numbers into one with `Float#fromInt(n)`, and show it with `print` or `String#fixed(x, digits: 2)`. A division by zero or an overflow stops the program where it happens.
+- 7616a2d: The editor now supports enums. Declare cases such as `Word(String)` and `End`, then use `match` to handle them. The checker names missing cases. Use `match &value` to read an enum, result or option and keep the original value.
+- 6e966df: The editor now supports `Map<K, V>`. Look up a value with `m[key]`, count with `m[key] = Map#getOr(&m, key, 0) + 1` and visit the keys in order with `for key in &m`.
+- c0bca32: The editor now supports functions that can fail but have nothing to give back. They return `Result<Nothing, E>`, end with `return Ok()`, and `try save()` stands alone as a statement.
+
+### Patch Changes
+
+- 344b0c7: A call can borrow a value without a name, as in `String#join(&["a", "b"], "-")`.
+- f0ff3c7: The guide shows how to look up calls on built-in types with `sugu interface Array`,
+  `sugu interface Map`, `sugu interface String` and `sugu interface Float`.
+- df771e9: The editor knows `String#fromCodePoint`, which makes a character from its number.
+- 31ea745: `print` and strings show the case of an enum whose cases carry no values, as in `"cannot read \(name): \(e)"`.
+- a29141e: The editor says so when a program needs files, which a page can't give it.
+- 9150d0d: `if let Some(name) = value { ... }` runs a block only if there is a value.
+- ef7755e: Read JSON into a declared type with `json#decode`. If a field is missing or has the wrong type, the error gives its path and byte offset.
+- 344b0c7: Read JSON fields in one call with `json#stringField`, `json#intField` and `json#arrayField`.
+- df771e9: Read JSON with `std::json` and write a JSON string with `json#quote`.
+- 8960790: The editor knows `files#list`. Tests in it can list the folders in a map of files.
+- ab439b7: The editor can sort lists, add them up and search them, as in `Array#sortBy(&mut people, by: .age)`.
+- 24bee94: A loop over `rows[0]` can use separate fields of its element side by side, as one over `rows` could.
+- 344b0c7: A loop can go straight over a result, as in `for word in &text#split(line, " ")`.
+- 344b0c7: `main` can return `Result<Nothing, String>`. An error is printed, and the program ends with status 1.
+- 48ac0e2: `main` can return `Result<Int, String>` to choose its status and still report an error, which ends the program with status 2.
+- dc18d11: `for key, value in &map` gives both parts of each entry in insertion order, without a second lookup.
+- 04cfa4f: `Map#sortBy(&mut counts, by: .value, descending: true)` puts the entries of a map in order.
+- 7a7289a: `sugu interface` now shows `///` comments above struct fields and enum cases. Try `sugu interface std::files` to see what each file error means.
+- dbf1627: Use `path#normalize` to simplify paths like `docs/../README.md` to `README.md` without reading the filesystem.
+- 344b0c7: `path#join(".", name)` now returns `name`, so the same loop works at the root and in subfolders.
+- d5c8d48: Use `std::path` to join paths or extract file names and `text#splitOnce` to split a line at its first separator.
+- 77cde8a: The editor says so when a program needs input, which a page can't give it.
+- 344b0c7: `Array#sort` and `Array#sortBy` can sort from most to least with `descending: true`.
+- fbf1da4: The editor says so when a program starts other programs, which a page can't let it do.
+- 98aab99: A string can hold values, as in `"\(count) files in \(folder)"`.
+- 344b0c7: `try` can say what to return instead, as in `try json#parse(text) else e => Err(e.reason)`.
+- 0e91d5d: In a loop, `try` can skip an item with `else continue` or end the loop with `else break`.
+- ab439b7: The editor knows `x += 1`, `-=`, `*=`, `/=` and `%=`.
+- 90067b0: The editor knows `files#walk`, which gives everything below a folder.
+- fb46eb5: The editor says so when a program writes files, which a page can't let it do.
+
 ## 0.2.0
 
 ### Minor Changes
