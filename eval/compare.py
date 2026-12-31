@@ -348,7 +348,7 @@ def starter(task, lang):
 
 def attempt(task, lang, trial, args, purse):
     record = {"task": task.name, "kind": task.meta["kind"], "size": task.meta["size"], "lang": lang, "trial": trial, "model": args.model,
-              "effort": args.effort, "version": args.version, "harness": args.harness, "block": args.block}
+              "effort": args.effort, "version": args.version, "harness": args.harness, "langs": args.langs}
     record["build"] = build = session(task, lang, args, purse, starter(task, lang), task.brief, task.meta["kind"] != "new")
     if not build["end"].startswith("stopped"):
         request = f"The program in the current folder was made for this request:\n\n<request>\n{task.brief}\n</request>\n\nChange it as follows. Everything that this doesn't mention stays as it is.\n\n<change>\n{task.followup}\n</change>"
@@ -356,25 +356,37 @@ def attempt(task, lang, trial, args, purse):
     return record
 
 
-def progress(task, lang, version, before, session, later):
-    """Grades a result. If there was a program before, also what it fixed and what it broke."""
-    result = grade(task, lang, version, session["files"], later)
-    if before:
-        cases = task.later if later else task.cases
-        old, new = grade(task, lang, version, before, later)["failed"], result["failed"]
-        needs = {cases[n]["requirement"] for n in old}
-        source = {n: t for n, t in before.items() if n.endswith(SOURCE[lang])}
-        result |= {"untouched": all(session["files"].get(n) == t for n, t in source.items()),
-                   "added": sorted(n for n in session["files"] if n.endswith(SOURCE[lang]) and n not in before), "wanted": len(needs), "gained": len(needs - {cases[n]["requirement"] for n in new}),
-                   "passed_before": len(cases) - len(old), "broke": sorted(set(new) - set(old))}
-    session["result"] = result
+def touched(lang, before, after):
+    """Whether every source file from before is still the same, and which source files are new."""
+    source = {n: t for n, t in before.items() if n.endswith(SOURCE[lang])}
+    return {"untouched": all(after.get(n) == t for n, t in source.items()),
+            "added": sorted(n for n in after if n.endswith(SOURCE[lang]) and n not in before)}
+
+
+def unmet(cases, failed, requirements):
+    return {name for name in requirements if any(cases[n]["requirement"] == name for n in failed)}
 
 
 def judge(record):
+    """Grades both sessions. For a program that existed before, `wanted` are the requirements that
+    it didn't meet, or that the later change adds. `gained` of them are met now. `broke` lists old
+    cases that passed before and still count, but fail now."""
     task, lang, version, build = Task(record["task"]), record["lang"], record["version"], record["build"]
-    progress(task, lang, version, starter(task, lang) if record["kind"] != "new" else None, build, False)
+    result = build["result"] = grade(task, lang, version, build["files"])
+    if record["kind"] != "new":
+        before = starter(task, lang)
+        old = grade(task, lang, version, before)["failed"]
+        wanted = unmet(task.cases, old, task.meta["requirements"])
+        result |= touched(lang, before, build["files"]) | {
+            "wanted": len(wanted), "gained": len(wanted - unmet(task.cases, result["failed"], wanted)),
+            "passed_before": len(task.cases) - len(old), "broke": sorted(set(result["failed"]) - set(old))}
     if "change" in record:
-        progress(task, lang, version, build["files"], record["change"], True)
+        change, wanted = record["change"], set(task.meta["followup"]["requirements"])
+        after = change["result"] = grade(task, lang, version, change["files"], later=True)
+        kept = {n for n in task.cases if n in task.later and n not in result["failed"]}
+        after |= touched(lang, build["files"], change["files"]) | {
+            "wanted": len(wanted), "gained": len(wanted - unmet(task.later, after["failed"], wanted)),
+            "passed_before": len(kept), "broke": sorted(kept & set(after["failed"]))}
     return record
 
 
@@ -446,17 +458,21 @@ def report(path):
     records = [json.loads(line) for line in open(path)]
     mean = statistics.mean
     cost = lambda s: sum(q["cost"] for q in s["requests"])
-    langs = [lang for lang in LANGS if any(r["lang"] == lang for r in records)]
+    asked = {tuple(r["langs"]) for r in records}
+    assert len(asked) == 1, "these runs asked for different languages"
+    asked = asked.pop()
+    langs = [lang for lang in LANGS if lang in asked]
     print("A method check on public practice tasks, not evidence for or against a language.\n")
     # Only whole blocks count: the same task and trial in every language, with nothing stopped.
     whole = lambda r: "change" in r and not any(r[p]["end"].startswith("stopped") for p in ("build", "change"))
     blocks = {}
     for r in records:
         blocks.setdefault((r["task"], r["trial"]), []).append(r)
-    full = {key: runs for key, runs in blocks.items() if len(runs) == len(langs) and all(map(whole, runs))}
+    full = {key: runs for key, runs in blocks.items() if sorted(r["lang"] for r in runs) == sorted(langs) and all(map(whole, runs))}
     for (task, trial), runs in blocks.items():
         if (task, trial) not in full:
-            print(f"- Left out: {task} #{trial}, " + ", ".join(f"{r['lang']} {'finished' if whole(r) else (r.get('change') or r['build'])['end']}" for r in runs))
+            print(f"- Left out: {task} #{trial}, " + ", ".join(f"{r['lang']} {'finished' if whole(r) else (r.get('change') or r['build'])['end']}" for r in runs)
+                  + "".join(f", {lang} missing" for lang in langs if lang not in {r["lang"] for r in runs}))
     print(f"\n{len(full)} whole blocks: " + ", ".join(f"{task} #{trial}" for task, trial in full) + ".\n")
     parts = {"new programs": [], "changes and repairs": [], "later changes": []}
     for runs in full.values():
@@ -476,7 +492,7 @@ def report(path):
             row += [sum(s["end"] != "submitted" for s in own), sum(why == "stopped at the time limit" for r in results for why in r["failed"].values()), f"{mean(len(s['requests']) for s in own):.1f}"]
             row += [f"{mean(sum(value(q) for q in s['requests']) for s in own):,.0f}" for value in (lambda q: q["input"] + q["cache_write"], lambda q: q["cache_read"], lambda q: q["output"])]
             rows.append(row + [f"{100 * mean(map(cost, own)):.2f}"])
-        table([name.capitalize(), "Runs", "Requirements met", "Complete", *(["Missing requirements gained", "Working cases broken", "Left every old file as it was", "Added files"] if started else []), "Never submitted",
+        table([name.capitalize(), "Runs", "Requirements met", "Complete", *(["New or missing requirements met", "Working cases broken", "Left every old file as it was", "Added files"] if started else []), "Never submitted",
                "Cases stopped by the clock", "Replies", "Tokens read", "Read from the cache", "Written", "Cents"], rows)
     table(["Task", *(NAMES[lang] for lang in langs)], [[f"{task} #{trial}", *(next(f"{r['build']['result']['score']:.0%}, then {r['change']['result']['score']:.0%}" for r in runs if r["lang"] == lang) for lang in langs)]
                                                       for (task, trial), runs in full.items()])
@@ -509,6 +525,10 @@ def main():
             for lang in langs:
                 print(f"######## {task.name} {lang}\n{system(task, lang, args.version, task.meta["kind"] != "new")}\n---- user\n{task.brief}\n")
         return
+    args.langs = langs
+    for task in tasks:
+        for lang in langs:
+            assert task.meta["kind"] == "new" or MAIN[lang] in starter(task, lang), f"{task.name} has no start in {lang}"
     args.harness = hashlib.sha256(b"".join(p.read_bytes() for p in [pathlib.Path(__file__), *sorted((EVAL / "compare").rglob("*")), EVAL / "sandbox.sh"] if p.is_file())).hexdigest()[:12]
     common.MAX_REQUESTS = args.max_requests
     purse, stamp = Purse(args.max_dollars), datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
@@ -521,7 +541,7 @@ def main():
                 if purse.left < dearest * len(langs):
                     print(f"{task.name} #{trial} isn't started, because ${purse.left:.2f} may not cover it")
                     continue
-                args.block = f"{task.name} #{trial}"
+                block = f"{task.name} #{trial}"
                 before = purse.left
                 with concurrent.futures.ThreadPoolExecutor(len(langs)) as pool:
                     for record in pool.map(lambda lang: judge(attempt(task, lang, trial, args, purse)), order.sample(langs, len(langs))):
@@ -529,8 +549,8 @@ def main():
                         file.flush()
                         spent = sum(q["cost"] for p in ("build", "change") if p in record for q in record[p]["requests"])
                         dearest = max(dearest, spent)
-                        print(f"{args.block} {record['lang']}: {record['build']['result']['score']:.0%} {record['build']['end']}, ${spent:.3f}", flush=True)
-                print(f"{args.block} took ${before - purse.left:.3f}", flush=True)
+                        print(f"{block} {record['lang']}: {record['build']['result']['score']:.0%} {record['build']['end']}, ${spent:.3f}", flush=True)
+                print(f"{block} took ${before - purse.left:.3f}", flush=True)
     print(f"Wrote {out}. At most ${args.max_dollars - purse.left:.2f} spent.")
 
 

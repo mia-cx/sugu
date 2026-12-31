@@ -35,7 +35,9 @@ The three builds that fell short:
 ## What to do differently
 
 - **Change and repair existing code.** Small new programs are too easy to tell languages apart by
-  what they complete. Of the 25 later changes, 5 fell short.
+  what they complete. Later changes were a little harder: 20 of the 22 complete programs stayed
+  complete, and none of the 3 others became so. One of those had made its whole change and still
+  failed the three slow cases from before.
 - **Finish one task in all languages before starting the next.** The runs were shuffled, so the
   money ran out unevenly.
 - **One submission is enough.** Agents were told to read the brief again and submit a second time.
@@ -44,7 +46,7 @@ The three builds that fell short:
 - **Count progress and damage separately.** Two changes never touched the program and still scored
   63%, because the old behaviour kept passing.
 - **Don't price a full run from this.** A finished build cost 2.1 cents and a change 1.1 cents on
-  average. Longer runs were cut off, so the real averages are higher.
+  average. Longer runs were cut off, so we don't know what the full set would cost.
 
 ## How it was measured
 

@@ -1,4 +1,4 @@
-task,language,trial,build_end,build_score,build_failed_cases,build_replies,build_written,build_cents,change_end,change_score,change_failed_cases,change_failed_new_cases,change_broke_cases,change_main_untouched,change_replies,change_written,change_cents
+task,language,trial,build_end,build_score,build_failed_cases,build_replies,build_written,build_cents,change_end,change_score,change_failed_cases,change_failed_followup_cases,change_broke_cases,change_main_untouched,change_replies,change_written,change_cents
 005-listening-booth,sugu,1,the money is spent,,,0,0,0,,,,,,,,,
 005-listening-booth,sugu,2,the money is spent,,,23,56353,4.74,,,,,,,,,
 005-listening-booth,rust,1,the money is spent,,,0,0,0,,,,,,,,,
@@ -39,11 +39,11 @@ task,language,trial,build_end,build_score,build_failed_cases,build_replies,build
 019-bell-strips,typescript,2,the money is spent,,,2,3509,0.22,,,,,,,,,
 019-bell-strips,python,1,the money is spent,,,2,5931,0.31,,,,,,,,,
 019-bell-strips,python,2,the money is spent,,,0,0,0,,,,,,,,,
-020-scarf-window,sugu,1,submitted,1.00,0,31,55980,5.41,out of tokens,0.63,7,6,0,yes,10,30000,2.16
+020-scarf-window,sugu,1,submitted,1.00,0,31,55980,5.41,out of tokens,0.63,7,7,0,yes,10,30000,2.16
 020-scarf-window,sugu,2,the money is spent,,,2,16316,0.88,,,,,,,,,
 020-scarf-window,rust,1,the money is spent,,,12,34327,2.46,,,,,,,,,
 020-scarf-window,rust,2,out of tokens,1.00,0,10,60000,4.08,out of tokens,1.00,0,0,0,no,10,30000,2.22
-020-scarf-window,typescript,1,submitted,1.00,0,15,40703,2.99,out of tokens,0.63,7,6,0,yes,3,30000,1.76
+020-scarf-window,typescript,1,submitted,1.00,0,15,40703,2.99,out of tokens,0.63,7,7,0,yes,3,30000,1.76
 020-scarf-window,typescript,2,the money is spent,,,7,32818,1.88,,,,,,,,,
 020-scarf-window,python,1,submitted,1.00,0,9,32702,2.23,out of tokens,1.00,0,0,0,no,13,30000,2.08
 020-scarf-window,python,2,the money is spent,,,4,32399,1.85,,,,,,,,,
