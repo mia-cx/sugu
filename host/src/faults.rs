@@ -66,17 +66,19 @@ pub struct Report {
     pub left_out: usize,
 }
 
-pub fn find(path: &Path) -> Result<Outcome, Error> {
-    let Parts { program, .. } = package::parts(path)?;
+pub fn find(path: &Path, library: Option<&package::Hosts>) -> Result<Outcome, Error> {
+    let Parts { program, .. } = package::parts(path, library)?;
     let mut functions = Vec::new();
     for (name, module) in &program.modules {
         if library::owns(name) {
             continue;
         }
         for (function, code) in &module.functions {
-            // Printing from `main` is seen by whoever runs the program.
+            // Whoever runs a program sees what its `main` prints. In a library, `main` is a
+            // function like any other.
+            let entry = library.is_none() && **function == *"main";
             let written = lower::test_in(function).is_none() && !lower::built_in(function);
-            if written && **function != *"main" {
+            if written && !entry {
                 functions.push((name.to_string(), function.to_string(), code.origin));
             }
         }
@@ -134,7 +136,7 @@ pub fn find(path: &Path) -> Result<Outcome, Error> {
     let results = Mutex::new(BTreeMap::new());
     let work = || -> Result<(), Error> {
         // Every worker has a program of its own to break.
-        let parts = package::parts(path)?;
+        let parts = package::parts(path, library)?;
         let mut bench = Bench::new(parts, &sources, &tests);
         loop {
             let index = next.fetch_add(1, Ordering::Relaxed);
@@ -414,7 +416,15 @@ impl<'a> Bench<'a> {
         broken.extend(after);
         let file = parser::parse(lexer::lex(&broken)).ok()?;
         let path: Rc<str> = fault.module.as_str().into();
-        let module = lower::module(&path, &file, &self.interfaces, &[], false, false).ok()?;
+        let module = lower::module(
+            &path,
+            &file,
+            &self.interfaces,
+            &self.program.hosts,
+            false,
+            false,
+        )
+        .ok()?;
         let name: Rc<str> = fault.function.as_str().into();
         let original = self.program.replace(&path, &name, module)?;
         let tests = &self.tests[&(fault.module.clone(), fault.function.clone())];

@@ -7,3 +7,8 @@ export fn update(count: Int, delta: Int) -> Int {
 export fn view(count: Int) {
     page#show(String#fromInt(count))
 }
+
+test "update adds what it is given" {
+    expect(update(2, 1), 3)
+    expect(update(0, -1), -1)
+}
