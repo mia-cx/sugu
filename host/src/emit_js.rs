@@ -1,7 +1,9 @@
 //! JavaScript emitter for validated IR. It writes one ES module that runs in Node and browsers.
 //!
 //! Each IR statement becomes one JavaScript statement, so the order of evaluation is the
-//! interpreter's. Numbers, booleans and strings are JavaScript's own. A struct is an object
+//! interpreter's. Numbers and booleans are JavaScript's own. A string never changes, so copies
+//! share one object: its text in `s`, and in `b` its UTF-8 bytes once something needs them.
+//! Lengths and positions count those bytes. A struct is an object
 //! with a field `f0`, `f1` and so on. An enum, option or result is one with the number of its
 //! case in `t` and the payload in `v`, which is `undefined` without one. Both are copied
 //! wherever the IR uses their value. An array is JavaScript's own. It has one owner, so it
@@ -18,8 +20,9 @@ use std::rc::Rc;
 
 use crate::ir::{
     Argument, BinOp, Callee, Function, LocalId, MAX_CALL_DEPTH, MatchMode, Mode, Offset, Operand,
-    PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_STACK,
-    PANIC_STATUS, Place, Program, Rvalue, Step, Stmt, Symbol, Ty,
+    PANIC_BOUNDARY, PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_MEMORY,
+    PANIC_OVERFLOW, PANIC_SLICE, PANIC_STACK, PANIC_STATUS, Place, Program, Rvalue, Step, Stmt,
+    Symbol, TextOp, Ty,
 };
 
 /// `site` is the call that ran last, for a stack that ends before the limit on calls does.
@@ -31,6 +34,37 @@ const call = (at) => { site = at; if (++depth > MAX_CALLS) panic(CALL_DEPTH, at)
 const int = (n, at) => { const small = n | 0; if (small !== n) panic(OVERFLOW, at); return small; };
 const div = (a, b, at) => b === 0 ? panic(DIVISION, at) : int(Math.trunc(a / b), at);
 const rem = (a, b, at) => b === 0 ? panic(DIVISION, at) : (a % b) | 0;
+const text = (s) => ({ s, b: undefined });
+const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+const bytes = (x) => x.b ??= encoder.encode(x.s);
+const byte = (x, i, at) => bytes(x)[index(bytes(x), i, at)];
+const slice = (x, start, end, at) => {
+    const b = bytes(x);
+    if (start < 0 || start > end || end > b.length) panic(SLICE, at);
+    if ((b[start] & 0xc0) === 0x80 || (b[end] & 0xc0) === 0x80) panic(BOUNDARY, at);
+    // A slice of the string itself would keep all of it in memory.
+    return text(decoder.decode(b.subarray(start, end)));
+};
+// UTF-16 has another order than UTF-8 for characters beyond U+FFFF.
+const less = (x, y) => {
+    const a = bytes(x), b = bytes(y), length = Math.min(a.length, b.length);
+    for (let i = 0; i < length; i++) if (a[i] !== b[i]) return a[i] < b[i];
+    return a.length < b.length;
+};
+// Whether calls filled the engine's own stack. Firefox has an error of its own for this.
+const full = (error) => error instanceof RangeError && /call stack/.test(error.message)
+    || error?.name === "InternalError" && /recursion/.test(error.message);
+// The engine refuses a string that is too long for it.
+const build = (make, at) => {
+    try {
+        return text(make());
+    } catch (error) {
+        if (full(error)) throw error;
+        panic(MEMORY, at);
+    }
+};
+const join = (xs, x, at) => build(() => xs.map((x) => x.s).join(x.s), at);
+const character = (n) => text(n >= 0 && n < 0x110000 && (n < 0xd800 || n > 0xdfff) ? String.fromCodePoint(n) : "\ufffd");
 const index = (xs, i, at) => i >= 0 && i < xs.length ? i : panic(INDEX, at);
 const get = (xs, i, at) => xs[index(xs, i, at)];
 const push = (xs, x, at) => { if (xs.length === 2147483647) panic(MEMORY, at); xs.push(x); };
@@ -43,17 +77,19 @@ const swap = (xs, a, b, at) => {
 };
 "#;
 
-const START: &str = r#"try {
-    const status = main() ?? 0;
+const START: &str = r#"const exit = (status) => { if (globalThis.process) process.exitCode = status; };
+const args = (globalThis.process?.argv ?? []).slice(2).map(text);
+if (args.length > 0 && main.length === 0) {
+    console.error("this program takes no arguments");
+    exit(2);
+} else try {
+    const status = main(args) ?? 0;
     if (status < 0 || status > 255) panic(STATUS, MAIN);
-    if (globalThis.process) process.exitCode = status;
+    exit(status);
 } catch (error) {
-    // Firefox has an error of its own for this.
-    const stack = error instanceof RangeError && /call stack/.test(error.message)
-        || error?.name === "InternalError" && /recursion/.test(error.message);
-    if (!stack && !(error instanceof Panic)) throw error;
-    console.error(stack ? `panic: ${STACK}\n  at ${site}` : error.message);
-    if (globalThis.process) process.exitCode = 101;
+    if (!full(error) && !(error instanceof Panic)) throw error;
+    console.error(full(error) ? `panic: ${STACK}\n  at ${site}` : error.message);
+    exit(101);
 }
 "#;
 
@@ -91,11 +127,7 @@ pub fn emit(
             lent: vec![false; function.locals.len()],
             f: function,
         };
-        let written = if symbol == *main && !function.param_modes.is_empty() {
-            Err("arguments")
-        } else {
-            body.function(&symbol)
-        };
+        let written = body.function(&symbol);
         written.map_err(|what| Unsupported {
             module: symbol.module.clone(),
             // The one that starts the program can be the compiler's own, around the user's.
@@ -114,6 +146,8 @@ pub fn emit(
         ("DIVISION", PANIC_DIVIDE_BY_ZERO),
         ("INDEX", PANIC_INDEX),
         ("MEMORY", PANIC_MEMORY),
+        ("SLICE", PANIC_SLICE),
+        ("BOUNDARY", PANIC_BOUNDARY),
         ("STACK", PANIC_STACK),
         ("STATUS", PANIC_STATUS),
     ] {
@@ -121,6 +155,7 @@ pub fn emit(
     }
     let _ = writeln!(js, "const MAX_CALLS = {MAX_CALL_DEPTH};");
     js.push_str(RUNTIME);
+    js.push_str(&names.texts);
     js.push_str(&names.copies);
     js.push_str(&functions);
     let origin = program.modules[&main.module].functions[&main.name].origin;
@@ -150,6 +185,9 @@ struct Names {
     order: Vec<Symbol>,
     /// The named types that are known to be supported.
     supported: Numbers,
+    /// The text of each literal, in one place so that a loop encodes it once.
+    literals: Numbers,
+    texts: String,
     /// A function for each type that gets copied.
     copied: Vec<String>,
     copies: String,
@@ -164,6 +202,16 @@ impl Names {
             self.order.push(symbol.clone());
         }
         format!("${}_{id}", word(&symbol.name))
+    }
+
+    fn literal(&mut self, text: &Rc<str>) -> String {
+        let known = self.literals.entry("".into()).or_default();
+        let next = known.len();
+        let id = *known.entry(text.clone()).or_insert(next);
+        if id == next {
+            let _ = writeln!(self.texts, "const s_{id} = text({});", literal(text));
+        }
+        format!("s_{id}")
     }
 
     /// Looks at each named type once, because types that share others have many paths to them.
@@ -384,13 +432,13 @@ impl Body<'_> {
         }
     }
 
-    fn place(&self, place: &Place) -> Result<(String, Ty)> {
+    fn place(&mut self, place: &Place) -> Result<(String, Ty)> {
         let (owner, key, ty) = self.part_of(place)?;
         Ok((key.read(&owner), ty))
     }
 
     /// The object or array that holds this place, how to find it there, and its type.
-    fn part_of(&self, place: &Place) -> Result<(String, Key, Ty)> {
+    fn part_of(&mut self, place: &Place) -> Result<(String, Key, Ty)> {
         let mut owner = self.local(place.root);
         let mut key = Key::Whole;
         let mut ty = self.f.locals[place.root].ty.clone();
@@ -416,13 +464,13 @@ impl Body<'_> {
     }
 
     /// Reads without a copy.
-    fn operand(&self, op: Operand) -> Result<String> {
+    fn operand(&mut self, op: Operand) -> Result<String> {
         Ok(match op {
             // What is moved out keeps its object, and nothing else has it.
             Operand::Local(id) | Operand::Take(id) => self.local(id),
             Operand::Int(n) => n.to_string(),
             Operand::Bool(b) => b.to_string(),
-            Operand::Str(id) => literal(&self.strings[id]),
+            Operand::Str(id) => self.names.literal(&self.strings[id]),
             Operand::Float(_) => return Err("Float"),
         })
     }
@@ -485,8 +533,11 @@ impl Body<'_> {
                     BinOp::Ne => compare("!=="),
                 }
             }
-            Rvalue::Text(..) | Rvalue::ReadFloat(..) => return Err("work with text"),
-            Rvalue::Float(..) => return Err("Float"),
+            Rvalue::Text(op, span) => {
+                let at = self.at(*span);
+                self.text(op, &at)?
+            }
+            Rvalue::Float(..) | Rvalue::ReadFloat(..) => return Err("Float"),
             Rvalue::ReadLine(_)
             | Rvalue::ReadFile(..)
             | Rvalue::WriteFile { .. }
@@ -517,6 +568,37 @@ impl Body<'_> {
             }
             Rvalue::EmptyMap(..) | Rvalue::Map { .. } => return Err("maps"),
             Rvalue::Call { .. } => unreachable!("a call is a statement"),
+        })
+    }
+
+    fn text(&mut self, op: &TextOp, at: &str) -> Result<String> {
+        Ok(match *op {
+            TextOp::Len(x) => format!("bytes({}).length", self.operand(x)?),
+            TextOp::ByteAt(x, i) => {
+                format!("byte({}, {}, {at})", self.operand(x)?, self.operand(i)?)
+            }
+            TextOp::Slice(x, start, end) => {
+                let (x, start) = (self.operand(x)?, self.operand(start)?);
+                format!("slice({x}, {start}, {}, {at})", self.operand(end)?)
+            }
+            TextOp::Join(ref place, x) => {
+                format!("join({}, {}, {at})", self.place(place)?.0, self.operand(x)?)
+            }
+            TextOp::FromInt(n) => format!("text(String({}))", self.operand(n)?),
+            TextOp::Encode(n) => format!("character({})", self.operand(n)?),
+            TextOp::Concat(a, b) => {
+                let (a, b) = (self.operand(a)?, self.operand(b)?);
+                format!("build(() => {a}.s + {b}.s, {at})")
+            }
+            TextOp::Equal(a, b, equal) => {
+                let sign = if equal { "===" } else { "!==" };
+                format!("{}.s {sign} {}.s", self.operand(a)?, self.operand(b)?)
+            }
+            TextOp::Less(a, b, less) => {
+                let not = if less { "" } else { "!" };
+                format!("{not}less({}, {})", self.operand(a)?, self.operand(b)?)
+            }
+            TextOp::FromFloat(_) | TextOp::Fixed(..) => return Err("Float"),
         })
     }
 
@@ -610,7 +692,10 @@ impl Body<'_> {
                 }
                 Stmt::Print { values, error } => {
                     let values = values.iter().map(|op| match op {
-                        Operand::Str(_) => self.operand(*op),
+                        Operand::Str(id) => Ok(literal(&self.strings[*id])),
+                        _ if self.f.operand_ty(*op) == Ty::String => {
+                            Ok(format!("{}.s", self.operand(*op)?))
+                        }
                         _ => Ok(format!("String({})", self.operand(*op)?)),
                     });
                     let values = values.collect::<Result<Vec<_>>>()?;

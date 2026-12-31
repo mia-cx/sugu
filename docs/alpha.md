@@ -139,10 +139,10 @@ node app.mjs
 
 It runs in Node and in browsers. `print` writes to the console, and a panic gives the same
 message and place as elsewhere, with status 101 in Node. What `main` returns becomes the
-status there, too. So far `emit js` can do `Int`, `Bool`, structs, enums, options,
-results, arrays, functions, borrows, loops and text that is only passed on and printed. A
-program that needs more, or whose `main` takes arguments, is refused with the function
-that needs it.
+status there, too. `emit js` can do `Int`, `Bool`, structs, enums, options, results,
+arrays, text, functions, borrows and loops, with the arguments that Node gets. A program
+that needs maps, `Float`, input, files or other programs is refused with the function that
+needs them.
 
 ### Exit status
 
@@ -2198,7 +2198,8 @@ Memory limits depend on how each backend stores values.
 - A JavaScript module uses the engine's own stack. In Node it ends after about 8,000 small
   calls, with `out of stack space`. `node --stack-size=3900` leaves room for 10,000. The
   place it names is the last call that began. An array can hold as many items as elsewhere,
-  but there is no limit on memory: when the engine has none left, it may end the program itself.
+  but there is no limit on memory: when the engine has none left, it may end the program itself. A text
+  that is too long for the engine, about 500 million characters in Node, gives `out of memory`.
 - The interpreter keeps calls on the heap, and all active calls may take 64 MiB together.
   Live arrays, maps and computed text have a [limit of their own](#how-much-memory-a-script-gets).
 
