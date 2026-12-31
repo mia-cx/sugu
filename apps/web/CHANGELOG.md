@@ -1,5 +1,17 @@
 # @sugu/web
 
+## 0.4.0
+
+### Minor Changes
+
+- 1d89ef4: Take another value when there is none with `??`, as in `path#parent(file) ?? "."`. Leave a function with any value when a call fails, as in `let first = try Array#min(&times) else return "no tests"`.
+
+### Patch Changes
+
+- 377c7cc: The shorter guide at `/llms.txt` links to a cookbook with complete examples for standard input, sorting and JSON files.
+- b457b5c: The guide at `/llms.txt` explains how to set a script's memory limit and which permissions apply to programs it starts.
+- c5fdd42: A test can use `try`, as in `expect(try half(4), 2)`. If the call fails, the test fails there and shows the error.
+
 ## 0.3.0
 
 ### Minor Changes
