@@ -53,6 +53,8 @@ functions! {
         Len => len "(array: &Array<T>) -> Int";
         /// Adds one element at the end.
         Push => push "(array: &mut Array<T>, value: T)";
+        /// Adds a copy of each element of more at the end. Requires copyable elements.
+        Append => append "(array: &mut Array<T>, more: &Array<T>)";
         /// Takes the element at this zero-based index and shifts later elements down.
         Remove => remove "(array: &mut Array<T>, index: Int) -> T";
         /// An independent array. Its elements must be copyable.

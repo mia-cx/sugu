@@ -452,6 +452,7 @@ fn every_code_names_the_mistake_it_describes() {
         (Code::WordOperator, "fn main() { print(1 ? 2) }"),
         (Code::Semicolon, "fn main() { print(1); print(2) }"),
         (Code::MisplacedElse, "fn main() {\nif true { }\nelse { }\n}"),
+        (Code::UnusedValue, "fn main() { 1 + 1 }"),
         (Code::ChainedComparison, "fn main() { print(1 < 2 < 3) }"),
         (Code::NestingTooDeep, &deep),
         (Code::StrayDocs, "/// Nothing below."),
@@ -853,4 +854,91 @@ fn another_value_only_replaces_a_missing_one() {
         assert_eq!(status, Some(1), "{body}");
         assert!(json.contains(code) && json.contains(hint), "{body}: {json}");
     }
+}
+
+#[test]
+fn append_copies_from_a_lent_array_that_is_another_one() {
+    for (call, hint) in [
+        ("Array#append(&mut xs, ys)", "pass `more` with `&`"),
+        ("Array#append(&mut xs, move ys)", "pass `more` with `&`"),
+        ("Array#append(&mut xs, &xs)", "overlapping borrows"),
+        (
+            "Array#append(&mut rows, &rows2)",
+            "elements that can be copied",
+        ),
+        (
+            "Array#append(&mut rows[0], &rows[1])",
+            "overlapping borrows",
+        ),
+        ("Array#append(&mut xs, &[true])", "expects Int, found Bool"),
+        ("print(Array#append(&mut xs, &ys))", "returns no value"),
+    ] {
+        let source = format!(
+            "fn main() {{\nlet xs = [1]\nlet ys = [2]\nlet rows = [[1]]\nlet rows2 = [[2]]\n{call}\n}}\n"
+        );
+        let (status, json) = check_json_with("append", &[("main.sg", source.as_bytes())], &[]);
+        assert_eq!(status, Some(1), "{call}");
+        assert!(json.contains(hint), "{call}: {json}");
+    }
+}
+
+#[test]
+fn an_operator_at_the_start_of_a_line_says_where_it_belongs() {
+    for operator in ["or", "and", "??", "+", "*", "==", "<"] {
+        let source = format!("fn main() {{\nlet a = 1\n{operator} 2\n}}\n");
+        let (_, json) = check_json_with("operator", &[("main.sg", source.as_bytes())], &[]);
+        assert!(
+            json.contains("at the end of the line before"),
+            "{operator}: {json}"
+        );
+    }
+    let (_, json) = check_json_with(
+        "operator",
+        &[("main.sg", b"fn main() { print(1 + * 2) }")],
+        &[],
+    );
+    assert!(!json.contains("at the end of the line before"), "{json}");
+}
+
+#[test]
+fn only_a_call_or_try_stands_alone() {
+    for (statement, continues) in [
+        ("1", false),
+        ("a", false),
+        ("a + 1", false),
+        ("(a)", false),
+        ("xs[0]", false),
+        ("move xs", false),
+        ("option() ?? 1", false),
+        ("\"\\(a)\"", false),
+        ("Spot(x: 1)", false),
+        ("Token#Word(one())", false),
+        ("Token#End", false),
+        ("Map()", false),
+        ("- 1", true),
+        ("-a + 2", true),
+        ("- one()", true),
+    ] {
+        for body in [
+            statement.to_string(),
+            format!("match option() {{\nSome(n) => {statement}\nNone => {{}}\n}}"),
+        ] {
+            let source = format!(
+                "struct Spot {{\nx: Int\n}}\nenum Token {{\nWord(Int)\nEnd\n}}\nfn one() -> Int {{ return 1 }}\nfn option() -> Option<Int> {{ return None }}\nfn main() {{\nlet a = 1\nlet xs = [1]\n{body}\n}}\n"
+            );
+            let (status, json) = check_json_with("alone", &[("main.sg", source.as_bytes())], &[]);
+            assert_eq!(status, Some(1), "{body}");
+            if statement != "Map()" {
+                assert!(json.contains("unused-value"), "{body}: {json}");
+            }
+            assert_eq!(
+                json.contains("end of the line before"),
+                continues,
+                "{body}: {json}"
+            );
+        }
+    }
+    let source = "fn one() -> Int { return 1 }\nfn option() -> Option<Int> { return None }\nfn main() {\none()\n(one())\noption()\nlet xs = [1]\nArray#remove(&mut xs, 0)\nfor i in 0..1 {\ntry option() else break\n}\n}\n";
+    let (status, json) = check_json_with("alone", &[("main.sg", source.as_bytes())], &[]);
+    assert_eq!(status, Some(0), "{json}");
 }

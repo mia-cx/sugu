@@ -4,7 +4,7 @@
     python3 fuzz/direct.py --seed 1234      # a failure again
 
 Every program stays inside what the generator accepts today: structs, enums, options, results,
-lists and maps in one another, with and without a single owner, sorted, added up and searched, `match` and `try`, functions that take, lend, change and give any of these,
+lists and maps in one another, with and without a single owner, sorted, added up, searched and appended, `match` and `try`, functions that take, lend, change and give any of these,
 moves, `replace`, all operators, everything in `Float`, `String`, `Array` and `Map`, `if`, loops, `return`,
 `print` and `printError`, arguments and lines of input. Status, output and the place of a panic must be the same. The generator itself
 reports text, lists and maps that are still alive at the end.
@@ -397,7 +397,8 @@ class Writer:
                 return random.choice([f"-({inner('Float')})", f"Float#fromInt({inner('Int')})"])
             if chance > 0.85:
                 other = self.value(scope, "Float")
-                return f"Float#sqrt({other} * {other})"
+                # Written twice, it would move something twice.
+                return f"Float#sqrt({other})" if "move " in other else f"Float#sqrt({other} * {other})"
             sign = random.choice("++--**/%")
             left = inner("Float")
             return f"({left} {sign} {inner('Float') if sign in '+-' else random.choice(['1.5', '0.25', '-3.0', '0.7'])})"
@@ -565,6 +566,11 @@ class Writer:
             text, item = many[0], many[1][6:-1]
             if random.random() < 0.3:
                 return [self.order(text, item)]
+            if random.random() < 0.15 and not self.single(item):
+                # The two must not overlap, so the second comes from another variable.
+                others = {name: ty for name, ty in scope.items() if self.root(name) != self.root(text)}
+                more = self.pick(others, lambda ty: ty == many[1]) if random.random() < 0.6 else None
+                return [f"Array#append(&mut {text}, &{more[0] if more else self.fresh(others, many[1])})"]
             if chance < 0.45:
                 return [f"Array#push(&mut {text}, {self.expression(self.reading(scope, text), item)})"]
             removed = f"Array#remove(&mut {text}, {self.element(text)})"

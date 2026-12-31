@@ -17,6 +17,7 @@ meaning between versions; messages can change.
 | `unsupported-feature` | This version of Sugu doesn't have the feature yet. |
 | `word-operator` | Logic is written with the words `and`, `or` and `not`. A single `?` is `try` before the call, or `??` for another value. |
 | `semicolon` | A newline ends a statement. Remove the semicolon. |
+| `unused-value` | Only a call or `try` can stand alone as a statement. Use the value, or remove it. A line that starts with `-` doesn't continue the line before. |
 | `misplaced-else` | `else` goes on the same line as the `}` before it. After a `try`, it is followed by `return`, `break`, `continue`, `Err(...)` or `None`, and both stand in parentheses inside a larger expression. |
 | `chained-comparison` | `a < b < c` isn't allowed. Write `a < b and b < c`. |
 | `nesting-too-deep` | Blocks and expressions can nest 200 levels. Split the code into functions or variables. |

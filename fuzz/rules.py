@@ -548,6 +548,9 @@ class Writer:
     def statement(self, scope, returns=None, depth=2):
         """`returns` is the type of the function around it, if it returns something."""
         random, chance = self.random, self.random.random()
+        if chance < 0.003:
+            # A minus on its own line, or a constructor that looks like a call.
+            return "call", ("int", -1) if random.random() < 0.5 else self.fresh(random.choice(["Point", "Token"]))
         if depth > 0 and random.random() < 0.12:
             ty = random.choice([*SUMS, *ENUMS])
             if random.random() < 0.4:
@@ -916,6 +919,15 @@ class Writer:
                     if self.random.random() < 0.05:
                         by = self.random.choice(["value", "value.n"])
                     body.append(("sort", (name, *path), by, None))
+        if self.random.random() < 0.25:
+            # Show both arrays afterwards, including the one that was only read.
+            copyable = [ty for ty in ARRAYS if element(ty) not in MOVE_ONLY]
+            ty = self.random.choice(ARRAYS if self.random.random() < 0.2 else copyable)
+            array = self.place(scope, ty)
+            more = self.new_name(scope, ty)
+            body.append(("let", more, self.fresh(ty), ty))
+            source = array if self.random.random() < 0.1 else (more,)
+            body.append(("call", self.built_in("Array#append", ("array", "&mut ", array), ("more", "&", source))))
         start = list(scope.items())
         # Each chain runs a few times, with numbers that fail in different places.
         log = next(name for name, (ty, _) in scope.items() if ty == "Array<String>")
@@ -1278,6 +1290,10 @@ class Rules:
                         return "String"
                     case "Array#push":
                         return None
+                    case "Array#append":
+                        first, second = (self.type_of(place) for _, _, place in arguments)
+                        self.need(first == second and element(first) not in MOVE_ONLY)
+                        return None
                     case "Array#remove":
                         return element(ty)
                     case "Array#copy":
@@ -1348,7 +1364,7 @@ class Rules:
             case "call", (("try" | "leap" | "leave"), *_) as attempt:
                 self.need(self.attempt(attempt, ()) not in RESULTS)
             case "call", call:
-                self.need(self.value(call) not in RESULTS)
+                self.need(call[0] == "call" and self.value(call) not in RESULTS)
             case "sort", place, by, down:
                 self.reach(place, ())
                 self.change(place)
@@ -1647,6 +1663,9 @@ class Machine:
                             return self.copy(array)
                         case "Array#push":
                             return array.append(inner["value"][0][0])
+                        case "Array#append":
+                            other, at = inner["more"]
+                            return array.extend(self.copy(other[at]))
                         case "Array#remove":
                             return array.pop(self.at(array, inner["index"][0][0]))
                 if name.startswith("Map#"):

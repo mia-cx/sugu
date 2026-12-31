@@ -40,6 +40,10 @@ struct Parser {
     enums: std::collections::BTreeSet<String>,
 }
 
+/// For a line that starts with an operator.
+const CONTINUE: &str =
+    ". To continue an expression, put the operator at the end of the line before";
+
 impl Parser {
     fn new(tokens: Vec<Token>) -> Self {
         let enums = tokens
@@ -578,7 +582,17 @@ impl Parser {
         let update = match *self.peek() {
             Tok::Assign => None,
             Tok::Update(op) => Some((op, self.span())),
-            _ => return Ok(Stmt::Expr(target)),
+            _ if matches!(target.kind, ExprKind::Call { .. } | ExprKind::Try(..)) => {
+                return Ok(Stmt::Expr(target));
+            }
+            _ => {
+                let first = &self.tokens[start];
+                let mut message = crate::diag::ALONE.to_string();
+                if first.tok == Tok::Minus {
+                    message += CONTINUE;
+                }
+                return Err(error_at(Code::UnusedValue, first.span, message));
+            }
         };
         self.bump();
         // Parentheses disappear from the expression tree.
@@ -1083,7 +1097,7 @@ impl Parser {
                 inner.height += 1;
                 return Ok(inner);
             }
-            _ => return Err(self.unexpected("an expression")),
+            _ => return Err(self.no_expression()),
         };
         self.bump();
         self.node(kind, span)
@@ -1371,6 +1385,19 @@ impl Parser {
 
     /// Reports the token at the cursor. An `Invalid` token reports the lexer's
     /// error, since no rule can accept it.
+    /// An operator at the start of a line is most often meant to continue the line before.
+    fn no_expression(&self) -> Box<Diagnostic> {
+        let mut error = self.unexpected("an expression");
+        let operator = matches!(
+            self.peek(),
+            Tok::Fallback | Tok::Or | Tok::And | Tok::Plus | Tok::Star | Tok::Slash | Tok::Percent
+        ) || comparison(self.peek()).is_some();
+        if operator && self.pos > 0 && self.tokens[self.pos - 1].tok == Tok::Newline {
+            error.message += CONTINUE;
+        }
+        error
+    }
+
     fn unexpected(&self, expected: &str) -> Box<Diagnostic> {
         let found = match self.peek() {
             Tok::Invalid(error) => return error.clone(),

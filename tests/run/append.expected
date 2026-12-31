@@ -1,0 +1,9 @@
+status 0
+--- stdout
+[9 2 1 2]
+[1 7]
+once
+start,once,once!
+3 b 2 changed
+[1 4 5]
+400 0 199 -199

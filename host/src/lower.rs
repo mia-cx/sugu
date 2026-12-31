@@ -1457,9 +1457,10 @@ impl<'a> FnLower<'a> {
                         Self::discardable(&ty, expr.span)?;
                     }
                 }
+                // The parser lets only calls and `try` through, so this makes a struct or a map.
                 _ => {
-                    let (_, ty) = self.operand(expr, out)?;
-                    Self::discardable(&ty, expr.span)?;
+                    self.operand(expr, out)?;
+                    return Err(error(Code::UnusedValue, expr.span, crate::diag::ALONE));
                 }
             },
         }
@@ -3503,7 +3504,7 @@ impl<'a> FnLower<'a> {
         };
         let mode = match function {
             Len | Copy | Sum | Min | Max | Contains | Find => Mode::Read,
-            Push | Remove | Sort | SortBy | Reverse | Swap => Mode::Mut,
+            Push | Append | Remove | Sort | SortBy | Reverse | Swap => Mode::Mut,
         };
         let Some((_, arg)) = args.iter().enumerate().find(|(i, a)| match &a.name {
             Some((name, _)) => name == "array",
@@ -3533,7 +3534,7 @@ impl<'a> FnLower<'a> {
         }
         if matches!(
             function,
-            Sum | Min | Max | Contains | Find | Sort | SortBy | Reverse
+            Append | Sum | Min | Max | Contains | Find | Sort | SortBy | Reverse
         ) {
             return self.list_call(callee, item, mode, args, span, out);
         }
@@ -3596,6 +3597,7 @@ impl<'a> FnLower<'a> {
             "sum" => (matches!(item, Ty::Int | Ty::Float), "Int or Float"),
             "min" | "max" | "sort" => (ordered(item), "Int, Float or String"),
             "contains" | "find" => (equal(item), "elements that `==` compares"),
+            "append" => (!item.move_only(), "elements that can be copied"),
             "sortBy" => (
                 matches!(item, Ty::Named(def) if !def.members.fields().is_empty()),
                 "structs",
@@ -3621,6 +3623,9 @@ impl<'a> FnLower<'a> {
         if matches!(name, "contains" | "find") {
             params.push(("value".into(), item.clone()));
         }
+        if name == "append" {
+            params.push(("more".into(), Ty::Array(item.clone().into())));
+        }
         let named = |arg: &&Arg| matches!(&arg.name, Some((name, _)) if name == "descending");
         let function = match name {
             "sort" if args.iter().any(named) => "sortDown",
@@ -3643,7 +3648,12 @@ impl<'a> FnLower<'a> {
             key,
             at: span,
         };
-        let modes = &[mode, Mode::Value][..params.len()];
+        let second = if name == "append" {
+            Mode::Read
+        } else {
+            Mode::Value
+        };
+        let modes = &[mode, second][..params.len()];
         self.call_built_in(callee, function, (&params, modes, ret), &args, span, out)
     }
 

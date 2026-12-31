@@ -2,6 +2,10 @@
 
 use std::fmt::{self, Write};
 
+/// Why a statement that is only a value is refused.
+pub const ALONE: &str =
+    "only a call or `try` can stand alone. Use this value, as in `let x = ...`, or remove it";
+
 pub(crate) const JSON_TARGET: &str =
     "give the JSON value a type, as in `let rows: Array<Issue> = try json#decode(text)`";
 
@@ -164,6 +168,7 @@ codes! {
     UnsupportedFeature "unsupported-feature" "This version of Sugu doesn't have the feature yet."
     WordOperator "word-operator" "Logic is written with the words `and`, `or` and `not`. A single `?` is `try` before the call, or `??` for another value."
     Semicolon "semicolon" "A newline ends a statement. Remove the semicolon."
+    UnusedValue "unused-value" "Only a call or `try` can stand alone as a statement. Use the value, or remove it. A line that starts with `-` doesn't continue the line before."
     MisplacedElse "misplaced-else" "`else` goes on the same line as the `}` before it. After a `try`, it is followed by `return`, `break`, `continue`, `Err(...)` or `None`, and both stand in parentheses inside a larger expression."
     ChainedComparison "chained-comparison" "`a < b < c` isn't allowed. Write `a < b and b < c`."
     NestingTooDeep "nesting-too-deep" "Blocks and expressions can nest 200 levels. Split the code into functions or variables."
