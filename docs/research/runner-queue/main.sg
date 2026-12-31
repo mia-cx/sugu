@@ -1,0 +1,66 @@
+//! Split test groups between runners using the last run's times in milliseconds.
+//! Run from this folder with `sugu run . scan 4 < times.txt` or `sugu run . heap 4 < times.txt`.
+import heap
+import std::input
+import std::text
+
+struct Group {
+    name: String
+    ms: Int
+}
+
+fn scan(groups: &Array<Group>, count: Int) {
+    let loads: Array<Int> = []
+    for i in 0..count {
+        Array#push(&mut loads, 0)
+    }
+    for group in &groups {
+        let least = Array#min(&loads) ?? 0
+        let runner = Array#find(&loads, least) ?? 0
+        loads[runner] += group.ms
+        print(runner + 1, group.name)
+    }
+}
+
+fn queued(groups: &Array<Group>, count: Int) {
+    let runners = heap#runners(count)
+    for group in &groups {
+        let runner = heap#assign(&mut runners, group.ms)
+        print(runner + 1, group.name)
+    }
+}
+
+fn main(args: Array<String>) -> Result<Nothing, String> {
+    if Array#len(&args) != 2 or (args[0] != "scan" and args[0] != "heap") {
+        return Err("usage: scan|heap RUNNERS < times.txt")
+    }
+    let count = try text#parseInt(args[1])
+    if count < 1 {
+        return Err("need at least one runner")
+    }
+    let groups: Array<Group> = []
+    let total = 0
+    while true {
+        let line = try input#line() else break
+        let parts = try text#splitOnce(line, " ") else Err("expected milliseconds and a name")
+        let ms = try text#parseInt(parts.before)
+        if ms < 0 or parts.after == "" {
+            return Err("expected nonnegative milliseconds and a name")
+        }
+        if ms > 2147483647 - total {
+            return Err("total duration exceeds 2147483647 ms")
+        }
+        total += ms
+        Array#push(&mut groups, Group(name: parts.after, ms: ms))
+    }
+    if count > Array#len(&groups) {
+        count = Array#len(&groups)
+    }
+    Array#sortBy(&mut groups, by: .ms, descending: true)
+    if args[0] == "scan" {
+        scan(&groups, count)
+    } else {
+        queued(&groups, count)
+    }
+    return Ok()
+}

@@ -1,0 +1,38 @@
+export struct Runner {
+    id: Int
+    ms: Int
+}
+
+/// Empty runners in order, already a min-heap.
+export fn runners(count: Int) -> Array<Runner> {
+    let queue: Array<Runner> = []
+    for id in 0..count {
+        Array#push(&mut queue, Runner(id: id, ms: 0))
+    }
+    return move queue
+}
+
+fn earlier(a: Runner, b: Runner) -> Bool {
+    return a.ms < b.ms or (a.ms == b.ms and a.id < b.id)
+}
+
+/// Give the next group to the first free runner. Only its load increases.
+export fn assign(queue: &mut Array<Runner>, ms: Int) -> Int {
+    let runner = queue[0]
+    runner.ms += ms
+    let at = 0
+    let n = Array#len(&queue)
+    while at < n / 2 {
+        let child = 2 * at + 1
+        if child + 1 < n and earlier(queue[child + 1], queue[child]) {
+            child += 1
+        }
+        if not earlier(queue[child], runner) {
+            break
+        }
+        queue[at] = queue[child]
+        at = child
+    }
+    queue[at] = runner
+    return runner.id
+}
