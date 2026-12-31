@@ -1,0 +1,35 @@
+run,task,guide,trial,kind,message
+pilot-20261231-073640,fix-undo,shipped,4,not an answer in either form,
+pilot-20261231-110458-698528,test-times,shipped,2,something else,"expected an expression, found `+`. To continue an expression, put the operator at the end of the line before"
+scripts-20261231-075714,asset-size,draft: short,2,match as a value,"expected an expression, found `match`"
+scripts-20261231-075714,translations,draft: short,2,loop over a call without &,"expected `..`, as in `0..10`, or `&` before an array, as in `for x in &xs`, found `{`"
+scripts-20261231-075714,translations,draft: short,2,something else,"`if let` looks for the value of an option, as in `if let Some(x) = y`. For a result, use `match`, or `try` with `else`"
+scripts-20261231-075714,translations,draft: short,4,loop over a call without &,"expected `..`, as in `0..10`, or `&` before an array, as in `for x in &xs`, found `{`"
+scripts-20261231-075714,translations,draft: short,4,copy of an array,Array<String> cannot be copied. Write `move keys` to transfer it
+scripts-20261231-075714,translations,draft: short,4,copy of an array,Array<String> cannot be copied. Write `move lines` to transfer it
+scripts-20261231-075714,translations,draft: short,1,loop over a call without &,"expected `..`, as in `0..10`, or `&` before an array, as in `for x in &xs`, found `{`"
+scripts-20261231-075714,compact-log,shipped,1,something else,"this test has no `expect`, so it cannot fail"
+scripts-20261231-075714,asset-size,draft: short,3,_ as a payload name,give the payload a name instead of `_`
+scripts-20261231-075714,translations,draft: short,3,loop over a call without &,"expected `..`, as in `0..10`, or `&` before an array, as in `for x in &xs`, found `{`"
+scripts-20261231-080331-727172,asset-size,draft: short2,1,loop over a call without &,"expected `..`, as in `0..10`, or `&` before an array, as in `for x in &xs`, found `{`"
+scripts-20261231-080331-727172,translations,draft: short2,1,loop over a call without &,"expected `..`, as in `0..10`, or `&` before an array, as in `for x in &xs`, found `{`"
+scripts-20261231-080331-727172,translations,draft: short2,4,loop over a call without &,"expected `..`, as in `0..10`, or `&` before an array, as in `for x in &xs`, found `{`"
+scripts-20261231-080331-728040,playlist,shipped,2,something else,pass `track` with `&`
+scripts-20261231-080331-728040,playlist,draft: short2,2,copy of an array,Array<String> cannot be copied. Write `move lines` to transfer it
+scripts-20261231-081752-303856,playlist,draft: short3,2,copy of an array,Array<String> cannot be copied. Write `move lines` to transfer it
+scripts-20261231-081752-303856,asset-size,draft: short3,2,_ as a payload name,give the payload a name instead of `_`
+scripts-20261231-110923-009489,compact-log,draft: compact,4,module without its import,no import names a module `input`
+scripts-20261231-110923-009489,asset-size,draft: compact,4,loop over a call without &,"expected `..`, as in `0..10`, or `&` before an array, as in `for x in &xs`, found `{`"
+scripts-20261231-110923-009489,compact-log,draft: compact,3,module without its import,no import names a module `input`
+scripts-20261231-111637-622908,translations,shipped,5,match as a value,"expected an expression, found `match`"
+scripts-20261231-111637-622908,translations,shipped,3,match as a value,"expected an expression, found `match`"
+scripts-20261231-111637-622908,collisions,shipped,1,module without its import,no import names a module `text`
+scripts-20261231-111637-622908,translations,shipped,2,something else,pass `array` with `&`
+scripts-20261231-111637-623127,collisions,shipped,3,something else,pass `more` with `&`
+scripts-20261231-111637-623127,translations,shipped,2,match as a value,"expected an expression, found `match`"
+scripts-20261231-112007-577004,compact-log,draft: errors,4,module without its import,no import names a module `input`
+scripts-20261231-112007-577004,asset-size,shipped,4,_ as a payload name,give the payload a name instead of `_`
+scripts-20261231-112007-577004,translations,draft: errors,5,loop over a call without &,"expected `..`, as in `0..10`, or `&` before an array, as in `for x in &xs`, found `{`"
+scripts-20261231-112007-577004,collisions,draft: errors,1,module without its import,no import names a module `text`
+scripts-20261231-112007-577004,translations,draft: errors,1,_ as a payload name,give the payload a name instead of `_`
+scripts-20261231-112007-577004,translations,shipped,2,loop over a call without &,"expected `..`, as in `0..10`, or `&` before an array, as in `for x in &xs`, found `{`"

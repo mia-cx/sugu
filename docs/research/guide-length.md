@@ -61,6 +61,47 @@ Haiku wrote similar amounts in both languages for `rank-issues` and `fix-undo`. 
 asked for summaries of the thinking. They show Haiku checking which form of `try ... else` is valid,
 and how to choose between two words when `if` gives no value.
 
+## Two more tests
+
+Both rules were fixed before the runs too, and neither was met, so nothing changes. Each task counts
+equally, however many runs it had. [One row for each of the 260 runs](guide-length/later-runs.csv),
+for 25 cents.
+
+**Low instead of medium effort.** The rule: cheaper over all tasks together in Sugu, with no more
+answers refused or wrong. It is cheaper, but the compiler refused four scripts instead of two. At each
+effort one more script of 25 failed at the end, because its command wasn't a plain `sugu` command. All
+changes were right the first time. Rust gets cheaper by about as much, so Sugu stays at 1.4 times its price.
+
+| Price per 1,000 correct answers, fixed part cached | Low | Medium |
+| --- | ---: | ---: |
+| Four changes in Sugu | $0.44 | $0.52 |
+| The same in Rust | $0.32 | $0.37 |
+| Five scripts in Sugu | $1.61 | $1.78 |
+
+**One more example in the guide,** by GPT-6.3 Astra, of a `main` that turns a missing line and a
+wrong number into its own errors. The rule: `report-errors`, which it was meant for, gets cheaper in
+20 runs each, with the middle 95% of resampled ratios below 1, and all ten tasks together get no
+dearer and have no more answers refused or wrong. The first half holds: 8% cheaper, with ratios from
+0.85 to 0.98. The second doesn't: $1.20 instead of $1.18, and four answers refused instead of two.
+
+## What the compiler refused
+
+All 486 answers in Sugu that day, to changes and scripts with the compilers from `f0ff3c7` on, in 17
+sets of runs. [One row for each refusal](guide-length/refusals.csv).
+
+| Refused | Shipped guide, 276 answers | Drafts, 210 answers |
+| --- | ---: | ---: |
+| A loop over a call without `&`, as in `for line in text#lines(s)` | 1 | 9 |
+| A module without its import | 1 | 4 |
+| `match` as a value, as in `let text = match files#read(name) {` | 3 | 1 |
+| A copy of an array | 0 | 4 |
+| `_` as the name of a payload, as in `Err(_) =>` | 1 | 3 |
+| Something else | 5 | 1 |
+
+That is 11 answers of 276 with the shipped guide, 4%, and 19 of 210 with a draft, 9%. One more answer
+with the shipped guide wasn't in the form we ask for. The sets mix tasks, compilers and effort, so
+this doesn't show what a guide prevents.
+
 ## How the test was kept fair
 
 Claude Opus 5.6 wrote the shorter guide after reading the 40 runs above, so it knew four of the ten
