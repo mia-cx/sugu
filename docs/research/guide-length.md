@@ -19,14 +19,14 @@ change existing code, the others are new scripts.
 
 | | Price, shipped | Price, shorter | Written, shipped | Written, shorter |
 | --- | ---: | ---: | ---: | ---: |
-| `rank-issues` | $0.28 | **$0.27** | 469 | 441 |
+| `rank-issues` | $0.29 | **$0.27** | 469 | 441 |
 | `fix-undo` | **$0.54** | $0.57 | 720 | 789 |
 | `report-errors` | $0.56 | **$0.54** | 989 | 964 |
 | `test-times` | **$0.73** | $0.79 | 1,352 | 1,498 |
 | `shift-markers` | $0.88 | **$0.82** | 1,621 | 1,519 |
 | `collisions` | **$1.05** | $1.43 | 2,003 | 2,784 |
 | `compact-log` | **$0.96** | $1.36 | 1,498 | 2,163 |
-| `asset-size` | **$1.62** | $2.02 | 2,588 | 3,129 |
+| `asset-size` | **$1.62** | $2.03 | 2,588 | 3,129 |
 | `playlist` | $2.61 | **$2.24** | 4,440 | 3,771 |
 | `translations` | $2.61 | **$1.72** | 4,675 | 3,017 |
 | **All ten** | $1.18 | $1.18 | 2,036 | 2,007 |
@@ -69,11 +69,13 @@ gave only a checksum until the guide was frozen. The rule was written down befor
 result: at least seven of ten jobs cheaper, cheaper overall, and no more answers refused or wrong.
 
 One small model and small jobs. We paid 14 cents for the 140 runs, with the cache as it happened to
-work. The twelve that showed the thinking are left out. The API adds 125 tokens to each request, which are subtracted. One script read its input with
-`< log.txt`, which the test couldn't run at first. The test can now, where a job pipes its input, and
-all scripts were judged again.
-[One row for each run](guide-length/runs.csv) has every
-count that the prices need, and what was paid.
+work. The twelve that showed the thinking are left out. The API adds 125 tokens to each request,
+which are subtracted.
+
+One script was right, but its command ended in `< log.txt`, although the job says that the input is
+piped and no such file exists. We count it as correct. Taken literally, the shipped guide has 49 of
+50 correct and the shorter one all 50, and the decision is the same. [One row for each run](guide-
+length/runs.csv) has every count that the prices need, and what was paid.
 
 ```sh
 python3 eval/pilot.py --arms sugu-guide,sugu-compact --tasks rank-issues,test-times,report-errors,fix-undo,shift-markers

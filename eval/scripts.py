@@ -62,12 +62,11 @@ def judge(version, task, command, script):
         return f"not a sugu command: {command}"
     stdin = (task / "stdin").read_text() if (task / "stdin").exists() else ""
     if len(words) > 2 and words[-2] == "<":
-        # A shell would open this file. Where the task pipes its input, the name is the agent's own.
+        # A shell opens this file in place of any piped input, so it has to exist.
         name, words, files = words[-1], words[:-2], files_of(task)
-        if name in files:
-            stdin = files[name]
-        elif not (task / "stdin").exists():
+        if name not in files:
             return f"no such file: {name}"
+        stdin = files[name]
     status, out, err = compiler(version, {**files_of(task), "main.sg": script}, *words[1:], stdin=stdin)
     if out != (task / "expected.txt").read_text():
         return f"wrong output {out[:200]!r}, stderr {err[:300]!r}"
