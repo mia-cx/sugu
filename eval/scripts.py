@@ -129,6 +129,7 @@ def report(path):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--guides", default="", help="NAME=FILE, separated by commas")
+    parser.add_argument("--tasks", default=",".join(t.name for t in TASKS))
     parser.add_argument("--version", default="f0ff3c7")
     parser.add_argument("--model", default="claude-haiku-5-5")
     parser.add_argument("--effort", default="medium")
@@ -150,9 +151,9 @@ def main():
     guides = dict(pair.split("=", 1) for pair in args.guides.split(","))
     guides = {name: pathlib.Path(path).read_text() for name, path in guides.items()}
     common.MAX_REQUESTS = args.max_requests
-    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     out = RESULTS / f"scripts-{stamp}-{args.model}.jsonl"
-    jobs = [(task, arm, guide, trial) for task in TASKS for arm, guide in guides.items() for trial in range(1, args.trials + 1)]
+    jobs = [(task, arm, guide, trial) for task in TASKS if task.name in args.tasks.split(',') for arm, guide in guides.items() for trial in range(1, args.trials + 1)]
     random.Random(stamp).shuffle(jobs)
     with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool, open(out, "w") as file:
         futures = {pool.submit(attempt, *job, args): job for job in jobs}

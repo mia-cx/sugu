@@ -1,0 +1,3 @@
+Write a Sugu script named `main.sg` and give the exact command to run it with these five path arguments in order: `img/logo.svg`, `team/photo 1.jpg`, `old/photo 1.jpg`, `logo.svg`, `icons/logo.svg`.
+
+Before copying files into one flat folder, report which filenames would collide. The arguments are file paths separated into components by forward slashes. Compare just the last component, case sensitively. Print one line for each name that appears more than once, in the order the names first appeared. Each line contains the count, a space, then the filename. Exit 1 for any collision. Otherwise print nothing and exit 0. Work with the arguments alone, without reading files or calling other programs.

@@ -1,0 +1,17 @@
+import std::path
+
+fn main(args: Array<String>) -> Int {
+    let counts: Map<String, Int> = Map()
+    for arg in &args {
+        let name = path#name(arg)
+        counts[name] = Map#getOr(&counts, name, 0) + 1
+    }
+    let status = 0
+    for name, count in &counts {
+        if count > 1 {
+            print(count, name)
+            status = 1
+        }
+    }
+    return status
+}

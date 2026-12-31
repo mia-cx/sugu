@@ -1,0 +1,4 @@
+0 Opening
+30 The quiet hour
+240 Last train
+total 295

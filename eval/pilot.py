@@ -234,7 +234,7 @@ def main():
     if used + worst > args.max_requests:
         raise SystemExit(f"This can take {worst} requests, and {used} of {args.max_requests} are used. Nothing was sent.")
     common.MAX_REQUESTS = args.max_requests
-    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     RESULTS.mkdir(exist_ok=True)
     out = RESULTS / f"pilot-{stamp}-{args.model}.jsonl"
     jobs = [(case, trial) for case in cases for trial in range(1, args.trials + 1)]
