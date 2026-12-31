@@ -290,6 +290,41 @@ fn main(args: Array<String>) {
 }
 
 #[test]
+fn a_text_in_an_unfinished_statement_still_counts_towards_the_memory() {
+    let path =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("held-{}.sg", std::process::id()));
+    // The first argument holds half of the memory until `print` is done with all of them.
+    let source = r#"struct Cursor { source: String }
+fn half() -> String {
+    let s = "x"
+    for i in 0..19 { s = s + s }
+    return s
+}
+fn reset(c: &mut Cursor) -> Int {
+    c.source = ""
+    c.source = half()
+    return String#len(c.source)
+}
+fn main() {
+    let c = Cursor(source: half())
+    let n = String#len(c.source)
+    print(n, reset(&mut c))
+    print(String#len(c.source), reset(&mut c))
+}
+"#;
+    fs::write(&path, source).unwrap();
+    let [expected, direct] = ["--interpret", "direct"].map(|lane| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sugu"));
+        let command = command.args([lane, "--memory", "1"]).arg(&path);
+        command.output().unwrap()
+    });
+    fs::remove_file(path).unwrap();
+    assert_eq!(expected.stdout, b"524288 524288\n");
+    assert!(expected.stderr.starts_with(b"panic: out of memory\n"));
+    assert_eq!(direct, expected);
+}
+
+#[test]
 fn temporary_texts_fit_across_statements_without_replacing_loop_state() {
     let path =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("temps-{}.sg", std::process::id()));

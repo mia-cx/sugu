@@ -69,6 +69,8 @@ const REPLACE_SLOT: usize = 3;
 // 26-bit word displacement and conditional branches have 19 bits.
 const MAX_FUNCTION: usize = 512 * 1024;
 const MAX_CODE: usize = 128 * 1024 * 1024;
+/// How many statements a text can stay in place for. This keeps compiling fast.
+const MAX_LOOKAHEAD: usize = 32;
 const UNSUPPORTED: &str = "program outside the direct generator's supported subset";
 type Result<T> = std::result::Result<T, &'static str>;
 type Site = (Rc<str>, Span, &'static str);
@@ -893,30 +895,37 @@ impl<'p> Body<'_, 'p> {
         }
     }
 
-    /// Whether the text in this temporary can stay where it is until its only reader, which
-    /// saves counting one more reference. Nothing before that reader may change the text, and
-    /// a panic must not come earlier or later than it would.
-    fn reads_in_place(&self, id: usize, place: &Place, after: &[Stmt]) -> bool {
+    /// Whether the text in this temporary can stay where it is, which saves counting one more
+    /// reference. Until its only reader, nothing may change the text or panic at another place.
+    /// Until the temporary is dropped, nothing may let go of the text, because the memory it
+    /// takes counts towards the limit.
+    fn stays_in_place(&self, id: usize, place: &Place, after: &[Stmt]) -> bool {
         let local = &self.f.locals[id];
         if local.ty != Ty::String || local.reusable_from == usize::MAX {
             return false;
         }
         let indexed = place.path.iter().any(|s| matches!(s, Step::Index(..)));
-        for stmt in after {
-            let Stmt::Assign { dst, value } = stmt else {
-                return false;
-            };
-            match value {
-                Rvalue::Text(
-                    TextOp::Len(text)
-                    | TextOp::ByteAt(text, _)
-                    | TextOp::Slice(text, ..)
-                    | TextOp::Equal(text, ..)
-                    | TextOp::Less(text, ..),
-                    _,
-                ) => return *text == Operand::Local(id),
-                Rvalue::Field(_) | Rvalue::Binary { .. } | Rvalue::Neg { .. }
-                    if !indexed && matches!(self.f.locals[*dst].ty, Ty::Int | Ty::Bool) => {}
+        let mut read = false;
+        for stmt in after.iter().take(MAX_LOOKAHEAD) {
+            match stmt {
+                Stmt::Drop(dropped) if read && *dropped == id => return true,
+                Stmt::Drop(dropped) if read && *dropped != place.root => {}
+                Stmt::Assign { dst, value } if *dst != place.root => match value {
+                    Rvalue::Text(
+                        TextOp::Len(text)
+                        | TextOp::ByteAt(text, _)
+                        | TextOp::Slice(text, ..)
+                        | TextOp::Equal(text, ..)
+                        | TextOp::Less(text, ..),
+                        _,
+                    ) if *text == Operand::Local(id) => read = true,
+                    Rvalue::Field(_) | Rvalue::Binary { .. } | Rvalue::Neg { .. }
+                        if read
+                            || !indexed && matches!(self.f.locals[*dst].ty, Ty::Int | Ty::Bool) => {
+                    }
+                    Rvalue::Text(..) | Rvalue::Not(_) | Rvalue::Len(_) if read => {}
+                    _ => return false,
+                },
                 _ => return false,
             }
         }
@@ -946,7 +955,7 @@ impl<'p> Body<'_, 'p> {
                 Stmt::Assign {
                     dst,
                     value: Rvalue::Field(place),
-                } if self.reads_in_place(*dst, place, &body[at + 1..]) => {
+                } if self.stays_in_place(*dst, place, &body[at + 1..]) => {
                     self.in_place = Some((*dst, place));
                     self.unset[*dst] = true;
                 }
