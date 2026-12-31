@@ -1,0 +1,61 @@
+// Arrays that change their identity, length or owner through a borrow.
+struct Cell {
+    n: Int
+    on: Bool
+}
+
+move struct Sheet {
+    rows: Array<Array<Int>>
+    cells: Array<Cell>
+}
+
+fn take(xs: &mut Array<Int>) -> Array<Int> {
+    return replace(&mut xs, [])
+}
+
+fn shorten(xs: &mut Array<Int>) -> Int {
+    Array#remove(&mut xs, 0)
+    return Array#len(&xs)
+}
+
+fn bump(n: &mut Int, by: Int) -> Int {
+    n += by
+    return n
+}
+
+fn flip(cell: &mut Cell) {
+    cell = Cell(n: cell.n + 1, on: not cell.on)
+}
+
+fn main() {
+    let xs = [1, 2, 3]
+    let old = take(&mut xs)
+    Array#push(&mut xs, 9)
+    print(Array#len(&xs), xs[0], Array#len(&old), old[2])
+
+    // The call shortens the array before its result is stored.
+    old[1] = shorten(&mut old)
+    print(Array#len(&old), old[0], old[1])
+
+    let sheet = Sheet(rows: [[1, 2], [3, 4]], cells: [Cell(n: 1, on: true), Cell(n: 5, on: false)])
+    print(bump(&mut sheet.rows[1][0], sheet.rows[0][1]), sheet.rows[1][0])
+    let kept = sheet.cells[0]
+    let cells = Array#copy(&sheet.cells)
+    flip(&mut sheet.cells[0])
+    print(kept.n, cells[0].on, sheet.cells[0].n, sheet.cells[0].on)
+
+    let row = Array#remove(&mut sheet.rows, 0)
+    Array#push(&mut row, 7)
+    Array#push(&mut sheet.rows, move row)
+    print(Array#len(&sheet.rows), Array#sum(&sheet.rows[0]), Array#sum(&sheet.rows[1]))
+
+    let moved = move sheet
+    sheet = Sheet(rows: [], cells: [])
+    print(Array#len(&moved.rows), Array#len(&sheet.rows))
+    Array#sortBy(&mut moved.cells, by: .n, descending: true)
+    print(moved.cells[0].n, moved.cells[1].n)
+    for cell in &mut moved.cells {
+        cell.n *= 10
+    }
+    print(moved.cells[0].n, moved.cells[1].n)
+}

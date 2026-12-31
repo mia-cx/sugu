@@ -1,0 +1,49 @@
+// Text counts UTF-8 bytes and is ordered by them. JavaScript's own strings do neither.
+struct Label {
+    name: String
+    note: Option<String>
+}
+
+fn rename(name: &mut String, to: String) -> String {
+    let old = name
+    name = to + "!"
+    return old
+}
+
+fn count(text: String, part: Int) -> Int {
+    let found = 0
+    for i in 0..String#len(text) {
+        if String#byteAt(text, i) == part {
+            found += 1
+        }
+    }
+    return found
+}
+
+fn char(number: Int) -> String {
+    return String#fromCodePoint(number) ?? "none"
+}
+
+fn main() {
+    print(String#len("é雪🌱"), String#byteAt("é", 0), String#byteAt("é", 1))
+    print(String#slice("é雪🌱!", 2, 5), String#slice("é雪🌱!", 5, 10), String#slice("é", 2, 2) == "")
+
+    // U+E000 comes before U+10000 in UTF-8, and after it in UTF-16.
+    print(char(57344) < char(65536), "z" < "é", "a" < "ab", "ab" <= "ab", "b" >= "ab")
+
+    // A slice keeps a byte order mark, which a decoder may take away.
+    let marked = "x" + char(65279) + "y"
+    let rest = String#slice(marked, 1, String#len(marked))
+    print(String#len(rest), rest == char(65279) + "y", rest == "y")
+
+    let label = Label(name: "one", note: None)
+    let copy = label
+    let old = rename(&mut label.name, "zwei")
+    label.note = Some(old + label.name)
+    print(old, label.name, copy.name, label.note ?? "none", copy.note ?? "none")
+
+    let words = ["a", "é", ""]
+    Array#push(&mut words, String#join(&words, "-"))
+    print(String#join(&words, "/"), String#len(words[3]), count(words[3], 45))
+    print("\(1 + 2) \(true) \(words[1])", "e" + char(769) == "é")
+}

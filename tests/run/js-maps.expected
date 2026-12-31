@@ -1,0 +1,13 @@
+status 0
+--- stdout
+b a 21
+b 20
+é b 23
+é a 4
+é 3
+3 10 21 false
+a
+é
+b
+false true 4 2
+4 6

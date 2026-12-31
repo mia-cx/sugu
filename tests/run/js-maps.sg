@@ -1,0 +1,53 @@
+// Loops over one map inside each other, entries changed by a borrow, and the order of keys.
+struct Seat {
+    row: Int
+    taken: Bool
+}
+
+fn claim(seat: &mut Seat, count: &mut Int) {
+    seat.taken = true
+    count += 1
+}
+
+fn main() {
+    let ages: Map<String, Int> = Map()
+    ages["b"] = 2
+    ages["a"] = 1
+    ages["é"] = 3
+    ages["b"] = 20
+    for x, n in &ages {
+        if x == "a" {
+            continue
+        }
+        for y, m in &ages {
+            if m == n {
+                continue
+            }
+            if y == "é" {
+                break
+            }
+            print(x, y, n + m)
+        }
+        print(x, n)
+    }
+
+    let first = Map#remove(&mut ages, "b") ?? 0
+    ages["b"] = first + 1
+    ages["a" + ""] += 9
+    print(Map#len(&ages), ages["a"], ages["b"], Map#has(&ages, "c"))
+    for name in &ages {
+        print(name)
+    }
+
+    let seats: Map<Int, Seat> = Map()
+    let counts: Map<Int, Int> = Map()
+    seats[-1] = Seat(row: 4, taken: false)
+    counts[7] = 0
+    let before = seats[-1]
+    claim(&mut seats[-1], &mut counts[7])
+    claim(&mut seats[-1], &mut counts[7])
+    let copy = Map#getOr(&seats, -1, before)
+    copy.row = 9
+    print(before.taken, seats[-1].taken, seats[-1].row, counts[7])
+    print((Map#get(&seats, 5) ?? before).row, Map#getOr(&counts, 5, 6))
+}

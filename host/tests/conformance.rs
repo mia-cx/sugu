@@ -301,44 +301,99 @@ fn every_program_gives_its_expected_result_in_every_lane() {
 /// drops out is a mistake.
 const JAVASCRIPT: &[&str] = &[
     "panic/add-overflow.sg",
+    "panic/array-negative-quotient.sg",
+    "panic/array-remove.sg",
+    "panic/array-store.sg",
+    "panic/borrow-element.sg",
+    "panic/borrow-part.sg",
     "panic/call-depth.sg",
     "panic/divide-by-zero.sg",
     "panic/divide-overflow.sg",
+    "panic/enum-entry.sg",
+    "panic/enum-index.sg",
     "panic/js-status-range.sg",
+    "panic/map-borrow.sg",
     "panic/multiply-overflow.sg",
     "panic/negate-overflow.sg",
     "panic/output-first.sg",
     "panic/print-arguments.sg",
     "panic/remainder-by-zero.sg",
+    "panic/sort-depth.sg",
+    "panic/string-byte.sg",
+    "panic/string-range.sg",
+    "panic/string-size.sg",
+    "panic/string-slice.sg",
     "panic/subtract-overflow.sg",
+    "panic/sum.sg",
+    "panic/update.sg",
+    "run/append.sg",
     "run/argument-order.sg",
     "run/arithmetic.sg",
+    "run/array-cleanup.sg",
+    "run/array-copy.sg",
+    "run/array.sg",
     "run/bare-return.sg",
     "run/bayer.sg",
+    "run/borrow-element.sg",
     "run/borrow-order.sg",
+    "run/borrow-part.sg",
+    "run/borrow-value.sg",
+    "run/break-continue.sg",
     "run/break-unreached.sg",
+    "run/code-point.sg",
     "run/comparisons.sg",
     "run/deepest-recursion.sg",
+    "run/enums.sg",
+    "run/fallback.sg",
+    "run/for-array-fields.sg",
+    "run/for-array-indices.sg",
+    "run/for-array.sg",
+    "run/for.sg",
+    "run/if-let.sg",
+    "run/import-names.sg",
     "run/integer-boundaries.sg",
+    "run/js-arrays.sg",
     "run/js-borrows.sg",
     "run/js-enums.sg",
+    "run/js-maps.sg",
     "run/js-moves.sg",
     "run/js-names.sg",
     "run/js-payloads.sg",
     "run/js-shared-types.sg",
     "run/js-status.sg",
+    "run/js-text.sg",
+    "run/json.sg",
+    "run/loop-results.sg",
+    "run/map-pairs.sg",
+    "run/map-values.sg",
+    "run/maps.sg",
     "run/move.sg",
     "run/mutable-loop.sg",
     "run/nested-structs.sg",
+    "run/nothing-results.sg",
     "run/operand-order.sg",
+    "run/options.sg",
+    "run/paths.sg",
     "run/print.sg",
     "run/reborrow.sg",
     "run/recursive-factorial.sg",
+    "run/result-assignment.sg",
+    "run/result-owners.sg",
+    "run/results.sg",
+    "run/row.sg",
     "run/scopes.sg",
     "run/short-circuit.sg",
+    "run/sort-descending.sg",
     "run/statement-ends.sg",
     "run/strings.sg",
     "run/struct.sg",
+    "run/text-calls",
+    "run/text-ops.sg",
+    "run/text-owners.sg",
+    "run/try-else-fails.sg",
+    "run/try-else.sg",
+    "run/try-loop.sg",
+    "run/variant-lists.sg",
 ];
 
 /// Whether Node is here. Only a checkout on somebody's own machine may do without.
@@ -394,35 +449,35 @@ fn javascript_gives_the_expected_result_or_names_what_it_lacks() {
 }
 
 #[test]
-fn javascript_reports_an_error_from_main_like_the_interpreter() {
+fn javascript_takes_arguments_and_gives_a_status_like_the_interpreter() {
     if !has_node() {
         return;
     }
-    let scratch = Scratch::new("javascript-error");
-    let source = scratch.0.join("fail.sg");
-    let text = "enum Fault {
-    Late
-}
-fn find(n: Int) -> Result<Int, Fault> {
-    if n > 2 { return Err(Fault#Late) }
-    return Ok(n)
-}
-fn main() -> Result<Nothing, String> {
-    print(\"before\")
-    let n = try find(3) else Err(\"not found\")
-    print(\"unreachable\", n)
+    let scratch = Scratch::new("javascript-main");
+    let run = |name: &str, text: &str, given: &[&str], expected: &str| {
+        let source = scratch.0.join(name).with_extension("sg");
+        let module = source.with_extension("mjs");
+        fs::write(&source, text).unwrap();
+        let source = source.to_str().unwrap();
+        fs::write(&module, sugu(&["emit", "js", source]).stdout).unwrap();
+        let mut node = Command::new("node");
+        let actual = outcome(node.arg(&module).args(given).output().unwrap());
+        let interpreted = sugu(&[&["--interpret", source], given].concat());
+        assert_eq!(interpreted.to_string(), expected);
+        assert_eq!(actual.to_string(), expected);
+    };
+    let text = "fn main(args: Array<String>) -> Result<Nothing, String> {
+    print(Array#len(&args), String#join(&args, \"|\"))
+    if Array#len(&args) > 2 { return Err(\"too many: \" + args[2]) }
     return Ok()
 }
 ";
-    fs::write(&source, text).unwrap();
-    let source = source.to_str().unwrap();
-    let file = scratch.0.join("fail.mjs");
-    fs::write(&file, sugu(&["emit", "js", source]).stdout).unwrap();
-    let interpreted = sugu(&["--interpret", source]);
-    let actual = outcome(Command::new("node").arg(&file).output().unwrap());
-    let expected = "status 1\n--- stdout\nbefore\n--- stderr\nnot found\n";
-    assert_eq!(interpreted.to_string(), expected);
-    assert_eq!(actual.to_string(), expected);
+    let some = "status 0\n--- stdout\n2 a b|\u{e9}\n";
+    run("some", text, &["a b", "\u{e9}"], some);
+    let many = "status 1\n--- stdout\n3 a||c\n--- stderr\ntoo many: c\n";
+    run("many", text, &["a", "", "c"], many);
+    let none = "status 2\n--- stderr\nthis program takes no arguments\n";
+    run("none", "fn main() { print(1) }", &["a"], none);
 }
 
 #[test]
