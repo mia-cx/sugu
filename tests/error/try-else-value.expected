@@ -1,3 +1,3 @@
 status 1
 --- stderr
-{program}:2:28: error: `else` after a `try` says what the function returns: `Err(...)` or `None`. To go on with another value, use `match`
+{program}:2:28: error: `else` after a `try` leaves: write `else return` with a value, `Err(...)` or `None`. To go on with another value, write `option ?? value`, or use `match` on a result

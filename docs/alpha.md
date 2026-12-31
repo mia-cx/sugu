@@ -364,11 +364,13 @@ test "says what is wrong" {
 ```
 
 - To return on failure, write `Err(...)` or `None` after `else`, whichever the function
-  returns. It is evaluated only if the `try` fails, and the function returns it at once.
+  returns, or [`return`](#leaving-with-another-value) with any value. It is evaluated only if
+  the `try` fails, and the function returns it at once.
 - `else e => Err(...)` names the error of the failed `Result` first. `e` is a variable of its
   own, by the same rules as in an arm of `match`. Without a name, the error is released.
   A failed `Option` has nothing to name.
-- It isn't a value to go on with, so `else 0` is an error. Use `match` for that.
+- It isn't a value to go on with, so `else 0` is an error. For an option,
+  [`??`](#another-value-for-none) gives one. For a result, use `match`.
 - `else` stands on the line where the `try` ends, except inside parentheses, where line
   breaks don't count. Inside a larger expression, put both in parentheses, as in
   `1 + (try f() else None)`. An argument doesn't need them.
@@ -376,6 +378,42 @@ test "says what is wrong" {
   returns that failure.
 - What moves into the returned error is only gone if the `try` failed, and then the
   function has ended.
+
+### Leaving with another value
+
+`else return` leaves a function that returns something else than a failure.
+
+```sugu
+fn summary(times: &Array<Int>) -> String {
+    let fastest = try Array#min(&times) else return "no tests"
+    return "fastest \(fastest) ms"
+}
+
+fn size(text: String) -> String {
+    let n = try half(String#len(text)) else e => return "bad: \(e)"
+    return "half is \(n)"
+}
+
+fn half(n: Int) -> Result<Int, String> {
+    if n % 2 == 1 {
+        return Err("odd")
+    }
+    return Ok(n / 2)
+}
+
+test "says what is there" {
+    expect(summary(&[30, 20]), "fastest 20 ms")
+    expect(summary(&[]), "no tests")
+    expect(size("abcd"), "half is 2")
+    expect(size("abc"), "bad: odd")
+}
+```
+
+- It works on an `Option` or a `Result`, in any function. The value follows the rules of a
+  `return` statement. A function without a result takes `else return` alone.
+- `else e => return ...` names the error, as before `Err(...)`.
+- It can stand in the condition of a `while`, unlike `break` and `continue`.
+- In a test, `else return` ends the test, which must have reached an `expect` by then.
 
 ### `try` in a loop
 
@@ -507,6 +545,40 @@ test "names who it is for" {
 - `else if let` and `else if` can follow, as after any `if`.
 - It takes options only. The missing half of a result is a failure, which `match` or
   [`try` with `else`](#another-error-for-try) handles.
+
+#### Another value for `None`
+
+`a ?? b` is the value in the option `a`, or `b` if there is none.
+
+```sugu
+struct Check {
+    name: Option<String>
+    context: Option<String>
+}
+
+fn title(check: Check) -> Result<String, String> {
+    return Ok(check.name ?? try check.context else Err("no name"))
+}
+
+test "takes the first that is there" {
+    let none: Option<Int> = None
+    expect(none ?? 3, 3)
+    expect(none ?? Some(4) ?? 5, 4)
+    expect(title(Check(name: Some("a"), context: Some("b"))), Ok("a"))
+    expect(title(Check(name: None, context: Some("b"))), Ok("b"))
+    expect(title(Check(name: None, context: None)), Err("no name"))
+}
+```
+
+- For an `Option<T>` on the left, the right side must be a `T`, and so is the whole. It takes
+  its type from there, so `move found ?? []` works for an `Option<Array<Int>>`.
+- The left side is evaluated once. The right side is evaluated only for `None`. A move there
+  counts as one that may have happened, as on the right of `or`.
+- It binds loosest of all operators and goes to the right: `a ?? b ?? c` is `a ?? (b ?? c)`,
+  and `a ?? 1 + 1` is `a ?? (1 + 1)`. The right side can be a whole `try ... else ...`.
+- `Some("")` is a value.
+- A `Result` on the left is an error, because its error would be lost without a trace. Use
+  `match`, or leave with [`else return`](#leaving-with-another-value).
 
 ### Enums
 
@@ -1182,7 +1254,8 @@ while     = "while" expr block ;
 for       = "for" IDENT ( "in" ( expr ".." expr | mode expr ) | "," IDENT "in" "&" expr ) block ;
 return    = "return" [ expr ] ;
 
-expr      = or [ "else" ( "break" | "continue" | [ IDENT "=>" ] expr ) ] ;   (* only after a "try" *)
+expr      = or [ "??" expr ] [ "else" other ] ;   (* "else" only after a "try" *)
+other     = "break" | "continue" | [ IDENT "=>" ] ( "return" [ expr ] | expr ) ;
 or        = and { "or" and } ;
 and       = not { "and" not } ;
 not       = "not" not | compare ;
@@ -1199,9 +1272,9 @@ args      = arg { "," arg } [ "," ] ;
 arg       = [ IDENT ":" ] ( [ mode ] expr | "." IDENT { "." IDENT } ) ;
 ```
 
-Precedence runs from loosest to tightest: `or`, `and`, `not`, comparisons,
-`+ -`, `* / %`, unary `-` and `try`, then calls and parentheses. Binary arithmetic is
-left-associative. Comparisons do not chain: `a < b < c` is an error.
+Precedence runs from loosest to tightest: [`??`](#another-value-for-none), `or`, `and`,
+`not`, comparisons, `+ -`, `* / %`, unary `-` and `try`, then calls and parentheses. `??` is
+right-associative, and binary arithmetic is left-associative. Comparisons do not chain: `a < b < c` is an error.
 
 Nesting is limited to 200 levels. Each block, `else if`, parenthesized
 expression, field read, call argument, condition, unary `-` or `not`, and binary operator

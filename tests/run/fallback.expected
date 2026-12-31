@@ -1,0 +1,23 @@
+status 0
+--- stdout
+a
+1
+b
+c
+d
+9
+e
+f
+2 2
+true true
+none, kept 0
+odd 1, job 1
+quiet job 1
+job 2 1
+quiet job 2
+odd 3, job 3
+quiet job 3
+x0 other!
+x1 job 1?
+[]
+2

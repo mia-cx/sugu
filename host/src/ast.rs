@@ -181,9 +181,15 @@ pub enum Jump {
 
 /// What to do if a `try` fails.
 pub enum Instead {
-    Return {
+    /// `Err(...)` or `None`, which fails like the `try`.
+    Fail {
         reason: Option<(String, Span)>,
         value: Expr,
+    },
+    /// `return`, with any value that the function can give back.
+    Return {
+        reason: Option<(String, Span)>,
+        value: Option<Expr>,
     },
     Jump(Jump),
 }
@@ -267,6 +273,8 @@ pub enum BinOp {
     Ne,
     And,
     Or,
+    /// The value of an option, or another one.
+    Fallback,
 }
 
 impl BinOp {
@@ -285,6 +293,7 @@ impl BinOp {
             BinOp::Ne => "!=",
             BinOp::And => "and",
             BinOp::Or => "or",
+            BinOp::Fallback => "??",
         }
     }
 }

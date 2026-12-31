@@ -1877,6 +1877,10 @@ impl<'a> FnLower<'a> {
             self.jump(*jump, &mut out)?;
             return Ok(out);
         }
+        if let Some(ast::Instead::Return { reason, value }) = instead {
+            let err = err.map(|(id, _)| id);
+            return self.give_instead(reason.as_ref(), value.as_ref(), err, span);
+        }
         if self.test {
             if instead.is_some() {
                 let message = "a test returns nothing. Leave `else` out, and the test fails here and shows the error";
@@ -1893,8 +1897,9 @@ impl<'a> FnLower<'a> {
                 "`try` needs a function returning Result or Option. Handle both outcomes with `match` here",
             ));
         };
-        if let Some(ast::Instead::Return { reason, value }) = instead {
-            return self.give_instead(reason.as_ref(), value, err.map(|(id, _)| id), span);
+        if let Some(ast::Instead::Fail { reason, value }) = instead {
+            let err = err.map(|(id, _)| id);
+            return self.give_instead(reason.as_ref(), Some(value), err, span);
         }
         if types.error != ret.error {
             let message = match (&types.error, &ret.error) {
@@ -1936,7 +1941,7 @@ impl<'a> FnLower<'a> {
     fn give_instead(
         &mut self,
         reason: Option<&(String, Span)>,
-        value: &Expr,
+        value: Option<&Expr>,
         err: Option<LocalId>,
         span: Span,
     ) -> LResult<Vec<Stmt>> {
@@ -1947,7 +1952,7 @@ impl<'a> FnLower<'a> {
         self.scopes.push(Vec::new());
         if let Some((name, span)) = reason {
             let Some(id) = err else {
-                let message = "`None` has no reason to name. Write `else Err(...)` or `else None`";
+                let message = "`None` has no reason to name. Leave the name out";
                 return Err(error(Code::TypeMismatch, *span, message));
             };
             self.unused(name, *span)?;
@@ -1957,7 +1962,7 @@ impl<'a> FnLower<'a> {
         {
             out.push(Stmt::Drop(id));
         }
-        self.give_back(span, Some(value), &mut out)?;
+        self.give_back(span, value, &mut out)?;
         self.scopes.pop();
         self.temps = waiting;
         self.moved = moved;
@@ -3957,6 +3962,9 @@ impl<'a> FnLower<'a> {
             ExprKind::Binary(op @ (ast::BinOp::And | ast::BinOp::Or), lhs, rhs) => {
                 (self.short_circuit(*op, lhs, rhs, out)?, Ty::Bool)
             }
+            ExprKind::Binary(ast::BinOp::Fallback, option, other) => {
+                return self.fallback(option, other, expected, out);
+            }
             ExprKind::Binary(op, lhs, rhs) => self.binary(*op, lhs, rhs, span, out)?,
             ExprKind::Call { callee, args } => return self.call(callee, args, span, expected, out),
         })
@@ -4206,6 +4214,55 @@ impl<'a> FnLower<'a> {
         Ok(Rvalue::Use(Operand::Local(result)))
     }
 
+    /// `option ?? other` unpacks the option into a fresh temporary, and only without a value
+    /// evaluates `other` into it.
+    fn fallback(
+        &mut self,
+        option: &Expr,
+        other: &Expr,
+        expected: Option<&Ty>,
+        out: &mut Vec<Stmt>,
+    ) -> LResult<(Rvalue, Ty)> {
+        let wanted = expected.map(|ty| Ty::Variant(Variants::option(ty.clone()).into()));
+        let (value, found) = self.value_before(option, false, wanted.as_ref(), out)?;
+        let types = match &found {
+            Ty::Variant(types) if types.error.is_none() => types,
+            Ty::Variant(_) => {
+                let message = format!(
+                    "`??` would drop the error of this {found}. Use `match`, or leave with `try f() else return ...`"
+                );
+                return Err(error(Code::TypeMismatch, option.span, message));
+            }
+            _ => {
+                let message = format!("`??` expects an Option on its left, found {found}");
+                return Err(error(Code::TypeMismatch, option.span, message));
+            }
+        };
+        let ty = types
+            .payload(true)
+            .expect("an option holds a value")
+            .clone();
+        let tag = self.temp(Ty::Bool);
+        let dst = self.temp(ty.clone());
+        out.push(Stmt::Unpack {
+            value,
+            tag,
+            payloads: [Some(dst), None],
+        });
+        let mut missing = Vec::new();
+        let value = self.typed_operand(other, ty.clone(), "`??`", &mut missing)?;
+        missing.push(Stmt::Assign {
+            dst,
+            value: Rvalue::Use(value),
+        });
+        out.push(Stmt::If {
+            cond: Operand::Local(tag),
+            then_body: Vec::new(),
+            else_body: missing,
+        });
+        Ok((Rvalue::Use(owned(dst, &ty)), ty))
+    }
+
     fn binary(
         &mut self,
         op: ast::BinOp,
@@ -4245,7 +4302,9 @@ impl<'a> FnLower<'a> {
             ast::BinOp::Ge => (BinOp::Ge, Ty::Bool),
             ast::BinOp::Eq => (BinOp::Eq, Ty::Bool),
             ast::BinOp::Ne => (BinOp::Ne, Ty::Bool),
-            ast::BinOp::And | ast::BinOp::Or => unreachable!("lowered by short_circuit"),
+            ast::BinOp::And | ast::BinOp::Or | ast::BinOp::Fallback => {
+                unreachable!("these may skip their right side")
+            }
         };
         let equality = matches!(op, BinOp::Eq | BinOp::Ne);
         let text = lhs_ty == Ty::String && rhs_ty == Ty::String;

@@ -723,11 +723,19 @@ impl Parser {
         self.enter()?;
         let tries = *self.peek() == Tok::Try;
         let mut expr = self.or();
+        if *self.peek() == Tok::Fallback && expr.is_ok() {
+            expr = self.fallback(expr);
+        }
         if *self.peek() == Tok::Else && expr.is_ok() {
             expr = self.or_else(expr, tries);
         }
         self.depth -= 1;
         expr
+    }
+
+    /// `a ?? b`. In `a ?? b ?? c` the right side is `b ?? c`.
+    fn fallback(&mut self, value: PResult<Expr>) -> PResult<Expr> {
+        self.binary(value?, BinOp::Fallback, Self::expr)
     }
 
     /// Apart from `expr`, so that deep nesting pays no stack for it.
@@ -789,6 +797,18 @@ impl Parser {
             return Ok(Instead::Jump(self.jump()));
         }
         let at = self.span();
+        if self.eat(&Tok::Return) {
+            let value = match self.peek() {
+                Tok::Newline
+                | Tok::RBrace
+                | Tok::RParen
+                | Tok::RBracket
+                | Tok::Comma
+                | Tok::Eof => None,
+                _ => Some(self.expr()?),
+            };
+            return Ok(Instead::Return { reason, value });
+        }
         let value = self.expr()?;
         let fails = match &value.kind {
             ExprKind::None => true,
@@ -796,12 +816,12 @@ impl Parser {
             _ => false,
         };
         if fails {
-            return Ok(Instead::Return { reason, value });
+            return Ok(Instead::Fail { reason, value });
         }
         Err(error_at(
             Code::MisplacedElse,
             at,
-            "`else` after a `try` says what the function returns: `Err(...)` or `None`. To go on with another value, use `match`",
+            "`else` after a `try` leaves: write `else return` with a value, `Err(...)` or `None`. To go on with another value, write `option ?? value`, or use `match` on a result",
         ))
     }
 
@@ -1241,7 +1261,12 @@ impl Parser {
                 .as_ref()
                 .map_or((0, false), |v| (v.height + 1, v.may_write)),
             ExprKind::Try(operand, instead) => match instead.as_deref() {
-                Some(Instead::Return { value, .. }) => (
+                Some(
+                    Instead::Fail { value, .. }
+                    | Instead::Return {
+                        value: Some(value), ..
+                    },
+                ) => (
                     operand.height.max(value.height) + 1,
                     operand.may_write || value.may_write,
                 ),
@@ -1390,6 +1415,7 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         Tok::None => "None",
         Tok::And => "and",
         Tok::Or => "or",
+        Tok::Fallback => "??",
         Tok::Not => "not",
         Tok::Amp => "&",
         Tok::Mut => "mut",
