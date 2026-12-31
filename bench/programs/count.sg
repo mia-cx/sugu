@@ -1,0 +1,13 @@
+fn main() {
+    let counts: Map<Int, Int> = Map()
+    let k = 0
+    for i in 0..1000000 {
+        k = (k * 241 + 101) % 120000
+        counts[k] = Map#getOr(&counts, k, 0) + 1
+    }
+    let check = 0
+    for key, n in &counts {
+        check += key % 97 * n
+    }
+    print(Map#len(&counts), check)
+}

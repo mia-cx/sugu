@@ -1,4 +1,6 @@
-# Benchmark against Blood
+# Benchmarks
+
+## Against Blood
 
 ```sh
 python3 bench/bench.py
@@ -28,6 +30,42 @@ a half on Linux amd64, and needs Python, Cargo, GCC and curl.
   with that cache empty. Before timing an edit, the benchmark also measures
   a check or build with no changes. Release builds use Clang when available.
 - It doesn't run in CI, where timings vary too much.
+
+## Maps
+
+Run `python3 bench/maps.py` with Cargo, Python 3 and Clang or GCC. It checks each
+answer, warms each program once, then reports median wall time over nine runs,
+rotating which program goes first. Native executables are built before timing.
+`sugu run` includes checking and generating machine code.
+
+The [counter](programs/count.sg) makes a million updates, cycling through
+120,000 distinct integers. It then visits each key once to check the counts.
+The [Rust version](programs/count.rs) tries both a single search with `entry`
+and the two searches that Sugu does to read a count and write it back.
+
+| Counter | One search | Read then write |
+| --- | ---: | ---: |
+| Sugu native | | 162 ms |
+| `sugu run` | | 223 ms |
+| Rust `HashMap` | 16 ms | 18 ms |
+| Rust `BTreeMap` | 75 ms | 135 ms |
+
+The [log comparison script](../docs/research/real-scripts/compare.sg) reads the
+same generated Go test log twice, builds two maps keyed by package and test
+name, then checks each map against the other. All tests pass.
+
+| Input per log | Sugu native | `sugu run` |
+| --- | ---: | ---: |
+| 30,000 tests in shuffled order, one result each | 70 ms | 240 ms |
+| 10,000 tests in package order, each with a start, two lines of output and a result | 67 ms | 306 ms |
+
+These are whole script times. In a separate run, storing the same names and
+results in arrays and skipping both comparison loops cut native time from
+68 to 35 ms on the first input and from 65 to 60 ms on the second. Even
+skipping that work saved little when most records were for other events.
+
+Measured at `f06f11f` on one core of an AMD Ryzen 9 7950X running Linux x86-64
+with Clang 19.1.7 and `rustc 1.97.0 -O`. The separate run used `377c7cc`.
 
 ## Direct development builds
 
