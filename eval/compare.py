@@ -336,7 +336,8 @@ def session(task, lang, args, purse, files, request, exists):
                     shown = f"There is no `{MAIN[lang]}` in the current folder, so there is nothing to hand in."
                 else:
                     command = str(block["input"].get("command", ""))
-                    status, out, err = shell(work, lang, args.version, command, COMMAND_SECONDS)
+                    # A command ends with the agent's time, so nothing is written after it.
+                    status, out, err = shell(work, lang, args.version, command, max(0.1, min(COMMAND_SECONDS, clock.left())))
                     text = out + err
                     if len(text) > SHOWN:
                         text = text[: SHOWN // 2] + "\n[left out]\n" + text[-SHOWN // 2 :]
