@@ -2,6 +2,12 @@
 // module that calls one gets it as a hidden function, made for the types of that call. T, K
 // and V stand for those types, KEY for a field and ZERO for 0 or 0.0.
 
+fn append(array: &mut Array<T>, more: &Array<T>) {
+    for i in 0..Array#len(&more) {
+        Array#push(&mut array, more[i])
+    }
+}
+
 fn reverse(array: &mut Array<T>) {
     flip(&mut array, 0, Array#len(&array))
 }

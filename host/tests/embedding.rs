@@ -55,7 +55,7 @@ fn fuel_is_spent_before_copying_comparing_printing_or_sending_long_text() {
     let script = runtime
         .compile(
             r#"
-fn copy(s: String) { s + s }
+fn copy(s: String) { let twice = s + s }
 fn compare(s: String) { print(s == s) }
 fn show(s: String) { print(1, s) }
 fn pass(s: String) { send(s) }

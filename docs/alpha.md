@@ -1024,6 +1024,7 @@ test "sort people by age, then add them up" {
 | `Array#sort(&mut xs)` | Puts the elements in order, smallest first | `Int`, `Float`, `String` |
 | `Array#sortBy(&mut rows, by: .field)` | Puts structs in order by one field | structs, also `move struct` |
 | `Array#reverse(&mut xs)` | Turns the order around | any |
+| `Array#append(&mut xs, &more)` | Adds a copy of each element of `more` at the end | any that can be copied |
 | `Array#sum(&xs)` | Adds them up from the left, starting with 0 | `Int`, `Float` |
 | `Array#min(&xs)`, `Array#max(&xs)` | `Some` with the smallest or largest, or `None` for an empty array | `Int`, `Float`, `String` |
 | `Array#contains(&xs, value)` | Whether an element equals the value, as a `Bool` | whatever `==` compares |
@@ -1031,6 +1032,9 @@ test "sort people by age, then add them up" {
 | `Map#keys(&map)` | A new array with the keys, in the order of the map | |
 | `Map#sortBy(&mut map, by: .key)`, or `.value` | Puts the entries of a [map](#sorting-a-map) in order | |
 
+- **`append`** takes the parameters `array` and `more`, and leaves `more` as it was. That one is
+  always lent with `&`, also a new array, as in `Array#append(&mut xs, &rest(line))`. Elements with a single owner can't be
+  copied, so take them out and push them one by one.
 - **Order.** Numbers go by value. Text goes by its bytes, so `"Z"` comes before `"a"`, and
   `"10"` before `"9"`. `min` and `max` use the same order.
 - **`descending: true`** turns the order of `sort` and `sortBy` around, as in
@@ -1044,7 +1048,7 @@ test "sort people by age, then add them up" {
   can't be stored or given to a function of your own.
 - `sum` checks each step. It panics with `integer overflow` or `float overflow`, even if later elements would bring it back.
 - Sorting and reversing an array happen in place. They move elements and copy none, need no
-  allocator and can't run out of memory. `Map#keys` and `Map#sortBy` make storage.
+  allocator and can't run out of memory. `Array#append`, `Map#keys` and `Map#sortBy` make storage.
 - These functions are written in Sugu, and each call gets its own copy for its types. So
   whatever goes wrong inside names the place of the call. A call counts as one level of the [call depth](#runtime-behavior), and
   `sortBy` takes a few more for many rows.
@@ -2016,8 +2020,12 @@ use it at your keyboard.
   exist, and a missing key panics with `key not found`. If the right side changes the same
   list or map, the write finds the place again: a list that became too short panics, and an
   entry that was removed comes back. There is no `++`.
-- An expression statement evaluates its expression and discards the value,
-  except that a [result](#recoverable-failures) must be handled.
+- Only a call or `try` can stand alone as a statement, also as the single statement of a `match`
+  arm. Its value is discarded, except that a [result](#recoverable-failures) must be handled.
+  Any other expression there is an error, and so is making a struct, a map or an enum value that
+  nothing uses.
+  Parentheses change nothing. So a line that starts with `-` can't lose the end of the
+  expression before it.
 - `if` and `while` conditions must be `Bool`. Each `if` and `while` body is its own
   block scope.
 - `for i in 0..n` runs its body with `i` as 0, 1 and so on, up to but not including `n`.

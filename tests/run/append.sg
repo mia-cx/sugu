@@ -1,0 +1,57 @@
+struct Spot {
+    name: String
+    at: Option<Int>
+}
+
+move struct Board {
+    rows: Array<Spot>
+}
+
+fn say(text: String) -> Array<String> {
+    print(text)
+    return [text, text + "!"]
+}
+
+fn show(xs: &Array<Int>) {
+    let shown: Array<String> = []
+    for x in &xs {
+        Array#push(&mut shown, String#fromInt(x))
+    }
+    print("[" + String#join(&shown, " ") + "]")
+}
+
+fn main() {
+    let xs: Array<Int> = []
+    let ys = [1, 2]
+    Array#append(&mut xs, &ys)
+    Array#append(&mut xs, &[])
+    Array#append(more: &ys, array: &mut xs)
+    // The two stay apart afterwards.
+    xs[0] = 9
+    ys[1] = 7
+    show(&xs)
+    show(&ys)
+
+    // A new array is evaluated once and then let go.
+    let words = ["start"]
+    Array#append(&mut words, &say("once"))
+    print(String#join(&words, ","))
+
+    // Fields and elements work as anywhere else, and a struct is copied whole.
+    let board = Board(rows: [Spot(name: "a", at: None)])
+    let more = [Spot(name: "b", at: Some(2)), Spot(name: "c", at: None)]
+    Array#append(&mut board.rows, &more)
+    more[0].name = "changed"
+    print(Array#len(&board.rows), board.rows[1].name, board.rows[1].at ?? 0, more[0].name)
+    let grid = [[1], [2, 3]]
+    let column = [4, 5]
+    Array#append(&mut grid[0], &column)
+    show(&grid[0])
+
+    // Many times, past every growth of the storage.
+    let all: Array<Int> = []
+    for i in 0..200 {
+        Array#append(&mut all, &[i, -i])
+    }
+    print(Array#len(&all), Array#sum(&all), all[398], all[399])
+}

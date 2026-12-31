@@ -226,6 +226,14 @@ fn no_alloc_sees_private_cleanup_in_a_cached_module_and_accepts_borrowed_reads()
     assert_eq!(reject.status.code(), Some(1));
     let message = String::from_utf8(reject.stderr).unwrap();
     assert!(message.contains("lib.sg:2:5: error:"), "{message}");
+    project.write(
+        "lib.sg",
+        "fn add(xs: &mut Array<Int>, ys: &Array<Int>) {\n    Array#append(&mut xs, &ys)\n}",
+    );
+    let reject = run(&["check", "--no-alloc"]);
+    assert_eq!(reject.status.code(), Some(1));
+    let message = String::from_utf8(reject.stderr).unwrap();
+    assert!(message.contains("lib.sg:2:5: error:"), "{message}");
     // The list that sorts a map belongs to a function that the compiler adds.
     for by in ["key", "value"] {
         let sort =

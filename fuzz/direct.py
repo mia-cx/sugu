@@ -4,7 +4,7 @@
     python3 fuzz/direct.py --seed 1234      # a failure again
 
 Every program stays inside what the generator accepts today: structs, enums, options, results,
-lists and maps in one another, with and without a single owner, sorted, added up and searched, `match` and `try`, functions that take, lend, change and give any of these,
+lists and maps in one another, with and without a single owner, sorted, added up, searched and appended, `match` and `try`, functions that take, lend, change and give any of these,
 moves, `replace`, all operators, everything in `Float`, `String`, `Array` and `Map`, `if`, loops, `return`,
 `print` and `printError`, arguments and lines of input. Status, output and the place of a panic must be the same. The generator itself
 reports text, lists and maps that are still alive at the end.
@@ -565,6 +565,10 @@ class Writer:
             text, item = many[0], many[1][6:-1]
             if random.random() < 0.3:
                 return [self.order(text, item)]
+            if random.random() < 0.15 and not self.single(item):
+                others = self.reading(scope, text)
+                more = self.pick(others, lambda ty: ty == many[1]) if random.random() < 0.6 else None
+                return [f"Array#append(&mut {text}, &{more[0] if more else self.fresh(others, many[1])})"]
             if chance < 0.45:
                 return [f"Array#push(&mut {text}, {self.expression(self.reading(scope, text), item)})"]
             removed = f"Array#remove(&mut {text}, {self.element(text)})"
