@@ -178,7 +178,13 @@ fn readInt(c: &mut Cursor, depth: Int) -> Result<Int, Error> {
             return Err(wrong(start, "Int", "number with a fraction or exponent"))
         }
     }
-    return Err(wrong(start, "Int", "number out of range"))
+    return Err(
+        wrong(
+            start,
+            "Int",
+            "number out of range. A Float is exact up to 2^53, and json#number keeps the text",
+        ),
+    )
 }
 
 fn readFloat(c: &mut Cursor, depth: Int) -> Result<Float, Error> {

@@ -107,8 +107,9 @@ A shape error has the reason `PATH: expected EXPECTED, got ACTUAL`.
   and `object` for a struct or map. For a present, non-null option use its inner expectation.
 - Use `string`, `boolean`, `number`, `null`, `array`, `object` or `missing` for the actual kind.
 - For an `Int`, first reject a decimal point or exponent with
-  `got number with a fraction or exponent`. For an integer outside the range, or a `Float`
-  that would overflow, use `got number out of range`.
+  `got number with a fraction or exponent`. For a `Float` that would overflow, use
+  `got number out of range`. For an integer outside the range, say what holds it as well:
+  `got number out of range. A Float is exact up to 2^53, and json#number keeps the text`.
 
 | Target | Input | at | reason |
 | --- | --- | ---: | --- |
