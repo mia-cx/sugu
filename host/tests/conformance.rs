@@ -522,6 +522,7 @@ fn javascript_checks_values_in_both_directions_and_preserves_host_errors() {
         r#"import host::page
 export fn ask(key: String) -> String { return page#send(key, true, -0.0) }
 export fn zero() -> Float { return -0.0 }
+export fn times(n: Int) -> Int { return n * -5 }
 "#,
     )
     .unwrap();
@@ -542,7 +543,9 @@ export fn zero() -> Float { return -0.0 }
         assert.throws(() => app.ask("again"), /already running/);
         assert.throws(() => app.ask("bad"), TypeError);
         assert.throws(() => app.ask("\ud800"), TypeError);
+        // A strict `equal` tells -0 from 0.
         assert.equal(app.zero(), 0);
+        assert.equal(app.times(0), 0);
         assert.equal(app.ask("🌱"), "🌱!");
     "#;
     check_library(
