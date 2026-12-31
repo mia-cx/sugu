@@ -4,12 +4,15 @@ Measure what it costs an agent to write and change the same code in Sugu and oth
 languages, as [agent authoring](../docs/agent-authoring.md) defines it: tokens per correct
 change, including the language reference, compiler messages and repairs.
 
-Results so far: [which language choices save agents tokens](../docs/research/agent-tokens.md).
+Results so far: [which language choices save agents tokens](../docs/research/agent-tokens.md),
+and [what the library and a shorter guide saved](../docs/research/agent-tokens-2.md).
 
 | Eval | What the agent does | Languages |
 | --- | --- | --- |
 | `run.py` | Writes one of ten [small programs](tasks/) that print fixed output | Sugu, Lua, Rust, TypeScript |
 | `edits.py` | Makes one of six [changes](edits/tasks/) to a project of several modules | Sugu, Rust, TypeScript |
+| `pilot.py` | Makes one of four [small changes](today/tasks/) with the real compiler | Two versions of Sugu, Rust, TypeScript |
+| `scripts.py` | Writes one of five [scripts](today/scripts/) and the command that runs it | Sugu, with different guides |
 
 In `run.py` the agent sees compiler errors and the first wrong output line. In `edits.py`
 it sees compiler errors only. A hidden check runs once, after the project compiles.
@@ -51,6 +54,9 @@ python3 eval/report.py collect runs.csv     # one row of numbers per run
 python3 eval/report.py tables runs.csv
 python3 eval/report.py syntax               # length of the same code; counts tokens only
 ```
+
+`pilot.py` and `scripts.py` need the compilers they compare as `sugu-COMMIT` in the folder that
+the link `sugu` points to. Build each with `cargo build --release` at that commit.
 
 Raw replies go to `eval/results/`, which Git ignores. `results/ledger.json` counts
 requests, and each model stops at 300. Delete it to start a new budget.
