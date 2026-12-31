@@ -1,0 +1,83 @@
+task,way,program,what,seconds,processor_seconds,memory_mib
+015-tote-origin,sugu run,1,smallest,0.00575,0.00567,5.3
+015-tote-origin,sugu run,1,largest,0.34856,0.34820,47.4
+015-tote-origin,Sugu native,1,smallest,0.00053,0.00046,1.4
+015-tote-origin,Sugu native,1,largest,0.06744,0.06713,31.6
+015-tote-origin,Rust,1,smallest,0.00071,0.00063,1.8
+015-tote-origin,Rust,1,largest,0.03203,0.03194,28.9
+015-tote-origin,Rust,2,smallest,0.00075,0.00068,1.9
+015-tote-origin,Rust,2,largest,0.04972,0.04947,50.6
+015-tote-origin,TypeScript,1,smallest,0.05619,0.05571,73.2
+015-tote-origin,TypeScript,1,largest,0.14522,0.14468,120.2
+015-tote-origin,TypeScript,2,smallest,0.05992,0.05948,73.0
+015-tote-origin,TypeScript,2,largest,0.17636,0.17547,136.3
+015-tote-origin,Python,1,smallest,0.01303,0.01297,10.1
+015-tote-origin,Python,1,largest,0.10860,0.10841,45.6
+015-tote-origin,Python,2,smallest,0.01319,0.01311,10.1
+015-tote-origin,Python,2,largest,0.10601,0.10581,45.6
+015-tote-origin,sugu check,1,build,0.00526,0.00519,4.8
+015-tote-origin,"sugu run, first answer",1,build,0.00558,0.00550,5.3
+015-tote-origin,sugu build,1,build,1.27456,1.27302,54.4
+015-tote-origin,rustc,1,build,0.14387,0.14336,160.5
+015-tote-origin,rustc,2,build,0.15320,0.15262,168.6
+015-tote-origin,rustc -O,1,build,0.49325,0.49235,163.5
+015-tote-origin,rustc -O,2,build,0.71197,0.71075,175.9
+015-tote-origin,tsc,1,build,0.84708,0.84553,218.2
+015-tote-origin,tsc,2,build,0.89986,0.89893,224.0
+015-tote-origin,edit: sugu run,1,build,0.00567,0.00558,5.2
+015-tote-origin,edit: rustc and run,1,build,0.08013,0.07886,125.8
+015-tote-origin,edit: rustc and run,2,build,0.08314,0.08169,118.3
+017-foil-dies,sugu run,1,smallest,0.00447,0.00430,5.4
+017-foil-dies,sugu run,1,largest,0.00441,0.00431,5.4
+017-foil-dies,Sugu native,1,smallest,0.00055,0.00048,1.4
+017-foil-dies,Sugu native,1,largest,0.00057,0.00048,1.4
+017-foil-dies,Rust,1,smallest,0.00065,0.00058,2.1
+017-foil-dies,Rust,1,largest,0.00068,0.00061,2.0
+017-foil-dies,TypeScript,1,smallest,0.06326,0.06188,74.4
+017-foil-dies,TypeScript,1,largest,0.06360,0.06331,74.2
+017-foil-dies,Python,1,smallest,0.01367,0.01359,10.5
+017-foil-dies,Python,1,largest,0.01367,0.01361,10.5
+017-foil-dies,sugu check,1,build,0.00389,0.00381,4.9
+017-foil-dies,"sugu run, first answer",1,build,0.00435,0.00427,5.3
+017-foil-dies,sugu build,1,build,1.40634,1.40373,57.0
+017-foil-dies,rustc,1,build,0.18419,0.18365,176.3
+017-foil-dies,rustc -O,1,build,0.95276,0.95143,181.6
+017-foil-dies,tsc,1,build,0.89847,0.89704,223.6
+017-foil-dies,edit: sugu run,1,build,0.00438,0.00426,5.3
+017-foil-dies,edit: rustc and run,1,build,0.09044,0.08876,127.1
+018-tag-field,sugu run,1,smallest,0.00531,0.00518,5.5
+018-tag-field,sugu run,1,largest,0.00527,0.00519,5.5
+018-tag-field,Sugu native,1,smallest,0.00050,0.00044,1.2
+018-tag-field,Sugu native,1,largest,0.00052,0.00046,1.4
+018-tag-field,Rust,1,smallest,0.00071,0.00063,2.1
+018-tag-field,Rust,1,largest,0.00071,0.00063,2.1
+018-tag-field,TypeScript,1,smallest,0.06470,0.06438,75.7
+018-tag-field,TypeScript,1,largest,0.06768,0.06532,77.2
+018-tag-field,Python,1,smallest,0.02152,0.02142,12.2
+018-tag-field,Python,1,largest,0.02152,0.02145,12.2
+018-tag-field,sugu check,1,build,0.00438,0.00430,4.9
+018-tag-field,"sugu run, first answer",1,build,0.00528,0.00520,5.6
+018-tag-field,sugu build,1,build,1.84229,1.84030,54.1
+018-tag-field,rustc,1,build,0.20941,0.20886,183.8
+018-tag-field,rustc -O,1,build,1.18202,1.18019,191.9
+018-tag-field,tsc,1,build,0.90280,0.90170,225.8
+018-tag-field,edit: sugu run,1,build,0.00569,0.00561,5.6
+018-tag-field,edit: rustc and run,1,build,0.10612,0.10440,138.8
+020-scarf-window,sugu run,1,smallest,0.00695,0.00684,6.6
+020-scarf-window,sugu run,1,largest,0.01012,0.01003,6.5
+020-scarf-window,Sugu native,1,smallest,0.00052,0.00044,1.4
+020-scarf-window,Sugu native,1,largest,0.00120,0.00113,1.6
+020-scarf-window,Rust,1,smallest,0.00066,0.00058,2.0
+020-scarf-window,Rust,1,largest,0.00186,0.00179,3.4
+020-scarf-window,TypeScript,1,smallest,0.05881,0.05857,74.5
+020-scarf-window,TypeScript,1,largest,0.06143,0.06110,77.3
+020-scarf-window,Python,1,smallest,0.01362,0.01354,10.5
+020-scarf-window,Python,1,largest,0.01649,0.01641,11.1
+020-scarf-window,sugu check,1,build,0.00565,0.00550,5.5
+020-scarf-window,"sugu run, first answer",1,build,0.00651,0.00644,6.4
+020-scarf-window,sugu build,1,build,1.93687,1.93496,76.7
+020-scarf-window,rustc,1,build,0.17078,0.17031,173.6
+020-scarf-window,rustc -O,1,build,0.73997,0.73902,177.4
+020-scarf-window,tsc,1,build,0.86807,0.86668,219.3
+020-scarf-window,edit: sugu run,1,build,0.00659,0.00645,6.5
+020-scarf-window,edit: rustc and run,1,build,0.08788,0.08654,129.1

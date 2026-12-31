@@ -337,7 +337,7 @@ def session(task, lang, args, purse, files, request, exists):
                 else:
                     command = str(block["input"].get("command", ""))
                     # A command ends with the agent's time, so nothing is written after it.
-                    status, out, err = shell(work, lang, args.version, command, max(0.1, min(COMMAND_SECONDS, clock.left())))
+                    status, out, err = shell(work, lang, args.version, command, max(0, min(COMMAND_SECONDS, clock.left())))
                     text = out + err
                     if len(text) > SHOWN:
                         text = text[: SHOWN // 2] + "\n[left out]\n" + text[-SHOWN // 2 :]

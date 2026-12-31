@@ -8,10 +8,13 @@ everything we gave it. Two rounds in Sugu, Rust, TypeScript and Python cost $1.5
   middle, unevenly, and 22 of the 25 finished builds were complete.
 - **[Round two](#round-two)** ran one task in all four languages before the next. A large change and a
   large repair were solved in every language, and nothing that worked before was broken.
+- **[The programs themselves](#speed-memory-and-compile-time)** were measured as well. After an edit,
+  `sugu run` answers in 6 ms, and Rust needs 91 ms. Finished programs are about as fast as Rust's
+  on small inputs, and slower on a large one.
 
-**This is no evidence for or against a language.** The tasks are public, and round two has one run for
-each task and language. It did give one lead: Sugu may need a
-[priority queue](#a-lead-for-sugus-library).
+**This is no evidence that agents build better software in one language.** The tasks are public, and
+round two has one run for each task and language. It did give a
+[lead for Sugu's library](#a-lead-for-sugus-library).
 
 ## Round one
 
@@ -87,16 +90,59 @@ of them are fast enough. Rust and Python have one in their library. TypeScript h
 its agents wrote one. In Sugu, one of three agents wrote a heap and passed. The other two walk through
 every waiting job for each free printer, and were stopped.
 
-That doesn't isolate the cause, because TypeScript managed without library support. The next step is
-a priority queue as an ordinary module in a real script, before anyone designs an interface for it.
+That doesn't isolate the cause, because TypeScript managed without library support. GPT-6.3 Astra then
+tried a heap as an ordinary module in a real script, which spreads our test groups over four CI
+runners. A plain search was as fast there and a third of the length. So the library gets no priority
+queue until a real program picks from thousands of items again and again
+([#307](https://github.com/mia-cx/sugu/issues/307)).
+
+## Speed, memory and compile time
+
+These programs are correct and exist already, so measuring them cost nothing. Four tasks have a
+complete program in every language. All ran on one core of an AMD Ryzen 9 7950X, in the same
+sandbox, with the same inputs, and every output was checked. Each number is a geometric mean over
+the four tasks. Behind it is the median of seven runs, or five for building, after one to warm up.
+
+| Running, with the start of the program | Smallest input | Largest input | Memory, largest |
+| --- | ---: | ---: | ---: |
+| `sugu run`, for development | 6 ms | 17 ms | 10 MiB |
+| Sugu, native | 1 ms | 2 ms | 3 MiB |
+| Rust, optimized | 1 ms | 2 ms | 5 MiB |
+| TypeScript on Node | 61 ms | 81 ms | 87 MiB |
+| Python | 15 ms | 27 ms | 16 MiB |
+
+| From an edit to the answer on the smallest input | |
+| --- | ---: |
+| `sugu run` | 6 ms |
+| `rustc`, not optimized but incremental, then running it | 91 ms |
+
+| From a clean start | |
+| --- | ---: |
+| `sugu run`, with its first answer | 5 ms |
+| `rustc`, not optimized, building only | 177 ms |
+| `rustc -O`, building only | 838 ms |
+| `sugu build`, building only | 1,590 ms |
+| `tsc`, checking only | 885 ms |
+
+- **After an edit, the answer is there about 16 times sooner than with Rust.** The edit adds a function to the
+  main file, and both languages reuse what they can. Node and Python need no build at all, so there the
+  first table has the time.
+- **Native Sugu is about as fast as Rust on small inputs.** On the one large input among these tasks,
+  2.4 MB of JSON in `015-tote-origin`, Sugu takes 67 ms and Rust 40 ms.
+- **`sugu run` is slow on that input.** It takes 349 ms, and Python 107 ms. In the other three tasks it
+  takes about 10 ms or less.
+- **`sugu build` takes twice as long as `rustc -O`,** because it hands C to a C compiler. That only matters
+  for a release.
+
+`008-print-room` has a large input too, but no complete Python program.
+`python3 eval/measure.py FILE...` repeats this. [Every median](build-pilot/speed.csv).
 
 ## What comes next
 
-1. **Measure speed, memory and compile time** on the programs we already have, without paying again.
-2. **Write down the assumptions for a full run:** the mix of tasks, how precise it must be, and what
+1. **Write down the assumptions for a full run:** the mix of tasks, how precise it must be, and what
    it may cost. Neither round measured how much tasks differ from one another, so there is no honest
    price yet.
-3. **Compare what a complete result and a later change cost.** With this model, completeness won't
+2. **Compare what a complete result and a later change cost.** With this model, completeness won't
    separate the languages.
 
 The blind set stays closed until then.
