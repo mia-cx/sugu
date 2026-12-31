@@ -77,10 +77,8 @@ fn resolve(link: Link) -> String {
     if file == "" {
         return link.source + fragment
     }
-    if let Some(folder) = path#parent(link.source) {
-        file = path#join(folder, file)
-    }
-    return path#normalize(file) + fragment
+    let folder = path#parent(link.source) ?? "."
+    return path#normalize(path#join(folder, file)) + fragment
 }
 
 fn main() -> Result<Int, String> {

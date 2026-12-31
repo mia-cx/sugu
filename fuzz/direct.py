@@ -243,6 +243,8 @@ class Writer:
             return taken
         if self.random.random() < 0.15 and (passed := self.passed(scope, ty)):
             return passed
+        if self.random.random() < 0.1 and (replaced := self.replaced(scope, ty)):
+            return replaced
         if self.nested < 3 and self.random.random() < 0.15 and (found := self.found(scope, ty)):
             return found
         if ty not in KINDS:
@@ -307,6 +309,15 @@ class Writer:
         place = None if self.single(wanted) or wanted not in self.cases else self.pick(scope, lambda has: has == wanted)
         return f"(try {place[0]})" if place else None
 
+    def replaced(self, scope, ty):
+        """An option with another value for `None`, which only then prints or moves."""
+        if self.nested > 2 or f"Option<{ty}>" not in self.cases:
+            return None
+        self.nested += 1
+        found = self.result(scope, f"Option<{ty}>")
+        self.nested -= 1
+        return f"({found} ?? {self.value(scope, ty)})" if found else None
+
     def turned(self, scope, ty, jump=False):
         """`try` on a call that fails in any way, with an explicit way out."""
         kinds = [has for has in self.cases if has == f"Option<{ty}>" or has.startswith(f"Result<{ty}, ")]
@@ -322,6 +333,8 @@ class Writer:
             if jump:
                 return f"(try {call} else {self.random.choice(['break', 'continue'])})"
             name, error = "", self.cases[self.returns][1][1]
+            if self.random.random() < 0.3:
+                return f"(try {call} else return {self.fresh(scope, self.returns)})"
             if kind.startswith("Result<") and self.random.random() < 0.6:
                 self.names += 1
                 name = f"r{self.names}"

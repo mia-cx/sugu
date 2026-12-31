@@ -1,0 +1,91 @@
+move struct Job {
+    names: Array<String>
+}
+
+fn say(text: String, value: Option<Int>) -> Option<Int> {
+    print(text)
+    return value
+}
+
+fn number(text: String) -> Int {
+    print(text)
+    return 9
+}
+
+fn half(n: Int) -> Result<Int, String> {
+    if n % 2 == 1 {
+        return Err("odd " + String#fromInt(n))
+    }
+    return Ok(n / 2)
+}
+
+fn job(n: Int) -> Option<Job> {
+    if n == 0 {
+        return None
+    }
+    return Some(Job(names: ["job " + String#fromInt(n)]))
+}
+
+/// Each way to leave with a value of its own, with owners alive on the way.
+fn describe(n: Int) -> String {
+    let before = ["kept " + String#fromInt(n)]
+    let found = try job(n) else return "none, " + before[0]
+    let part = try half(n) else e => return e + ", " + found.names[0]
+    return String#join(&found.names, "") + " " + String#fromInt(part)
+}
+
+fn quiet(n: Int) {
+    let found = try job(n) else return
+    print("quiet", found.names[0])
+}
+
+/// A `return` alone, right before a block and a range.
+fn bare(active: Option<Bool>, start: Option<Int>) {
+    while try active else return {
+        print("while")
+        break
+    }
+    if try active else return {
+        print("if")
+    }
+    for i in try start else return..2 {
+        print("for", i)
+    }
+    print("end")
+}
+
+fn owned(n: Int) -> Result<Array<String>, String> {
+    let other = Job(names: ["other"])
+    let seen: Map<String, String> = Map()
+    seen["1"] = "?"
+    let found = job(n) ?? move other
+    let more = ["x" + String#fromInt(n)]
+    Array#push(&mut more, found.names[0] + (Map#get(&seen, String#fromInt(n)) ?? "!"))
+    return Ok(move more)
+}
+
+fn main() {
+    // The right side runs only for `None`, from left to right.
+    print(say("a", Some(1)) ?? number("never"))
+    print(say("b", None) ?? say("c", None) ?? number("d"))
+    print((say("e", None) ?? 1) + 1, say("f", None) ?? 1 + 1)
+    let none: Option<Bool> = None
+    print(none ?? 1 < 2, (none ?? false) or true)
+    for n in 0..4 {
+        print(describe(n))
+        quiet(n)
+    }
+    for n in 0..2 {
+        match owned(n) {
+            Ok(texts) => print(String#join(&texts, " "))
+            Err(e) => print(e)
+        }
+    }
+    bare(None, Some(0))
+    bare(Some(true), None)
+    bare(Some(true), Some(1))
+    let text: Option<String> = Some("")
+    print("[" + (text ?? "empty") + "]")
+    let nested: Option<Option<Int>> = Some(None)
+    print((nested ?? Some(1)) ?? 2)
+}

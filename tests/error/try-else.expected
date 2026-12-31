@@ -1,6 +1,6 @@
 status 1
 --- stderr
-{program}:10:30: error: `None` has no reason to name. Write `else Err(...)` or `else None`
+{program}:10:30: error: `None` has no reason to name. Leave the name out
 {program}:15:32: error: expected Option<Int>, but `Err` constructs a Result
 {program}:20:41: error: Err expects String, found Int
 {program}:25:13: error: `try` would return an error of type String, but `otherError` expects Int. Say what to return instead, as in `try f() else e => Err(...)`

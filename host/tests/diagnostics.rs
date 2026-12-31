@@ -407,7 +407,7 @@ fn every_code_names_the_mistake_it_describes() {
             Code::RecursiveStruct,
             "struct Node { next: Node }\nfn main() {}",
         ),
-        (Code::UnexpectedCharacter, "fn main() { print(1 ? 2) }"),
+        (Code::UnexpectedCharacter, "fn main() { print(1 @ 2) }"),
         (Code::UnexpectedToken, "fn main( { }"),
         (
             Code::MissingCase,
@@ -449,6 +449,7 @@ fn every_code_names_the_mistake_it_describes() {
             "fn main() { let s = \"abc\"\nprint(s[0]) }",
         ),
         (Code::WordOperator, "fn main() { print(!true) }"),
+        (Code::WordOperator, "fn main() { print(1 ? 2) }"),
         (Code::Semicolon, "fn main() { print(1); print(2) }"),
         (Code::MisplacedElse, "fn main() {\nif true { }\nelse { }\n}"),
         (Code::ChainedComparison, "fn main() { print(1 < 2 < 3) }"),
@@ -807,4 +808,49 @@ fn an_unknown_import_or_a_missing_main_stops_nothing_else() {
         codes,
         ["unknown-module", "missing-main", "unknown-variable"]
     );
+}
+
+#[test]
+fn another_value_only_replaces_a_missing_one() {
+    for (body, code, hint) in [
+        ("print(result() ?? 1)", "type-mismatch", "drop the error"),
+        ("print(3 ?? 1)", "type-mismatch", "expects an Option"),
+        (
+            "print(option() ?? \"a\")",
+            "type-mismatch",
+            "expects Int, found String",
+        ),
+        (
+            "print(try option() else 0)",
+            "misplaced-else",
+            "`option ?? value`",
+        ),
+        (
+            "print(try option() else e => return)",
+            "type-mismatch",
+            "Leave the name out",
+        ),
+        (
+            "print(try option() else return 0)",
+            "return-value",
+            "returns no value",
+        ),
+        (
+            "let xs = [1]\nlet ys = none() ?? move xs\nprint(Array#len(&xs))",
+            "moved-value",
+            "may have been moved",
+        ),
+        (
+            "let ys = none()\nlet zs = ys ?? []",
+            "move-required",
+            "`move ys`",
+        ),
+    ] {
+        let source = format!(
+            "fn result() -> Result<Int, String> {{ return Ok(1) }}\nfn option() -> Option<Int> {{ return None }}\nfn none() -> Option<Array<Int>> {{ return None }}\nfn main() {{\n{body}\n}}\n"
+        );
+        let (status, json) = check_json_with("fallback", &[("main.sg", source.as_bytes())], &[]);
+        assert_eq!(status, Some(1), "{body}");
+        assert!(json.contains(code) && json.contains(hint), "{body}: {json}");
+    }
 }

@@ -20,6 +20,8 @@ An expression is a tuple that starts with its kind:
                                      value. Results, options and enums share this form.
     ("try", expression)
     ("leap", expression, word)       `try` with `else break` or `else continue`
+    ("leave", expression, name, result)  `else return`, with optional error name and return value
+    ("fallback", option, expression)     `??`
     ("call", function, [(parameter, mode, expression or place)], named)
     ("move", name)
     ("list", type, [expression])
@@ -149,8 +151,7 @@ class Writer:
         self.held = frozenset()
         # The arrays that loops run over. Mostly, nothing else changes them.
         self.looped = frozenset()
-        # What `try` can pass on in the function being written.
-        self.fails = None
+        self.returns = None
         # How many loops are around the statement being written.
         self.inside = 0
         self.names = 0
@@ -294,6 +295,21 @@ class Writer:
         payload = payloads(ty)[which]
         return "wrap", sides(ty)[which], ty, payload and make(payload)
 
+    def leave(self, scope, ty, value, depth):
+        """Only the failure path can see the error or move values into the return."""
+        inner, before = dict(scope), set(self.gone)
+        name = None
+        if ty in RESULTS and self.random.random() < 0.6:
+            name = self.new_name(inner, failure(ty))
+        elif ty in OPTIONS and self.random.random() < 0.02:
+            name = "reason"  # None has nothing to name.
+        returns = self.returns
+        if self.random.random() < 0.03:
+            returns = self.random.choice([None, "Int", "String"])
+        result = returns and self.expression(inner, returns, depth)
+        self.gone = before
+        return "leave", value, name, result
+
     def literal(self):
         return "text", "".join(self.random.choices(CHARACTERS, k=self.random.choice([0, 1, 1, 2, 3, 5])))
 
@@ -351,15 +367,23 @@ class Writer:
     def expression(self, scope, ty, depth):
         random, chance = self.random, self.random.random()
         # Now and then what this function can't pass on, or `try` where nothing can be.
-        fails = self.fails if random.random() < 0.995 else random.choice(["None", "String", "Label"])
+        fails = failure(self.returns) if random.random() < 0.995 else random.choice(["None", "String", "Label"])
         wanted = f"Option<{ty}>" if fails == "None" else f"Result<{ty}, {fails}>"
         if depth > 0 and wanted in SUMS and random.random() < 0.4:
             if attempted := self.attempted(scope, wanted, depth - 1):
                 return "try", attempted
-        if depth > 0 and random.random() < (0.12 if self.inside else 0.001):
-            # In a loop, any failure can skip the round, whatever this function returns.
+        if depth > 0 and random.random() < 0.16:
+            option = f"Option<{ty}>"
+            if random.random() < 0.04:
+                option = f"Result<{ty}, String>"
+            if option in SUMS and (left := self.attempted(scope, option, depth - 1)):
+                other = ty if random.random() < 0.97 else random.choice(["Int", "String"])
+                return "fallback", left, self.expression(scope, other, depth - 1)
+        if depth > 0 and random.random() < (0.24 if self.inside else 0.12):
             wanted = [whole for whole in [*OPTIONS, *RESULTS] if payloads(whole)[0] == ty]
-            if wanted and (attempted := self.attempted(scope, random.choice(wanted), depth - 1)):
+            if wanted and (attempted := self.attempted(scope, whole := random.choice(wanted), depth - 1)):
+                if random.random() < (0.5 if self.inside else 0.99):
+                    return self.leave(scope, whole, attempted, depth - 1)
                 return "leap", attempted, random.choice(["break", "continue"])
         fitting = [name for name, function in self.functions.items() if function["returns"] == ty]
         if depth > 0 and fitting and chance < 0.38:
@@ -661,10 +685,12 @@ class Writer:
             name = random.choice(list(self.functions))
             if call := self.call(scope, name, 2):
                 ty = self.functions[name]["returns"]
+                if (ty in OPTIONS or ty in RESULTS) and random.random() < 0.2:
+                    return "call", self.leave(scope, ty, call, 1)
                 if ty in SUMS and ty not in ENUMS and self.inside and random.random() < 0.3:
                     return "call", ("leap", call, random.choice(["break", "continue"]))
                 if ty in SUMS and random.random() < (0.95 if ty in RESULTS else 0.5):
-                    if failure(ty) == self.fails and (ty not in ENUMS or random.random() < 0.01):
+                    if failure(ty) == failure(self.returns) and (ty not in ENUMS or random.random() < 0.01):
                         if payloads(ty)[0] is None and random.random() < 0.05:
                             # There is nothing to keep.
                             return "let", self.new_name(scope, "Int"), ("try", call), "Int"
@@ -685,7 +711,7 @@ class Writer:
                       for n in range(random.randint(1, 3))}
         self.gone = set()
         scope, returns = dict(parameters), random.choice(SUMS if random.random() < 0.4 else TYPES)
-        self.fails = failure(returns)
+        self.returns = returns
         body = [self.statement(scope, returns) for _ in range(random.randint(1, 3))]
         result = self.expression(scope, returns, 1)
         self.functions[f"f{len(self.functions)}"] = {
@@ -745,18 +771,22 @@ class Writer:
             call = "call", name, [("p0", "", ("math", n, ("int", random.randrange(9)), "+")), ("p1", "&mut ", ("p1",)),
                                   ("p2", "", tile)], False
             got = payloads(ty)[0]
+            attempt = "try", call
+            if random.random() < 0.35:
+                # Leave a trace of which call failed, even when both return the same error type.
+                message = "plus", ("text", name), ("place", ("reason",))
+                attempt = "leave", call, "reason", ("wrap", "Err", returns, message)
             chance = random.random()
             if chance < 0.15 or got is None:
-                body.append(("call", ("try", call)))
+                body.append(("call", attempt))
             elif chance < 0.35 and "p2" in scope and got == "Int":
                 # The tile was already handed over when `try` leaves the function.
                 del scope["p2"]
                 body.append(("let", made := self.new_name(scope, "Array<Tile>"), ("list", "Array<Tile>", [
-                    ("move", "p2"), ("struct", "Tile", [("n", ("try", call)), ("spot", self.fresh("Point"))])]), "Array<Tile>"))
+                    ("move", "p2"), ("struct", "Tile", [("n", attempt), ("spot", self.fresh("Point"))])]), "Array<Tile>"))
             else:
-                body.append(("let", self.new_name(scope, got), ("try", call), got))
+                body.append(("let", self.new_name(scope, got), attempt, got))
             body.append(note(self.literal()))
-        self.gone, self.fails = set(), "String"
         owner = next((name for name, (ty, _) in scope.items() if ty == success), None)
         value = None if success is None else self.fresh(success) if not owner else ("move", owner) if success in MOVE_ONLY else ("place", (owner,))
         self.functions[f"f{len(self.functions)}"] = {"parameters": parameters, "returns": returns, "body": body,
@@ -869,7 +899,7 @@ class Writer:
         return "struct", ty, [(field, self.fresh(inner)) for field, inner in STRUCTS[ty]]
 
     def main(self):
-        self.gone, self.fails = set(), None
+        self.gone, self.returns = set(), None
         scope = {f"m{n}": (ty, "") for n, ty in enumerate(["Int", "String", *STRUCTS, *ARRAYS, *MAPS, *SUMS])}
         body = [("let", name, self.fresh(ty), ty) for name, (ty, _) in scope.items()]
         # Maps start empty, so they get a few entries, some at the same key.
@@ -929,7 +959,10 @@ def shown(name, ty, level=0):
     return lines
 
 
-def written(e):
+def written(e, whole=False):
+    """A whole expression can end in `else return` or a chain of `??` without parentheses."""
+    if not whole and e[0] in ("try", "leap", "leave", "fallback"):
+        return f"({written(e, whole=True)})"
     match e:
         case ("int" | "float"), n:
             return str(n)
@@ -942,9 +975,15 @@ def written(e):
             which = f"{ty}#{which}" if ty in ENUMS else which
             return f"{which}({written(value)})" if value else which + "()" * (which == "Ok")
         case "try", value:
-            return f"(try {written(value)})"
+            return f"try {written(value)}"
         case "leap", value, word:
-            return f"(try {written(value)} else {word})"
+            return f"try {written(value)} else {word}"
+        case "leave", value, name, result:
+            bind = f"{name} => " if name else ""
+            tail = f" {written(result)}" if result else ""
+            return f"try {written(value)} else {bind}return{tail}"
+        case "fallback", left, right:
+            return f"{written(left)} ?? {written(right, whole=True)}"
         case "plus", left, right:
             return f"({written(left)} + {written(right)})"
         case "minus", value, n:
@@ -1016,12 +1055,8 @@ def line(statement):
             return "\n".join([*lines, "}"])
         case "assign", place, value:
             return f"{'.'.join(place)} = {written(value)}"
-        case "call", ("try", call):
-            return f"try {written(call)}"
-        case "call", ("leap", call, word):
-            return f"try {written(call)} else {word}"
         case "call", call:
-            return written(call)
+            return written(call, whole=True)
         case "return", value:
             return f"return {written(value)}"
         case ("break" | "continue") as word,:
@@ -1033,7 +1068,8 @@ def line(statement):
         case "each", name, mode, array, body:
             return "\n".join([f"for {name} in {mode}{text_of(array)} {{", *map(line, body), "}"])
         case "for", counter, start, end, body:
-            return "\n".join([f"for {counter} in {written(start)}..{written(end)} {{", *map(line, body), "}"])
+            bounds = f"{written(start, whole=True)}..{written(end, whole=True)}"
+            return "\n".join([f"for {counter} in {bounds} {{", *map(line, body), "}"])
         case "while", counter, times, first, test, body:
             tests = [f"{counter} < {times}", written(test)]
             tests = " and ".join(tests if first else tests[::-1])
@@ -1075,7 +1111,7 @@ class Rules:
         self.functions = functions
 
     def function(self, parameters, body, returns=None):
-        self.fails = failure(returns)
+        self.returns = returns
         # For each variable its type and mode, and in `moved` where it was moved, if
         # any path to this point did that.
         self.types = {name: ty for name, (ty, _) in parameters.items()}
@@ -1141,15 +1177,18 @@ class Rules:
                 if value:
                     self.value(value, reserved)
                 return ty
-            case "try", value:
-                got = self.attempt(value, reserved)
+            case ("try" | "leap" | "leave"), *_:
+                got = self.attempt(e, reserved)
                 # `Nothing` can't be used, only a statement of its own can stand here.
                 self.need(got is not None)
                 return got
-            case "leap", value, word:
-                got = self.leap(value, word, reserved)
-                self.need(got is not None)
-                return got
+            case "fallback", left, right:
+                ty = self.value(left, reserved)
+                self.need(ty in OPTIONS)
+                # Moves on either side can reach the next statement.
+                other = self.value(right, reserved)
+                self.need(other == payloads(ty)[0])
+                return other
             case "plus", left, right:
                 self.need(self.value(left, reserved) == "String")
                 self.need(self.value(right, reserved) == "String")
@@ -1268,18 +1307,27 @@ class Rules:
             self.moved.pop(name, None)
         return ends
 
-    def attempt(self, value, reserved):
+    def attempt(self, e, reserved):
         """What `try` gives, which is None for `Nothing`."""
-        ty = self.value(value, reserved)
-        self.need(ty not in ENUMS and failure(ty) == self.fails)
-        return payloads(ty)[0]
-
-    def leap(self, value, word, reserved):
-        """The same for `try` with `else break` or `else continue`."""
-        ty = self.value(value, reserved)
+        ty = self.value(e[1], reserved)
         self.need(ty in OPTIONS or ty in RESULTS)
-        self.need(not self.testing)
-        self.jump(word)
+        match e:
+            case "try", _:
+                self.need(failure(ty) == failure(self.returns))
+            case "leap", _, word:
+                self.need(not self.testing)
+                self.jump(word)
+            case "leave", _, name, result:
+                # The success path keeps anything moved into the return value.
+                before = dict(self.moved)
+                if name:
+                    self.need(ty in RESULTS and name not in self.types)
+                    self.types[name] = failure(ty)
+                self.need((result is None) == (self.returns is None))
+                if result:
+                    self.need(self.value(result, reserved) == self.returns)
+                self.types.pop(name, None)
+                self.moved = before
         return payloads(ty)[0]
 
     def jump(self, word):
@@ -1297,10 +1345,8 @@ class Rules:
             case "print" | "printError", values:
                 for value in values:
                     self.need(printable(self.value(value)))
-            case "call", ("try", call):
-                self.need(self.attempt(call, ()) not in RESULTS)
-            case "call", ("leap", call, word):
-                self.need(self.leap(call, word, ()) not in RESULTS)
+            case "call", (("try" | "leap" | "leave"), *_) as attempt:
+                self.need(self.attempt(attempt, ()) not in RESULTS)
             case "call", call:
                 self.need(self.value(call) not in RESULTS)
             case "sort", place, by, down:
@@ -1440,7 +1486,7 @@ class Left(Exception):
 
 
 class Failed(Exception):
-    """`try` found this result or option, which the function now returns."""
+    """A failed `try` made the function return this value."""
 
 
 class TooLong(Exception):
@@ -1522,6 +1568,15 @@ class Machine:
                 if which in ("Err", "None"):
                     raise Left(word)
                 return payload
+            case "leave", value, name, result:
+                (which, payload), = self.value(value, scope).items()
+                if which in ("Err", "None"):
+                    inner = scope | {name: ([payload], 0)} if name else scope
+                    raise Failed(result and self.value(result, inner))
+                return payload
+            case "fallback", left, right:
+                (which, payload), = self.value(left, scope).items()
+                return payload if which == "Some" else self.value(right, scope)
             case "plus", left, right:
                 return self.short(self.value(left, scope) + self.value(right, scope))
             case "minus", value, n:
@@ -1767,6 +1822,9 @@ def attack(random, sugu, failure):
         machine, end = Machine(writer.functions), b""
         try:
             machine.run(main, {})
+        except Failed as early:
+            # `else return` in main ends the program normally.
+            assert early.args == (None,)
         except Panic as panic:
             end = f"panic: {panic}\n".encode()
         except TooLong:

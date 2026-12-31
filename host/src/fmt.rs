@@ -636,12 +636,13 @@ fn operators(nodes: &[Node]) -> impl Iterator<Item = (usize, u8)> {
             return None;
         };
         let strength = match tok {
-            Tok::Or => 0,
-            Tok::And => 1,
-            Tok::EqEq | Tok::NotEq | Tok::Lt | Tok::Le | Tok::Gt | Tok::Ge => 2,
-            Tok::Plus => 3,
-            Tok::Minus if at > 0 && ends_operand(&nodes[at - 1]) => 3,
-            Tok::Star | Tok::Slash | Tok::Percent => 4,
+            Tok::Fallback => 0,
+            Tok::Or => 1,
+            Tok::And => 2,
+            Tok::EqEq | Tok::NotEq | Tok::Lt | Tok::Le | Tok::Gt | Tok::Ge => 3,
+            Tok::Plus => 4,
+            Tok::Minus if at > 0 && ends_operand(&nodes[at - 1]) => 4,
+            Tok::Star | Tok::Slash | Tok::Percent => 5,
             _ => return None,
         };
         Some((at, strength))

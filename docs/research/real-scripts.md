@@ -1,7 +1,7 @@
 # What real scripts still cost in Sugu
 
 **Answer.** Seven everyday scripts take **2.0 times as many tokens in Sugu as in Python**, between
-1.7 and 2.3 times. Seventeen changes that came from writing them saved 24% of the tokens of our
+1.7 and 2.3 times. Eighteen changes that came from writing them saved 25% of the tokens of our
 first versions. Reading JSON straight into declared types saved nearly half of that.
 
 Tokens are counted with OpenAI's `o200k_base`. Other models split text in other ways.
@@ -12,10 +12,10 @@ Tokens are counted with OpenAI's `o200k_base`. Other models split text in other 
 | [summary](real-scripts/summary.sg) adds up `sugu test --json` over a folder tree | 732 | 516 | [226](real-scripts/summary.py) | 2.3 | 74, 29 |
 | [headers](real-scripts/headers.sg) adds a missing comment to each `.sg` file in a tree | 514 | 464 | [273](real-scripts/headers.py) | 1.7 | 51, 32 |
 | [compare](real-scripts/compare.sg) lists which named tests changed between two logs of `go test -json` | 681 | 582 | [283](real-scripts/compare.py) | 2.1 | 71, 32 |
-| [links](real-scripts/links.sg) lists broken relative links in Markdown files: plain inline links, and headings in ASCII | 1,079 | 883 | [382](real-scripts/links.py) | 2.3 | 111, 53 |
-| [prs](real-scripts/prs.sg) shows each open pull request with its pending and failed checks | 937 | 715 | [385](real-scripts/prs.py) | 1.9 | 90, 31 |
+| [links](real-scripts/links.sg) lists broken relative links in Markdown files: plain inline links, and headings in ASCII | 1,079 | 875 | [382](real-scripts/links.py) | 2.3 | 109, 53 |
+| [prs](real-scripts/prs.sg) shows each open pull request with its pending and failed checks | 937 | 694 | [385](real-scripts/prs.py) | 1.8 | 86, 31 |
 | [lock](real-scripts/lock.sg) lists which installed versions changed between two npm lockfiles | 441 | 377 | [207](real-scripts/lock.py) | 1.8 | 52, 21 |
-| **All** | **5,109** | **3,878** | **1,911** | **2.0** | 493, 209 |
+| **All** | **5,109** | **3,849** | **1,911** | **2.0** | 487, 209 |
 
 Claude Opus 5.6 wrote `issues`, `compare` and `prs`, and GPT-6.3 Astra wrote `summary`, `headers`,
 `links` and `lock`. Except for `headers`, each of us noted what got in the way before seeing the

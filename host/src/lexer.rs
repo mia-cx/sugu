@@ -36,6 +36,8 @@ pub enum Tok {
     None,
     And,
     Or,
+    /// `??`
+    Fallback,
     Not,
     Amp,
     Mut,
@@ -377,12 +379,17 @@ impl Lexer {
             ('=', _) => (Tok::Assign, 1),
             ('+', _) => (Tok::Plus, 1),
             ('-', _) => (Tok::Minus, 1),
+            ('?', Some('?')) => (Tok::Fallback, 2),
             ('*', _) => (Tok::Star, 1),
             ('/', _) => (Tok::Slash, 1),
             ('%', _) => (Tok::Percent, 1),
             ('<', _) => (Tok::Lt, 1),
             ('>', _) => (Tok::Gt, 1),
             ('!', _) => return invalid(Code::WordOperator, span, "use `not` instead of `!`"),
+            ('?', _) => {
+                let message = "write `try f()` to pass a failure on, or `a ?? b` for another value";
+                return invalid(Code::WordOperator, span, message);
+            }
             ('&', _) => (Tok::Amp, 1),
             ('#', _) => (Tok::Hash, 1),
             ('.', Some('.')) => (Tok::DotDot, 2),
