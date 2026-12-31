@@ -6,5 +6,5 @@ status 1
 {program}:19:7: error: `*=` changes an Int or a Float, found Bool
 {program}:23:7: error: `xs` is a read-only parameter
 {program}:28:8: error: `+=` changes an Int, a Float or a String, found Array<Int>. Add an element with `Array#push`
-{program}:33:9: error: `x` is read-only, because its loop runs over an array with `&`
+{program}:33:9: error: `x` is read-only. Loop with `&mut` to change elements
 {program}:38:5: error: unknown variable `y`

@@ -532,7 +532,12 @@ impl Parser {
         };
         self.expect(Tok::In, "`in`")?;
         let mode = self.mode();
-        if second.is_some() && mode != Mode::Read {
+        let value = self.expr()?;
+        // The checker knows whether a name on its own is a borrowed parameter.
+        let bare = mode == Mode::Value
+            && matches!(value.kind, ExprKind::Var(..))
+            && *self.peek() == Tok::LBrace;
+        if second.is_some() && mode != Mode::Read && !bare {
             let code = if mode == Mode::Mut {
                 Code::ReadOnly
             } else {
@@ -540,8 +545,7 @@ impl Parser {
             };
             return Err(self.error(code, "use `for key, value in &map` to read entries"));
         }
-        let value = self.expr()?;
-        let over = if mode == Mode::Value {
+        let over = if mode == Mode::Value && !bare {
             let or = "`..`, as in `0..10`, or `&` before an array, as in `for x in &xs`";
             self.expect(Tok::DotDot, or)?;
             Over::Range(value, self.expr()?)

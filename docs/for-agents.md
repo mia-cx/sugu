@@ -6,7 +6,7 @@ In `main.sg`, `import cards` loads `cards.sg` beside it, and `cards#deal()` call
 ```sugu
 fn halfPrice(prices: &Array<Int>) -> Array<Int> {
     let sale: Array<Int> = []
-    for price in &prices {
+    for price in prices {
         Array#push(&mut sale, price / 2)
     }
     return move sale
@@ -47,8 +47,9 @@ test "round down" {
   with `move struct` or `move enum`.
   Move whole variables with `move xs` or `return move xs`. Reassign before
   reuse. Fresh values need no `move`. Take a field or element with `replace(&mut slot, next)`.
-- `x: &T` reads, `x: &mut T` can change the caller's value. Repeat `&` or `&mut`
-  when passing it on. Borrows can't be stored or returned. A mutable borrow is exclusive.
+- `x: &T` reads, `x: &mut T` can change the caller's value. Pass either parameter
+  straight to a reader, as in `Array#len(prices)`. Always write `&mut` for changes.
+  Borrows can't be stored or returned. A mutable borrow is exclusive.
 - Array indices start at zero. `xs[i]` panics outside `0..Array#len(&xs)`.
   `Array#append(&mut xs, &more)` copies items. `Array#remove(&mut xs, i)` returns the item. `Array#copy(&xs)` needs copyable items.
   `for x in &xs` reads, `for x in &mut xs` lets you change each item. Never resize while iterating.

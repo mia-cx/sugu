@@ -977,7 +977,7 @@ test "keep the last two" {
   type, the first element gives the type. `[move a, move b]` takes both owners.
   An empty `[]` needs a type from a typed `let`, assignment, parameter, field,
   return type, enclosing array element type or the actual value in `expect`.
-- Use `move xs`, `&xs` or `&mut xs` at a call. A function with a mutable borrow
+- For an array you own, use `move xs`, `&xs` or `&mut xs` at a call. A function with a mutable borrow
   can replace the whole array. `replace(&mut xs, [])` returns the old array.
 - The built-in functions need no import. An import named `Array` needs
   another name, as in `import Array as lists`. `Array#len(&xs)` gives the number
@@ -1062,8 +1062,8 @@ test "sort people by age, then add them up" {
 | `Map#keys(&map)` | A new array with the keys, in the order of the map | |
 | `Map#sortBy(&mut map, by: .key)`, or `.value` | Puts the entries of a [map](#sorting-a-map) in order | |
 
-- **`append`** takes the parameters `array` and `more`, and leaves `more` as it was. That one is
-  always lent with `&`, also a new array, as in `Array#append(&mut xs, &rest(line))`. Elements with a single owner can't be
+- **`append`** takes the parameters `array` and `more`, and leaves `more` as it was. You can
+  lend a new array, as in `Array#append(&mut xs, &rest(line))`. Elements with a single owner can't be
   copied, so take them out and push them one by one.
 - **Order.** Numbers go by value. Text goes by its bytes, so `"Z"` comes before `"a"`, and
   `"10"` before `"9"`. `min` and `max` use the same order.
@@ -2079,6 +2079,8 @@ use it at your keyboard.
   [loops over arrays](#loops-over-arrays).
 - `for key in &m` visits keys in the [map's current order](#order-and-cost).
   `for key, value in &m` visits each key with its value.
+- For a [borrowed parameter](#calls), `for x in xs` and `for key, value in m`
+  read the collection. Always write `&mut` to change array elements.
 - `break` leaves the innermost loop, and `continue` goes on with its next round. In a
   `for` loop the counter, element or key still moves on. Both release what the blocks they
   leave own. A variable that was moved on the way to a `break` counts as moved after the
@@ -2133,9 +2135,12 @@ in `String#join(&["a", "b"], "-")` or `Array#len(&text#split(line, ","))`, or a 
 `Array#len(&load().rows)`. It is evaluated in its
 turn, and released when the statement ends, also if a later argument fails with `try`.
 For a function of `Array` or `Map`, such an array or map stands first.
-A borrow lasts for one call. The function can
-pass it on with the same or less access. Reading a borrowed parameter of
-copyable type as a value makes a copy. A borrow itself cannot be stored or returned.
+A borrow lasts for one call. A function can pass a borrowed parameter straight
+to another reader. For `xs: &Array<Int>` or `xs: &mut Array<Int>`, both
+`Array#len(xs)` and `Array#len(&xs)` read the same array. Only the parameter
+itself can omit `&`. A field or element still needs it, as in `Array#len(&row.cells)`.
+Always write `&mut` to allow changes. Reading a borrowed parameter of copyable
+type as a value makes a copy. A borrow itself cannot be stored or returned.
 
 Each value argument keeps the value it had when evaluated. In
 `print(x, bump(&mut x), x)`, the first argument keeps the old value and the

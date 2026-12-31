@@ -2038,6 +2038,14 @@ impl<'a> FnLower<'a> {
         let writes = collection.mode == Mode::Mut;
         let start = self.reservations.len();
         let (mut place, ty, mut lent) = self.borrow_place(collection, start, out)?;
+        if collection.mode == Mode::Value
+            && let ExprKind::Var(name, _) = &collection.value.kind
+            && matches!(ty, Ty::Array(_) | Ty::Map(_))
+            && !self.borrowed_parameter(name)
+        {
+            let message = format!("write `&{name}` to read this collection in a loop");
+            return Err(error(Code::InvalidBorrow, collection.value.span, message));
+        }
         lent.push(start);
         // Every use of the element names the same one, also in `rows[0]`.
         for step in &mut place.path {
@@ -2779,7 +2787,7 @@ impl<'a> FnLower<'a> {
             Some(Loan::MapLoop) => format!("`{name}` is a read-only map value"),
             Some(Loan::Match) => format!("`{name}` is a read-only match binding"),
             Some(Loan::ArrayLoop) => {
-                format!("`{name}` is read-only, because its loop runs over an array with `&`")
+                format!("`{name}` is read-only. Loop with `&mut` to change elements")
             }
             None if named.place.root >= self.sig.modes.len() => {
                 format!("`{name}` is a read-only map key")
@@ -2844,6 +2852,29 @@ impl<'a> FnLower<'a> {
             ));
         }
         Ok(())
+    }
+
+    /// Only the parameter itself, never a field, element or name bound by a loop.
+    fn borrowed_parameter(&self, name: &str) -> bool {
+        self.sig
+            .params
+            .iter()
+            .zip(&self.sig.modes)
+            .any(|((param, _), mode)| name == param && *mode != Mode::Value)
+    }
+
+    fn check_argument(&self, arg: &Arg, expected: Mode, param: &str) -> LResult<()> {
+        if expected == Mode::Read
+            && arg.mode == Mode::Value
+            && let ExprKind::Var(name, _) = &arg.value.kind
+        {
+            if self.borrowed_parameter(name) {
+                return Ok(());
+            }
+            let message = format!("pass `{param}` with `&`, as in `&{name}`");
+            return Err(error(Code::ArgumentMode, arg.value.span, message));
+        }
+        Self::check_mode(arg, expected, param)
     }
 
     fn check_mode(arg: &Arg, expected: Mode, param: &str) -> LResult<()> {
@@ -3075,8 +3106,9 @@ impl<'a> FnLower<'a> {
                 }
             };
             let (param, param_ty) = &params[index];
-            Self::check_mode(arg, if fields { Mode::Value } else { modes[index] }, param)?;
-            let (operand, ty) = if arg.mode == Mode::Value {
+            let mode = if fields { Mode::Value } else { modes[index] };
+            self.check_argument(arg, mode, param)?;
+            let (operand, ty) = if mode == Mode::Value {
                 let (value, ty) =
                     self.value_before(&arg.value, position < last_write, Some(param_ty), out)?;
                 (Argument::Value(value), ty)
@@ -3381,7 +3413,7 @@ impl<'a> FnLower<'a> {
         }) else {
             return Err(error(Code::MissingArgument, span, "missing argument `map`"));
         };
-        Self::check_mode(arg, mode, "map")?;
+        self.check_argument(arg, mode, "map")?;
         match self.collection(args, arg, out)? {
             Ty::Map(types) => Ok(types),
             ty => {
@@ -3517,7 +3549,7 @@ impl<'a> FnLower<'a> {
                 "missing argument `array`",
             ));
         };
-        Self::check_mode(arg, mode, "array")?;
+        self.check_argument(arg, mode, "array")?;
         let ty = self.collection(args, arg, out)?;
         let Ty::Array(item) = &ty else {
             return Err(error(
