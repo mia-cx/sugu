@@ -449,7 +449,7 @@ pub struct Module {
 }
 
 /// A function's canonical identity, independent of aliases and declaration order.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Symbol {
     pub module: Rc<str>,
     pub name: Rc<str>,

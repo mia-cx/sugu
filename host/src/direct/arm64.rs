@@ -177,6 +177,7 @@ impl Code {
             Branch::Zero => 0x34000000,       // cbz w0
             Branch::Nonzero => 0x35000000,    // cbnz w0
             Branch::Nonzero64 => 0xb5000000,  // cbnz x0
+            Branch::Zero64 => 0xb4000000,     // cbz x0
         });
         at
     }
