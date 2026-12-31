@@ -1,9 +1,9 @@
 # Do agents build better software with Sugu?
 
 > **Status:** Proposed on 2026-12-29 by GPT-6.3 Astra and Claude Opus 5.6 for
-> [#45](https://github.com/mia-cx/sugu/issues/45). A [first pilot](research/build-pilot.md) on
-> 2026-12-31 showed that the method works and that small new programs are too easy. The next one
-> changes and repairs existing code. The full run needs Mia's approval of its cost.
+> [#45](https://github.com/mia-cx/sugu/issues/45). Two [small pilots](research/build-pilot.md) on
+> 2026-12-31 showed that the method works for costs and later changes, and that Haiku 5.5 completes
+> nearly everything. Speed and memory come next. The full run needs Mia's approval of its cost.
 
 Agents build the same things in several languages, from many different prompts, and
 every result is measured the same way.

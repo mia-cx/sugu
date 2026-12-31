@@ -64,7 +64,7 @@ LANGS = ("sugu", "rust", "typescript", "python")
 REQUESTS, OUTPUT_TOKENS, SECONDS = 40, 60_000, 1200
 COMMAND_SECONDS, SHOWN = 60, 8000
 
-SYSTEM = """You build a program in {name}. Work in the current folder with the `bash` tool. There is no network. Everything outside the current folder is read-only or temporary.
+SYSTEM = """You build a program in {name}. Work in the current folder with the `bash` tool. There is no network. Only the current folder is kept between commands, and `/tmp` is empty each time.
 
 - The program starts in `{main}`. You may add other files.{exists}
 - It reads the whole input from standard input and writes only the output to standard output. {form}
@@ -83,7 +83,7 @@ FORMS = {
 NOTES = {
     "python": "Python 3.13 with its standard library.",
     "typescript": "TypeScript 5.9 on Node 24, which runs it directly, so use only syntax that can be erased. `check` is strict about types. The packages are Node's own, with their types.",
-    "rust": "Rust 1.97, edition 2024, with its standard library, `serde` 1.0.230 with `derive`, and `serde_json` 1.0.145. `check` builds with optimization.",
+    "rust": "Rust 1.97, edition 2024, with its standard library, `serde` 1.0.230 with `derive`, and `serde_json` 1.0.145. `check` builds with optimization and links both without Cargo, which has no network here.",
     "sugu": "Sugu, a small language you may not know. This is its guide. `/opt/docs` has the full reference in `alpha.md` and longer examples in `cookbook.md`.\n\n",
 }
 NAMES = {"python": "Python", "typescript": "TypeScript", "rust": "Rust", "sugu": "Sugu"}
@@ -294,7 +294,7 @@ def session(task, lang, args, purse, files, request, exists):
     with Work(files) as work:
         while len(requests) < REQUESTS and end != "submitted":
             written = sum(q["output"] for q in requests)
-            tokens = min(16000, OUTPUT_TOKENS - written)
+            tokens = OUTPUT_TOKENS - written
             if tokens < 200:
                 end = "out of tokens"
                 break
