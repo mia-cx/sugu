@@ -65,6 +65,9 @@ python3 eval/report.py syntax               # length of the same code; counts to
 `pilot.py` and `scripts.py` need the compilers they compare as `sugu-COMMIT` in the folder that
 the link `sugu` points to. Build each with `cargo build --release` at that commit.
 
+`forecast.py` takes repeated runs of `compare.py` and decides, by the rules of
+[the plan](../docs/eval-plan.md#what-to-spend-next), whether a blind run is worth it.
+
 `measure.py` takes the finished programs of `compare.py` and measures their speed, memory and
 compile time, without a model.
 

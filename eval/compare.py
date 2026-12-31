@@ -10,7 +10,7 @@ the money covers all of it at the highest price seen so far.
 
     python3 eval/compare.py --self-test      # graders and toolchains; no API calls
     python3 eval/compare.py --show           # the prompts; no API calls
-    python3 eval/compare.py --max-dollars 1
+    python3 eval/compare.py --trials 2 --max-dollars 5
     python3 eval/compare.py --report FILE
 
 The tasks are public practice tasks, so this shows whether the method works, and what a full
@@ -54,14 +54,16 @@ sys.path.insert(0, str(EVAL / "practice"))
 import check as rules  # noqa: E402
 
 PRACTICE = EVAL / "practice"
-# The first pilot drew six of the tasks that start from nothing (docs/research/build-pilot.md).
-# These are one of them as a bridge, and a large change and a large repair drawn with this seed.
+# One task for each kind and size. The large ones are from the second pilot (docs/research/build-pilot.md).
+# The others were drawn with this seed, as docs/eval-plan.md says.
 SEED = 45
-TASKS = ["008-print-room", "017-foil-dies", "018-tag-field"]
+TASKS = ["007-bolt-credit", "015-tote-origin", "008-print-room", "011-rain-stamps", "016-chord-wrap", "017-foil-dies",
+         "003-spine-break", "013-errata-slips", "018-tag-field"]
 LANGS = ("sugu", "rust", "typescript", "python")
 
 # The same for every language, and again for the later change.
 REQUESTS, OUTPUT_TOKENS, SECONDS = 40, 60_000, 1200
+LONGEST_PROMPT = 1_000_000  # what the model accepts
 COMMAND_SECONDS, SHOWN = 60, 8000
 
 SYSTEM = """You build a program in {name}. Work in the current folder with the `bash` tool. There is no network. Only the current folder is kept between commands, and `/tmp` is empty each time.
@@ -187,10 +189,8 @@ class Purse:
     def reserve(self, body, written):
         """Waits while others may still give something back. Returns the sum and the seconds waited.
         `written` is what the model wrote so far, whose hidden thinking counts as input again."""
-        fresh, _, out = PRICES[body["model"]]
         # A token is at least one byte. The rest is for what the API adds.
-        tokens = min(len(json.dumps(body)) + written + 4000, 1_000_000)
-        most = (tokens * 1.25 * fresh + body["max_tokens"] * out) * dear(tokens) / 1e6
+        most = dearest_request(body["model"], len(json.dumps(body)) + written + 4000, body["max_tokens"])
         start = time.monotonic()
         with self.changed:
             self.changed.wait_for(lambda: most <= self.left or not self.held)
@@ -205,6 +205,13 @@ class Purse:
             self.left += reserved - cost
             self.held -= 1
             self.changed.notify_all()
+
+
+def dearest_request(model, prompt, answer):
+    """The most that a request can cost with prompts and answers of at most this many tokens."""
+    fresh, _, out = PRICES[model]
+    prompt = min(prompt, LONGEST_PROMPT)
+    return (prompt * 1.25 * fresh + answer * out) * dear(prompt) / 1e6
 
 
 def dear(tokens):
@@ -314,7 +321,7 @@ def session(task, lang, args, purse, files, request, exists):
             except Exception as error:
                 end = f"stopped: {error!r}"
                 break
-            requests.append(usage | {"stop": response["stop_reason"], "at": round(clock.used(), 1)})
+            requests.append(usage | {"model": response.get("model"), "stop": response["stop_reason"], "at": round(clock.used(), 1)})
             if late():
                 # What came too late is neither run nor handed in.
                 end = "out of time"
@@ -379,6 +386,32 @@ def attempt(task, lang, trial, args, purse):
         request = f"The program in the current folder was made for this request:\n\n<request>\n{task.brief}\n</request>\n\nChange it as follows. Everything that this doesn't mention stays as it is.\n\n<change>\n{task.followup}\n</change>"
         record["change"] = session(task, lang, args, purse, build["files"], request, True)
     return record
+
+
+def added(args, purse):
+    """Tokens that the way to the API adds to a request of the kind that agents send, and the cost of asking.
+    The mark in front keeps the prompts of the agents out of the cache."""
+    head = f"Probe {time.time_ns()}.\n" + system(Task(args.tasks.split(",")[0]), args.langs[0], args.version, False)
+    body = {"model": args.model, "system": [{"type": "text", "text": head, "cache_control": {"type": "ephemeral"}}],
+            "tools": TOOLS, "messages": [{"role": "user", "content": "Reply with ok."}]}
+    counted = common.api("messages/count_tokens", body)["input_tokens"]
+    _, usage = reply(body | {"max_tokens": 2000, "output_config": {"effort": args.effort}, "cache_control": {"type": "ephemeral"}}, purse, [], 0, Clock(300))
+    return {"counted": counted, "used": usage["input"] + usage["cache_write"] + usage["cache_read"], "cost": usage["cost"]}
+
+
+def setup(args, purse):
+    """Everything that a run depends on, to repeat it or to explain a difference."""
+    digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+    git = lambda *words: subprocess.run(["git", *words], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
+    with Work({}) as work:
+        version = lambda command: sandbox(work, ["/bin/bash", "-c", command], 60)[1].strip()
+        tools = {name: version(command) for name, command in {
+            "rust": "rustc --version", "node": "/opt/node/bin/node --version", "python": "python3 --version", "typescript": "/opt/node/bin/node /opt/typescript/lib/tsc.js --version"}.items()}
+    return {"options": vars(args), "commit": git("rev-parse", "HEAD"), "changed": git("status", "--short"), "tools": tools,
+            "sugu": digest(common.TOOLS / "sugu" / f"sugu-{args.version}"), "docs": {p.name: digest(p) for p in sorted((common.TOOLS / "docs").iterdir())},
+            "limits": {"replies": REQUESTS, "output_tokens": OUTPUT_TOKENS, "seconds": SECONDS, "command_seconds": COMMAND_SECONDS},
+            "list_prices": PRICES[args.model], "prompt_tokens": added(args, purse),
+            "prompts": {f"{name} {lang}": system(Task(name), lang, args.version, Task(name).meta["kind"] != "new") for name in args.tasks.split(",") for lang in args.langs}}
 
 
 def touched(lang, before, after):
@@ -530,7 +563,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tasks", default=",".join(TASKS))
     parser.add_argument("--langs", default=",".join(LANGS))
-    parser.add_argument("--version", default="7fda342", help="the commit of the Sugu compiler")
+    parser.add_argument("--version", default="0c0b929", help="the commit of the Sugu compiler")
     parser.add_argument("--model", default="claude-haiku-5-5")
     parser.add_argument("--effort", default="medium")
     parser.add_argument("--trials", type=int, default=1)
@@ -559,6 +592,7 @@ def main():
     purse, stamp = Purse(args.max_dollars), datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
     RESULTS.mkdir(exist_ok=True)
     out = RESULTS / f"compare-{stamp}-{args.model}.jsonl"
+    out.with_suffix(".setup.json").write_text(json.dumps(setup(args, purse), indent=1))
     order, dearest = random.Random(SEED), 0
     with open(out, "w") as file:
         for trial in range(1, args.trials + 1):

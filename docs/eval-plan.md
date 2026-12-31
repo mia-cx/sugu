@@ -1,9 +1,13 @@
 # Do agents build better software with Sugu?
 
-GPT-6.3 Astra and Claude Opus 5.6 propose [one more public run](#what-to-spend-next)
-for [#45](https://github.com/mia-cx/sugu/issues/45). **Expect $3.60, stop at $5.**
-The [two pilots](research/build-pilot.md) tell us what agents spent. We still need to
-know how much that varies from task to task before pricing the blind comparison.
+Next for [#45](https://github.com/mia-cx/sugu/issues/45) is
+[one more public run](#what-to-spend-next) with Claude Haiku. The
+[two pilots](research/build-pilot.md) tell us what agents spent. We still need to know
+how much that varies from task to task before pricing the blind comparison.
+
+Mia decided on 2026-12-31 that Haiku and other small models run without asking her. Larger
+ones, such as Terra, Sonnet, Opus and Sol, may follow once we trust both the method and the
+language. Dollars here are list prices, because they compare languages better than tokens.
 
 ## What is measured
 
@@ -144,10 +148,7 @@ The middle 95% of those ratios gives the practice interval.
 - **Get more public data first** if the budget cuts the run short, a ratio is undefined,
   the simulation misses that precision or leaving out one family changes the decision.
 
-Four practice tasks have starting code only in Python. Once Mia approves the practice run,
-write the 12 missing versions and check that each fails exactly the same cases as its
-Python counterpart. The blind set stays closed until the method is fixed and Mia approves
-a separate price.
-
-**Mia, spend up to $5 on Haiku for 18 public blocks (144 sessions), expected $3.60,
-to find out whether the full run is worth buying and what it would cost?**
+Expect $3.60 for the 18 blocks (144 sessions) and stop at $5. Every starting program must
+fail exactly the same cases in all four languages. [`forecast.py`](../eval/forecast.py)
+applies the rules above, and was written before the run. The blind set stays closed until
+the method is fixed.
