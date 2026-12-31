@@ -2052,6 +2052,7 @@ use it at your keyboard.
 | `== !=` | two `Int`, two `Float`, two `Bool`, two `String` or two values of the same copyable [enum](#enums) without payloads | `Bool` |
 | `and or` | `Bool`, `Bool` | `Bool` |
 | `not` | `Bool` | `Bool` |
+| [`??`](#another-value-for-none) | `Option<T>`, `T` | `T` |
 
 Arithmetic is checked. For `Float`, see [decimal numbers](#decimal-numbers). For `Int`, `+`, `-`, `*`, and unary `-` panic with `integer overflow`
 when the true result does not fit in `Int`. `/` and `%` truncate toward zero; a
@@ -2121,7 +2122,7 @@ Evaluation runs left to right, always:
 - Call arguments evaluate in the order written, whether positional or named.
   Then the call runs.
 - `and` evaluates its right side only when the left is `true`; `or` only when
-  the left is `false`.
+  the left is `false`; `??` only when the left is `None`.
 - An assignment or `let` evaluates its value, then stores it.
 - A `while` condition evaluates before every iteration.
 
