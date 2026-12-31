@@ -8,8 +8,9 @@ everything we gave it. Two rounds in Sugu, Rust, TypeScript and Python cost $1.5
   middle, unevenly, and 22 of the 25 finished builds were complete.
 - **[Round two](#round-two)** ran one task in all four languages before the next. A large change and a
   large repair were solved in every language, and nothing that worked before was broken.
-- **[The programs themselves](#speed-memory-and-compile-time)**: natively, Sugu's run about as fast as Rust's.
-  After a change, `sugu run` answers in 7 ms, and Rust after a build of at least 207 ms.
+- **[The programs themselves](#speed-memory-and-compile-time)** were measured as well. After an edit,
+  `sugu run` answers in 6 ms, and Rust needs 91 ms. Finished programs are about as fast as Rust's
+  on small inputs, and slower on a large one.
 
 **This is no evidence that agents build better software in one language.** The tasks are public, and
 round two has one run for each task and language. It did give a
@@ -99,34 +100,41 @@ queue until a real program picks from thousands of items again and again
 
 These programs are correct and exist already, so measuring them cost nothing. Four tasks have a
 complete program in every language. All ran on one core of an AMD Ryzen 9 7950X, in the same
-sandbox, with the same inputs. Starting up counts. Median of seven runs, and every task counts the
-same.
+sandbox, with the same inputs, and every output was checked. Each number is a geometric mean over
+the four tasks. Behind it is the median of seven runs, or five for building, after one to warm up.
 
-| Running | Small input | Largest input of the task | Memory, largest |
+| Running, with the start of the program | Smallest input | Largest input | Memory, largest |
 | --- | ---: | ---: | ---: |
-| `sugu run`, for development | 6 ms | 18 ms | 10 MiB |
-| Sugu, native | 1 ms | 3 ms | 4 MiB |
-| Rust, optimized | 1 ms | 3 ms | 5 MiB |
-| TypeScript on Node | 73 ms | 92 ms | 84 MiB |
-| Python | 18 ms | 32 ms | 16 MiB |
+| `sugu run`, for development | 6 ms | 17 ms | 10 MiB |
+| Sugu, native | 1 ms | 2 ms | 3 MiB |
+| Rust, optimized | 1 ms | 2 ms | 5 MiB |
+| TypeScript on Node | 61 ms | 81 ms | 87 MiB |
+| Python | 15 ms | 27 ms | 16 MiB |
 
-| From a change to something that runs | |
+| From an edit to the answer on the smallest input | |
 | --- | ---: |
-| `sugu run`, checked and with its first answer | 7 ms |
-| `rustc`, not optimized | 207 ms |
-| `rustc -O` | 900 ms |
-| `sugu build` | 1,806 ms |
-| `tsc`, which only checks. Node and Python need no build | 949 ms |
+| `sugu run` | 6 ms |
+| `rustc`, not optimized but incremental, then running it | 91 ms |
 
-- **After a change, an agent sees the first answer about 30 times sooner than with Rust,** even when
-  Rust doesn't optimize. This is what Sugu is built for.
-- **Native Sugu runs about as fast as Rust,** with a little less memory.
-- **`sugu run` is slow on large JSON.** `015-tote-origin` reads 2.4 MB. That takes 374 ms with `sugu run`,
-  114 ms in Python and 67 ms natively in Sugu. For the other three tasks it's 10 ms or less.
+| From a clean start | |
+| --- | ---: |
+| `sugu run`, with its first answer | 5 ms |
+| `rustc`, not optimized, building only | 177 ms |
+| `rustc -O`, building only | 838 ms |
+| `sugu build`, building only | 1,590 ms |
+| `tsc`, checking only | 885 ms |
+
+- **After an edit, the answer is there about 16 times sooner than with Rust.** The edit adds a function to the
+  main file, and both languages reuse what they can. Node and Python need no build at all, so there the
+  first table has the time.
+- **Native Sugu is about as fast as Rust on small inputs.** On the one large input among these tasks,
+  2.4 MB of JSON in `015-tote-origin`, Sugu takes 67 ms and Rust 40 ms.
+- **`sugu run` is slow on that input.** It takes 349 ms, and Python 107 ms. In the other three tasks it
+  takes about 10 ms or less.
 - **`sugu build` takes twice as long as `rustc -O`,** because it hands C to a C compiler. That only matters
   for a release.
 
-Only `015` has a large input among these four. `008` has one too, but no complete Python program.
+`008-print-room` has a large input too, but no complete Python program.
 `python3 eval/measure.py FILE...` repeats this. [Every median](build-pilot/speed.csv).
 
 ## What comes next

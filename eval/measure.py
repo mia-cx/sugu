@@ -2,7 +2,8 @@
 """How fast and how large the programs are that agents wrote in `compare.py`. No API calls.
 
 Only programs that met every requirement count, and only tasks where every language has one. All
-of them get the same inputs on one processor, in the same sandbox. Starting the program counts.
+of them get the same inputs on one processor, in the same sandbox. Starting the program counts. Every
+output is compared with what the task expects.
 
     python3 eval/measure.py eval/results/compare-*.jsonl
     python3 eval/measure.py --json out.json FILE...
@@ -18,9 +19,10 @@ import common
 import compare
 from common import Work, sandbox
 
-# Starts one command and says what it took. It is this small because Linux counts what the starting
-# process held as the memory of the command.
+# Starts one command without a shell and says what it took. It is this small because Linux counts
+# what the starting process held as the memory of the command.
 LAUNCH = r'''
+#include <fcntl.h>
 #include <stdio.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
@@ -32,31 +34,42 @@ int main(int argc, char **argv) {
     int status;
     clock_gettime(CLOCK_MONOTONIC, &a);
     pid_t child = fork();
-    if (child == 0) { execl("/bin/sh", "sh", "-c", argv[1], (char *)0); _exit(127); }
+    if (child == 0) {
+        dup2(open(argv[1], O_RDONLY), 0);
+        dup2(open("/tmp/out", O_WRONLY | O_CREAT | O_TRUNC, 0600), 1);
+        dup2(open("/tmp/err", O_WRONLY | O_CREAT | O_TRUNC, 0600), 2);
+        execvp(argv[2], argv + 2);
+        _exit(127);
+    }
     wait4(child, &status, 0, &used);
     clock_gettime(CLOCK_MONOTONIC, &b);
-    FILE *report = fopen(argv[2], "w");
-    fprintf(report, "%d %.6f %.6f %ld", status, (b.tv_sec - a.tv_sec) + (b.tv_nsec - a.tv_nsec) / 1e9,
-            used.ru_utime.tv_sec + used.ru_stime.tv_sec + (used.ru_utime.tv_usec + used.ru_stime.tv_usec) / 1e6, used.ru_maxrss);
-    return fclose(report);
+    printf("%d %.6f %.6f %ld", status, (b.tv_sec - a.tv_sec) + (b.tv_nsec - a.tv_nsec) / 1e9,
+           used.ru_utime.tv_sec + used.ru_stime.tv_sec + (used.ru_utime.tv_usec + used.ru_stime.tv_usec) / 1e6, used.ru_maxrss);
+    return 0;
 }
 '''
-# Runs in the sandbox. Each command gets its input and is measured by itself, in turns.
+# Runs in the sandbox. Each command gets its input and is measured by itself, in turns. The first
+# turn only warms up, and its output comes back to be judged. All later ones must be the same.
 PROBE = r'''
-import hashlib, json, subprocess, sys
+import json, os, shlex, subprocess, sys
 jobs, rounds = json.load(open(".jobs.json"))
-results = {name: [] for name, _, _, _ in jobs}
+results = {name: {"output": None, "rows": []} for name, _, _, _ in jobs}
 for turn in range(rounds + 1):
     for name, command, given, clean in jobs[turn % len(jobs):] + jobs[:turn % len(jobs)]:
         if clean:
             subprocess.run(clean, shell=True, check=True)
-        subprocess.run(["/tmp/launch", f"exec {command} < {given or '/dev/null'} > /tmp/out 2> /tmp/err", "/tmp/report"], check=True)
-        status, seconds, processor, memory = open("/tmp/report").read().split()
+        words = shlex.split(os.path.expandvars(command))
+        report = subprocess.run(["/tmp/launch", given or "/dev/null", *words], capture_output=True, text=True, check=True).stdout
+        status, seconds, processor, memory = report.split()
         if status != "0":
             sys.exit(f"{name}: {command}: {open('/tmp/err').read()[-300:]}")
-        # The first turn only warms up.
-        if turn:
-            results[name].append([float(seconds), float(processor), int(memory) / 1024, hashlib.sha1(open("/tmp/out", "rb").read()).hexdigest()])
+        output = open("/tmp/out", encoding="utf-8").read()
+        if turn == 0:
+            results[name]["output"] = output
+            continue
+        if output != results[name]["output"]:
+            sys.exit(f"{name}: {command} printed something else in turn {turn}")
+        results[name]["rows"].append([float(seconds), float(processor), int(memory) / 1024])
 print(json.dumps(results))
 '''
 # How a program is built, if at all, and run. Sugu has two ways: as machine code made for this run,
@@ -68,8 +81,8 @@ LANES = {
     "TypeScript": ("typescript", None, "node main.ts"),
     "Python": ("python", None, "python3 -B main.py"),
 }
-# From source to something that runs, with nothing kept from before. `sugu run` and the two
-# interpreters need no such step, so the first answer after a change is there as well.
+# From a clean start, with nothing kept from an earlier build of the program. `sugu run` includes
+# its first answer, the others only build or check. Libraries for Rust are built already.
 BUILDS = {
     "sugu check": ("sugu", "sugu check $PROGRAM", "rm -rf /tmp/cache", False),
     "sugu run, first answer": ("sugu", "sugu run $PROGRAM", "rm -rf /tmp/cache", True),
@@ -77,6 +90,13 @@ BUILDS = {
     "rustc": ("rust", "sh .fast", "rm -f .out", False),
     "rustc -O": ("rust", "check", "rm -f .out", False),
     "tsc": ("typescript", "check", "true", False),
+}
+# After an edit, with everything that the language can reuse. The edit adds a function to the main
+# file, which is spelled the same in both. Both include running the program on the smallest input.
+EDIT = "echo \"fn edited$(date +%N)() {{}}\" >> main.{}"
+EDITS = {
+    "sugu run": ("sugu", "sugu run $PROGRAM", EDIT.format("sg"), True),
+    "rustc and run": ("rust", "sh .edited", EDIT.format("rs"), True),
 }
 
 
@@ -103,6 +123,8 @@ def probe(lang, version, files, jobs, prepare, rounds, core):
         if lang == "rust":
             optimized = (common.EVAL / "compare/rust/check").read_text()
             (pathlib.Path(work) / ".fast").write_text(optimized.replace("rustc -O ", "rustc "))
+            again = optimized.replace("exec rustc -O ", "rustc -C incremental=/tmp/incremental ")
+            (pathlib.Path(work) / ".edited").write_text(again + "exec ./.out\n")
         # The same rule as in compare/sugu/run.
         several = any(line.startswith("import ") and not line.startswith("import std::") for line in files.get("main.sg", "").splitlines())
         command = (f"export XDG_CACHE_HOME=/tmp/cache PROGRAM={'.' if several else 'main.sg'}; cc -O1 -o /tmp/launch .launch.c && "
@@ -111,6 +133,15 @@ def probe(lang, version, files, jobs, prepare, rounds, core):
     if status != 0:
         raise SystemExit(f"{lang}: {err[-600:] or out[-600:]}")
     return json.loads(out.splitlines()[-1])
+
+
+def judged(task, chosen, result, lane):
+    """The rows of each input, after its output was compared with what the task expects."""
+    for size, case in chosen.items():
+        output = result[size]["output"]
+        if not compare.rules.matches(json.loads(output) if task.meta["output"] == "json" else output, task.cases[case]["expected"], task.meta["output"]):
+            raise SystemExit(f"{task.name}, {lane}, {case}: wrong output {output[:200]!r}")
+    return {size: result[size]["rows"] for size in chosen}
 
 
 def main():
@@ -139,10 +170,11 @@ def main():
         for lane, (lang, prepare, command) in LANES.items():
             for index, files in enumerate(by_lang[lang]):
                 jobs = [[size, command, f".{size}", None] for size in chosen]
-                rows.setdefault(lane, []).append(probe(lang, args.version, files | inputs, jobs, prepare, args.rounds, args.core))
-        for lane, (lang, command, clean, runs) in BUILDS.items():
+                rows.setdefault(lane, []).append(judged(task, chosen, probe(lang, args.version, files | inputs, jobs, prepare, args.rounds, args.core), lane))
+        for lane, (lang, command, clean, runs) in [*BUILDS.items(), *((f"edit: {n}", e) for n, e in EDITS.items())]:
             for files in by_lang[lang]:
-                rows.setdefault(lane, []).append(probe(lang, args.version, files | inputs, [["build", command, ".smallest" if runs else None, clean]], None, min(args.rounds, 5), args.core))
+                built = probe(lang, args.version, files | inputs, [["build", command, ".smallest" if runs else None, clean]], None, min(args.rounds, 5), args.core)
+                rows.setdefault(lane, []).append({"build": built["build"]["rows"]})
         everything[name] = {lane: [{job: [median(r, 0), median(r, 1), median(r, 2)] for job, r in one.items()} for one in runs] for lane, runs in rows.items()}
         sizes = {size: len(text(task.cases[case])) for size, case in chosen.items()}
         print(f"\n**{name}**, inputs of {sizes['smallest']:,} and {sizes['largest']:,} bytes. Programs: " + ", ".join(f"{len(by_lang[lang])} {lang}" for lang in compare.LANGS) + "\n")
@@ -150,17 +182,19 @@ def main():
         for lane in LANES:
             at = lambda job, what: middle([one[job][what] for one in everything[name][lane]])
             print(f"| {lane} | {1000 * at('smallest', 0):.0f} ms | {1000 * at('largest', 0):.0f} ms | {at('largest', 2):.0f} MiB |")
-        print("\n| Compiling | |\n| --- | ---: |")
-        for lane in BUILDS:
-            print(f"| {lane} | {1000 * middle([one['build'][0] for one in everything[name][lane]]):.0f} ms |")
+        for title, lanes in (("From a clean start", BUILDS), ("From an edit to the answer", [f"edit: {n}" for n in EDITS])):
+            print(f"\n| {title} | |\n| --- | ---: |")
+            for lane in lanes:
+                print(f"| {lane.removeprefix('edit: ')} | {1000 * middle([one['build'][0] for one in everything[name][lane]]):.0f} ms |")
     if everything:
         print(f"\n**All {len(everything)} tasks**, geometric mean, every task counts the same\n\n| | Smallest input | Largest input | Memory, largest |\n| --- | ---: | ---: | ---: |")
         for lane in LANES:
             at = lambda job, what: middle([middle([one[job][what] for one in runs[lane]]) for runs in everything.values()])
             print(f"| {lane} | {1000 * at('smallest', 0):.0f} ms | {1000 * at('largest', 0):.0f} ms | {at('largest', 2):.0f} MiB |")
-        print("\n| Compiling | |\n| --- | ---: |")
-        for lane in BUILDS:
-            print(f"| {lane} | {1000 * middle([middle([one['build'][0] for one in runs[lane]]) for runs in everything.values()]):.0f} ms |")
+        for title, lanes in (("From a clean start", BUILDS), ("From an edit to the answer", [f"edit: {n}" for n in EDITS])):
+            print(f"\n| {title} | |\n| --- | ---: |")
+            for lane in lanes:
+                print(f"| {lane.removeprefix('edit: ')} | {1000 * middle([middle([one['build'][0] for one in runs[lane]]) for runs in everything.values()]):.1f} ms |")
     if args.json:
         pathlib.Path(args.json).write_text(json.dumps(everything, indent=1))
 
