@@ -66,24 +66,26 @@ static inline void sugu_balance(sugu_map *m, size_t stride, int32_t id) {
 
 static inline void sugu_unlink(sugu_map *m, size_t stride, int32_t id) {
     sugu_links *node = sugu_node(m, stride, id);
-    int32_t left = node->child[0], right = node->child[1], parent = node->parent;
-    if (!left || !right) {
-        sugu_substitute(m, stride, id, left ? left : right);
-    } else {
-        /* Move the successor's links. The entry stays in insertion order. */
-        int32_t up = right;
-        while (sugu_node(m, stride, up)->child[0]) up = sugu_node(m, stride, up)->child[0];
-        parent = sugu_node(m, stride, up)->parent;
-        if (parent == id) {
-            parent = up;
+    if (node->height) {
+        int32_t left = node->child[0], right = node->child[1], parent = node->parent;
+        if (!left || !right) {
+            sugu_substitute(m, stride, id, left ? left : right);
         } else {
-            sugu_substitute(m, stride, up, sugu_node(m, stride, up)->child[1]);
-            sugu_link(m, stride, up, 1, right);
+            /* Move the successor's links. The entry stays in insertion order. */
+            int32_t up = right;
+            while (sugu_node(m, stride, up)->child[0]) up = sugu_node(m, stride, up)->child[0];
+            parent = sugu_node(m, stride, up)->parent;
+            if (parent == id) {
+                parent = up;
+            } else {
+                sugu_substitute(m, stride, up, sugu_node(m, stride, up)->child[1]);
+                sugu_link(m, stride, up, 1, right);
+            }
+            sugu_substitute(m, stride, id, up);
+            sugu_link(m, stride, up, 0, left);
         }
-        sugu_substitute(m, stride, id, up);
-        sugu_link(m, stride, up, 0, left);
+        sugu_balance(m, stride, parent);
     }
-    sugu_balance(m, stride, parent);
     if (node->earlier) sugu_node(m, stride, node->earlier)->later = node->later;
     else m->first = node->later;
     if (node->later) sugu_node(m, stride, node->later)->earlier = node->earlier;
