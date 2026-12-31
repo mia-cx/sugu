@@ -140,6 +140,21 @@ fn every_module_passes_its_tests_and_ships() {
     }
 }
 
+#[test]
+fn typed_json_is_listed_with_or_without_documentation() {
+    let dir = Folder::new("decode-interface", &[("a.sg", "")]);
+    let signature = "fn decode(source: String) -> Result<T, Error>";
+    for name in ["std::json", "std"] {
+        let (_, full) = dir.answer(&["interface", name]);
+        let (_, short) = dir.answer(&["interface", "--no-docs", name]);
+        for listing in [&full, &short] {
+            assert_eq!(listing.lines().filter(|l| *l == signature).count(), 1);
+        }
+        assert!(full.contains("try json#decode(source)"));
+        assert!(!short.contains("///"));
+    }
+}
+
 /// All decoders in a module share their readers, which can't tell whose turn it is.
 #[test]
 fn running_out_of_memory_names_the_decoder_that_runs() {

@@ -1316,9 +1316,9 @@ fn main() {
 ```
 
 - `sugu interface std` lists the library modules and their declarations.
-  `sugu interface std::math` shows one module. The compiler supplies
-  [`json#decode`](#reading-json) from the requested type, so it has no
-  separate signature in the listing.
+  `sugu interface std::json` shows one module. In
+  `fn decode(source: String) -> Result<T, Error>`, `T` is the
+  [type the caller asks for](#reading-json).
 - `std::math` has `min`, `max`, `clamp` and `abs`.
 - `std::input` has [`line`](#reading-lines), and `std::files` has [`read`](#reading-a-file),
   [`list`](#listing-a-folder), [`walk`](#everything-below-a-folder), and [`create` and `overwrite`](#writing-a-file).
