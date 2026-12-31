@@ -1,0 +1,18 @@
+task,language,end,written,paragraphs,about_writing_code,about_the_language,cents
+002-seed-tags,rust,submitted,24163,82,25,4,1.590
+002-seed-tags,sugu,submitted,36040,126,35,23,2.836
+005-listening-booth,rust,submitted,27014,90,24,3,1.803
+005-listening-booth,sugu,submitted,54961,188,94,10,4.012
+008-print-room,rust,out of tokens,60000,185,42,9,4.672
+008-print-room,sugu,out of tokens,60000,238,90,18,3.569
+011-rain-stamps,sugu,submitted,6250,18,3,5,0.496
+014-night-market,rust,submitted,23603,75,30,4,1.527
+014-night-market,sugu,submitted,44274,142,70,22,3.636
+015-tote-origin,rust,submitted,18942,49,11,2,1.383
+015-tote-origin,sugu,submitted,28804,90,32,11,2.206
+016-chord-wrap,rust,out of tokens,60000,234,19,6,3.760
+016-chord-wrap,sugu,submitted,55713,220,23,17,3.896
+022-seating-merge,rust,out of tokens,60000,196,50,6,4.185
+022-seating-merge,sugu,out of tokens,60000,234,87,22,3.621
+023-wash-bays,rust,submitted,17976,65,0,5,1.331
+023-wash-bays,sugu,submitted,44174,152,66,22,3.315

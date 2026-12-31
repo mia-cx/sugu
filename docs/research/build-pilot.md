@@ -1,10 +1,9 @@
 # Can we measure whether agents build better software with Sugu?
 
-**Method check for [#45](https://github.com/mia-cx/sugu/issues/45), December 31, 2026.** Yes, but nine
-tasks are too few to say by how much. In the third round a complete program cost Haiku 5.5
-**1.40 times as much in Sugu as in Rust**. With other tasks of the same kind it could be anything
-from 0.97 to 2.37 times. Three rounds in Sugu, Rust, TypeScript and Python cost $4.05 at list price,
-plus an interrupted run.
+**Method check for [#45](https://github.com/mia-cx/sugu/issues/45), January 1, 2027.** Yes, and in the
+fourth round, with all 24 public tasks, a complete program cost Haiku 5.5 **1.6 times as much in Sugu as
+in Rust**. With other tasks of the same kind it could be anything from 1.3 to 2.0 times. Four rounds in
+Sugu, Rust, TypeScript and Python cost $11.38 at list price, plus an interrupted run.
 
 - **[Round one](#round-one)** built small and large programs from nothing. The money ran out in the
   middle, unevenly, and 22 of the 25 finished builds were complete.
@@ -12,13 +11,14 @@ plus an interrupted run.
   large repair were solved in every language, and nothing that worked before was broken.
 - **[Round three](#round-three)** ran nine tasks twice. Sugu's agents never handed in a wrong program.
   In six sessions they used up their tokens before they had written one.
+- **[Round four](#round-four)** ran all 24 tasks twice. One of them had no correct solution in Sugu at
+  all. Most of what Sugu costs more goes into thinking before the first edit.
 - **[The programs themselves](#speed-memory-and-compile-time)** were measured as well. After an edit,
   `sugu run` answers in 6 ms, and Rust needs 91 ms. Finished programs are about as fast as Rust's
   on small inputs, and slower on a large one.
 
 **This is no evidence that agents build better software in one language.** The tasks are public and
-few. The rounds did give a [lead for Sugu's library](#a-lead-for-sugus-library) and one for
-[how agents work with a language they don't know](#two-long-replies).
+few. The rounds did show [what gets in the way of agents who don't know Sugu](#what-gets-in-the-way).
 
 ## Round one
 
@@ -157,6 +157,97 @@ Sugu again.
   aren't part of any number here. They cost $0.81. Our request counter shows another 64 requests, tests of
   the setup included, that we have no price for.
 
+## Round four
+
+All 24 public tasks ran twice in each language, as [planned](../eval-plan.md#round-four). That makes 384
+sessions, and 15 more for an experiment. All of them finished without an interruption.
+
+| | Sugu | Rust | TypeScript | Python |
+| --- | ---: | ---: | ---: | ---: |
+| First attempts that meet every requirement, of 48 | 40 | 45 | 46 | 46 |
+| Complete after the later change, of 48 | 40 | 44 | 47 | 45 |
+| Cents for each complete first attempt, failures included | 3.00 | 1.90 | 1.76 | 1.61 |
+| Cents for a later change | 2.28 | 1.47 | 1.52 | 1.56 |
+
+One case that worked before a change failed after it, in Sugu, out of 1,018. In Rust, TypeScript and
+Python it was none of 1,186, 1,170 and 1,186.
+
+**What the rules decide: more public tasks first,** by a hair. Two forecasts must agree before we open the
+blind set.
+
+| | Sugu's cost divided by Rust's | Range for other public tasks | Range for 72 tasks | Needed |
+| --- | ---: | ---: | ---: | ---: |
+| Every kind and size counts the same | 1.586 | 1.35 to 1.90 | 1.400 to 1.801 | 1.379 to 1.823 |
+| All tasks in one pool | 1.580 | 1.30 to 1.98 | 1.382 to 1.8173 | 1.374 to 1.8166 |
+
+The first says run, whichever task is left out. The second misses by 0.0006, and passes without any one of
+five tasks. Such a small miss isn't a solid finding either way. We keep the rule as it was written.
+
+**Telling agents to look things up first doesn't help.** On 15 tasks a second Sugu agent was told "Check unfamiliar
+syntax and library calls before planning your solution." Both groups completed 12, and a complete program cost
+15% more with the sentence.
+
+### Which programs fell short
+
+| Task | Language | What happened |
+| --- | --- | --- |
+| `002-seed-tags`, from nothing | Sugu twice | [Impossible in Sugu](#what-gets-in-the-way) |
+| `008-print-room`, from nothing | Sugu twice, TypeScript once | Out of tokens with no program |
+| `020-scarf-window`, from nothing | Sugu once, Python once | Out of tokens. Sugu's program was right, but in the wrong folder |
+| `014-night-market`, from nothing | Rust once | Handed in with a mistake |
+| `016-chord-wrap`, a change | Rust twice, TypeScript once, Python once | Out of tokens, the old program unchanged |
+| `022-seating-merge`, a change | Sugu twice | Out of tokens, the old program unchanged |
+| `018-tag-field`, a repair | Sugu once | Out of tokens, the old program unchanged |
+
+An incomplete program mostly stayed incomplete after the later change. `018` also lost two later changes
+in Rust and one in Python.
+
+### What gets in the way
+
+GPT-6.3 Astra and Claude Opus 5.6 each made a list of causes before reading the other's. The first three
+stood on both.
+
+1. **Thinking before the first edit.** A first attempt in Sugu writes 33,500 tokens, in Rust 26,600. The
+   commands, code included, are only about 550 of those 6,950. Up to and including the reply that first
+   changes a source file, it's 27,800 against 22,200. In 11 of Sugu's 16 incomplete sessions, no source file was
+   ever changed.
+2. **Input couldn't be read exactly.** `input#line()` was the only way, and it drops `\r` before `\n`. `002`
+   needs that `\r`. [#343](https://github.com/mia-cx/sugu/pull/343) adds `input#all()`. With only the input
+   loop replaced, all three saved first attempts pass every case. The scores above stay as they were.
+3. **`sugu check main.sg` was refused** when the program had several files. 32 of 96 sessions ran into that.
+   Since [#343](https://github.com/mia-cx/sugu/pull/343) it works.
+4. **A borrowed value needed its `&` again** each time it was passed on. Of 47 first drafts that we could check on
+   their own, 20 didn't compile, and in 14 a mark for ownership was missing. In 37 errors about a missing `&`
+   whose source we could restore, 34 were about a parameter that was borrowed already. Rust takes it as it is.
+5. **Rows of mixed types in JSON** have to be taken apart by position, in `015` and `024`.
+
+### What the thinking is about
+
+The rounds don't show what agents think. So afterwards we ran eight expensive tasks once more in Sugu
+and in Rust, with the summaries of the model's thinking turned on. This was to find causes. It is no comparison
+of languages, and its programs weren't graded. Together with one try-out it cost $0.48.
+
+| Task | Tokens written, Sugu | Rust | Paragraphs about writing code, Sugu | Rust | About the language, Sugu | Rust |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `002-seed-tags` | 36,040 | 24,163 | 35 | 25 | 23 | 4 |
+| `005-listening-booth` | 54,961 | 27,014 | 94 | 24 | 10 | 3 |
+| `008-print-room` | 60,000, all | 60,000, all | 90 | 42 | 18 | 9 |
+| `014-night-market` | 44,274 | 23,603 | 70 | 30 | 22 | 4 |
+| `015-tote-origin` | 28,804 | 18,942 | 32 | 11 | 11 | 2 |
+| `016-chord-wrap` | 55,713 | 60,000, all | 23 | 19 | 17 | 6 |
+| `022-seating-merge` | 60,000, all | 60,000, all | 87 | 50 | 22 | 6 |
+| `023-wash-bays` | 44,174 | 17,976 | 66 | 0 | 22 | 5 |
+
+The paragraphs were sorted by search words, so the counts are rough.
+
+- **Agents write the program in their heads first,** in both languages, and go over it again before anything is in a
+  file. In Sugu they do more of that.
+- **They stop more often to ask how Sugu works.** They wonder whether a `&` has to be repeated, whether an array inside
+  an array can be changed in place, and how to read and write JSON of mixed types.
+- **In `008` the Sugu agent also** worked around 32-bit whole numbers and planned its own priority queue.
+- `008` and `022` used up all tokens in Rust as well this time. In the round itself, Rust completed both of
+  them twice. So one session says little.
+
 ## Speed, memory and compile time
 
 These programs are correct and exist already, so measuring them cost nothing. Four tasks have a
@@ -202,9 +293,10 @@ the four tasks. Behind it is the median of seven runs, or five for building, aft
 
 ## What comes next
 
-1. **More public tasks,** as the rules say, picked by a rule and not by how anyone did on them.
-2. **Test one sentence** that asks agents to look up unfamiliar syntax and calls before they plan. That
-   tells us whether the order matters, not what a long reply holds.
+1. **Let a borrowed parameter be passed on without repeating `&`.** Anything that can change a value keeps its `&mut`.
+2. **Look for what else makes agents think longer in Sugu.** A fix counts once it helps in programs outside
+   these 24 tasks, because we have studied these.
+3. **More public tasks,** written before anyone runs them.
 
 The blind set and larger models wait until then.
 
@@ -227,3 +319,12 @@ single reply. It cost $2.46. The setup probe used 125 more input tokens than the
 the run. Afterwards it graded all 144 programs again and got the same result for each of 4,496 cases,
 and it matched every request with the journal of costs.
 [One row for each session](build-pilot/runs-3.csv).
+
+**Round four** ran at commit [`75b1eac`](https://github.com/mia-cx/sugu/blob/75b1eac/eval/compare.py) with
+Sugu `560dec1`, and the same limits as round three. It cost $7.33 with the experiment and the setup probe.
+Mia asked for the scores during the run, so Claude Opus 5.6 read them from a copy from the 15th of 48 blocks on.
+Nothing about the tasks, the rules or the run changed after that. Astra didn't see them until the end. Astra
+then graded all 399 programs again and got the same result for each of 12,380 cases, matched every request with
+the journal of costs, and wrote the two forecasts a second time with the same outcome.
+[One row for each session](build-pilot/runs-4.csv), and
+[one for each session with visible thinking](build-pilot/thinking-4.csv).
