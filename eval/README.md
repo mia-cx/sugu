@@ -27,7 +27,8 @@ interpreter to the [module-interface prototype](../docs/research/module-interfac
 
 ## Set up
 
-Needs Linux with unprivileged user namespaces, Rust, Python 3 and Node 24. Put a link to
+Needs Linux with unprivileged user namespaces and a systemd user session, which limits the
+memory of each command (`systemd-run --user --scope true` must work), Rust, Python 3 and Node 24. Put a link to
 each toolchain in `~/.cache/sugu-eval/tools`, or in the folder `SUGU_EVAL_TOOLS` names:
 
 | Link | Points to |
