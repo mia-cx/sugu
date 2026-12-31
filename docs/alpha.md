@@ -833,9 +833,14 @@ name, as in `import String as labels`. Arguments can be named as shown.
 to read either byte. Brackets like `name[0]` work on arrays and maps.
 
 A slice first checks `0 <= start <= end <= length`, then that both ends
-fall between UTF-8 characters. Even an empty slice must start at a boundary.
+fall on UTF-8 code point boundaries. Even an empty slice must start at a boundary.
 A slice owns just the bytes it selects, so a short label can outlive a long
 line without keeping the rest of the line.
+
+To work in Unicode code points, `import std::text` and use `text#codePoints("café")`.
+It gives `["c", "a", "f", "é"]`. A letter followed by a combining accent gives
+two strings. Use this for short texts. Each string [costs its bytes plus 96 bytes](#how-much-memory-a-script-gets)
+and a place in the array.
 
 `+` concatenates two strings. Each addition copies both sides. For many parts,
 use `String#join`, which allocates the result once. `==` and `!=` compare
@@ -1407,7 +1412,8 @@ fn main() {
 - `std::path` has [`join`, `normalize`, `name`, `parent` and `extension`](#working-with-paths).
 - `std::json` [reads JSON and quotes strings](#reading-json).
 - `std::text` has `startsWith`, `endsWith`, `contains`, `find`, `findFrom`, `split`,
-  `splitOnce`, `lines`, `trim`, `replaceAll`, `parseInt` and `parseFloat`. They compare exact bytes, like `==`.
+  [`codePoints`](#strings), `splitOnce`, `lines`, `trim`, `replaceAll`, `parseInt` and
+  `parseFloat`. Searches compare exact bytes, like `==`.
 - No package can have a module called `std`, or a folder of that name with `.sg` files.
 - A panic inside the library names its module as the place, as in `at std::math:45:16`.
 

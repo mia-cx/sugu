@@ -110,6 +110,28 @@ test "split" {
     expect(split("ab", separator: ""), ["ab"])
 }
 
+/// One string per Unicode code point. A letter and a combining accent give two strings.
+/// Use this for short texts. Each string costs its bytes plus 96 bytes and a place in the array.
+export fn codePoints(text: String) -> Array<String> {
+    let points: Array<String> = []
+    let at = 0
+    while at < String#len(text) {
+        let start = at
+        at += 1
+        // Every UTF-8 continuation byte starts with the bits 10.
+        while at < String#len(text) and String#byteAt(text, at) / 64 == 2 {
+            at += 1
+        }
+        Array#push(&mut points, String#slice(text, start, at))
+    }
+    return move points
+}
+
+test "codePoints" {
+    expect(codePoints(""), [])
+    expect(codePoints("é雪🌱é"), ["é", "雪", "🌱", "e", "́"])
+}
+
 /// The text on either side of the first separator.
 export struct Parts {
     before: String
