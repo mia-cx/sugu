@@ -1,0 +1,32 @@
+// Each UTF-8 continuation byte starts with the bits 10.
+fn next(source: String, start: Int) -> Int {
+    let end = start + 1
+    while end < String#len(source) and String#byteAt(source, end) / 64 == 2 {
+        end += 1
+    }
+    return end
+}
+
+/// One string per Unicode code point. A letter and its combining accent give two strings.
+export fn codePoints(source: String) -> Array<String> {
+    let points: Array<String> = []
+    let at = 0
+    while at < String#len(source) {
+        let end = next(source, at)
+        Array#push(&mut points, String#slice(source, at, end))
+        at = end
+    }
+    return move points
+}
+
+/// The first `count` Unicode code points, or all if shorter. A combining sequence can split.
+export fn prefix(source: String, count: Int) -> String {
+    let end = 0
+    for i in 0..count {
+        if end == String#len(source) {
+            return source
+        }
+        end = next(source, end)
+    }
+    return String#slice(source, 0, end)
+}

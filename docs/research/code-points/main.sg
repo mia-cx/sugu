@@ -1,0 +1,42 @@
+import points
+import std::input
+import std::json
+import std::math
+
+fn first50(title: String) -> String {
+    let count = 0
+    for i in 0..String#len(title) {
+        if String#byteAt(title, i) / 64 == 2 {
+            continue
+        }
+        if count == 50 {
+            return String#slice(title, 0, i)
+        }
+        count += 1
+    }
+    return title
+}
+
+fn fromList(title: String) -> String {
+    let parts = points#codePoints(title)
+    let shown = ""
+    for i in 0..math#min(50, Array#len(&parts)) {
+        shown += parts[i]
+    }
+    return shown
+}
+
+fn main() {
+    while true {
+        let line = try input#line() else break
+        let title: String = try json#decode(line) else break
+        print(json#quote(first50(title)))
+        print(json#quote(fromList(title)))
+        print(json#quote(points#prefix(title, 50)))
+        let quoted: Array<String> = []
+        for point in &points#codePoints(title) {
+            Array#push(&mut quoted, json#quote(point))
+        }
+        print("[\(String#join(&quoted, ","))]")
+    }
+}
