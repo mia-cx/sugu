@@ -632,6 +632,60 @@ fn parentheses_and_the_operator_around_them_share_the_nesting_limit() {
     assert!(matches!(nested(198), Err(CompileError::Source(_))));
 }
 
+/// Every kind of expression and statement that nests through functions of its own in the
+/// compiler, as deep as the limit allows.
+fn deepest_programs() -> impl Iterator<Item = (&'static str, String)> {
+    let program = |body: String| {
+        format!(
+            "import std::text
+struct S {{
+    v: Int
+}}
+fn first(n: Option<Int>) -> Int {{ return 0 }}
+fn of(s: &S) -> Int {{ return s.v }}
+fn deep() {{
+let m: Map<Int, Int> = Map()
+let xs = [0]
+let z = 0
+{body}}}"
+        )
+    };
+    let expressions = [
+        ("Map#getOr(&m, 1, ", ")", 197),
+        ("xs[", "]", 197),
+        ("m[", "]", 197),
+        ("Array#len(&[", "])", 98),
+        ("first(Array#find(&xs, ", "))", 98),
+        ("first(Map#get(&m, ", "))", 98),
+        ("first(Some(", "))", 98),
+        ("String#len(String#fromInt(", "))", 98),
+        ("Float#round(Float#fromInt(", "))", 98),
+        ("of(&S(v: ", "))", 98),
+        ("Array#len(&text#split(\"a\", String#fromInt(", ")))", 65),
+    ];
+    let statements = [
+        ("for i@ in 0..1 {\n", "}\n"),
+        ("for x@ in &xs {\n", "}\n"),
+        ("for k@, v@ in &m {\n", "}\n"),
+        ("if let Some(v@) = Map#get(&m, 1) {\n", "}\n"),
+        ("if true { z = 1 } else {\n", "}\n"),
+    ];
+    let expressions = expressions.into_iter().map(move |(open, close, n)| {
+        let value = format!("{}0{}", open.repeat(n), close.repeat(n));
+        (open, program(format!("z = {value}\n")))
+    });
+    let statements = statements.into_iter().map(move |(open, close)| {
+        let opened: String = (0..197)
+            .map(|i| open.replace('@', &i.to_string()))
+            .collect();
+        (
+            open,
+            program(format!("{opened}z = 2\n{}", close.repeat(197))),
+        )
+    });
+    expressions.chain(statements)
+}
+
 #[test]
 fn excessive_compiler_nesting_returns_diagnostics_without_aborting_the_host() {
     const CHILD_CASE: &str = "SUGU_COMPILE_NESTING_CHILD";
@@ -672,7 +726,6 @@ fn excessive_compiler_nesting_returns_diagnostics_without_aborting_the_host() {
                 let script = runtime.compile(&source).unwrap();
                 assert_eq!(runtime.call(&script, "ok", &[]).unwrap(), int(81));
                 // The deepest nesting the limit allows fits this stack too.
-                // Calls use the most stack per level.
                 let expression = format!("{}7{}", "id(".repeat(197), ")".repeat(197));
                 let source = format!(
                     "fn id(n: Int) -> Int {{ return n }}\nfn deep() -> Int {{ return {expression} }}"
@@ -699,6 +752,13 @@ fn excessive_compiler_nesting_returns_diagnostics_without_aborting_the_host() {
                 );
                 let script = runtime.compile(&source).unwrap();
                 assert_eq!(runtime.call(&script, "nested", &[]).unwrap(), int(7));
+                if case == "calls" {
+                    for (kind, source) in deepest_programs() {
+                        // An overflow ends the process, so this says what caused it.
+                        eprintln!("nesting `{kind}`");
+                        runtime.compile(&source).unwrap();
+                    }
+                }
             })
             .unwrap()
             .join()

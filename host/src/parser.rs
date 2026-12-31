@@ -888,48 +888,43 @@ impl Parser {
         self.node(ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)), span)
     }
 
+    /// Every nested expression comes through here, so each prefix has a function of its own.
     fn unary(&mut self) -> PResult<Expr> {
-        if *self.peek() == Tok::Try {
-            let span = self.span();
-            self.bump();
-            self.enter()?;
-            let operand = self.unary()?;
-            self.depth -= 1;
-            return self.node(ExprKind::Try(Box::new(operand), None), span);
+        match self.peek() {
+            Tok::Try => self.tried(),
+            Tok::Move => self.moved(),
+            Tok::Minus => self.negative(),
+            _ => self.postfix(),
         }
-        if *self.peek() == Tok::Move {
-            let at = self.span();
-            self.bump();
-            let (name, _) = self.ident("the variable to move")?;
-            if matches!(
-                self.peek(),
-                Tok::Dot | Tok::LParen | Tok::LBracket | Tok::Hash | Tok::ColonColon
-            ) {
-                return Err(error_at(
-                    Code::InvalidMove,
-                    at,
-                    "move a whole variable, as in `move tile`",
-                ));
-            }
-            return self.node(ExprKind::Move(name), at);
+    }
+
+    fn tried(&mut self) -> PResult<Expr> {
+        let span = self.span();
+        self.bump();
+        self.enter()?;
+        let operand = self.unary()?;
+        self.depth -= 1;
+        self.node(ExprKind::Try(Box::new(operand), None), span)
+    }
+
+    fn moved(&mut self) -> PResult<Expr> {
+        let at = self.span();
+        self.bump();
+        let (name, _) = self.ident("the variable to move")?;
+        if matches!(
+            self.peek(),
+            Tok::Dot | Tok::LParen | Tok::LBracket | Tok::Hash | Tok::ColonColon
+        ) {
+            return Err(error_at(
+                Code::InvalidMove,
+                at,
+                "move a whole variable, as in `move tile`",
+            ));
         }
-        if *self.peek() != Tok::Minus {
-            let mut expr = self.primary()?;
-            loop {
-                let at = self.span();
-                if self.eat(&Tok::Dot) {
-                    let (name, span) = self.ident("a field name")?;
-                    expr = self.node(ExprKind::Field(Box::new(expr), name), span)?;
-                } else if self.eat(&Tok::LBracket) {
-                    let index = self.expr()?;
-                    self.expect(Tok::RBracket, "`]`")?;
-                    expr = self.node(ExprKind::Index(Box::new(expr), Box::new(index)), at)?;
-                } else {
-                    break;
-                }
-            }
-            return Ok(expr);
-        }
+        self.node(ExprKind::Move(name), at)
+    }
+
+    fn negative(&mut self) -> PResult<Expr> {
         let span = self.span();
         self.bump();
         // A minus applied to a literal is part of the literal, so the most
@@ -949,6 +944,24 @@ impl Parser {
         let operand = self.unary()?;
         self.depth -= 1;
         self.node(ExprKind::Neg(Box::new(operand)), span)
+    }
+
+    /// A value and the fields and elements taken from it.
+    fn postfix(&mut self) -> PResult<Expr> {
+        let mut expr = self.primary()?;
+        loop {
+            let at = self.span();
+            if self.eat(&Tok::Dot) {
+                let (name, span) = self.ident("a field name")?;
+                expr = self.node(ExprKind::Field(Box::new(expr), name), span)?;
+            } else if self.eat(&Tok::LBracket) {
+                let index = self.expr()?;
+                self.expect(Tok::RBracket, "`]`")?;
+                expr = self.node(ExprKind::Index(Box::new(expr), Box::new(index)), at)?;
+            } else {
+                return Ok(expr);
+            }
+        }
     }
 
     /// A string with values in it. The tokens of each value stand apart, up to its `)`.
