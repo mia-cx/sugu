@@ -223,8 +223,8 @@ These decisions guide the design. The [alpha reference](docs/alpha.md) records w
   `std::files#read(...)`, is tested with agents before Sugu commits to both.
 - **Marks at a call.** `&x`, `&mut x` and `move x` are always written, because a
   bare `x` can mean a copy. The compiler suggests a missing mark.
-- **Tokens.** Sugu costs more tokens than Rust or TypeScript today, about 1.3 times as
-  many for a small change to existing code, and its guide comes on top. The
+- **Tokens.** Sugu costs more tokens than Rust or TypeScript today. On four small edits
+  it took about 1.3 times as many without its guide, and 2.9 times with it. The
   [build plan](docs/build-plan.md#does-sugu-save-tokens) says when that is measured
   again, and what result means the goal has failed.
   ([research](docs/research/agent-tokens-2.md))

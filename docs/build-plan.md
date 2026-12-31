@@ -106,11 +106,10 @@ ordinary text work. `for` over a range follows once data and freeing work.
 
 ## Does Sugu save tokens?
 
-Not today. A small, correct change to existing code costs about 1.3 times the tokens it
-costs in Rust or TypeScript, without counting the guide of 2,285 tokens that goes along.
-([measurements](research/agent-tokens-2.md)) In the [first
-measurement](research/agent-tokens.md), with other tasks and the guide counted, it was 1.5 to
-2.6 times.
+Not today. On [four small edits](research/agent-tokens-2.md), Haiku 5.5 used about 1.3
+times as many tokens in Sugu as in Rust or TypeScript after subtracting the guide, and 2.9
+times as many counting it. The [first measurement](research/agent-tokens.md) counted the
+guide and found 1.5 to 2.6 times on different tasks.
 
 - **Measured again** at the end of stage 2 with the real compiler, as an early
   warning, and before stage 4 on larger changes that involve ownership and
