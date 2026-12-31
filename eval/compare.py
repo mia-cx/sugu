@@ -505,7 +505,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--tasks", default=",".join(TASKS))
     parser.add_argument("--langs", default=",".join(LANGS))
-    parser.add_argument("--version", default="1d89ef4", help="the commit of the Sugu compiler")
+    parser.add_argument("--version", default="7fda342", help="the commit of the Sugu compiler")
     parser.add_argument("--model", default="claude-haiku-5-5")
     parser.add_argument("--effort", default="medium")
     parser.add_argument("--trials", type=int, default=1)

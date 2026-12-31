@@ -1,0 +1,129 @@
+// Run a job from a flat proof through the last press operation.
+
+import paper
+import report
+import std::input
+import std::json
+
+move struct Job {
+    press: report::Press
+    proofs: Array<String>
+}
+
+/// Grid positions touched by a die, before clipping.
+fn cells(left: Int, top: Int, mask: &Array<String>) -> Array<paper::Position> {
+    let positions: Array<paper::Position> = []
+    for dy in 0..Array#len(&mask) {
+        for dx in 0..String#len(mask[dy]) {
+            if String#slice(mask[dy], dx, dx + 1) == "#" {
+                Array#push(&mut positions, paper::Position(x: left + dx, y: top + dy))
+            }
+        }
+    }
+    return move positions
+}
+
+fn checkDie(mask: &Array<String>) -> Result<Nothing, String> {
+    if Array#len(&mask) == 0 or mask[0] == "" {
+        return Err("shape")
+    }
+    for row in &mask {
+        if String#len(row) != String#len(mask[0]) {
+            return Err("shape")
+        }
+    }
+    for row in &mask {
+        for at in 0..String#len(row) {
+            let symbol = String#slice(row, at, at + 1)
+            if symbol != "." and symbol != "#" {
+                return Err("symbol")
+            }
+        }
+    }
+    return Ok()
+}
+
+fn register(job: &mut Job, doc: &json::Document, marks: &Array<json::Value>) -> Option<String> {
+    for index in 0..Array#len(&marks) {
+        let mark = json#items(&doc, marks[index]) ?? []
+        let position = paper::Position(x: int(mark[2]), y: int(mark[3]))
+        match report#register(&mut job.press, string(mark[0]), string(mark[1]), position) {
+            Ok => continue
+            Err(error) => return Some("{\"mark\":\(index + 1),\"error\":\(json#quote(error))}")
+        }
+    }
+    return None
+}
+
+fn execute(
+    job: &mut Job,
+    number: Int,
+    doc: &json::Document,
+    command: &Array<json::Value>,
+) -> Result<Nothing, String> {
+    let op = string(command[0])
+    if op == "proof" {
+        Array#push(&mut job.proofs, report#proof(&job.press))
+    } else if op == "stamp" {
+        let mask = strings(&doc, command[5])
+        try checkDie(&mask)
+        let positions = cells(int(command[3]), int(command[4]), &mask)
+        report#stamp(&mut job.press, number, string(command[1]), string(command[2]), &positions)
+    } else if op == "punch" {
+        let mask = strings(&doc, command[3])
+        try checkDie(&mask)
+        paper#punch(&mut job.press.sheet, &cells(int(command[1]), int(command[2]), &mask))
+    } else if op == "fold" {
+        return Err("fold")
+    }
+    return Ok()
+}
+
+fn run(job: &mut Job, doc: &json::Document, commands: &Array<json::Value>) -> String {
+    for index in 0..Array#len(&commands) {
+        let command = json#items(&doc, commands[index]) ?? []
+        match execute(&mut job, index + 1, &doc, &command) {
+            Ok => continue
+            Err(error) => return "{\"command\":\(index + 1),\"error\":\(json#quote(error))}"
+        }
+    }
+    return "{\"proofs\":[\(String#join(&job.proofs, ","))],\"final\":\(report#proof(&job.press))}"
+}
+
+// The shape of the input is guaranteed, so the fallbacks below are never used.
+
+fn int(value: json::Value) -> Int {
+    return json#int(value) ?? 0
+}
+
+fn string(value: json::Value) -> String {
+    return json#string(value) ?? ""
+}
+
+fn strings(doc: &json::Document, value: json::Value) -> Array<String> {
+    let found: Array<String> = []
+    for item in &(json#items(&doc, value) ?? []) {
+        Array#push(&mut found, string(item))
+    }
+    return move found
+}
+
+/// Return all requested proofs and the last state, or just the first error.
+fn solve(doc: &json::Document) -> Option<String> {
+    let size = try json#arrayField(&doc, doc.root, "size")
+    let marks = try json#arrayField(&doc, doc.root, "marks")
+    let commands = try json#arrayField(&doc, doc.root, "commands")
+    let sheet = paper#blank(int(size[0]), int(size[1]))
+    let job = Job(press: report#press(move sheet), proofs: [])
+    if let Some(error) = register(&mut job, &doc, &marks) {
+        return Some(error)
+    }
+    return Some(run(&mut job, &doc, &commands))
+}
+
+fn main() -> Result<Nothing, String> {
+    let line = try input#line() else Err("no input")
+    let doc = try json#parse(line) else e => Err(e.reason)
+    print(try solve(&doc) else Err("not a job"))
+    return Ok()
+}

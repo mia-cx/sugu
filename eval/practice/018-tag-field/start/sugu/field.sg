@@ -1,0 +1,176 @@
+// The message field: what the keys and the mouse do.
+
+import cells
+import layout
+import markup
+import std::math
+
+export move struct Field {
+    columns: Int
+    cells: Array<cells::Cell>
+    caret: Int
+    anchor: Int
+    /// The column that up and down try to keep.
+    goal: Option<Int>
+}
+
+export move struct Look {
+    rows: Array<String>
+    caret: layout::Spot
+    selected: String
+}
+
+struct Range {
+    start: Int
+    end: Int
+}
+
+export fn field(columns: Int, source: String) -> Field {
+    let message = markup#read(source)
+    let end = Array#len(&message)
+    return Field(columns: columns, cells: move message, caret: end, anchor: end, goal: None)
+}
+
+fn layoutOf(field: &Field) -> layout::Layout {
+    return layout#layout(&field.cells, field.columns)
+}
+
+fn selection(field: &Field) -> Range {
+    return Range(
+        start: math#min(field.anchor, field.caret),
+        end: math#max(field.anchor, field.caret),
+    )
+}
+
+// Changing the message
+
+/// Put cells in place of others, with the caret behind them.
+fn put(field: &mut Field, place: Range, more: &Array<cells::Cell>) {
+    let message = cells#slice(&field.cells, 0, place.start)
+    cells#append(&mut message, &more)
+    cells#append(&mut message, &cells#slice(&field.cells, place.end, Array#len(&field.cells)))
+    field.cells = move message
+    field.caret = place.start + Array#len(&more)
+    field.anchor = field.caret
+}
+
+export fn type(field: &mut Field, source: String) {
+    put(&mut field, selection(&field), &cells#split(source))
+}
+
+export fn paste(field: &mut Field, source: String) {
+    put(&mut field, selection(&field), &markup#read(source))
+}
+
+export fn mention(field: &mut Field, id: String, name: String) {
+    put(&mut field, selection(&field), &[cells::Cell#Mention(cells::Mention(id: id, name: name))])
+}
+
+export fn back(field: &mut Field) {
+    let place = selection(&field)
+    if place.start == place.end {
+        place.start = math#max(place.start - 1, 0)
+    }
+    put(&mut field, place, &[])
+}
+
+export fn delete(field: &mut Field) {
+    let place = selection(&field)
+    if place.start == place.end {
+        place.end = math#min(place.end + 1, Array#len(&field.cells))
+    }
+    put(&mut field, place, &[])
+}
+
+export fn copy(field: &Field) -> String {
+    let place = selection(&field)
+    return markup#write(&cells#slice(&field.cells, place.start, place.end))
+}
+
+export fn cut(field: &mut Field) -> String {
+    let copied = copy(&field)
+    put(&mut field, selection(&field), &[])
+    return copied
+}
+
+export fn send(field: &mut Field) -> String {
+    let sent = markup#write(&field.cells)
+    put(&mut field, Range(start: 0, end: Array#len(&field.cells)), &[])
+    return sent
+}
+
+// Moving about
+
+fn go(field: &mut Field, place: Int, extend: Bool) {
+    field.caret = place
+    if not extend {
+        field.anchor = place
+    }
+}
+
+export fn left(field: &mut Field, extend: Bool) {
+    let selected = selection(&field)
+    if selected.start < selected.end and not extend {
+        go(&mut field, selected.start, extend)
+    } else {
+        go(&mut field, math#max(field.caret - 1, 0), extend)
+    }
+}
+
+export fn right(field: &mut Field, extend: Bool) {
+    let selected = selection(&field)
+    if selected.start < selected.end and not extend {
+        go(&mut field, selected.end, extend)
+    } else {
+        go(&mut field, math#min(field.caret + 1, Array#len(&field.cells)), extend)
+    }
+}
+
+export fn home(field: &mut Field, extend: Bool) {
+    let rows = layoutOf(&field)
+    let spot = layout#where(&rows, field.caret)
+    go(&mut field, rows.starts[spot.row], extend)
+}
+
+export fn end(field: &mut Field, extend: Bool) {
+    let rows = layoutOf(&field)
+    let spot = layout#where(&rows, field.caret)
+    go(&mut field, layout#lastPlace(&rows, spot.row), extend)
+}
+
+export fn up(field: &mut Field, extend: Bool) {
+    climb(&mut field, -1, extend)
+}
+
+export fn down(field: &mut Field, extend: Bool) {
+    climb(&mut field, 1, extend)
+}
+
+fn climb(field: &mut Field, by: Int, extend: Bool) {
+    let rows = layoutOf(&field)
+    let spot = layout#where(&rows, field.caret)
+    let goal = field.goal ?? spot.column
+    field.goal = Some(goal)
+    let row = spot.row + by
+    if row >= 0 and row < Array#len(&rows.starts) {
+        go(&mut field, layout#placeAt(&rows, row, goal), extend)
+    } else {
+        go(&mut field, field.caret, extend)
+    }
+}
+
+export fn click(field: &mut Field, row: Int, column: Int, extend: Bool) {
+    go(&mut field, layout#placeAt(&layoutOf(&field), row - 1, column), extend)
+}
+
+export fn all(field: &mut Field) {
+    field.anchor = 0
+    field.caret = Array#len(&field.cells)
+}
+
+export fn look(field: &Field) -> Look {
+    let rows = layoutOf(&field)
+    let spot = layout#where(&rows, field.caret)
+    spot.row += 1
+    return Look(rows: layout#rows(&rows), caret: spot, selected: copy(&field))
+}
