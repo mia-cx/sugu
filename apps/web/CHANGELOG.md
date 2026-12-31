@@ -1,5 +1,11 @@
 # @sugu/web
 
+## 0.4.1
+
+### Patch Changes
+
+- 7fda342: The guide at `/llms.txt` uses `main.sg` for its first example, the same filename a Sugu package starts from.
+
 ## 0.4.0
 
 ### Minor Changes
