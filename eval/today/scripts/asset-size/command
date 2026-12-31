@@ -1,0 +1,1 @@
+sugu --run wc main.sg logo.svg "team photo.txt"

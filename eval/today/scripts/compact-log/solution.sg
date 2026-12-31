@@ -1,0 +1,24 @@
+import std::input
+
+fn show(line: String, n: Int) {
+    if n == 1 {
+        print(line)
+    } else if n > 1 {
+        print(n, line)
+    }
+}
+
+fn main() {
+    let previous = ""
+    let n = 0
+    while true {
+        let line = try input#line() else break
+        if line != previous {
+            show(previous, n)
+            previous = line
+            n = 0
+        }
+        n += 1
+    }
+    show(previous, n)
+}

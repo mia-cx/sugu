@@ -1,0 +1,16 @@
+import std::process
+import std::text
+
+fn main(args: Array<String>) -> Result<Nothing, String> {
+    let total = 0
+    for file in &args {
+        let result = try process#run("wc", ["-c", file]) else Err("cannot run wc")
+        if result.status != 0 {
+            return Err(result.stderr)
+        }
+        let size = text#split(text#trim(result.stdout), " ")[0]
+        total += try text#parseInt(size)
+    }
+    print(total, "bytes")
+    return Ok()
+}
