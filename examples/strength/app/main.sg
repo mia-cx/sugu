@@ -1,0 +1,30 @@
+import host::view as ui
+
+export fn initial() -> Int {
+    return 700
+}
+
+export fn update(strength: Int, key: String, value: Int) -> Int {
+    if key == "reset" {
+        return initial()
+    }
+    if key == "strength" and value >= 0 and value <= 1000 {
+        return value
+    }
+    return strength
+}
+
+export fn view(strength: Int) {
+    ui#slider("strength", "Bayer strength", 0, 1000, strength)
+    ui#output("value", "Current strength", String#fromInt(strength))
+    ui#button("reset", "Reset")
+    ui#preview(strength)
+}
+
+test "choose a strength, ignore a bad edit and reset" {
+    let chosen = update(initial(), "strength", 0)
+    expect(chosen, 0)
+    expect(update(chosen, "strength", 1001), 0)
+    expect(update(chosen, "strength", 1000), 1000)
+    expect(update(chosen, "reset", 0), 700)
+}

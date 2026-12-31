@@ -1,0 +1,51 @@
+struct Color {
+    r: Int
+    g: Int
+    b: Int
+}
+
+/// The photo app's 16 colors. This preview uses squared distance in sRGB.
+export fn reduce(row: &mut Array<Int>) {
+    let colors = [
+        Color(r: 0, g: 0, b: 0),
+        Color(r: 64, g: 64, b: 64),
+        Color(r: 128, g: 128, b: 128),
+        Color(r: 192, g: 192, b: 192),
+        Color(r: 255, g: 255, b: 255),
+        Color(r: 255, g: 0, b: 0),
+        Color(r: 128, g: 0, b: 0),
+        Color(r: 255, g: 128, b: 0),
+        Color(r: 255, g: 224, b: 0),
+        Color(r: 0, g: 160, b: 0),
+        Color(r: 0, g: 80, b: 0),
+        Color(r: 0, g: 176, b: 224),
+        Color(r: 0, g: 0, b: 255),
+        Color(r: 0, g: 0, b: 112),
+        Color(r: 144, g: 0, b: 176),
+        Color(r: 255, g: 160, b: 176),
+    ]
+    for x in 0..Array#len(&row) / 4 {
+        let i = x * 4
+        let nearest = colors[0]
+        let best = 3 * 255 * 255 + 1
+        for color in &colors {
+            let r = row[i] - color.r
+            let g = row[i + 1] - color.g
+            let b = row[i + 2] - color.b
+            let distance = r * r + g * g + b * b
+            if distance < best {
+                best = distance
+                nearest = color
+            }
+        }
+        row[i] = nearest.r
+        row[i + 1] = nearest.g
+        row[i + 2] = nearest.b
+    }
+}
+
+test "match each color, keep alpha and take the first color in a tie" {
+    let row = [253, 126, 4, 17, 32, 32, 32, 255]
+    reduce(&mut row)
+    expect(row, [255, 128, 0, 17, 0, 0, 0, 255])
+}
