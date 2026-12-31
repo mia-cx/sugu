@@ -1,0 +1,2 @@
+#!/bin/sh
+exec python3 -B -c 'compile(open("main.py", encoding="utf-8").read(), "main.py", "exec")'

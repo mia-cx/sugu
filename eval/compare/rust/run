@@ -1,0 +1,4 @@
+#!/bin/sh
+# Builds again only after a change.
+if [ ! -x .out ] || [ -n "$(find . -name '*.rs' -newer .out)" ]; then check >&2 || exit 1; fi
+exec ./.out

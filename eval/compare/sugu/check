@@ -1,0 +1,4 @@
+#!/bin/sh
+# As a folder only if it imports files of its own. Otherwise a stray file would count.
+if grep -E '^import ' main.sg | grep -qv '^import std::'; then exec sugu check .; fi
+exec sugu check main.sg

@@ -1,0 +1,3 @@
+#!/bin/sh
+exec node /opt/typescript/lib/tsc.js --noEmit --strict --pretty false --target esnext --module nodenext \
+    --allowImportingTsExtensions --erasableSyntaxOnly --skipLibCheck --typeRoots /opt/types --types node main.ts

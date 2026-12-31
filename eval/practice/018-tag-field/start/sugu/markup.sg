@@ -1,0 +1,82 @@
+// Messages as plain text: a mention is written @{id|name}, and a plain @ as @@.
+
+import cells
+import std::text
+
+fn isId(id: String) -> Bool {
+    for point in &cells#codePoints(id) {
+        let letter = point >= "a" and point <= "z"
+        let digit = point >= "0" and point <= "9"
+        if not (letter or digit or point == "-") {
+            return false
+        }
+    }
+    return id != ""
+}
+
+fn isName(name: String) -> Bool {
+    for symbol in &["|", "{", "}", "\n"] {
+        if text#contains(name, symbol) {
+            return false
+        }
+    }
+    return name != ""
+}
+
+fn mentionIn(inside: String) -> Option<cells::Mention> {
+    let parts = try text#splitOnce(inside, "|")
+    if isId(parts.before) and isName(parts.after) {
+        return Some(cells::Mention(id: parts.before, name: parts.after))
+    }
+    return None
+}
+
+/// Turn marked-up text into cells.
+export fn read(source: String) -> Array<cells::Cell> {
+    let found: Array<cells::Cell> = []
+    let points = cells#codePoints(source)
+    let plain = ""
+    let at = 0
+    while at < Array#len(&points) {
+        let pair = points[at]
+        if at + 1 < Array#len(&points) {
+            pair += points[at + 1]
+        }
+        if pair == "@@" {
+            plain += "@"
+            at += 2
+        } else if pair == "@{" {
+            let inside = ""
+            at += 2
+            while at < Array#len(&points) and points[at] != "}" {
+                inside += points[at]
+                at += 1
+            }
+            if at == Array#len(&points) {
+                break
+            }
+            if let Some(mention) = mentionIn(inside) {
+                cells#append(&mut found, &cells#split(plain))
+                Array#push(&mut found, cells::Cell#Mention(mention))
+                plain = ""
+            }
+            at += 1
+        } else {
+            plain += points[at]
+            at += 1
+        }
+    }
+    cells#append(&mut found, &cells#split(plain))
+    return move found
+}
+
+export fn write(message: &Array<cells::Cell>) -> String {
+    let parts: Array<String> = []
+    for cell in &message {
+        match cell {
+            Character(character) => Array#push(&mut parts, text#replaceAll(character, "@", "@@"))
+            Mention(mention) => Array#push(&mut parts, "@{\(mention.id)|\(mention.name)}")
+        }
+    }
+    return String#join(&parts, "")
+}

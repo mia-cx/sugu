@@ -1,0 +1,95 @@
+// What a message is made of: characters as people see them, and mentions.
+
+import std::text
+
+export struct Mention {
+    id: String
+    name: String
+}
+
+export enum Cell {
+    Character(String)
+    Mention(Mention)
+}
+
+export fn show(cell: Cell) -> String {
+    match cell {
+        Character(character) => return character
+        Mention(mention) => return "[\(mention.name)]"
+    }
+}
+
+fn glue() -> String {
+    return codePoint(8205) // U+200D
+}
+
+fn codePoint(number: Int) -> String {
+    return String#fromCodePoint(number) ?? ""
+}
+
+/// Whether this code point belongs to the character before it.
+fn joins(point: String) -> Bool {
+    return within(point, 768, 879) or // U+0300 to U+036F
+        within(point, 65024, 65039) or // U+FE00 to U+FE0F
+        within(point, 127995, 127999) or // U+1F3FB to U+1F3FF
+        point == glue()
+}
+
+fn within(point: String, first: Int, last: Int) -> Bool {
+    return point >= codePoint(first) and point <= codePoint(last)
+}
+
+/// The code points of a text, each as a text of its own.
+export fn codePoints(source: String) -> Array<String> {
+    let points: Array<String> = []
+    let start = 0
+    for end in 1..String#len(source) + 1 {
+        // In UTF-8, the bytes from 128 to 191 continue a code point
+        if end < String#len(source) and String#byteAt(source, end) / 64 == 2 {
+            continue
+        }
+        Array#push(&mut points, String#slice(source, start, end))
+        start = end
+    }
+    return move points
+}
+
+/// Split a text into its characters.
+export fn split(source: String) -> Array<Cell> {
+    let cells: Array<Cell> = []
+    let last = ""
+    for point in &codePoints(source) {
+        let glued = last != "" and last != "\n" and (joins(point) or text#endsWith(last, glue()))
+        if glued and point != "\n" {
+            last += point
+            cells[Array#len(&cells) - 1] = Cell#Character(last)
+        } else {
+            last = point
+            Array#push(&mut cells, Cell#Character(last))
+        }
+    }
+    return move cells
+}
+
+/// The columns a cell takes up on the screen.
+export fn width(cell: Cell) -> Int {
+    let shown = show(cell)
+    if shown == "\n" {
+        return 0
+    }
+    return Array#len(&codePoints(shown))
+}
+
+export fn slice(cells: &Array<Cell>, start: Int, end: Int) -> Array<Cell> {
+    let part: Array<Cell> = []
+    for at in start..end {
+        Array#push(&mut part, cells[at])
+    }
+    return move part
+}
+
+export fn append(cells: &mut Array<Cell>, more: &Array<Cell>) {
+    for cell in &more {
+        Array#push(&mut cells, cell)
+    }
+}

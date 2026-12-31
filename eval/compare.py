@@ -1,0 +1,583 @@
+#!/usr/bin/env python3
+"""The pilot for docs/eval-plan.md: agents build, change and repair programs in four languages.
+
+An agent gets a brief that names no language, a folder, a shell without network and the same
+budget in every language, and submits once. It never learns whether the hidden cases pass. Then
+a fresh agent makes a later change to the result, with the same budget again.
+
+A block is one task in every language. Blocks run one after the other, and one starts only if
+the money covers all of it at the highest price seen so far.
+
+    python3 eval/compare.py --self-test      # graders and toolchains; no API calls
+    python3 eval/compare.py --show           # the prompts; no API calls
+    python3 eval/compare.py --max-dollars 1
+    python3 eval/compare.py --report FILE
+
+The tasks are public practice tasks, so this shows whether the method works, and what a full
+run costs. It is no evidence for or against a language.
+
+It departs from the plan in three ways. There is one model. Only Sugu comes with a local
+reference. Rust gets `serde`, because it has no JSON of its own.
+
+What differs between the languages, on purpose: `check` finds type errors in all but Python,
+which only parses. Sugu's guide is part of the prompt and counts, and its reference lies in a
+folder, because models don't know the language. Any exit status but 0 fails a case.
+
+The practice rules count processor time without starting up. Here a case with a stated limit may
+take that long by the clock plus five seconds, starting included. A case without one gets ten
+plus five. The report counts the cases that were stopped.
+"""
+
+import argparse
+import concurrent.futures
+import datetime
+import hashlib
+import http.client
+import json
+import os
+import pathlib
+import random
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+
+import common
+from common import EVAL, PRICES, RESULTS, ROOT, Work, sandbox
+
+sys.path.insert(0, str(EVAL / "practice"))
+import check as rules  # noqa: E402
+
+PRACTICE = EVAL / "practice"
+# The first pilot drew six of the tasks that start from nothing (docs/research/build-pilot.md).
+# These are one of them as a bridge, and a large change and a large repair drawn with this seed.
+SEED = 45
+TASKS = ["008-print-room", "017-foil-dies", "018-tag-field"]
+LANGS = ("sugu", "rust", "typescript", "python")
+
+# The same for every language, and again for the later change.
+REQUESTS, OUTPUT_TOKENS, SECONDS = 40, 60_000, 1200
+COMMAND_SECONDS, SHOWN = 60, 8000
+
+SYSTEM = """You build a program in {name}. Work in the current folder with the `bash` tool. There is no network. Only the current folder is kept between commands, and `/tmp` is empty each time.
+
+- The program starts in `{main}`. You may add other files.{exists}
+- It reads the whole input from standard input and writes only the output to standard output. {form}
+- `check` checks the program and must pass. `run < FILE` runs it as it will be judged.
+- Hidden cases judge every requirement in the brief, also odd ones that its examples don't show.
+- Call `submit` when you are done. You have at most {requests} replies and {tokens:,} tokens of output.
+
+{notes}"""
+CHANGE = "\n- The current folder already holds the program that the request is about."
+FORMS = {
+    ("json", "json"): "The input is one JSON value on one line. The output is one JSON value, whose spacing and order of keys don't matter.",
+    ("text", "json"): "The input is plain text. The output is one JSON value, whose spacing and order of keys don't matter.",
+    ("text", "text"): "The input and the output are plain text.",
+    ("json", "text"): "The input is one JSON value on one line. The output is plain text.",
+}
+NOTES = {
+    "python": "Python 3.13 with its standard library.",
+    "typescript": "TypeScript 5.9 on Node 24, which runs it directly, so use only syntax that can be erased. `check` is strict about types. The packages are Node's own, with their types.",
+    "rust": "Rust 1.97, edition 2024, with its standard library, `serde` 1.0.230 with `derive`, and `serde_json` 1.0.145. `check` builds with optimization and links both without Cargo, which has no network here.",
+    "sugu": "Sugu, a small language you may not know. This is its guide. `/opt/docs` has the full reference in `alpha.md` and longer examples in `cookbook.md`.\n\n",
+}
+NAMES = {"python": "Python", "typescript": "TypeScript", "rust": "Rust", "sugu": "Sugu"}
+SOURCE = {"python": ".py", "typescript": ".ts", "rust": ".rs", "sugu": ".sg"}
+MAIN = {"python": "main.py", "typescript": "main.ts", "rust": "main.rs", "sugu": "main.sg"}
+TOOLS = [
+    {"name": "bash", "description": "Runs a command in the current folder and shows its output and exit status.",
+     "input_schema": {"type": "object", "properties": {"command": {"type": "string"}}, "required": ["command"]}},
+    {"name": "submit", "description": "Hands in the program as it is in the current folder.",
+     "input_schema": {"type": "object", "properties": {}}},
+]
+
+
+class Task:
+    def __init__(self, name):
+        self.folder = PRACTICE / name
+        self.name = name
+        self.meta = rules.read_json(self.folder / "task.json")
+        self.brief = (self.folder / "brief.md").read_text()
+        self.followup = (self.folder / "followup.md").read_text()
+        self.cases = rules.load_cases(self.folder / "cases")
+        self.later = rules.after_followup(self.meta, self.cases, rules.load_cases(self.folder / "followup-cases"))
+
+
+def shell(work, lang, version, command, timeout, stdin=None):
+    """Runs a command in the sandbox as the agent does."""
+    setup = f"export PATH=/opt/compare/{lang}:$PATH; "
+    if lang == "sugu":
+        setup += f"mkdir -p /tmp/bin; ln -s /opt/sugu/sugu-{version} /tmp/bin/sugu; export PATH=/tmp/bin:$PATH; "
+    if stdin is not None:
+        (pathlib.Path(work) / ".stdin").write_text(stdin)
+        command = f"{command} < .stdin"
+    return sandbox(work, ["/bin/bash", "-c", setup + command], timeout)
+
+
+def snapshot(work):
+    """The files an agent left, without following links out of its folder."""
+    files = {}
+    for folder, names, found in os.walk(work, followlinks=False):
+        names[:] = [n for n in names if not n.startswith(".") and n != "__pycache__"]
+        for name in found:
+            path = pathlib.Path(folder) / name
+            if name.startswith(".") or path.is_symlink() or not path.is_file() or path.stat().st_size > 200_000:
+                continue
+            try:
+                files[str(path.relative_to(work))] = path.read_text()
+            except UnicodeDecodeError:
+                pass
+    return files
+
+
+def grade(task, lang, version, files, later=False):
+    """Which cases fail and why, and the weighted share of requirements whose cases all pass."""
+    cases = task.later if later else task.cases
+    needs = task.meta["requirements"] | (task.meta["followup"]["requirements"] if later else {})
+    needs = {name: r["weight"] for name, r in needs.items() if any(c["requirement"] == name for c in cases.values())}
+    with Work(files) as built:
+        status, out, err = shell(built, lang, version, "check", 120)
+        if status != 0:
+            return {"score": 0.0, "complete": False, "failed": dict.fromkeys(cases, "does not compile"), "error": (err or out)[-1500:]}
+
+        def one(name):
+            case, limit = cases[name], task.meta["limits"].get(name)
+            data = case["input"] if task.meta["input"] == "text" else json.dumps(case["input"])
+            with tempfile.TemporaryDirectory(prefix="sugu-eval-") as own:
+                shutil.copytree(built, own, dirs_exist_ok=True)
+                # Starting up and reading the input don't count towards a limit.
+                seconds = limit / 1000 if limit else rules.HANG_SECONDS
+                status, out, err = shell(own, lang, version, "run", seconds + rules.STARTUP_SECONDS, data)
+            if status is None:
+                return "stopped at the time limit"
+            if status != 0:
+                return f"exit status {status}: {err.strip()[-300:]}"
+            if task.meta["output"] == "json":
+                try:
+                    out = json.loads(out)
+                except ValueError:
+                    return f"not JSON: {out[:200]!r}"
+            if not rules.matches(out, case["expected"], task.meta["output"]):
+                return f"wrong: {str(out)[:200]}"
+
+        with concurrent.futures.ThreadPoolExecutor(4) as pool:
+            failed = {name: why for name, why in zip(cases, pool.map(one, cases)) if why}
+    lost = {cases[name]["requirement"] for name in failed}
+    return {"score": sum(w for n, w in needs.items() if n not in lost) / sum(needs.values()), "complete": not failed, "failed": failed}
+
+
+# ---- The agent ----
+
+class Broke(Exception):
+    """The next request could cost more than what is left."""
+
+
+class Purse:
+    """Never spends more than it holds, also with several agents at once. The most that a request
+    can cost is set aside first, and what it didn't use comes back."""
+
+    def __init__(self, dollars):
+        self.left, self.held, self.changed = dollars, 0, threading.Condition()
+
+    def reserve(self, body, written):
+        """Waits while others may still give something back. Returns the sum and the seconds waited.
+        `written` is what the model wrote so far, whose hidden thinking counts as input again."""
+        fresh, _, out = PRICES[body["model"]]
+        # A token is at least one byte. The rest is for what the API adds.
+        tokens = min(len(json.dumps(body)) + written + 4000, 1_000_000)
+        most = (tokens * 1.25 * fresh + body["max_tokens"] * out) * dear(tokens) / 1e6
+        start = time.monotonic()
+        with self.changed:
+            self.changed.wait_for(lambda: most <= self.left or not self.held)
+            if most > self.left:
+                raise Broke
+            self.left -= most
+            self.held += 1
+        return most, time.monotonic() - start
+
+    def settle(self, reserved, cost):
+        with self.changed:
+            self.left += reserved - cost
+            self.held -= 1
+            self.changed.notify_all()
+
+
+def dear(tokens):
+    """Haiku 5.5 costs five times as much for a prompt of more than 100,000 tokens."""
+    return 5 if tokens > 100_000 else 1
+
+
+def cost_of(model, usage):
+    fresh, read, out = PRICES[model]
+    prompt = usage["input"] + usage["cache_write"] + usage["cache_read"]
+    return (usage["input"] * fresh + usage["cache_write"] * 1.25 * fresh + usage["cache_read"] * read + usage["output"] * out) * dear(prompt) / 1e6
+
+
+class Late(Exception):
+    """The agent's time is over."""
+
+
+class Clock:
+    """The time an agent has. Waiting for money that others hold doesn't count."""
+
+    def __init__(self, seconds):
+        self.start, self.seconds, self.paused = time.monotonic(), seconds, 0
+
+    def used(self):
+        return time.monotonic() - self.start - self.paused
+
+    def left(self):
+        return self.seconds - self.used()
+
+
+def reply(body, purse, lost, written, clock):
+    """One answer and its usage. `lost` gets what a request may have cost whose answer never came."""
+    for attempt in range(8):
+        if clock.left() <= 0:
+            raise Late
+        reserved, waited = purse.reserve(body, written)
+        clock.paused += waited
+        if clock.left() <= 0:
+            purse.settle(reserved, 0)
+            raise Late
+        try:
+            common.spend(body["model"])
+            response = common.api("messages", body, attempts=1, timeout=max(1, min(600, clock.left())))
+        except common.Refused as error:
+            purse.settle(reserved, 0)
+            if clock.left() <= 0:
+                raise Late from None
+            if error.code not in common.BUSY or attempt == 7:
+                raise
+        except (urllib.error.URLError, TimeoutError, ConnectionError, http.client.HTTPException, ValueError):
+            lost.append(reserved)
+            purse.settle(reserved, reserved)
+            if clock.left() <= 0:
+                raise Late from None
+            if attempt == 7:
+                raise
+        except BaseException:
+            purse.settle(reserved, 0)
+            raise
+        else:
+            u = response["usage"]
+            usage = {"input": u["input_tokens"], "cache_write": u.get("cache_creation_input_tokens") or 0,
+                     "cache_read": u.get("cache_read_input_tokens") or 0, "output": u["output_tokens"]}
+            usage["cost"] = cost_of(body["model"], usage)
+            purse.settle(reserved, usage["cost"])
+            return response, usage
+        time.sleep(max(0, min(2**attempt, clock.left())))
+
+
+def system(task, lang, version, exists):
+    notes = NOTES[lang]
+    if lang == "sugu":
+        with Work({}) as work:
+            status, guide, err = sandbox(work, [f"/opt/sugu/sugu-{version}", "guide"], 20)
+        assert status == 0, err
+        notes += guide
+    form = FORMS[task.meta["input"], task.meta["output"]]
+    return SYSTEM.format(name=NAMES[lang], main=MAIN[lang], form=form, notes=notes, requests=REQUESTS, tokens=OUTPUT_TOKENS, exists=CHANGE if exists else "")
+
+
+def session(task, lang, args, purse, files, request, exists):
+    """One agent at work. Returns what it submitted, or else what it left, and what that took."""
+    head = [{"type": "text", "text": system(task, lang, args.version, exists), "cache_control": {"type": "ephemeral"}}]
+    talk = [{"role": "user", "content": request}]
+    requests, commands, lost, end, clock = [], [], [], "out of replies", Clock(SECONDS)
+    late = lambda: clock.left() <= 0
+    with Work(files) as work:
+        while len(requests) < REQUESTS and end != "submitted":
+            written = sum(q["output"] for q in requests)
+            tokens = OUTPUT_TOKENS - written
+            if tokens < 200:
+                end = "out of tokens"
+                break
+            if late():
+                end = "out of time"
+                break
+            try:
+                response, usage = reply({
+                    "model": args.model, "max_tokens": tokens, "output_config": {"effort": args.effort},
+                    "cache_control": {"type": "ephemeral"}, "system": head, "tools": TOOLS, "messages": talk}, purse, lost, written, clock)
+            except Broke:
+                end = "stopped: the money is spent"
+                break
+            except Late:
+                end = "out of time"
+                break
+            except Exception as error:
+                end = f"stopped: {error!r}"
+                break
+            requests.append(usage | {"stop": response["stop_reason"], "at": round(clock.used(), 1)})
+            if late():
+                # What came too late is neither run nor handed in.
+                end = "out of time"
+                break
+            if response["content"]:
+                talk.append({"role": "assistant", "content": response["content"]})
+            results = []
+            for block in response["content"]:
+                if block["type"] != "tool_use":
+                    continue
+                if late():
+                    break
+                if response["stop_reason"] != "tool_use":
+                    shown = "This call was cut off. Send it again in smaller parts."
+                elif block["name"] == "submit":
+                    if (pathlib.Path(work) / MAIN[lang]).is_file():
+                        end = "submitted"
+                        break
+                    shown = f"There is no `{MAIN[lang]}` in the current folder, so there is nothing to hand in."
+                else:
+                    command = str(block["input"].get("command", ""))
+                    # A command ends with the agent's time, so nothing is written after it.
+                    status, out, err = shell(work, lang, args.version, command, max(0.1, min(COMMAND_SECONDS, clock.left())))
+                    text = out + err
+                    if len(text) > SHOWN:
+                        text = text[: SHOWN // 2] + "\n[left out]\n" + text[-SHOWN // 2 :]
+                    shown = f"{text}\n[exit status {status}]"
+                    commands.append([command, status])
+                results.append({"type": "tool_result", "tool_use_id": block["id"], "content": shown})
+            if end == "submitted":
+                break
+            if late():
+                end = "out of time"
+                break
+            talk.append({"role": "user", "content": results or "Go on, and call `submit` when you are done."})
+        left = snapshot(work)
+    return {"files": left, "requests": requests, "commands": commands, "lost": lost, "end": end, "seconds": round(clock.used(), 1)}
+
+
+def python_program(folder, task):
+    """The practice tasks have a function `solve`. This makes it a program that reads and writes."""
+    files = {str(p.relative_to(folder)): p.read_text() for p in folder.rglob("*.py")}
+    read = "json.load(sys.stdin)" if task.meta["input"] == "json" else "sys.stdin.buffer.read().decode()"
+    write = "print(json.dumps(result))" if task.meta["output"] == "json" else "sys.stdout.buffer.write(result.encode())"
+    files["main.py"] = files["main.py"].rstrip() + f'\n\n\nif __name__ == "__main__":\n    import json\n    import sys\n\n    result = solve({read})\n    {write}\n'
+    return files
+
+
+def starter(task, lang):
+    """What the folder holds at first. A change or a repair has code to begin with."""
+    files = {"package.json": '{"type": "module"}\n'} if lang == "typescript" else {}
+    if task.meta["kind"] != "new":
+        files |= python_program(task.folder / "start/python", task) if lang == "python" else snapshot(task.folder / "start" / lang)
+    return files
+
+
+def attempt(task, lang, trial, args, purse):
+    record = {"task": task.name, "kind": task.meta["kind"], "size": task.meta["size"], "lang": lang, "trial": trial, "model": args.model,
+              "effort": args.effort, "version": args.version, "harness": args.harness, "langs": args.langs}
+    record["build"] = build = session(task, lang, args, purse, starter(task, lang), task.brief, task.meta["kind"] != "new")
+    if not build["end"].startswith("stopped"):
+        request = f"The program in the current folder was made for this request:\n\n<request>\n{task.brief}\n</request>\n\nChange it as follows. Everything that this doesn't mention stays as it is.\n\n<change>\n{task.followup}\n</change>"
+        record["change"] = session(task, lang, args, purse, build["files"], request, True)
+    return record
+
+
+def touched(lang, before, after):
+    """Whether every source file from before is still the same, and which source files are new."""
+    source = {n: t for n, t in before.items() if n.endswith(SOURCE[lang])}
+    return {"untouched": all(after.get(n) == t for n, t in source.items()),
+            "added": sorted(n for n in after if n.endswith(SOURCE[lang]) and n not in before)}
+
+
+def unmet(cases, failed, requirements):
+    return {name for name in requirements if any(cases[n]["requirement"] == name for n in failed)}
+
+
+def judge(record):
+    """Grades both sessions. For a program that existed before, `wanted` are the requirements that
+    it didn't meet, or that the later change adds. `gained` of them are met now. `broke` lists old
+    cases that passed before and still count, but fail now."""
+    task, lang, version, build = Task(record["task"]), record["lang"], record["version"], record["build"]
+    result = build["result"] = grade(task, lang, version, build["files"])
+    if record["kind"] != "new":
+        before = starter(task, lang)
+        old = grade(task, lang, version, before)["failed"]
+        wanted = unmet(task.cases, old, task.meta["requirements"])
+        result |= touched(lang, before, build["files"]) | {
+            "wanted": len(wanted), "gained": len(wanted - unmet(task.cases, result["failed"], wanted)),
+            "passed_before": len(task.cases) - len(old), "broke": sorted(set(result["failed"]) - set(old))}
+    if "change" in record:
+        change, wanted = record["change"], set(task.meta["followup"]["requirements"])
+        after = change["result"] = grade(task, lang, version, change["files"], later=True)
+        kept = {n for n in task.cases if n in task.later and n not in result["failed"]}
+        after |= touched(lang, build["files"], change["files"]) | {
+            "wanted": len(wanted), "gained": len(wanted - unmet(task.later, after["failed"], wanted)),
+            "passed_before": len(kept), "broke": sorted(kept & set(after["failed"]))}
+    return record
+
+
+# ---- Checks without a model ----
+
+ECHO = {
+    "python": 'import json, sys\nvalue = json.load(sys.stdin)\nprint(json.dumps({"n": value["n"] + 1, "s": value["s"]}))\n',
+    "typescript": 'import { readFileSync } from "node:fs";\nconst value = JSON.parse(readFileSync(0, "utf8")) as { n: number; s: string };\nconsole.log(JSON.stringify({ n: value.n + 1, s: value.s }));\n',
+    "rust": 'use serde::{Deserialize, Serialize};\n#[derive(Deserialize, Serialize)]\nstruct Value {\n    n: i32,\n    s: String,\n}\nfn main() {\n    let mut value: Value = serde_json::from_reader(std::io::stdin()).unwrap();\n    value.n += 1;\n    println!("{}", serde_json::to_string(&value).unwrap());\n}\n',
+    "sugu": 'import std::input\nimport std::json\n\nstruct Value {\n    n: Int\n    s: String\n}\n\nfn main() -> Result<Nothing, String> {\n    let line = try input#line() else Err("no input")\n    let value: Value = try json#decode(line) else e => Err(e.reason)\n    print("{\\"n\\":\\(value.n + 1),\\"s\\":\\(json#quote(value.s))}")\n    return Ok()\n}\n',
+}
+
+
+PLAIN = {lang: {"package.json": '{"type": "module"}\n'} if lang == "typescript" else {} for lang in LANGS}
+
+
+def self_test(version):
+    good = True
+
+    def say(ok, text):
+        nonlocal good
+        good &= ok
+        print("ok  " if ok else "FAIL", text)
+
+    for lang in LANGS:
+        with Work(PLAIN[lang] | {MAIN[lang]: ECHO[lang]}) as work:
+            status, out, err = shell(work, lang, version, "check && run", 120, '{"n": 41, "s": "caf\\u00e9 \\"q\\""}')
+        say(status == 0 and json.loads(out or "0") == {"n": 42, "s": 'café "q"'}, f"{lang} reads and writes JSON {'' if status == 0 else err[-500:]}")
+        with Work(PLAIN[lang] | {MAIN[lang]: "this is no program"}) as work:
+            say(shell(work, lang, version, "check", 120)[0] != 0, f"{lang} refuses nonsense")
+    for lang, stray in {"python": "scratch.py", "typescript": "scratch.ts", "rust": "scratch.rs", "sugu": "scratch.sg"}.items():
+        with Work(PLAIN[lang] | {MAIN[lang]: ECHO[lang], stray: "this is no program", "test-1" + stray[-3:]: "nor this"}) as work:
+            say(shell(work, lang, version, "check && run", 120, '{"n": 1, "s": ""}')[0] == 0, f"{lang} ignores a stray file")
+    with Work({"main.sg": "import part\n\nfn main() {\n    print(part#n())\n}\n", "part.sg": "export fn n() -> Int {\n    return 7\n}\n"}) as work:
+        say(shell(work, "sugu", version, "check && run", 60, "")[:2] == (0, "7\n"), "sugu runs a program of two files")
+    with Work({"a.py": "1"}) as work:
+        os.symlink("/etc/passwd", f"{work}/b.py")
+        say(snapshot(work) == {"a.py": "1"}, "a link out of the folder isn't read")
+    for name in TASKS:
+        task = Task(name)
+        if task.meta["kind"] != "new":
+            wanted = json.loads(re.search(r"(?m)^fails = (\[.*\])$", (task.folder / "contract.md").read_text())[1])
+            for lang in LANGS:
+                result = grade(task, lang, version, starter(task, lang))
+                say(sorted(result["failed"]) == sorted(wanted), f"{name}: the start in {lang} fails exactly the {len(wanted)} cases of the contract {result.get('error') or sorted(set(result['failed']) ^ set(wanted)) or ''}")
+        result = grade(task, "python", version, python_program(task.folder / "oracle", task))
+        say(result["complete"] and result["score"] == 1, f"{name}: the reference passes {len(task.cases)} cases {result['failed'] or ''}")
+        result = grade(task, "python", version, python_program(task.folder / "followup-oracle", task), later=True)
+        say(result["complete"], f"{name}: so does the changed one, {len(task.later)} cases {result['failed'] or ''}")
+        for patch, caught in rules.read_json(task.folder / "mutants/caught.json").items():
+            with tempfile.TemporaryDirectory(prefix="sugu-eval-") as copy:
+                shutil.copytree(task.folder / "oracle", copy, dirs_exist_ok=True)
+                subprocess.run(["patch", "-sp1", "-i", str(task.folder / "mutants" / patch)], cwd=copy, check=True)
+                result = grade(task, "python", version, python_program(pathlib.Path(copy), task))
+            say(sorted(result["failed"]) == sorted(caught) and result["score"] < 1, f"{name}: {patch} scores {result['score']:.2f}")
+    return good
+
+
+# ---- The results ----
+
+def table(head, rows):
+    print("| " + " | ".join(head) + " |\n| --- |" + " ---: |" * (len(head) - 1))
+    for row in rows:
+        print("| " + " | ".join(map(str, row)) + " |")
+    print()
+
+
+def report(path):
+    records = [json.loads(line) for line in open(path)]
+    mean = statistics.mean
+    cost = lambda s: sum(q["cost"] for q in s["requests"])
+    asked = {tuple(r["langs"]) for r in records}
+    assert len(asked) == 1, "these runs asked for different languages"
+    asked = asked.pop()
+    langs = [lang for lang in LANGS if lang in asked]
+    print("A method check on public practice tasks, not evidence for or against a language.\n")
+    # Only whole blocks count: the same task and trial in every language, with nothing stopped.
+    whole = lambda r: "change" in r and not any(r[p]["end"].startswith("stopped") for p in ("build", "change"))
+    blocks = {}
+    for r in records:
+        blocks.setdefault((r["task"], r["trial"]), []).append(r)
+    full = {key: runs for key, runs in blocks.items() if sorted(r["lang"] for r in runs) == sorted(langs) and all(map(whole, runs))}
+    for (task, trial), runs in blocks.items():
+        if (task, trial) not in full:
+            print(f"- Left out: {task} #{trial}, " + ", ".join(f"{r['lang']} {'finished' if whole(r) else (r.get('change') or r['build'])['end']}" for r in runs)
+                  + "".join(f", {lang} missing" for lang in langs if lang not in {r["lang"] for r in runs}))
+    print(f"\n{len(full)} whole blocks: " + ", ".join(f"{task} #{trial}" for task, trial in full) + ".\n")
+    parts = {"new programs": [], "changes and repairs": [], "later changes": []}
+    for runs in full.values():
+        for r in runs:
+            parts["new programs" if r["kind"] == "new" else "changes and repairs"].append((r["lang"], r["build"]))
+            parts["later changes"].append((r["lang"], r["change"]))
+    for name, sessions in parts.items():
+        if not sessions:
+            continue
+        rows, started = [], name != "new programs"
+        for lang in langs:
+            own = [s for of, s in sessions if of == lang]
+            results = [s["result"] for s in own]
+            row = [NAMES[lang], len(own), f"{mean(r['score'] for r in results):.0%}", sum(r["complete"] for r in results)]
+            if started:
+                row += [f"{sum(r['gained'] for r in results)} of {sum(r['wanted'] for r in results)}", f"{sum(len(r['broke']) for r in results)} of {sum(r['passed_before'] for r in results)}", sum(r["untouched"] for r in results), sum(bool(r["added"]) for r in results)]
+            row += [sum(s["end"] != "submitted" for s in own), sum(why == "stopped at the time limit" for r in results for why in r["failed"].values()), f"{mean(len(s['requests']) for s in own):.1f}"]
+            row += [f"{mean(sum(value(q) for q in s['requests']) for s in own):,.0f}" for value in (lambda q: q["input"] + q["cache_write"], lambda q: q["cache_read"], lambda q: q["output"])]
+            rows.append(row + [f"{100 * mean(map(cost, own)):.2f}"])
+        table([name.capitalize(), "Runs", "Requirements met", "Complete", *(["New or missing requirements met", "Working cases broken", "Left every old file as it was", "Added files"] if started else []), "Never submitted",
+               "Cases stopped by the clock", "Replies", "Tokens read", "Read from the cache", "Written", "Cents"], rows)
+    table(["Task", *(NAMES[lang] for lang in langs)], [[f"{task} #{trial}", *(next(f"{r['build']['result']['score']:.0%}, then {r['change']['result']['score']:.0%}" for r in runs if r["lang"] == lang) for lang in langs)]
+                                                      for (task, trial), runs in full.items()])
+    every = [r[p] for r in records for p in ("build", "change") if p in r]
+    unknown = sum(sum(s["lost"]) for s in every)
+    print(f"{len(records)} runs, ${sum(map(cost, every)):.2f}" + (f", and at most ${unknown:.2f} for requests whose answer never came." if unknown else "."))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--tasks", default=",".join(TASKS))
+    parser.add_argument("--langs", default=",".join(LANGS))
+    parser.add_argument("--version", default="7fda342", help="the commit of the Sugu compiler")
+    parser.add_argument("--model", default="claude-haiku-5-5")
+    parser.add_argument("--effort", default="medium")
+    parser.add_argument("--trials", type=int, default=1)
+    parser.add_argument("--max-dollars", type=float, default=1.0)
+    parser.add_argument("--max-requests", type=int, default=6000, help="for this model, with all earlier evals")
+    parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--show", action="store_true")
+    parser.add_argument("--report", metavar="FILE")
+    args = parser.parse_args()
+    if args.report:
+        return report(args.report)
+    if args.self_test:
+        raise SystemExit(0 if self_test(args.version) else 1)
+    tasks, langs = [Task(name) for name in args.tasks.split(",")], args.langs.split(",")
+    if args.show:
+        for task in tasks:
+            for lang in langs:
+                print(f"######## {task.name} {lang}\n{system(task, lang, args.version, task.meta["kind"] != "new")}\n---- user\n{task.brief}\n")
+        return
+    args.langs = langs
+    for task in tasks:
+        for lang in langs:
+            assert task.meta["kind"] == "new" or MAIN[lang] in starter(task, lang), f"{task.name} has no start in {lang}"
+    args.harness = hashlib.sha256(b"".join(p.read_bytes() for p in [pathlib.Path(__file__), *sorted((EVAL / "compare").rglob("*")), EVAL / "sandbox.sh"] if p.is_file())).hexdigest()[:12]
+    common.MAX_REQUESTS = args.max_requests
+    purse, stamp = Purse(args.max_dollars), datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    RESULTS.mkdir(exist_ok=True)
+    out = RESULTS / f"compare-{stamp}-{args.model}.jsonl"
+    order, dearest = random.Random(SEED), 0
+    with open(out, "w") as file:
+        for trial in range(1, args.trials + 1):
+            for task in order.sample(tasks, len(tasks)):
+                if purse.left < dearest * len(langs):
+                    print(f"{task.name} #{trial} isn't started, because ${purse.left:.2f} may not cover it")
+                    continue
+                block = f"{task.name} #{trial}"
+                before = purse.left
+                with concurrent.futures.ThreadPoolExecutor(len(langs)) as pool:
+                    for record in pool.map(lambda lang: judge(attempt(task, lang, trial, args, purse)), order.sample(langs, len(langs))):
+                        file.write(json.dumps(record) + "\n")
+                        file.flush()
+                        spent = sum(q["cost"] for p in ("build", "change") if p in record for q in record[p]["requests"])
+                        dearest = max(dearest, spent)
+                        print(f"{block} {record['lang']}: {record['build']['result']['score']:.0%} {record['build']['end']}, ${spent:.3f}", flush=True)
+                print(f"{block} took ${before - purse.left:.3f}", flush=True)
+    print(f"Wrote {out}. At most ${args.max_dollars - purse.left:.2f} spent.")
+
+
+if __name__ == "__main__":
+    main()

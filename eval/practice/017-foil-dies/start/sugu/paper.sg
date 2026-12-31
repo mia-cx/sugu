@@ -1,0 +1,60 @@
+// A flat sheet with printable front and back faces.
+
+export struct Position {
+    x: Int
+    y: Int
+}
+
+export move struct Surface {
+    stamp: Option<Int>
+    marks: Array<String>
+}
+
+/// The index of each face in the surfaces of the sheet.
+export struct Layer {
+    top: Int
+    bottom: Int
+}
+
+export move struct Sheet {
+    width: Int
+    height: Int
+    surfaces: Array<Surface>
+    cells: Map<String, Layer>
+}
+
+export fn blank(width: Int, height: Int) -> Sheet {
+    let sheet = Sheet(width: width, height: height, surfaces: [], cells: Map())
+    for y in 0..height {
+        for x in 0..width {
+            let layer = Layer(top: addSurface(&mut sheet), bottom: addSurface(&mut sheet))
+            sheet.cells[key(Position(x: x, y: y))] = layer
+        }
+    }
+    return move sheet
+}
+
+fn addSurface(sheet: &mut Sheet) -> Int {
+    Array#push(&mut sheet.surfaces, Surface(stamp: None, marks: []))
+    return Array#len(&sheet.surfaces) - 1
+}
+
+fn key(position: Position) -> String {
+    return "\(position.x),\(position.y)"
+}
+
+/// Look directly through holes. Off-sheet positions are empty too.
+export fn exposed(sheet: &Sheet, side: String, position: Position) -> Option<Int> {
+    let cell = try Map#get(&sheet.cells, key(position))
+    if side == "T" {
+        return Some(cell.top)
+    }
+    return Some(cell.bottom)
+}
+
+/// Cut holes in the sheet.
+export fn punch(sheet: &mut Sheet, positions: &Array<Position>) {
+    for position in &positions {
+        Map#remove(&mut sheet.cells, key(position))
+    }
+}

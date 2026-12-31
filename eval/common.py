@@ -42,17 +42,28 @@ def headers():
             "user-agent": "token-eval/1"}
 
 
-def api(path, body):
+class Refused(RuntimeError):
+    """An answer from the API that isn't a success, so nothing was billed."""
+
+    def __init__(self, code, text):
+        super().__init__(f"{code}: {text}")
+        self.code = code
+
+
+BUSY = (429, 500, 502, 503, 529)
+
+
+def api(path, body, attempts=8, timeout=600):
     request = urllib.request.Request(f"{API}/{path}", json.dumps(body).encode(), headers())
-    for attempt in range(8):
+    for attempt in range(attempts):
         try:
-            with urllib.request.urlopen(request, timeout=600) as response:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
                 return json.load(response)
         except urllib.error.HTTPError as error:
-            if error.code not in (429, 500, 502, 503, 529) or attempt == 7:
-                raise RuntimeError(f"{error.code}: {error.read().decode()[:500]}") from None
+            if error.code not in BUSY or attempt == attempts - 1:
+                raise Refused(error.code, error.read().decode()[:500]) from None
         except (urllib.error.URLError, TimeoutError):
-            if attempt == 7:
+            if attempt == attempts - 1:
                 raise
         time.sleep(2**attempt)
 

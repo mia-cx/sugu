@@ -1,0 +1,92 @@
+// Replay what somebody does in the message field.
+
+import field
+import std::input
+import std::json
+
+/// Carry out one action. Gives JSON if it shows something.
+fn perform(field: &mut field::Field, name: String, details: &Array<json::Value>) -> Option<String> {
+    if name == "type" {
+        field#type(&mut field, string(details[1]))
+    } else if name == "paste" {
+        field#paste(&mut field, string(details[1]))
+    } else if name == "mention" {
+        field#mention(&mut field, string(details[1]), string(details[2]))
+    } else if name == "back" {
+        field#back(&mut field)
+    } else if name == "delete" {
+        field#delete(&mut field)
+    } else if name == "left" {
+        field#left(&mut field, bool(details[1]))
+    } else if name == "right" {
+        field#right(&mut field, bool(details[1]))
+    } else if name == "home" {
+        field#home(&mut field, bool(details[1]))
+    } else if name == "end" {
+        field#end(&mut field, bool(details[1]))
+    } else if name == "up" {
+        field#up(&mut field, bool(details[1]))
+    } else if name == "down" {
+        field#down(&mut field, bool(details[1]))
+    } else if name == "click" {
+        field#click(&mut field, int(details[1]), int(details[2]), bool(details[3]))
+    } else if name == "all" {
+        field#all(&mut field)
+    } else if name == "copy" {
+        return Some(json#quote(field#copy(&field)))
+    } else if name == "cut" {
+        return Some(json#quote(field#cut(&mut field)))
+    } else if name == "send" {
+        return Some(json#quote(field#send(&mut field)))
+    } else if name == "look" {
+        return Some(lookJson(&field#look(&field)))
+    }
+    return None
+}
+
+fn lookJson(look: &field::Look) -> String {
+    let rows: Array<String> = []
+    for row in &look.rows {
+        Array#push(&mut rows, json#quote(row))
+    }
+    let caret = "[\(look.caret.row),\(look.caret.column)]"
+    return "{\"rows\":[\(String#join(&rows, ","))],\"caret\":\(caret),\"selected\":\(json#quote(look.selected))}"
+}
+
+// The shape of the input is guaranteed, so the fallbacks below are never used.
+
+fn int(value: json::Value) -> Int {
+    return json#int(value) ?? 0
+}
+
+fn string(value: json::Value) -> String {
+    return json#string(value) ?? ""
+}
+
+fn bool(value: json::Value) -> Bool {
+    return json#boolean(value) ?? false
+}
+
+fn solve(doc: &json::Document) -> Option<String> {
+    let columns = try json#intField(&doc, doc.root, "columns")
+    let field = field#field(columns, try json#stringField(&doc, doc.root, "text"))
+    let seen: Array<String> = []
+    for action in &(try json#arrayField(&doc, doc.root, "actions")) {
+        let details = try json#items(&doc, action)
+        let name = string(details[0])
+        if not Array#contains(&["up", "down", "look", "copy"], name) {
+            field.goal = None
+        }
+        if let Some(shown) = perform(&mut field, name, &details) {
+            Array#push(&mut seen, shown)
+        }
+    }
+    return Some("[\(String#join(&seen, ","))]")
+}
+
+fn main() -> Result<Nothing, String> {
+    let line = try input#line() else Err("no input")
+    let doc = try json#parse(line) else e => Err(e.reason)
+    print(try solve(&doc) else Err("not a session"))
+    return Ok()
+}

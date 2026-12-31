@@ -1,0 +1,143 @@
+// Proof both faces and reconcile the foil spent on every impression.
+
+import paper
+import std::json
+
+export struct Impression {
+    colour: String
+    spent: Int
+}
+
+export move struct Press {
+    sheet: paper::Sheet
+    impressions: Map<Int, Impression>
+    marks: Array<String>
+}
+
+struct Mark {
+    side: String
+    x: Int
+    y: Int
+}
+
+move struct Proof {
+    visible: Map<String, Mark>
+    counts: Map<Int, Int>
+}
+
+export fn press(sheet: paper::Sheet) -> Press {
+    return Press(sheet: move sheet, impressions: Map(), marks: [])
+}
+
+/// Multiple registration marks may share a point.
+export fn register(
+    press: &mut Press,
+    name: String,
+    side: String,
+    position: paper::Position,
+) -> Result<Nothing, String> {
+    if Array#contains(&press.marks, name) {
+        return Err("duplicate")
+    }
+    let face = try paper#exposed(&press.sheet, side, position) else Err("outside")
+    Array#push(&mut press.sheet.surfaces[face].marks, name)
+    Array#push(&mut press.marks, name)
+    return Ok()
+}
+
+/// Spend foil even where the die misses the paper.
+export fn stamp(
+    press: &mut Press,
+    number: Int,
+    colour: String,
+    side: String,
+    positions: &Array<paper::Position>,
+) {
+    let ink = Impression(colour: colour, spent: 0)
+    for position in &positions {
+        ink.spent += 1
+        if let Some(face) = paper#exposed(&press.sheet, side, position) {
+            press.sheet.surfaces[face].stamp = Some(number)
+        }
+    }
+    press.impressions[number] = ink
+}
+
+/// Read both faces without changing the state of the press. Gives JSON.
+export fn proof(press: &Press) -> String {
+    let proof = Proof(visible: Map(), counts: Map())
+    return render(&mut proof, &press)
+}
+
+fn pixel(proof: &mut Proof, press: &Press, side: String, x: Int, y: Int) -> String {
+    let face = try paper#exposed(&press.sheet, side, paper::Position(x: x, y: y)) else return "-"
+    if let Some(number) = press.sheet.surfaces[face].stamp {
+        proof.counts[number] = Map#getOr(&proof.counts, number, 0) + 1
+        return press.impressions[number].colour
+    }
+    for name in &press.sheet.surfaces[face].marks {
+        proof.visible[name] = Mark(side: side, x: x, y: y)
+    }
+    return "."
+}
+
+fn image(proof: &mut Proof, press: &Press, side: String) -> String {
+    let rows: Array<String> = []
+    for y in 0..press.sheet.height {
+        let pixels: Array<String> = []
+        for x in 0..press.sheet.width {
+            Array#push(&mut pixels, pixel(&mut proof, &press, side, x, y))
+        }
+        Array#push(&mut rows, json#quote(String#join(&pixels, "")))
+    }
+    return list(&rows)
+}
+
+/// Maximum stack depth, and the number of grid positions at that depth.
+fn thickness(press: &Press) -> String {
+    let count = Map#len(&press.sheet.cells)
+    if count == 0 {
+        return "[0,0]"
+    }
+    return "[1,\(count)]"
+}
+
+/// Count hidden and discarded foil with the original pass number.
+fn losses(proof: &Proof, press: &Press) -> String {
+    let rows: Array<String> = []
+    for number, ink in &press.impressions {
+        let lost = ink.spent - Map#getOr(&proof.counts, number, 0)
+        Array#push(&mut rows, "[\(number),\(lost)]")
+    }
+    return list(&rows)
+}
+
+fn exposedMarks(proof: &Proof, press: &Press) -> String {
+    let rows: Array<String> = []
+    for name in &press.marks {
+        if let Some(mark) = Map#get(&proof.visible, name) {
+            Array#push(
+                &mut rows,
+                "[\(json#quote(name)),\(json#quote(mark.side)),\(mark.x),\(mark.y)]",
+            )
+        }
+    }
+    return list(&rows)
+}
+
+fn render(proof: &mut Proof, press: &Press) -> String {
+    let top = image(&mut proof, &press, "T")
+    let bottom = image(&mut proof, &press, "B")
+    let fields = [
+        "\"top\":\(top)",
+        "\"bottom\":\(bottom)",
+        "\"marks\":\(exposedMarks(&proof, &press))",
+        "\"waste\":\(losses(&proof, &press))",
+        "\"thickest\":\(thickness(&press))",
+    ]
+    return "{" + String#join(&fields, ",") + "}"
+}
+
+fn list(items: &Array<String>) -> String {
+    return "[" + String#join(&items, ",") + "]"
+}

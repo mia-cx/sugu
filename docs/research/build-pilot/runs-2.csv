@@ -1,0 +1,25 @@
+task,kind,language,trial,session,end,score,complete,failed_cases,stopped_by_the_clock,wanted_requirements,gained_requirements,passed_before,broke_cases,old_files_untouched,replies,written,cents
+008-print-room,new,sugu,1,build,submitted,0.81,no,3,3,,,,,,21,48392,4.278
+008-print-room,new,sugu,1,change,submitted,0.86,no,3,3,2,2,43,0,no,15,35510,2.888
+008-print-room,new,rust,1,build,submitted,1.00,yes,0,0,,,,,,22,57025,4.592
+008-print-room,new,rust,1,change,submitted,1.00,yes,0,0,2,2,46,0,no,18,28585,2.331
+008-print-room,new,typescript,1,build,submitted,1.00,yes,0,0,,,,,,10,41893,2.847
+008-print-room,new,typescript,1,change,submitted,1.00,yes,0,0,2,2,46,0,no,8,14828,1.122
+008-print-room,new,python,1,build,submitted,0.81,no,1,0,,,,,,7,36665,2.411
+008-print-room,new,python,1,change,submitted,0.76,no,2,0,2,1,45,0,no,12,35233,2.729
+017-foil-dies,change,sugu,1,build,submitted,1.00,yes,0,0,6,6,13,0,no,12,41699,3.177
+017-foil-dies,change,sugu,1,change,submitted,1.00,yes,0,0,1,1,25,0,no,11,14838,1.337
+017-foil-dies,change,rust,1,build,submitted,1.00,yes,0,0,6,6,13,0,no,9,38992,2.707
+017-foil-dies,change,rust,1,change,submitted,1.00,yes,0,0,1,1,25,0,no,14,11978,1.037
+017-foil-dies,change,typescript,1,build,submitted,1.00,yes,0,0,6,6,13,0,no,10,35415,2.529
+017-foil-dies,change,typescript,1,change,submitted,1.00,yes,0,0,1,1,25,0,no,6,9678,0.719
+017-foil-dies,change,python,1,build,submitted,1.00,yes,0,0,6,6,13,0,no,6,23689,1.602
+017-foil-dies,change,python,1,change,submitted,1.00,yes,0,0,1,1,25,0,no,7,9164,0.735
+018-tag-field,repair,sugu,1,build,submitted,1.00,yes,0,0,3,3,25,0,no,16,41647,3.328
+018-tag-field,repair,sugu,1,change,submitted,1.00,yes,0,0,2,2,47,0,no,15,33408,2.580
+018-tag-field,repair,rust,1,build,submitted,1.00,yes,0,0,3,3,25,0,no,9,26838,1.935
+018-tag-field,repair,rust,1,change,out of tokens,0.71,no,17,0,2,0,47,0,yes,22,60000,4.482
+018-tag-field,repair,typescript,1,build,submitted,1.00,yes,0,0,3,3,25,0,no,9,31506,2.233
+018-tag-field,repair,typescript,1,change,submitted,1.00,yes,0,0,2,2,47,0,no,16,56557,4.135
+018-tag-field,repair,python,1,build,submitted,1.00,yes,0,0,3,3,25,0,no,8,28741,2.039
+018-tag-field,repair,python,1,change,submitted,1.00,yes,0,0,2,2,47,0,no,11,31501,2.283
