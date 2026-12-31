@@ -19,5 +19,11 @@ odd 3, job 3
 quiet job 3
 x0 other!
 x1 job 1?
+while
+if
+while
+if
+for 1
+end
 []
 2

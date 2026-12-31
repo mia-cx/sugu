@@ -39,6 +39,21 @@ fn quiet(n: Int) {
     print("quiet", found.names[0])
 }
 
+/// A `return` alone, right before a block and a range.
+fn bare(active: Option<Bool>, start: Option<Int>) {
+    while try active else return {
+        print("while")
+        break
+    }
+    if try active else return {
+        print("if")
+    }
+    for i in try start else return..2 {
+        print("for", i)
+    }
+    print("end")
+}
+
 fn owned(n: Int) -> Result<Array<String>, String> {
     let other = Job(names: ["other"])
     let seen: Map<String, String> = Map()
@@ -66,6 +81,9 @@ fn main() {
             Err(e) => print(e)
         }
     }
+    bare(None, Some(0))
+    bare(Some(true), None)
+    bare(Some(true), Some(1))
     let text: Option<String> = Some("")
     print("[" + (text ?? "empty") + "]")
     let nested: Option<Option<Int>> = Some(None)

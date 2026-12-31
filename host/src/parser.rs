@@ -820,6 +820,9 @@ impl Parser {
                 | Tok::RParen
                 | Tok::RBracket
                 | Tok::Comma
+                // What follows a condition and the start of a range.
+                | Tok::LBrace
+                | Tok::DotDot
                 | Tok::Eof => None,
                 _ => Some(self.expr()?),
             };
