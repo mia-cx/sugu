@@ -384,7 +384,7 @@ enum Reason {
     Late
     At(Int)
 }
-struct Problem {
+move struct Problem {
     why: Reason
     names: Array<String>
 }
@@ -416,8 +416,7 @@ test "library" {
     provide {FileRead = &disk} { expect(try files#read("a"), "") }
 }
 "#;
-    let source = source.replace("struct Problem", "move struct Problem");
-    let dir = Folder::new("try", &[("a.sg", &source)]);
+    let dir = Folder::new("try", &[("a.sg", source)]);
     let (status, out) = dir.stdout(&["test", "a.sg"]);
     assert_eq!(status, Some(1));
     for line in [
@@ -474,4 +473,32 @@ fn a_try_in_a_test_takes_no_other_result_and_shows_missed_faults() {
         &["test", "--faults", "a.sg"],
     );
     assert!(!faults.contains("can be"), "{faults}");
+}
+
+#[test]
+fn a_failing_try_shows_only_the_start_of_a_large_error() {
+    let source = r#"
+fn copies() -> Result<Int, Array<String>> {
+    let text = "é"
+    for i in 0..15 { text += text }
+    let all: Array<String> = []
+    for i in 0..50000 { Array#push(&mut all, text) }
+    return Err(move all)
+}
+fn long() -> Result<Int, String> {
+    let text = "é"
+    for i in 0..15 { text += text }
+    return Err(text)
+}
+test "copies" { expect(try copies(), 1) }
+test "long" { expect(try long(), 1) }
+"#;
+    let dir = Folder::new("try-large", &[("a.sg", source)]);
+    let (status, out) = dir.stdout(&["test", "a.sg"]);
+    assert_eq!(status, Some(1));
+    assert!(
+        out.contains("0 passed, 2 failed") && out.contains("éé…"),
+        "{out}"
+    );
+    assert!(out.len() < 3000, "{}", out.len());
 }
