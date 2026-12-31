@@ -362,6 +362,7 @@ const JAVASCRIPT: &[&str] = &[
     "run/for-array-indices.sg",
     "run/for-array.sg",
     "run/for.sg",
+    "run/forward.sg",
     "run/if-let.sg",
     "run/import-names.sg",
     "run/integer-boundaries.sg",

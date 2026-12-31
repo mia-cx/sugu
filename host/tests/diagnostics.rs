@@ -500,6 +500,26 @@ fn every_code_names_the_mistake_it_describes() {
         (Code::NamedArgument, "fn main() { print(1, value: 2) }"),
         (Code::ArgumentMode, "fn f(n: &Int) {}\nfn main() { f(1) }"),
         (
+            Code::ArgumentMode,
+            "fn f(xs: &mut Array<Int>) { Array#push(xs, 1) }\nfn main() {}",
+        ),
+        (
+            Code::ArgumentMode,
+            "fn f(xs: &Array<Array<Int>>) { print(Array#len(xs[0])) }\nfn main() {}",
+        ),
+        (
+            Code::ArgumentMode,
+            "fn f(xs: &Array<Array<Int>>) { for x in xs { print(Array#len(x)) } }\nfn main() {}",
+        ),
+        (
+            Code::ReadOnly,
+            "fn f(xs: &mut Array<Int>) { for x in xs { x = 1 } }\nfn main() {}",
+        ),
+        (
+            Code::BorrowConflict,
+            "fn f(xs: &mut Array<Int>) { Array#append(&mut xs, xs) }\nfn main() {}",
+        ),
+        (
             Code::BorrowConflict,
             "struct P { x: Int\ny: Int }\nfn take(a: &Int, b: Int) {}\nfn bump(n: &mut Int) -> Int { n = n + 1\nreturn n }\nfn main() { let p = P(x: 1, y: 2)\ntake(&p.x, bump(&mut p.y)) }",
         ),

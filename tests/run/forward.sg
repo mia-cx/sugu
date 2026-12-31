@@ -1,0 +1,23 @@
+fn total(xs: &Array<Int>, counts: &Map<Int, Int>) -> Int {
+    let result = Array#len(xs)
+    for x in xs {
+        result += Map#getOr(counts, x, 0)
+    }
+    for key, n in counts {
+        result += key * n
+    }
+    return result
+}
+
+fn update(xs: &mut Array<Int>, counts: &Map<Int, Int>) {
+    Array#push(&mut xs, total(counts: counts, xs: xs))
+    print(total(&xs, counts))
+}
+
+fn main() {
+    let xs = [2, 3]
+    let counts: Map<Int, Int> = Map()
+    counts[2] = 4
+    update(&mut xs, &counts)
+    print(xs[2])
+}

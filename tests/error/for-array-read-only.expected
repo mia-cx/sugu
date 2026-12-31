@@ -1,3 +1,3 @@
 status 1
 --- stderr
-{program}:4:9: error: `x` is read-only, because its loop runs over an array with `&`
+{program}:4:9: error: `x` is read-only. Loop with `&mut` to change elements
