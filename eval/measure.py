@@ -49,11 +49,12 @@ int main(int argc, char **argv) {
 }
 '''
 # Runs in the sandbox. Each command gets its input and is measured by itself, in turns. The first
-# turn only warms up, and its output comes back to be judged. All later ones must be the same.
+# turn only warms up. Every different output comes back once to be judged, because the order of keys
+# may change from run to run.
 PROBE = r'''
 import json, os, shlex, subprocess, sys
 jobs, rounds = json.load(open(".jobs.json"))
-results = {name: {"output": None, "rows": []} for name, _, _, _ in jobs}
+results = {name: {"outputs": [], "rows": []} for name, _, _, _ in jobs}
 for turn in range(rounds + 1):
     for name, command, given, clean in jobs[turn % len(jobs):] + jobs[:turn % len(jobs)]:
         if clean:
@@ -64,12 +65,10 @@ for turn in range(rounds + 1):
         if status != "0":
             sys.exit(f"{name}: {command}: {open('/tmp/err').read()[-300:]}")
         output = open("/tmp/out", encoding="utf-8").read()
-        if turn == 0:
-            results[name]["output"] = output
-            continue
-        if output != results[name]["output"]:
-            sys.exit(f"{name}: {command} printed something else in turn {turn}")
-        results[name]["rows"].append([float(seconds), float(processor), int(memory) / 1024])
+        if output not in results[name]["outputs"]:
+            results[name]["outputs"].append(output)
+        if turn:
+            results[name]["rows"].append([float(seconds), float(processor), int(memory) / 1024])
 print(json.dumps(results))
 '''
 # How a program is built, if at all, and run. Sugu has two ways: as machine code made for this run,
@@ -136,9 +135,9 @@ def probe(lang, version, files, jobs, prepare, rounds, core):
 
 
 def judged(task, chosen, result, lane):
-    """The rows of each input, after its output was compared with what the task expects."""
-    for size, case in chosen.items():
-        output = result[size]["output"]
+    """The rows of each input, after its outputs were compared with what the task expects."""
+    for size, output in ((size, output) for size in chosen for output in result[size]["outputs"]):
+        case = chosen[size]
         if not compare.rules.matches(json.loads(output) if task.meta["output"] == "json" else output, task.cases[case]["expected"], task.meta["output"]):
             raise SystemExit(f"{task.name}, {lane}, {case}: wrong output {output[:200]!r}")
     return {size: result[size]["rows"] for size in chosen}
