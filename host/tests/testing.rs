@@ -375,3 +375,103 @@ fn a_test_that_cannot_fit_fails_before_it_runs() {
         "a.sg:1028:6: failed: \"t\": panic: out of stack space\n0 passed, 1 failed\n"
     );
 }
+
+#[test]
+fn a_failing_try_ends_the_test_and_shows_the_error() {
+    let source = r#"
+import std::files
+enum Reason {
+    Late
+    At(Int)
+}
+struct Problem {
+    why: Reason
+    names: Array<String>
+}
+fn text(ok: Bool) -> Result<String, String> {
+    if ok { return Ok("b") }
+    return Err("no \"b\"")
+}
+fn owner() -> Result<Array<Int>, Problem> { return Err(Problem(why: Reason#At(3), names: ["x"])) }
+fn nothing() -> Option<Int> { return None }
+test "value" {
+    let xs = [1]
+    expect(try text(true), "b")
+    expect(xs, [1])
+}
+test "text" {
+    let xs = [1]
+    expect(xs, [1])
+    expect(try text(false), "b")
+}
+test "owner" {
+    for i in 0..1 {
+        let xs = try owner()
+        expect(xs, [1])
+    }
+}
+test "none" { expect(try nothing(), 1) }
+test "library" {
+    let disk: Map<String, String> = Map()
+    provide {FileRead = &disk} { expect(try files#read("a"), "") }
+}
+"#;
+    let source = source.replace("struct Problem", "move struct Problem");
+    let dir = Folder::new("try", &[("a.sg", &source)]);
+    let (status, out) = dir.stdout(&["test", "a.sg"]);
+    assert_eq!(status, Some(1));
+    for line in [
+        r#"a.sg:25:12: failed: "text": `try` got Err("no \"b\"")"#,
+        r#"a.sg:29:18: failed: "owner": `try` got Err(Problem(why: At(3), names: ["x"]))"#,
+        r#"a.sg:33:22: failed: "none": `try` got None"#,
+        r#"a.sg:36:41: failed: "library": `try` got Err(Missing)"#,
+    ] {
+        assert!(out.contains(line), "{line}\n{out}");
+    }
+    assert!(out.contains("1 passed, 4 failed"), "{out}");
+}
+
+#[test]
+fn a_try_in_a_test_takes_no_other_result_and_shows_missed_faults() {
+    let answer = |name: &str, body: &str, args: &[&str]| {
+        let source = format!(
+            "fn half(n: Int) -> Result<Int, String> {{\n    if n % 2 == 1 {{ return Err(\"odd\") }}\n    return Ok(n / 2)\n}}\n{body}\n"
+        );
+        let dir = Folder::new(name, &[("a.sg", &source)]);
+        let output = dir.sugu(args);
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        text(output.stdout) + &text(output.stderr)
+    };
+    let refused = answer(
+        "try-else",
+        "test \"a\" { expect(try half(4) else Err(\"no\"), 2) }",
+        &["test", "a.sg"],
+    );
+    assert!(
+        refused.contains("a.sg:5:19: error: a test returns nothing. Leave `else` out"),
+        "{refused}"
+    );
+    let main = answer(
+        "try-main",
+        "fn main() { print(try half(4)) }",
+        &["check", "a.sg"],
+    );
+    assert!(
+        main.contains("needs a function returning Result or Option"),
+        "{main}"
+    );
+    let json = answer(
+        "try-json",
+        "test \"a\" { expect(try half(3), 1) }",
+        &["test", "--json", "a.sg"],
+    );
+    let failed = r#""file":"a.sg","line":5,"column":19,"message":"`try` got Err(\"odd\")","expected":null,"actual":null"#;
+    assert!(json.contains(failed), "{json}");
+    // Only the `try` sees that `odd` numbers fail now.
+    let faults = answer(
+        "try-faults",
+        "test \"a\" { expect(try half(4), 2)\nexpect(half(3), Err(\"odd\")) }",
+        &["test", "--faults", "a.sg"],
+    );
+    assert!(!faults.contains("can be"), "{faults}");
+}

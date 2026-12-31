@@ -164,7 +164,9 @@ impl Transfers {
                 Stmt::Swap { place, .. } | Stmt::CheckBorrow(place) => {
                     state[place.root] = Use::Live;
                 }
-                Stmt::CompareOwned { .. } => unreachable!("tests are interpreted"),
+                Stmt::CompareOwned { .. } | Stmt::Fail { .. } => {
+                    unreachable!("tests are interpreted")
+                }
                 Stmt::Provide { .. } => unreachable!("tests are interpreted"),
                 Stmt::Print { values, .. } => {
                     for op in values {

@@ -839,6 +839,17 @@ impl<'a> Interp<'a, '_> {
                     let b = locals.project(b, origin)?;
                     compare(a, b, ty, field, &mut self.env, span.at(origin))?;
                 }
+                Stmt::Fail { error, span } => {
+                    let got = match *error {
+                        Some(id) => {
+                            let ty = &call.function.code.locals[id].ty;
+                            format!("Err({})", described(locals.get(id), ty))
+                        }
+                        None => "None".into(),
+                    };
+                    let message = format!("`try` got {got}");
+                    return Err(unexpected(message, span.at(origin)));
+                }
                 Stmt::Swap { place, a, b, span } => {
                     let index = |operand| match read(locals, operand) {
                         Value::Int(index) => index as usize,
@@ -1971,6 +1982,29 @@ fn compare(
         }
     }
     Ok(())
+}
+
+/// Any value for the message of a test, with the names of its type.
+fn described(value: &Value, ty: &Ty) -> String {
+    let list = |items: Vec<String>| items.join(", ");
+    match (value, ty) {
+        (Value::Array(array), Ty::Array(item)) => {
+            let items = array.items.iter().map(|value| described(value, item));
+            format!("[{}]", list(items.collect()))
+        }
+        (Value::Struct(values), Ty::Named(def)) => {
+            let fields = values.iter().zip(def.members.fields());
+            let fields =
+                fields.map(|(value, (name, ty))| format!("{name}: {}", described(value, ty)));
+            format!("{ty}({})", list(fields.collect()))
+        }
+        (Value::Variant { tag, value }, ty) => match (ty.case(*tag), value) {
+            ((name, Some(ty)), Some(value)) => format!("{name}({})", described(value, ty)),
+            ((name, _), _) => name.into(),
+        },
+        (Value::Map(_), _) => "a map".into(),
+        (value, _) => crate::testing::written(value),
+    }
 }
 
 fn panic(message: &'static str, span: Span) -> Trap {

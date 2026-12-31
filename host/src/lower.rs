@@ -1877,6 +1877,15 @@ impl<'a> FnLower<'a> {
             self.jump(*jump, &mut out)?;
             return Ok(out);
         }
+        if self.test {
+            if instead.is_some() {
+                let message = "a test returns nothing. Leave `else` out, and the test fails here and shows the error";
+                return Err(error(Code::TypeMismatch, span, message));
+            }
+            let error = err.map(|(id, _)| id);
+            let span = Offset::between(self.origin, span);
+            return Ok(vec![Stmt::Fail { error, span }]);
+        }
         let Some(Ty::Variant(ret)) = &self.sig.ret else {
             return Err(error(
                 Code::TypeMismatch,
