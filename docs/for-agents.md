@@ -1,17 +1,16 @@
 # Writing Sugu
 
-`cargo install --git https://github.com/mia-cx/sugu sugu` installs the compiler. It
-takes Rust 1.97 or newer.
-`sugu guide` prints this guide for the installed version.
+With Rust 1.97+, run `cargo install --git https://github.com/mia-cx/sugu sugu`.
+`sugu guide` prints the installed version's guide.
 
-Each code block is a complete `.sg` file. Run `sugu check app.sg`, `sugu test app.sg`
-and `sugu app.sg`. From a source checkout, use `cargo run --` in place of `sugu`. See the
+Each example is a complete file. Try `sugu check app.sg`, `sugu test app.sg` and
+`sugu app.sg`. In a checkout, replace `sugu` with `cargo run --`. See the
 [alpha contract](https://github.com/mia-cx/sugu/blob/main/docs/alpha.md) for exact rules.
 
 ## Look up a call
 
 - `sugu interface std::text` prints signatures and docs. Replace `text` with
-  `input`, `files`, `path`, `json`, `process` or `math`. `sugu interface std` shows all seven.
+  `input`, `files`, `path`, `json`, `process` or `math`. `sugu interface std` lists all seven modules.
 - `import std::text` brings in the module. Call `text#split(line, " ")`.
   Use `::` for paths and types, `#` for calls through a module or type, `.` for fields.
   There are no methods.
@@ -80,9 +79,8 @@ test "trim before counting and list the most frequent first" {
   `String#byteAt(s, i)` reads one. `String#slice(s, start, end)` excludes `end`.
   Both ends must be character boundaries. `String#fromCodePoint(n)` gives an
   `Option<String>`. Use `text#lines` to split lines.
-- `print(a, b)` writes one space between values and ends the line. `printError`
-  writes to stderr. Both accept the same values as interpolation, namely numbers,
-  strings, booleans and copyable enums without payloads.
+- `print(a, b)` separates values with a space and ends the line. `printError` uses
+  stderr. Printing and interpolation accept the same types as `==`.
 
 ## Own, borrow and change data
 
@@ -150,7 +148,7 @@ one, even indirectly, must say `move struct` or `move enum`.
   `Map#get(&m, k)` (an `Option<V>`) or `Map#getOr(&m, k, fallback)`.
   Both getters copy. `Map#remove(&mut m, k)` takes the value as an `Option<V>`.
   `for k in &m` and `for k, v in &m` read in insertion order until
-  `Map#sortBy` reorders entries by `.key` or `.value`. New keys go last.
+  `Map#sortBy` sorts by `.key` or `.value` (numbers or strings). New keys go last.
 
 ## Handle missing values and errors
 
@@ -202,8 +200,8 @@ test "missing quantity means one" {
   null optional field gives `None`. For unknown shapes, start with `json#parse`.
   Use `json#quote(s)` to write a JSON string including its quotes.
 - `Option<T>` holds `Some(value)` or `None`. `Result<T, E>` holds `Ok(value)` or
-  `Err(error)`. Give constructors a type through context, as in
-  `let r: Result<Int, String> = Ok(1)`. A result cannot be silently discarded.
+  `Err(error)`. Constructors need context, e.g. `let r: Result<Int, String> = Ok(1)`.
+  Handle, store or return results.
 - `try` unwraps success or returns the failure from this function. The error
   type must match. On an option it propagates `None`. `else Err(...)` or
   `else None` returns that failure immediately. In a loop use `else continue`
@@ -224,10 +222,10 @@ test "missing quantity means one" {
   Return nothing for success or an `Int` exit status (0–255). With
   `Result<Nothing, String>` an error prints to stderr and exits 1. With
   `Result<Int, String>` it exits 2, leaving 1 available for `Ok(1)`.
-- Put flags before the script. `--read DIR` and `--write DIR` grant access to
-  relative paths under each folder. Use `--no-write` to deny writes during a
-  preview. `--run NAME` allows one program. Check its exit status separately
-  from whether `process#run` succeeded.
+- Put flags before the script. `--read DIR` and `--write DIR` allow relative paths
+  under each folder. `--no-write` denies script writes. Each `--run NAME` allows
+  a program with your full access. Even if `process#run` succeeds, check `.status`.
+  `--memory MIB` sets the heap limit (default 512).
 - A package has `main.sg` at its root. `import app::shape as s` loads
   `app/shape.sg`. Use `s#area(p)` and `s::Point`. Imports come first.
   Publish with `export fn`, `export struct` or `export enum`. Document declarations,
@@ -235,7 +233,6 @@ test "missing quantity means one" {
 - Exported functions list all services used, even through calls, after the
   result type, e.g. `needs {Input, FileRead}`. The others are `FileWrite` and
   `Programs`. Private functions infer them.
-- Tests use `provide` for services. Write `expect(actual, expected)` with the
-  expected value spelled out. Each test must reach an `expect`. Test a fallible
-  function by comparing its result directly. `sugu test --faults PATH` shows
-  changes the tests miss.
+- Supply services with `provide` in tests. Each test must reach
+  `expect(actual, expected)`. Spell out the expected value. Compare a fallible
+  call's result directly. `sugu test --faults PATH` shows changes the tests miss.
