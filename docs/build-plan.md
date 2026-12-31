@@ -106,8 +106,11 @@ ordinary text work. `for` over a range follows once data and freeing work.
 
 ## Does Sugu save tokens?
 
-Not today. A correct change to existing code costs 1.5 to 2.6 times the tokens it
-costs in Rust or TypeScript. ([measurements](research/agent-tokens.md))
+Not today. A small, correct change to existing code costs about 1.3 times the tokens it
+costs in Rust or TypeScript, without counting the guide of 2,285 tokens that goes along.
+([measurements](research/agent-tokens-2.md)) In the [first
+measurement](research/agent-tokens.md), with other tasks and the guide counted, it was 1.5 to
+2.6 times.
 
 - **Measured again** at the end of stage 2 with the real compiler, as an early
   warning, and before stage 4 on larger changes that involve ownership and

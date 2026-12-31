@@ -130,7 +130,9 @@ the four tasks. Behind it is the median of seven runs, or five for building, aft
 - **Native Sugu is about as fast as Rust on small inputs.** On the one large input among these tasks,
   2.4 MB of JSON in `015-tote-origin`, Sugu takes 67 ms and Rust 40 ms.
 - **`sugu run` is slow on that input.** It takes 349 ms, and Python 107 ms. In the other three tasks it
-  takes about 10 ms or less.
+  takes about 10 ms or less. Three changes made later that day
+  ([#313](https://github.com/mia-cx/sugu/pull/313), [#314](https://github.com/mia-cx/sugu/pull/314),
+  [#315](https://github.com/mia-cx/sugu/pull/315)) brought it to about 210 ms.
 - **`sugu build` takes twice as long as `rustc -O`,** because it hands C to a C compiler. That only matters
   for a release.
 
