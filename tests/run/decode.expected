@@ -8,3 +8,6 @@ next 50.0
 15 $[0].name: expected String, got missing
 x 0 0
 y 1 1
+2147483647
+$: expected Int, got number out of range. A Float is exact up to 2^53, and json#number keeps the text
+$: expected Int, got number with a fraction or exponent
