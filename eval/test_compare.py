@@ -10,9 +10,63 @@ from pathlib import Path
 from unittest.mock import patch
 
 import compare
+import versions
 
 
 class Comparison(unittest.TestCase):
+    def test_savings_include_failures_and_allow_one_fewer_completion(self):
+        edited = {"requests": [{"cost": 1}, {"cost": 9}], "commands": [{"reply": 2, "source_changed": True}],
+                  "result": {"complete": True}, "draft_complete": False}
+        failed = {"requests": [{"cost": 7}], "commands": [], "result": {"complete": False}}
+        self.assertEqual(versions.totals([edited, failed]), (17, 1, 8, 1, 0))
+        for old, new, expected in [
+            ((60, 3), (34, 2), "better"), ((34, 2), (60, 3), "worse"),
+            ((60, 3), (35, 2), "undecided"), ((60, 3), (10, 1), "undecided"),
+            ((60, 0), (10, 1), "undecided"),
+        ]:
+            with self.subTest(old=old, new=new):
+                self.assertEqual(versions.decision(old, new), expected)
+
+    def test_versions_restart_both_halves_of_an_interrupted_pair(self):
+        prompts = []
+
+        def answer(path, body, **kwargs):
+            if path == "messages/count_tokens":
+                return {"input_tokens": 10}
+            prompts.append(body["system"][0]["text"])
+            if len(prompts) == 3:
+                raise TimeoutError
+            command = "ls /opt/sugu >> main.sg; grep -c 'input#all' /opt/docs/alpha.md >> main.sg"
+            return {"model": body["model"], "usage": {"input_tokens": 10, "output_tokens": 4},
+                    "stop_reason": "tool_use", "content": [
+                        {"type": "tool_use", "name": "bash", "id": "1", "input": {"command": command}},
+                        {"type": "tool_use", "name": "submit", "id": "2", "input": {}}]}
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(compare, "RESULTS", Path(folder)), \
+                patch.object(compare.common, "api", answer), patch.object(compare.common, "spend"), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            with patch.object(sys, "argv", ["compare.py", "--versions", "--tasks", "002-seed-tags"]):
+                with self.assertRaisesRegex(SystemExit, "Interrupted"):
+                    compare.main()
+            first = next(Path(folder).glob("*5-5.jsonl"))
+            compare.report(first)
+            self.assertIn("No decision", output.getvalue())
+            with patch.object(sys, "argv", ["compare.py", "--resume", str(first)]):
+                compare.main()
+            records = list(compare.lines(max(Path(folder).glob("*5-5.jsonl"))))
+            self.assertEqual(len(records), 3)
+            self.assertEqual(prompts[1:3], prompts[3:5])
+            self.assertEqual(len(prompts), 9)  # probe, interrupted pair, three fresh pairs
+            self.assertNotIn("input#all", prompts[3])
+            self.assertIn("input#all", prompts[4])
+            self.assertEqual(prompts[5:7], prompts[3:5][::-1])
+            for record in records:
+                old = record["attempts"][versions.OLD]
+                new = record["attempts"][versions.NEW]
+                self.assertEqual(old["draft"]["main.sg"], "sugu-560dec1\n0\n")
+                self.assertRegex(new["draft"]["main.sg"], r"^sugu-1c09b89\n[1-9]\d*\n$")
+                self.assertFalse(new["draft_complete"])
+
     def test_gateway_delay_does_not_spend_agent_time(self):
         body = {"model": "claude-haiku-5-5", "max_tokens": 2000}
         now = 0
