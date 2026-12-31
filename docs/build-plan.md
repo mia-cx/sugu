@@ -61,8 +61,8 @@ Layers, a project format and the other features of a full image editor are dropp
   development builds, and compiled programs keep up with Blood's
   ([measurements](research/stage-2-direct.md)).
 - **JavaScript output** has started, so stage 4 doesn't wait for it. `sugu emit js` covers
-  whole numbers, structs, enums, options, results, calls and borrows. It takes 40 KB, and
-  the compiler has 67 KB left below its limit. Arrays come next, then text, maps and
+  whole numbers, structs, enums, options, results, arrays, calls and borrows. It takes 46
+  KB, and the compiler has 62 KB left below its limit. Text comes next, then maps and
   `Float`, each checked against the same expected results. The browser interface will call
   Ditherette's engine as it is, in WebAssembly. Sugu writes no WebAssembly of its own yet.
 - **Open questions:** sharing the GPU with the engine

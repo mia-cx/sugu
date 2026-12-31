@@ -4,11 +4,12 @@
 //! interpreter's. Numbers, booleans and strings are JavaScript's own. A struct is an object
 //! with a field `f0`, `f1` and so on. An enum, option or result is one with the number of its
 //! case in `t` and the payload in `v`, which is `undefined` without one. Both are copied
-//! wherever the IR uses their value.
+//! wherever the IR uses their value. An array is JavaScript's own. It has one owner, so it
+//! moves and is never copied by accident.
 //!
 //! A borrowed object is the owner's own. So is a borrowed number, boolean or string that
-//! only gets read, because nothing can change it meanwhile. One that can change is passed as
-//! the object that holds it and the name of the field. A local that is lent this way lives in
+//! only gets read, because nothing can change it meanwhile. One that can change, and an array
+//! that can, is passed as the object or array that holds it and its key there. A local that is lent this way lives in
 //! an object of its own, in the field `v`.
 
 use std::collections::BTreeMap;
@@ -17,8 +18,8 @@ use std::rc::Rc;
 
 use crate::ir::{
     Argument, BinOp, Callee, Function, LocalId, MAX_CALL_DEPTH, MatchMode, Mode, Offset, Operand,
-    PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_OVERFLOW, PANIC_STACK, PANIC_STATUS, Place,
-    Program, Rvalue, Step, Stmt, Symbol, Ty,
+    PANIC_CALL_DEPTH, PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_STACK,
+    PANIC_STATUS, Place, Program, Rvalue, Step, Stmt, Symbol, Ty,
 };
 
 /// `site` is the call that ran last, for a stack that ends before the limit on calls does.
@@ -30,6 +31,16 @@ const call = (at) => { site = at; if (++depth > MAX_CALLS) panic(CALL_DEPTH, at)
 const int = (n, at) => { const small = n | 0; if (small !== n) panic(OVERFLOW, at); return small; };
 const div = (a, b, at) => b === 0 ? panic(DIVISION, at) : int(Math.trunc(a / b), at);
 const rem = (a, b, at) => b === 0 ? panic(DIVISION, at) : (a % b) | 0;
+const index = (xs, i, at) => i >= 0 && i < xs.length ? i : panic(INDEX, at);
+const get = (xs, i, at) => xs[index(xs, i, at)];
+const push = (xs, x, at) => { if (xs.length === 2147483647) panic(MEMORY, at); xs.push(x); };
+const remove = (xs, i, at) => xs.splice(index(xs, i, at), 1)[0];
+const swap = (xs, a, b, at) => {
+    index(xs, a, at);
+    const held = get(xs, b, at);
+    xs[b] = xs[a];
+    xs[a] = held;
+};
 "#;
 
 const START: &str = r#"try {
@@ -101,6 +112,8 @@ pub fn emit(
         ("CALL_DEPTH", PANIC_CALL_DEPTH),
         ("OVERFLOW", PANIC_OVERFLOW),
         ("DIVISION", PANIC_DIVIDE_BY_ZERO),
+        ("INDEX", PANIC_INDEX),
+        ("MEMORY", PANIC_MEMORY),
         ("STACK", PANIC_STACK),
         ("STATUS", PANIC_STATUS),
     ] {
@@ -158,7 +171,8 @@ impl Names {
         match ty {
             Ty::Int | Ty::Bool | Ty::String => Ok(()),
             Ty::Float => Err("Float"),
-            Ty::Array(_) | Ty::Map(_) => Err("arrays and maps"),
+            Ty::Array(item) => self.supported(item),
+            Ty::Map(_) => Err("maps"),
             Ty::Variant(types) => types.payloads().try_for_each(|ty| self.supported(ty)),
             Ty::Named(def) => {
                 let known = self.supported.entry(def.module.clone()).or_default();
@@ -233,6 +247,24 @@ fn literal(text: &str) -> String {
     }
     js.push('"');
     js
+}
+
+/// Where a place is in the object or array that holds it.
+enum Key {
+    Whole,
+    Field(String),
+    /// An index that still has to be checked, and where it stands in the source.
+    Index(String, String),
+}
+
+impl Key {
+    fn read(&self, owner: &str) -> String {
+        match self {
+            Self::Whole => owner.into(),
+            Self::Field(name) => format!("{owner}.{name}"),
+            Self::Index(i, at) => format!("get({owner}, {i}, {at})"),
+        }
+    }
 }
 
 struct Body<'a> {
@@ -353,29 +385,34 @@ impl Body<'_> {
     }
 
     fn place(&self, place: &Place) -> Result<(String, Ty)> {
-        let ((owner, key), ty) = self.part_of(place)?;
-        Ok((format!("{owner}{key}"), ty))
+        let (owner, key, ty) = self.part_of(place)?;
+        Ok((key.read(&owner), ty))
     }
 
-    /// The object that holds this place, the selector of the last step, and the type.
-    fn part_of(&self, place: &Place) -> Result<((String, String), Ty)> {
+    /// The object or array that holds this place, how to find it there, and its type.
+    fn part_of(&self, place: &Place) -> Result<(String, Key, Ty)> {
         let mut owner = self.local(place.root);
-        let mut key = String::new();
+        let mut key = Key::Whole;
         let mut ty = self.f.locals[place.root].ty.clone();
         for step in &place.path {
-            owner.push_str(&key);
+            owner = key.read(&owner);
             (key, ty) = match (*step, &ty) {
-                (Step::Field(i), Ty::Named(def)) => {
-                    (format!(".f{i}"), def.members.fields()[i].1.clone())
-                }
+                (Step::Field(i), Ty::Named(def)) => (
+                    Key::Field(format!("f{i}")),
+                    def.members.fields()[i].1.clone(),
+                ),
+                (Step::Index(i, span), Ty::Array(item)) => (
+                    Key::Index(self.operand(i)?, self.at(span)),
+                    (**item).clone(),
+                ),
                 (Step::Payload(tag), _) => {
                     let payload = ty.case(tag).1.expect("validated payload");
-                    (".v".into(), payload.clone())
+                    (Key::Field("v".into()), payload.clone())
                 }
-                _ => return Err("arrays and maps"),
+                _ => return Err("maps"),
             };
         }
-        Ok(((owner, key), ty))
+        Ok((owner, key, ty))
     }
 
     /// Reads without a copy.
@@ -462,12 +499,23 @@ impl Body<'_> {
                 };
                 format!("{{ t: {tag}, v: {value} }}")
             }
-            Rvalue::EmptyArray(..)
-            | Rvalue::EmptyMap(..)
-            | Rvalue::Map { .. }
-            | Rvalue::Len(_)
-            | Rvalue::CopyArray { .. }
-            | Rvalue::Remove { .. } => return Err("arrays and maps"),
+            Rvalue::EmptyArray(..) => "[]".into(),
+            Rvalue::Len(place) => match self.place(place)? {
+                (js, Ty::Array(_)) => format!("{js}.length"),
+                _ => return Err("maps"),
+            },
+            Rvalue::CopyArray { place, .. } => match self.place(place)? {
+                (js, Ty::Array(item)) if object(&item) => {
+                    format!("{js}.map({})", self.names.copy(&item))
+                }
+                (js, _) => format!("{js}.slice()"),
+            },
+            Rvalue::Remove { place, index, span } => {
+                let (js, _) = self.place(place)?;
+                let index = self.operand(*index)?;
+                format!("remove({js}, {index}, {})", self.at(*span))
+            }
+            Rvalue::EmptyMap(..) | Rvalue::Map { .. } => return Err("maps"),
             Rvalue::Call { .. } => unreachable!("a call is a statement"),
         })
     }
@@ -481,17 +529,14 @@ impl Body<'_> {
             js.push(match arg {
                 Argument::Value(op) => self.owned(*op)?,
                 Argument::Borrow { place, mutable } => {
-                    let ((owner, key), ty) = self.part_of(place)?;
-                    if !mutable || object(&ty) {
-                        owner + &key
-                    } else if place.path.is_empty() {
-                        let name = self.name(place.root);
-                        match self.reference(place.root) {
-                            true => format!("{name}, {name}k"),
-                            false => format!("{name}, \"v\""),
-                        }
-                    } else {
-                        format!("{owner}, \"{}\"", &key[1..])
+                    let (owner, key, ty) = self.part_of(place)?;
+                    let name = self.name(place.root);
+                    match key {
+                        _ if !mutable || object(&ty) => key.read(&owner),
+                        Key::Whole if self.reference(place.root) => format!("{name}, {name}k"),
+                        Key::Whole => format!("{name}, \"v\""),
+                        Key::Field(field) => format!("{owner}, \"{field}\""),
+                        Key::Index(i, at) => format!("{owner}, index({owner}, {i}, {at})"),
                     }
                 }
             });
@@ -511,11 +556,16 @@ impl Body<'_> {
     }
 
     fn set(&mut self, depth: usize, place: &Place, value: &str) -> Result<()> {
-        if place.path.is_empty() {
-            self.store(depth, place.root, value);
-        } else {
-            let (target, _) = self.place(place)?;
-            self.line(depth, &format!("{target} = {value};"));
+        let (owner, key, _) = self.part_of(place)?;
+        match key {
+            Key::Whole => self.store(depth, place.root, value),
+            Key::Field(field) => self.line(depth, &format!("{owner}.{field} = {value};")),
+            Key::Index(i, at) => {
+                self.line(
+                    depth,
+                    &format!("{owner}[index({owner}, {i}, {at})] = {value};"),
+                );
+            }
         }
         Ok(())
     }
@@ -604,13 +654,39 @@ impl Body<'_> {
                     };
                     self.line(depth, &format!("return {js};"));
                 }
-                // The collector frees text, and nothing else that is supported owns anything.
-                Stmt::Drop(_) => {}
+                // Let the collector have an array. Nothing else that is dropped is large.
+                Stmt::Drop(id) => {
+                    if self.f.locals[*id].ty.owns_collection() {
+                        self.store(depth, *id, "undefined");
+                    }
+                }
                 Stmt::CheckBorrow(place) => {
-                    self.place(place)?;
+                    let (js, _) = self.place(place)?;
+                    if place
+                        .path
+                        .iter()
+                        .any(|step| matches!(step, Step::Index(..)))
+                    {
+                        self.line(depth, &format!("{js};"));
+                    }
+                }
+                Stmt::Push { place, value, span } => {
+                    let (js, _) = self.place(place)?;
+                    let value = self.owned(*value)?;
+                    let at = self.at(*span);
+                    self.line(depth, &format!("push({js}, {value}, {at});"));
+                }
+                Stmt::Swap { place, a, b, span } => {
+                    let (js, _) = self.place(place)?;
+                    let (a, b, at) = (self.operand(*a)?, self.operand(*b)?, self.at(*span));
+                    self.line(depth, &format!("swap({js}, {a}, {b}, {at});"));
                 }
                 Stmt::Match { source, mode, arms } => {
-                    let (source, ty) = self.place(source)?;
+                    let (js, ty) = self.place(source)?;
+                    // Once, because an index is checked and an arm can change the array.
+                    let source = format!("m{depth}");
+                    self.line(depth, "{");
+                    self.line(depth, &format!("const {source} = {js};"));
                     for (i, arm) in arms.iter().enumerate() {
                         let start = if i == 0 { "" } else { "} else " };
                         // A switch would take a `break` that is meant for a loop.
@@ -631,6 +707,7 @@ impl Body<'_> {
                         }
                         self.block(&arm.body, depth + 1)?;
                     }
+                    self.line(depth, "}");
                     self.line(depth, "}");
                 }
                 Stmt::Unpack {
@@ -656,9 +733,7 @@ impl Body<'_> {
                         self.line(depth, "}");
                     }
                 }
-                Stmt::Swap { .. } | Stmt::Push { .. } | Stmt::Insert { .. } => {
-                    return Err("arrays and maps");
-                }
+                Stmt::Insert { .. } => return Err("maps"),
                 Stmt::CompareOwned { .. } | Stmt::Fail { .. } | Stmt::Provide { .. } => {
                     unreachable!("tests are interpreted")
                 }

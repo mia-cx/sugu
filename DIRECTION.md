@@ -132,7 +132,7 @@ plugins from stage 3 already run.
 - **Execution.** The interpreter is the reference. On Linux x86-64 and macOS on
   Apple silicon, `sugu run` generates machine code in memory where it can.
   `sugu build` goes through C, and `sugu emit js` writes JavaScript for programs with
-  whole numbers, structs, enums and borrows. [Fuzzers](fuzz/README.md) compare the first three
+  whole numbers, structs, enums, arrays and borrows. [Fuzzers](fuzz/README.md) compare the first three
   with each other and with independent models. [sugu.sh](https://sugu.sh)
   runs the interpreter in WebAssembly.
 - **Embedding.** [Rust apps](docs/embedding.md) can supply their own modules
