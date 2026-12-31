@@ -61,6 +61,41 @@ Haiku wrote similar amounts in both languages for `rank-issues` and `fix-undo`. 
 asked for summaries of the thinking. They show Haiku checking which form of `try ... else` is valid,
 and how to choose between two words when `if` gives no value.
 
+## Two more tests
+
+Both rules were fixed before the runs too, and neither was met, so nothing changes.
+[One row for each of the 260 runs](guide-length/later-runs.csv), for 25 cents.
+
+**Low instead of medium effort** is cheaper, but had more scripts refused or wrong, five against
+three of 25. Rust gets cheaper by about as much, so Sugu stays at 1.4 times its price.
+
+| Price per 1,000 correct answers, fixed part cached | Low | Medium |
+| --- | ---: | ---: |
+| Four changes in Sugu | $0.44 | $0.52 |
+| The same in Rust | $0.32 | $0.37 |
+| Five scripts in Sugu | $1.61 | $1.78 |
+
+**One more example in the guide,** by GPT-6.3 Astra, of a `main` that turns a missing line and a
+wrong number into its own errors. In `report-errors`, which it was meant for, 20 runs each cost 8%
+less. The middle 95% of resampled ratios are 0.85 to 0.98. All ten jobs together cost $1.20 instead
+of $1.18, with four answers refused instead of two.
+
+## What the compiler refused
+
+In 486 answers of that day to these jobs, with any of the guides, the compiler refused 33 times:
+
+| Times | Refused | Example |
+| ---: | --- | --- |
+| 10 | a loop over a call without `&` | `for line in text#lines(s)` |
+| 5 | a module without its import | `input#line()` |
+| 4 | `match` as a value | `let text = match files#read(name) {` |
+| 4 | a copy of an array | |
+| 4 | `_` as the name of a payload | `Err(_) =>` |
+| 6 | something else | |
+
+A guide can't rule these out, because the shipped one covers the first four. Each costs another
+request, and in a script often the whole program again.
+
 ## How the test was kept fair
 
 Claude Opus 5.6 wrote the shorter guide after reading the 40 runs above, so it knew four of the ten

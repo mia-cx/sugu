@@ -1,0 +1,261 @@
+test,task,language,guide,effort,trial,correct,requests,fixed_prompt_per_request,prompt,written,answers_refused,billed_dollars
+effort,asset-size,sugu,shipped,low,1,yes,2,2436,7586,2223,0,0.0014593
+effort,asset-size,sugu,shipped,low,2,yes,3,2436,13033,2222,0,0.0016241
+effort,asset-size,sugu,shipped,low,3,yes,2,2436,7328,2837,0,0.0020498
+effort,asset-size,sugu,shipped,low,4,yes,3,2436,10864,2152,0,0.0014527
+effort,asset-size,sugu,shipped,low,5,yes,3,2436,10686,1951,0,0.0013201
+effort,collisions,sugu,shipped,low,1,yes,2,2436,7069,2034,1,0.0012880
+effort,collisions,sugu,shipped,low,2,yes,1,2436,2675,2035,0,0.0013675
+effort,collisions,sugu,shipped,low,3,yes,1,2436,2675,1968,0,0.0010121
+effort,collisions,sugu,shipped,low,4,yes,1,2436,2675,1625,0,0.0008406
+effort,collisions,sugu,shipped,low,5,yes,2,2436,6800,1673,0,0.0013957
+effort,compact-log,sugu,shipped,low,1,yes,1,2436,2599,1182,0,0.0009315
+effort,compact-log,sugu,shipped,low,2,yes,2,2436,6366,1433,0,0.0009171
+effort,compact-log,sugu,shipped,low,3,yes,2,2436,6705,1764,0,0.0014381
+effort,compact-log,sugu,shipped,low,4,yes,2,2436,6291,1305,0,0.0008437
+effort,compact-log,sugu,shipped,low,5,no,2,2436,6493,1370,0,0.0009015
+effort,fix-undo,rust,none,low,1,yes,1,197,1619,429,0,0.0002550
+effort,fix-undo,rust,none,low,2,yes,1,197,1619,309,0,0.0001720
+effort,fix-undo,rust,none,low,3,yes,1,197,1619,306,0,0.0001705
+effort,fix-undo,rust,none,low,4,yes,1,197,1619,397,0,0.0002160
+effort,fix-undo,rust,none,low,5,yes,1,197,1619,311,0,0.0001730
+effort,fix-undo,sugu,shipped,low,1,yes,1,2552,4093,646,0,0.0006591
+effort,fix-undo,sugu,shipped,low,2,yes,1,2552,4093,649,0,0.0003668
+effort,fix-undo,sugu,shipped,low,3,yes,1,2552,4093,492,0,0.0005821
+effort,fix-undo,sugu,shipped,low,4,yes,1,2552,4093,429,0,0.0002568
+effort,fix-undo,sugu,shipped,low,5,yes,1,2552,4093,496,0,0.0002903
+effort,playlist,sugu,shipped,low,1,yes,2,2436,7712,4010,0,0.0023564
+effort,playlist,sugu,shipped,low,2,yes,2,2436,7736,2320,0,0.0015144
+effort,playlist,sugu,shipped,low,3,yes,2,2436,8194,2935,0,0.0018791
+effort,playlist,sugu,shipped,low,4,yes,2,2436,8076,2951,0,0.0021942
+effort,playlist,sugu,shipped,low,5,yes,2,2436,7820,3202,0,0.0019659
+effort,rank-issues,rust,none,low,1,yes,1,197,443,519,0,0.0002653
+effort,rank-issues,rust,none,low,2,yes,1,197,443,366,0,0.0001888
+effort,rank-issues,rust,none,low,3,yes,1,197,443,239,0,0.0001905
+effort,rank-issues,rust,none,low,4,yes,1,197,443,436,0,0.0002238
+effort,rank-issues,rust,none,low,5,yes,1,197,443,428,0,0.0002198
+effort,rank-issues,sugu,shipped,low,1,yes,1,2468,2727,410,0,0.0005615
+effort,rank-issues,sugu,shipped,low,2,yes,1,2468,2727,395,0,0.0005540
+effort,rank-issues,sugu,shipped,low,3,yes,1,2468,2727,421,0,0.0002391
+effort,rank-issues,sugu,shipped,low,4,yes,1,2468,2727,572,0,0.0003146
+effort,rank-issues,sugu,shipped,low,5,yes,1,2468,2727,308,0,0.0001826
+effort,report-errors,rust,none,low,1,yes,1,197,630,557,0,0.0002861
+effort,report-errors,rust,none,low,2,yes,1,197,630,639,0,0.0003501
+effort,report-errors,rust,none,low,3,yes,1,197,630,632,0,0.0003236
+effort,report-errors,rust,none,low,4,yes,1,197,630,647,0,0.0003311
+effort,report-errors,rust,none,low,5,yes,1,197,630,559,0,0.0002871
+effort,report-errors,sugu,shipped,low,1,yes,1,2468,2892,607,0,0.0003338
+effort,report-errors,sugu,shipped,low,2,yes,1,2468,2892,707,0,0.0006679
+effort,report-errors,sugu,shipped,low,3,yes,1,2468,2892,849,0,0.0004548
+effort,report-errors,sugu,shipped,low,4,yes,1,2468,2892,505,0,0.0002828
+effort,report-errors,sugu,shipped,low,5,yes,1,2468,2892,675,0,0.0003678
+effort,test-times,rust,none,low,1,yes,1,197,450,679,0,0.0003453
+effort,test-times,rust,none,low,2,yes,1,197,450,736,0,0.0003738
+effort,test-times,rust,none,low,3,yes,1,197,450,834,0,0.0004228
+effort,test-times,rust,none,low,4,yes,1,197,450,701,0,0.0004224
+effort,test-times,rust,none,low,5,yes,1,197,450,778,0,0.0003948
+effort,test-times,sugu,shipped,low,1,yes,1,2468,2732,1113,0,0.0009136
+effort,test-times,sugu,shipped,low,2,yes,1,2468,2732,1175,0,0.0006162
+effort,test-times,sugu,shipped,low,3,yes,1,2468,2732,1139,0,0.0009266
+effort,test-times,sugu,shipped,low,4,yes,1,2468,2732,1289,0,0.0006732
+effort,test-times,sugu,shipped,low,5,yes,1,2468,2732,1145,0,0.0006012
+effort,translations,sugu,shipped,low,1,yes,2,2436,7544,2699,0,0.0016872
+effort,translations,sugu,shipped,low,2,yes,2,2436,9381,4974,1,0.0030543
+effort,translations,sugu,shipped,low,3,yes,3,2436,15284,3674,1,0.0025685
+effort,translations,sugu,shipped,low,4,yes,2,2436,7761,3978,0,0.0023538
+effort,translations,sugu,shipped,low,5,yes,3,2436,16073,3220,1,0.0026760
+effort,asset-size,sugu,shipped,medium,1,yes,2,2436,6858,2699,0,0.0016063
+effort,asset-size,sugu,shipped,medium,2,yes,2,2436,7163,2419,0,0.0015044
+effort,asset-size,sugu,shipped,medium,3,yes,2,2436,7265,2651,0,0.0016332
+effort,asset-size,sugu,shipped,medium,4,yes,2,2436,6880,1814,0,0.0011665
+effort,asset-size,sugu,shipped,medium,5,yes,2,2436,7441,2372,0,0.0015157
+effort,collisions,sugu,shipped,medium,1,yes,1,2436,2675,1792,0,0.0009241
+effort,collisions,sugu,shipped,medium,2,yes,2,2436,7346,1733,0,0.0011721
+effort,collisions,sugu,shipped,medium,3,yes,2,2436,6989,2090,1,0.0013060
+effort,collisions,sugu,shipped,medium,4,yes,1,2436,2675,1733,0,0.0008946
+effort,collisions,sugu,shipped,medium,5,yes,1,2436,2675,2666,0,0.0013611
+effort,compact-log,sugu,shipped,medium,1,no,2,2436,6343,1447,0,0.0009212
+effort,compact-log,sugu,shipped,medium,2,yes,2,2436,6357,1367,0,0.0008830
+effort,compact-log,sugu,shipped,medium,3,yes,2,2436,6408,1805,0,0.0011083
+effort,compact-log,sugu,shipped,medium,4,yes,2,2436,5840,1927,0,0.0010983
+effort,compact-log,sugu,shipped,medium,5,yes,2,2436,6352,1550,0,0.0009738
+effort,fix-undo,rust,none,medium,1,yes,1,197,1619,517,0,0.0002760
+effort,fix-undo,rust,none,medium,2,yes,1,197,1619,310,0,0.0001725
+effort,fix-undo,rust,none,medium,3,yes,1,197,1619,490,0,0.0002625
+effort,fix-undo,rust,none,medium,4,yes,1,197,1619,641,0,0.0003380
+effort,fix-undo,rust,none,medium,5,yes,1,197,1619,379,0,0.0002070
+effort,fix-undo,sugu,shipped,medium,1,yes,1,2552,4093,682,0,0.0003833
+effort,fix-undo,sugu,shipped,medium,2,yes,1,2552,4093,429,0,0.0002568
+effort,fix-undo,sugu,shipped,medium,3,yes,1,2552,4093,670,0,0.0003773
+effort,fix-undo,sugu,shipped,medium,4,yes,1,2552,4093,437,0,0.0002608
+effort,fix-undo,sugu,shipped,medium,5,yes,1,2552,4093,418,0,0.0002513
+effort,playlist,sugu,shipped,medium,1,yes,2,2436,8622,4637,0,0.0027836
+effort,playlist,sugu,shipped,medium,2,yes,2,2436,7808,4107,0,0.0024169
+effort,playlist,sugu,shipped,medium,3,yes,2,2436,7781,4447,0,0.0025835
+effort,playlist,sugu,shipped,medium,4,yes,2,2436,8686,5094,0,0.0030201
+effort,playlist,sugu,shipped,medium,5,yes,2,2436,7904,3209,0,0.0019799
+effort,rank-issues,rust,none,medium,1,yes,1,197,443,454,0,0.0002328
+effort,rank-issues,rust,none,medium,2,yes,1,197,443,462,0,0.0002368
+effort,rank-issues,rust,none,medium,3,yes,1,197,443,618,0,0.0003148
+effort,rank-issues,rust,none,medium,4,yes,1,197,443,409,0,0.0002103
+effort,rank-issues,rust,none,medium,5,yes,1,197,443,590,0,0.0003008
+effort,rank-issues,sugu,shipped,medium,1,yes,1,2468,2727,474,0,0.0002656
+effort,rank-issues,sugu,shipped,medium,2,yes,1,2468,2727,586,0,0.0003216
+effort,rank-issues,sugu,shipped,medium,3,yes,1,2468,2727,601,0,0.0003291
+effort,rank-issues,sugu,shipped,medium,4,yes,1,2468,2727,523,0,0.0002901
+effort,rank-issues,sugu,shipped,medium,5,yes,1,2468,2727,610,0,0.0003336
+effort,report-errors,rust,none,medium,1,yes,1,197,630,640,0,0.0003276
+effort,report-errors,rust,none,medium,2,yes,1,197,630,778,0,0.0003966
+effort,report-errors,rust,none,medium,3,yes,1,197,630,699,0,0.0003571
+effort,report-errors,rust,none,medium,4,yes,1,197,630,663,0,0.0003391
+effort,report-errors,rust,none,medium,5,yes,1,197,630,703,0,0.0003591
+effort,report-errors,sugu,shipped,medium,1,yes,1,2468,2892,955,0,0.0005078
+effort,report-errors,sugu,shipped,medium,2,yes,1,2468,2892,1083,0,0.0005718
+effort,report-errors,sugu,shipped,medium,3,yes,1,2468,2892,1038,0,0.0005493
+effort,report-errors,sugu,shipped,medium,4,yes,1,2468,2892,949,0,0.0005048
+effort,report-errors,sugu,shipped,medium,5,yes,1,2468,2892,1177,0,0.0006188
+effort,test-times,rust,none,medium,1,yes,1,197,450,828,0,0.0004198
+effort,test-times,rust,none,medium,2,yes,1,197,450,855,0,0.0004333
+effort,test-times,rust,none,medium,3,yes,1,197,450,911,0,0.0004613
+effort,test-times,rust,none,medium,4,yes,1,197,450,792,0,0.0004018
+effort,test-times,rust,none,medium,5,yes,1,197,450,823,0,0.0004173
+effort,test-times,sugu,shipped,medium,1,yes,1,2468,2732,1173,0,0.0006152
+effort,test-times,sugu,shipped,medium,2,yes,1,2468,2732,1552,0,0.0008047
+effort,test-times,sugu,shipped,medium,3,yes,1,2468,2732,1262,0,0.0006597
+effort,test-times,sugu,shipped,medium,4,yes,1,2468,2732,1349,0,0.0007032
+effort,test-times,sugu,shipped,medium,5,yes,1,2468,2732,1307,0,0.0006822
+effort,translations,sugu,shipped,medium,1,yes,2,2436,8452,3378,0,0.0021402
+effort,translations,sugu,shipped,medium,2,yes,3,2436,15636,4285,1,0.0029183
+effort,translations,sugu,shipped,medium,3,yes,2,2436,7594,3935,0,0.0023115
+effort,translations,sugu,shipped,medium,4,yes,2,2436,8182,5415,0,0.0031250
+effort,translations,sugu,shipped,medium,5,yes,2,2436,7691,3530,0,0.0021211
+error-example,asset-size,sugu,shipped,medium,1,yes,2,2436,7414,2620,0,0.0016363
+error-example,asset-size,sugu,shipped,medium,2,yes,2,2436,7042,2027,0,0.0012933
+error-example,asset-size,sugu,shipped,medium,3,yes,2,2436,7052,2195,0,0.0013785
+error-example,asset-size,sugu,shipped,medium,4,yes,3,2436,13383,2704,1,0.0019107
+error-example,asset-size,sugu,shipped,medium,5,yes,2,2436,6878,2203,0,0.0013608
+error-example,asset-size,sugu,shipped plus example,medium,1,yes,2,2535,7078,2307,0,0.0017422
+error-example,asset-size,sugu,shipped plus example,medium,2,yes,2,2535,7318,2390,0,0.0014865
+error-example,asset-size,sugu,shipped plus example,medium,3,yes,2,2535,7155,2195,0,0.0013686
+error-example,asset-size,sugu,shipped plus example,medium,4,yes,2,2535,7371,2194,0,0.0013951
+error-example,asset-size,sugu,shipped plus example,medium,5,yes,2,2535,7224,3133,0,0.0018463
+error-example,collisions,sugu,shipped,medium,1,yes,1,2436,2675,2027,0,0.0010416
+error-example,collisions,sugu,shipped,medium,2,yes,1,2436,2675,1961,0,0.0010086
+error-example,collisions,sugu,shipped,medium,3,yes,1,2436,2675,2347,0,0.0012016
+error-example,collisions,sugu,shipped,medium,4,yes,1,2436,2675,1925,0,0.0009906
+error-example,collisions,sugu,shipped,medium,5,yes,1,2436,2675,2544,0,0.0013001
+error-example,collisions,sugu,shipped plus example,medium,1,yes,2,2535,7524,2262,1,0.0014361
+error-example,collisions,sugu,shipped plus example,medium,2,yes,1,2535,2774,1921,0,0.0009896
+error-example,collisions,sugu,shipped plus example,medium,3,yes,1,2535,2774,1919,0,0.0013218
+error-example,collisions,sugu,shipped plus example,medium,4,yes,1,2535,2774,1674,0,0.0008661
+error-example,collisions,sugu,shipped plus example,medium,5,yes,1,2535,2774,2479,0,0.0012686
+error-example,compact-log,sugu,shipped,medium,1,yes,2,2436,6508,1486,0,0.0009613
+error-example,compact-log,sugu,shipped,medium,2,yes,2,2436,6324,1737,0,0.0010638
+error-example,compact-log,sugu,shipped,medium,3,yes,2,2436,6403,1613,0,0.0010117
+error-example,compact-log,sugu,shipped,medium,4,yes,2,2436,6440,1537,0,0.0009783
+error-example,compact-log,sugu,shipped,medium,5,yes,2,2436,6328,1575,0,0.0009833
+error-example,compact-log,sugu,shipped plus example,medium,1,yes,2,2535,6586,1579,0,0.0009948
+error-example,compact-log,sugu,shipped plus example,medium,2,yes,2,2535,6736,1845,0,0.0011466
+error-example,compact-log,sugu,shipped plus example,medium,3,yes,1,2535,2698,1337,0,0.0006968
+error-example,compact-log,sugu,shipped plus example,medium,4,yes,3,2535,12153,1992,1,0.0017640
+error-example,compact-log,sugu,shipped plus example,medium,5,yes,2,2535,6251,1991,0,0.0011589
+error-example,fix-undo,sugu,shipped,medium,1,yes,1,2552,4093,466,0,0.0002753
+error-example,fix-undo,sugu,shipped,medium,2,yes,1,2552,4093,508,0,0.0002963
+error-example,fix-undo,sugu,shipped,medium,3,yes,1,2552,4093,712,0,0.0003983
+error-example,fix-undo,sugu,shipped,medium,4,yes,1,2552,4093,857,0,0.0004708
+error-example,fix-undo,sugu,shipped,medium,5,yes,1,2552,4093,903,0,0.0004938
+error-example,fix-undo,sugu,shipped plus example,medium,1,yes,1,2651,4192,915,0,0.0005008
+error-example,fix-undo,sugu,shipped plus example,medium,2,yes,1,2651,4192,820,0,0.0004533
+error-example,fix-undo,sugu,shipped plus example,medium,3,yes,1,2651,4192,379,0,0.0002328
+error-example,fix-undo,sugu,shipped plus example,medium,4,yes,1,2651,4192,882,0,0.0004843
+error-example,fix-undo,sugu,shipped plus example,medium,5,yes,1,2651,4192,750,0,0.0007235
+error-example,playlist,sugu,shipped,medium,1,yes,2,2436,8675,2766,0,0.0018547
+error-example,playlist,sugu,shipped,medium,2,yes,2,2436,7824,3183,0,0.0019569
+error-example,playlist,sugu,shipped,medium,3,yes,2,2436,7795,3494,0,0.0021087
+error-example,playlist,sugu,shipped,medium,4,yes,2,2436,8203,4463,0,0.0026442
+error-example,playlist,sugu,shipped,medium,5,yes,2,2436,7782,3247,0,0.0019836
+error-example,playlist,sugu,shipped plus example,medium,1,yes,2,2535,8013,3763,0,0.0025810
+error-example,playlist,sugu,shipped plus example,medium,2,yes,2,2535,7980,2971,0,0.0018476
+error-example,playlist,sugu,shipped plus example,medium,3,yes,2,2535,7874,2771,0,0.0020676
+error-example,playlist,sugu,shipped plus example,medium,4,yes,2,2535,8864,3301,0,0.0021231
+error-example,playlist,sugu,shipped plus example,medium,5,yes,2,2535,8041,3211,0,0.0019752
+error-example,rank-issues,sugu,shipped,medium,1,yes,1,2468,2727,319,0,0.0001881
+error-example,rank-issues,sugu,shipped,medium,2,yes,1,2468,2727,405,0,0.0002311
+error-example,rank-issues,sugu,shipped,medium,3,yes,1,2468,2727,446,0,0.0002516
+error-example,rank-issues,sugu,shipped,medium,4,yes,1,2468,2727,461,0,0.0002591
+error-example,rank-issues,sugu,shipped,medium,5,yes,1,2468,2727,425,0,0.0002411
+error-example,rank-issues,sugu,shipped plus example,medium,1,yes,1,2567,2826,480,0,0.0006088
+error-example,rank-issues,sugu,shipped plus example,medium,2,yes,1,2567,2826,430,0,0.0002446
+error-example,rank-issues,sugu,shipped plus example,medium,3,yes,1,2567,2826,416,0,0.0002376
+error-example,rank-issues,sugu,shipped plus example,medium,4,yes,1,2567,2826,441,0,0.0002501
+error-example,rank-issues,sugu,shipped plus example,medium,5,yes,1,2567,2826,396,0,0.0002276
+error-example,report-errors,sugu,shipped,medium,1,yes,1,2468,2892,1059,0,0.0005598
+error-example,report-errors,sugu,shipped,medium,2,yes,1,2468,2892,887,0,0.0004738
+error-example,report-errors,sugu,shipped,medium,3,yes,1,2468,2892,979,0,0.0005198
+error-example,report-errors,sugu,shipped,medium,4,yes,1,2468,2892,1132,0,0.0005963
+error-example,report-errors,sugu,shipped,medium,5,yes,1,2468,2892,875,0,0.0004678
+error-example,report-errors,sugu,shipped,medium,6,yes,1,2468,2892,912,0,0.0004863
+error-example,report-errors,sugu,shipped,medium,7,yes,1,2468,2892,1148,0,0.0006043
+error-example,report-errors,sugu,shipped,medium,8,yes,1,2468,2892,941,0,0.0005008
+error-example,report-errors,sugu,shipped,medium,9,yes,1,2468,2892,1128,0,0.0005943
+error-example,report-errors,sugu,shipped,medium,10,yes,1,2468,2892,1104,0,0.0005823
+error-example,report-errors,sugu,shipped,medium,11,yes,1,2468,2892,944,0,0.0005023
+error-example,report-errors,sugu,shipped,medium,12,yes,1,2468,2892,1160,0,0.0006103
+error-example,report-errors,sugu,shipped,medium,13,yes,1,2468,2892,888,0,0.0004743
+error-example,report-errors,sugu,shipped,medium,14,yes,1,2468,2892,1095,0,0.0005778
+error-example,report-errors,sugu,shipped,medium,15,yes,1,2468,2892,981,0,0.0005208
+error-example,report-errors,sugu,shipped,medium,16,yes,1,2468,2892,838,0,0.0004493
+error-example,report-errors,sugu,shipped,medium,17,yes,1,2468,2892,779,0,0.0004198
+error-example,report-errors,sugu,shipped,medium,18,yes,1,2468,2892,959,0,0.0005098
+error-example,report-errors,sugu,shipped,medium,19,yes,1,2468,2892,1354,0,0.0007073
+error-example,report-errors,sugu,shipped,medium,20,yes,1,2468,2892,895,0,0.0004778
+error-example,report-errors,sugu,shipped plus example,medium,1,yes,1,2567,2991,704,0,0.0003833
+error-example,report-errors,sugu,shipped plus example,medium,2,yes,1,2567,2991,735,0,0.0006943
+error-example,report-errors,sugu,shipped plus example,medium,3,yes,1,2567,2991,1010,0,0.0008318
+error-example,report-errors,sugu,shipped plus example,medium,4,yes,1,2567,2991,1112,0,0.0005872
+error-example,report-errors,sugu,shipped plus example,medium,5,yes,1,2567,2991,940,0,0.0007968
+error-example,report-errors,sugu,shipped plus example,medium,6,yes,1,2567,2991,1007,0,0.0005347
+error-example,report-errors,sugu,shipped plus example,medium,7,yes,1,2567,2991,939,0,0.0005008
+error-example,report-errors,sugu,shipped plus example,medium,8,yes,1,2567,2991,906,0,0.0004842
+error-example,report-errors,sugu,shipped plus example,medium,9,yes,1,2567,2991,824,0,0.0004433
+error-example,report-errors,sugu,shipped plus example,medium,10,yes,1,2567,2991,886,0,0.0004743
+error-example,report-errors,sugu,shipped plus example,medium,11,yes,1,2567,2991,740,0,0.0006968
+error-example,report-errors,sugu,shipped plus example,medium,12,yes,1,2567,2991,1154,0,0.0009038
+error-example,report-errors,sugu,shipped plus example,medium,13,yes,1,2567,2991,816,0,0.0004393
+error-example,report-errors,sugu,shipped plus example,medium,14,yes,1,2567,2991,879,0,0.0004707
+error-example,report-errors,sugu,shipped plus example,medium,15,yes,1,2567,2991,930,0,0.0004962
+error-example,report-errors,sugu,shipped plus example,medium,16,yes,1,2567,2991,875,0,0.0004687
+error-example,report-errors,sugu,shipped plus example,medium,17,yes,1,2567,2991,723,0,0.0006883
+error-example,report-errors,sugu,shipped plus example,medium,18,yes,1,2567,2991,964,0,0.0005133
+error-example,report-errors,sugu,shipped plus example,medium,19,yes,1,2567,2991,1037,0,0.0005497
+error-example,report-errors,sugu,shipped plus example,medium,20,yes,1,2567,2991,929,0,0.0007913
+error-example,shift-markers,sugu,shipped,medium,1,yes,1,2468,2869,2130,0,0.0010950
+error-example,shift-markers,sugu,shipped,medium,2,yes,1,2468,2869,1553,0,0.0008065
+error-example,shift-markers,sugu,shipped,medium,3,yes,1,2468,2869,1432,0,0.0007460
+error-example,shift-markers,sugu,shipped,medium,4,yes,1,2468,2869,1535,0,0.0007975
+error-example,shift-markers,sugu,shipped,medium,5,yes,1,2468,2869,1756,0,0.0009080
+error-example,shift-markers,sugu,shipped plus example,medium,1,yes,1,2567,2968,1385,0,0.0007235
+error-example,shift-markers,sugu,shipped plus example,medium,2,yes,1,2567,2968,2111,0,0.0010865
+error-example,shift-markers,sugu,shipped plus example,medium,3,yes,1,2567,2968,1612,0,0.0011326
+error-example,shift-markers,sugu,shipped plus example,medium,4,yes,1,2567,2968,2246,0,0.0011540
+error-example,shift-markers,sugu,shipped plus example,medium,5,yes,1,2567,2968,1481,0,0.0007715
+error-example,test-times,sugu,shipped,medium,1,yes,1,2468,2732,1673,0,0.0008652
+error-example,test-times,sugu,shipped,medium,2,yes,1,2468,2732,1600,0,0.0008287
+error-example,test-times,sugu,shipped,medium,3,yes,1,2468,2732,1559,0,0.0008082
+error-example,test-times,sugu,shipped,medium,4,yes,1,2468,2732,1241,0,0.0006492
+error-example,test-times,sugu,shipped,medium,5,yes,1,2468,2732,1305,0,0.0006812
+error-example,test-times,sugu,shipped plus example,medium,1,yes,1,2567,2831,1277,0,0.0006681
+error-example,test-times,sugu,shipped plus example,medium,2,yes,1,2567,2831,1633,0,0.0008461
+error-example,test-times,sugu,shipped plus example,medium,3,yes,1,2567,2831,1280,0,0.0006696
+error-example,test-times,sugu,shipped plus example,medium,4,yes,1,2567,2831,1376,0,0.0007177
+error-example,test-times,sugu,shipped plus example,medium,5,yes,1,2567,2831,1034,0,0.0008865
+error-example,translations,sugu,shipped,medium,1,yes,2,2436,7840,4214,0,0.0024817
+error-example,translations,sugu,shipped,medium,2,yes,3,2436,22287,7687,1,0.0051136
+error-example,translations,sugu,shipped,medium,3,yes,1,2436,2643,3814,0,0.0019348
+error-example,translations,sugu,shipped,medium,4,yes,2,2436,7814,4921,0,0.0028320
+error-example,translations,sugu,shipped,medium,5,yes,2,2436,7688,3974,0,0.0023427
+error-example,translations,sugu,shipped plus example,medium,1,yes,2,2535,9929,5035,1,0.0031306
+error-example,translations,sugu,shipped plus example,medium,2,yes,1,2535,2742,7118,0,0.0035878
+error-example,translations,sugu,shipped plus example,medium,3,yes,2,2535,8238,5144,0,0.0029737
+error-example,translations,sugu,shipped plus example,medium,4,yes,1,2535,2742,4629,0,0.0026729
+error-example,translations,sugu,shipped plus example,medium,5,yes,2,2535,12268,7797,1,0.0048039
