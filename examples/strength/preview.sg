@@ -1,0 +1,15 @@
+import palette
+
+/// Run the photo plugin on one row of RGBA bytes, then match the preview palette.
+export fn render(row: Array<Int>, y: Int, strength: Int) -> Array<Int> {
+    let shifted = apply(move row, y, strength)
+    palette#reduce(&mut shifted)
+    return move shifted
+}
+
+test "the Bayer pattern can move a pixel to the next shade" {
+    let flat = render([100, 100, 100, 85], 0, 0)
+    expect(flat, [128, 128, 128, 85])
+    let dithered = render([100, 100, 100, 85], 0, 1000)
+    expect(dithered, [64, 64, 64, 85])
+}

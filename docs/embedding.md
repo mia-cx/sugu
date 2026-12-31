@@ -38,10 +38,20 @@ Run `node examples/counter/build.mjs` from the repository root and open
 `target/counter.html` in a browser. Each click calls Sugu to add one. Sugu then
 calls the page to show the new number. The page works offline.
 
-For a slider that keeps its focus as you drag, run `node examples/strength/build.mjs`
-and open `target/strength.html`. [Sugu](../examples/strength/app/main.sg) chooses
-the strength and describes the controls. The [page](../examples/strength/dom.mjs)
-keeps the same elements by key and applies the changes once the view is complete.
+For a live Bayer preview, run `node examples/strength/build.mjs` and open
+`target/strength.html`. Drag the slider or choose **Open image** to try your own
+picture. The page fits it within 480 × 320 pixels and keeps it on your device.
+
+[Sugu](../examples/strength/app/main.sg) describes the controls. The
+[page](../examples/strength/dom.mjs) keeps each element by key so a drag continues
+across updates. Once per frame at most, the page sends rows of the original
+pixels to the photo app's [Bayer plugin](../examples/photo/bayer.sg).
+The [preview](../examples/strength/palette.sg) picks the nearest of the photo
+app's 16 colours by squared distance in sRGB. The photo app uses Ditherette's
+engine for that step, so the colours can differ.
+
+The build puts the plugin and its [entry point](../examples/strength/preview.sg)
+in one package. Run `sugu test --lib target/strength-preview` to test it.
 
 To get just the module that the [counter](../examples/counter/index.html) imports,
 run this from `examples/counter` with `sugu` on your path.

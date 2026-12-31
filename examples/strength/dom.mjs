@@ -1,5 +1,5 @@
 /** Mount one panel with a fixed set of controls. Each key keeps its element across edits. */
-export function mount(root, create) {
+export function mount(root, create, preview) {
     const edits = [];
     function patch(key, tag, apply) {
         edits.push(() => {
@@ -49,6 +49,9 @@ export function mount(root, create) {
                 if (button.textContent !== label) button.textContent = label;
                 button.onclick = () => render(app.update(state, key, 0));
             });
+        },
+        preview(strength) {
+            edits.push(() => preview(strength));
         }
     };
 

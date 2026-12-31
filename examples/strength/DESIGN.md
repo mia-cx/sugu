@@ -1,7 +1,10 @@
 # Bayer strength
 
-The panel uses the counter's paper, ink and system type so both examples work
-from disk. The current value sits across from its label in large tabular digits.
-The native range takes the full width for fine adjustments. Rust marks the
-setting, keyboard focus and a pressed button. Reset sits below the track, clear
-of a finger dragging the thumb.
+The lake's sky and water show how the Bayer pattern breaks up smooth gradients.
+Both canvases keep the same proportions on screen so opening a portrait leaves
+the controls in place. On phones the pictures stack to keep the pattern visible.
+
+The panel uses the counter's paper, ink and system type. Tabular digits keep the
+value steady as the slider moves. Rust marks the setting and keyboard focus.
+Open image is the primary action. Reset has an outline, and both buttons move
+below the track on phones. Space by Open image stays free for a file error.
