@@ -36,7 +36,8 @@ sugu --version                  print the version (also -V)
 ```
 
 `PATH` can be a single source file with any extension, or a
-[package directory](#packages). Try `cargo run -- run examples/bayer`.
+[package directory](#packages). A `main.sg` that imports its neighbours stands for its
+folder. Try `cargo run -- run examples/bayer`.
 
 Pass `--no-alloc` to `check` or `build` for a target without an allocator.
 Both inspect function bodies again, including private functions in imported
@@ -1410,7 +1411,9 @@ For example, [`examples/pixel/main.sg`](../examples/pixel/main.sg) imports
 - `check` checks every source in the directory tree, including new modules
   that nothing imports yet. `run` checks and runs the program reachable
   from `main.sg` through imports.
-- A standalone file can import the [standard library](#standard-library).
+- `check`, `run`, `test`, `build` and `emit` treat a `main.sg` with local imports or
+  exports like its folder, so `check main.sg` also checks every source beside it.
+- Any other file is standalone. It can import the [standard library](#standard-library).
   An embedded script can also import [host modules](embedding.md#host-modules).
   Neither can export declarations.
 
@@ -1432,7 +1435,8 @@ fn main() {
   `fn decode(source: String) -> Result<T, Error>`, `T` is the
   [type the caller asks for](#reading-json).
 - `std::math` has `min`, `max`, `clamp` and `abs`.
-- `std::input` has [`line`](#reading-lines), and `std::files` has [`read`](#reading-a-file),
+- `std::input` has [`line` and `all`](#reading-lines).
+- `std::files` has [`read`](#reading-a-file),
   [`list`](#listing-a-folder), [`walk`](#everything-below-a-folder), and [`create` and `overwrite`](#writing-a-file).
 - `std::process` has [`run`](#starting-programs).
 - `std::path` has [`join`, `normalize`, `name`, `parent` and `extension`](#working-with-paths).
@@ -1646,17 +1650,23 @@ make 2>&1 | sugu errors.sg
 
 #### Reading lines
 
-`input#line()` gives the next line of the standard input, or `None` at its end. After the
-end, every further call gives `None`.
+`input#all()` reads the rest of standard input into a `String`, keeping every line ending.
+It waits for the end of the input. If you already read a line with `input#line()`, the
+string starts just after that line. At the end, `all()` gives `""` and `line()` gives `None`.
+
+`input#line()` gives the next line without its ending.
 
 - A line ends with `\n` or `\r\n`, which isn't part of the result. A lone `\r` is an
   ordinary character. The last line counts even without a line end. These are the lines
   that `text#lines` gives for the same text.
 - An empty line is `Some("")`. Empty input gives `None` at once.
+
+Both calls follow these rules.
+
 - Bytes that aren't valid UTF-8 become `\u{FFFD}` (�), one for each longest invalid part, as
-  browsers do. The same holds for arguments. A line with a zero byte keeps it.
+  browsers do. The same holds for arguments. Zero bytes are kept.
 - What was printed before is visible before the program waits for input.
-- A line longer than a `String` can hold, or than the memory limit allows, panics with
+- Reading more than a `String` can hold, or than the memory limit allows, panics with
   `out of memory`. A failure to read panics with `cannot read input`.
 
 #### What a function needs
@@ -1687,8 +1697,8 @@ A service is something outside the program that a function uses. There are four 
   until its own end. `provide` can only stand in a test.
 - A test that uses a service outside `provide` is an error, so no test waits for a terminal
   or depends on files.
-- Under `--no-alloc`, `input#line()` and a `main` with arguments are refused, because the
-  line and the array need storage.
+- Under `--no-alloc`, both input calls and a `main` with arguments are refused, because the
+  text and the array need storage.
 
 ### Files
 

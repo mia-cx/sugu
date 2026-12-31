@@ -36,11 +36,54 @@ impl Drop for Package {
 }
 
 #[test]
+fn main_with_local_imports_stands_for_its_folder() {
+    let dir = Package::new("entry");
+    dir.write(
+        "main.sg",
+        "import lib\nfn main() { print(lib#name()) }\ntest \"main\" { expect(lib#name(), \"lib\") }",
+    );
+    dir.write(
+        "lib.sg",
+        "export fn name() -> String { return \"lib\" }\ntest \"lib\" { expect(name(), \"lib\") }",
+    );
+    let main = dir.0.join("main.sg");
+    assert!(sugu("check", &main).status.success());
+    assert_eq!(sugu("run", &main).stdout, b"lib\n");
+    assert_eq!(sugu("test", &main).stdout, b"2 passed, 0 failed\n");
+    // Next to the file, its name has no folder.
+    let result = Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .arg("main.sg")
+        .current_dir(&dir.0)
+        .output()
+        .unwrap();
+    assert_eq!(result.stdout, b"lib\n");
+
+    dir.write("broken.sg", "fn broken() -> Int { return true }");
+    let result = sugu("check", &main);
+    assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("broken.sg"));
+    assert!(sugu("run", &main).status.success());
+}
+
+#[test]
+fn main_on_its_own_ignores_its_neighbours() {
+    let dir = Package::new("alone");
+    dir.write(
+        "main.sg",
+        "import std::math\nfn main() { print(math#abs(-1)) }",
+    );
+    dir.write("broken.sg", "fn broken() -> Int { return true }");
+    let main = dir.0.join("main.sg");
+    assert!(sugu("check", &main).status.success());
+    assert_eq!(sugu("run", &main).stdout, b"1\n");
+}
+
+#[test]
 fn checking_one_module_points_to_the_folder_to_check() {
     let dir = Package::new("check-folder");
     dir.write("main.sg", "import lib\nfn main() { lib#go() }");
     dir.write("lib.sg", "export fn go() {}");
-    let result = sugu("check", &dir.0.join("main.sg"));
+    let result = sugu("check", &dir.0.join("lib.sg"));
     let message = String::from_utf8(result.stderr).unwrap();
     assert_eq!(result.status.code(), Some(1));
     let folder = dir.0.canonicalize().unwrap();
@@ -48,7 +91,6 @@ fn checking_one_module_points_to_the_folder_to_check() {
         message.contains(&format!("folder `{}`", folder.display())),
         "{message}"
     );
-    assert!(sugu("check", &folder).status.success());
 }
 
 #[test]

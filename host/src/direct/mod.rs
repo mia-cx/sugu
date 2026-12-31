@@ -576,8 +576,8 @@ impl<'p> Body<'_, 'p> {
                 self.code.helper(Helper::EmptyMap);
             }
             Rvalue::Map { place, op, span } => return self.map(dst, place, *op, *span),
-            Rvalue::ReadLine(span) => {
-                self.read_line(dst, *span);
+            Rvalue::ReadInput { all, span } => {
+                self.read_input(dst, *all, *span);
                 return Ok(());
             }
             Rvalue::ReadFile(name, span) => return self.read_file(dst, *name, *span),

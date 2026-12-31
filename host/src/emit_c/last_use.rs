@@ -133,7 +133,7 @@ impl Transfers {
                         },
                         // Numbers, indices and array owners cannot be text copies.
                         Rvalue::Variant { value: None, .. }
-                        | Rvalue::ReadLine(_)
+                        | Rvalue::ReadInput { .. }
                         | Rvalue::ProgramText { .. }
                         | Rvalue::Float(..)
                         | Rvalue::EmptyArray(..)

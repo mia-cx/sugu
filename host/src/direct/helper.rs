@@ -60,7 +60,7 @@ helpers! {
     Next => runtime::next,
     Key => runtime::key,
     Print => runtime::print,
-    ReadLine => runtime::read_line,
+    ReadInput => runtime::read_input,
     ReadFile => runtime::read_file,
     CreateFile => runtime::create_file,
     OverwriteFile => runtime::overwrite_file,

@@ -774,7 +774,7 @@ impl Body<'_> {
                 }
             }
             Rvalue::ReadFloat(x, _) => format!("read({})", self.operand(*x)?),
-            Rvalue::ReadLine(_)
+            Rvalue::ReadInput { .. }
             | Rvalue::ReadFile(..)
             | Rvalue::WriteFile { .. }
             | Rvalue::RunProgram { .. }

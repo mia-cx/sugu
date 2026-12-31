@@ -193,7 +193,7 @@ impl Runtime {
         self.fuel = fuel;
     }
 
-    /// Offers `input` to later calls, which read it with `input#line()`. Without it, a
+    /// Offers `input` to later calls through `input#line()` and `input#all()`. Without it, a
     /// call to a function that needs input fails before it runs. Every call goes on
     /// where the last one stopped reading.
     pub fn set_input(&mut self, input: impl std::io::Read + 'static) {

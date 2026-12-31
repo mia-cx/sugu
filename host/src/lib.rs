@@ -160,6 +160,11 @@ pub fn publish(path: &str, source: &str) -> Result<interface::Interface, Compile
     interface::Interface::publish(path, &file, &Default::default()).map_err(CompileError::Source)
 }
 
+/// Whether this source only compiles as part of a package. One with a syntax error doesn't say.
+pub(crate) fn needs_package(source: &str) -> bool {
+    parser::parse(lexer::lex(source)).is_ok_and(|file| module_syntax(&file).is_some())
+}
+
 /// The first import or export in the file that needs a package.
 fn module_syntax(file: &ast::File) -> Option<Span> {
     let elsewhere = |import: &&ast::Import| !library::owns(&import.path.join("::"));

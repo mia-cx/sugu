@@ -1,9 +1,9 @@
-//! Lines from the outside, such as the standard input. The same rules as `line.c`.
+//! Text from the outside, such as the standard input. The same rules as `line.c`.
 use std::io::{self, Read};
 
 const PART: usize = 1 << 16;
 
-/// Reads lines from a source, and keeps what it has read ahead between calls.
+/// Keeps what it has read ahead between calls.
 pub struct Input {
     source: Box<dyn Read>,
     part: Vec<u8>,
@@ -28,10 +28,11 @@ impl Input {
         }
     }
 
-    /// The next line without its end, or `None` at the end of the input. `wait` runs
-    /// before the source may block.
-    pub fn line(
+    /// Read one line without its end, or all remaining text with line ends intact.
+    /// Both give `None` at EOF. `wait` runs before the source may block.
+    pub fn read(
         &mut self,
+        all: bool,
         most: usize,
         mut wait: impl FnMut() -> io::Result<()>,
     ) -> Result<Option<String>, ReadError> {
@@ -48,11 +49,15 @@ impl Input {
                 }
             }
             let rest = &self.part[self.at..];
-            let end = rest.iter().position(|byte| *byte == b'\n');
+            let end = if all {
+                None
+            } else {
+                rest.iter().position(|byte| *byte == b'\n')
+            };
             let size = end.unwrap_or(rest.len());
             // A carriage return at the end may still belong to the line end.
             let last = rest[..size].last().or(line.last());
-            if line.len() + size > most + usize::from(last == Some(&b'\r')) {
+            if line.len() + size > most + usize::from(!all && last == Some(&b'\r')) {
                 return Err(ReadError::TooLong);
             }
             line.extend_from_slice(&rest[..size]);
@@ -96,10 +101,14 @@ pub(super) struct Provided {
 }
 
 impl Provided {
-    pub fn line(&mut self) -> Option<String> {
+    pub fn read(&mut self, all: bool) -> Option<String> {
         let rest = &self.text[self.at..];
         if rest.is_empty() {
             return None;
+        }
+        if all {
+            self.at = self.text.len();
+            return Some(rest.into());
         }
         let end = rest.find('\n');
         let line = &rest[..end.unwrap_or(rest.len())];
