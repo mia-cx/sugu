@@ -1,0 +1,10 @@
+FILE src/durations.ts
+<<<<<<< SEARCH
+  return times.length === 1 ? "1 test" : `${times.length} tests`;
+=======
+  if (times.length === 0) return "0 tests";
+  const label = times.length === 1 ? "1 test" : `${times.length} tests`;
+  const total = times.reduce((a, b) => a + b, 0);
+  const best = times.reduce((a, b) => Math.min(a, b));
+  return `${label}, ${total} ms total, ${best} ms fastest`;
+>>>>>>> REPLACE

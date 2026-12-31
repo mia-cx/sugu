@@ -1,0 +1,15 @@
+FILE src/ranking.rs
+<<<<<<< SEARCH
+=======
+/// A label and the number of open issues carrying it.
+#[derive(Clone)]
+pub struct Label {
+    pub name: String,
+    pub count: i32,
+}
+
+/// Labels with at least one open issue.
+pub fn active(labels: &[Label]) -> Vec<Label> {
+    labels.iter().filter(|label| label.count > 0).cloned().collect()
+}
+>>>>>>> REPLACE

@@ -1,0 +1,21 @@
+import std::files
+import std::text
+
+fn main() -> Result<Int, String> {
+    let source = try files#read("en.txt") else Err("cannot read en.txt")
+    let target = try files#read("nl.txt") else Err("cannot read nl.txt")
+    let done: Map<String, Bool> = Map()
+    for line in &text#lines(target) {
+        let pair = try text#splitOnce(line, "=") else continue
+        done[pair.before] = pair.after != ""
+    }
+    let status = 0
+    for line in &text#lines(source) {
+        let pair = try text#splitOnce(line, "=") else continue
+        if not Map#getOr(&done, pair.before, false) {
+            print(pair.before)
+            status = 1
+        }
+    }
+    return Ok(status)
+}

@@ -1,0 +1,6 @@
+file.save=
+count.label=Totaal = 0
+old.label=Oud
+
+menu.open=Openen
+menu.exit=Afsluiten

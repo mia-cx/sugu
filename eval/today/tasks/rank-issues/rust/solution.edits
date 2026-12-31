@@ -1,0 +1,8 @@
+FILE src/ranking.rs
+<<<<<<< SEARCH
+    labels.iter().filter(|label| label.count > 0).cloned().collect()
+=======
+    let mut rows: Vec<_> = labels.iter().filter(|label| label.count > 0).cloned().collect();
+    rows.sort_by_key(|row| std::cmp::Reverse(row.count));
+    rows
+>>>>>>> REPLACE

@@ -1,0 +1,20 @@
+FILE ranking.sg
+<<<<<<< SEARCH
+=======
+/// A label and the number of open issues carrying it.
+export struct Label {
+    name: String
+    count: Int
+}
+
+/// Labels with at least one open issue.
+export fn active(labels: &Array<Label>) -> Array<Label> {
+    let rows: Array<Label> = []
+    for label in &labels {
+        if label.count > 0 {
+            Array#push(&mut rows, label)
+        }
+    }
+    return move rows
+}
+>>>>>>> REPLACE

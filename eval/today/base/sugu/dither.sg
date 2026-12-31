@@ -1,0 +1,107 @@
+import palette
+import pixels
+
+/// How `diffuse` spreads rounding errors.
+export struct Diffusion {
+    /// Percent of each error passed on. Lower values give flatter areas and less noise.
+    strength: Int
+    /// Alternates the direction of rows, which hides diagonal streaks.
+    serpentine: Bool
+}
+
+/// Replaces every pixel by a palette colour with Floyd-Steinberg error diffusion.
+/// Alpha stays. An empty palette changes nothing. Returns how many pixels changed.
+export fn diffuse(
+    image: &mut pixels::Pixels,
+    colors: &palette::Palette,
+    options: Diffusion,
+) -> Int {
+    if Array#len(&colors.colors) == 0 {
+        return 0
+    }
+    let changed = 0
+    for y in 0..image.size.height {
+        let backwards = options.serpentine and y % 2 == 1
+        for step in 0..image.size.width {
+            let x = step
+            let ahead = 1
+            if backwards {
+                x = image.size.width - 1 - step
+                ahead = -1
+            }
+            if settle(&mut image, &colors, x, y, options.strength, ahead) {
+                changed = changed + 1
+            }
+        }
+    }
+    return changed
+}
+
+/// Replaces every pixel by a palette colour with a repeating 4 by 4 pattern.
+/// Unlike `diffuse`, each pixel depends only on itself, so tiles match at their edges.
+/// `spread` is how far the pattern may push a channel, from 0 to 255.
+export fn ordered(image: &mut pixels::Pixels, colors: &palette::Palette, spread: Int) {
+    let bayer = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5]
+    for y in 0..image.size.height {
+        for x in 0..image.size.width {
+            let push = (bayer[y % 4 * 4 + x % 4] * 2 - 15) * spread / 32
+            let wanted = colorAt(&image, x, y)
+            wanted.red = wanted.red + push
+            wanted.green = wanted.green + push
+            wanted.blue = wanted.blue + push
+            match palette#nearest(&colors, wanted) {
+                Some(at) => put(&mut image, x, y, colors.colors[at])
+                None => return
+            }
+        }
+    }
+}
+
+fn settle(
+    image: &mut pixels::Pixels,
+    colors: &palette::Palette,
+    x: Int,
+    y: Int,
+    strength: Int,
+    ahead: Int,
+) -> Bool {
+    let wanted = colorAt(&image, x, y)
+    let chosen = wanted
+    match palette#nearest(&colors, wanted) {
+        Some(at) => chosen = colors.colors[at]
+        None => return false
+    }
+    let errors = [wanted.red - chosen.red, wanted.green - chosen.green, wanted.blue - chosen.blue]
+    put(&mut image, x, y, chosen)
+    let changed = false
+    for channel in 0..3 {
+        let error = errors[channel] * strength / 100
+        if error != 0 {
+            changed = true
+            nudge(&mut image, x + ahead, y, channel, error * 7 / 16)
+            nudge(&mut image, x - ahead, y + 1, channel, error * 3 / 16)
+            nudge(&mut image, x, y + 1, channel, error * 5 / 16)
+            nudge(&mut image, x + ahead, y + 1, channel, error / 16)
+        }
+    }
+    return changed
+}
+
+fn nudge(image: &mut pixels::Pixels, x: Int, y: Int, channel: Int, amount: Int) {
+    let current = pixels#read(&image, x, y, channel)
+    pixels#write(&mut image, x, y, channel, current + amount)
+}
+
+fn colorAt(image: &pixels::Pixels, x: Int, y: Int) -> palette::Color {
+    return palette::Color(
+        red: pixels#read(&image, x, y, 0),
+        green: pixels#read(&image, x, y, 1),
+        blue: pixels#read(&image, x, y, 2),
+    )
+}
+
+fn put(image: &mut pixels::Pixels, x: Int, y: Int, color: palette::Color) {
+    pixels#write(&mut image, x, y, 0, color.red)
+    pixels#write(&mut image, x, y, 1, color.green)
+    pixels#write(&mut image, x, y, 2, color.blue)
+}

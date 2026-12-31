@@ -1,0 +1,14 @@
+FILE report.sg
+<<<<<<< SEARCH
+    let source = try reader#read(name)
+    let doc = try reader#parse(source)
+    match doc.passed {
+        Some(count) => return Ok(count)
+        None => return Ok(0)
+    }
+=======
+    let source = try reader#read(name) else Err("cannot read " + name)
+    let doc = try reader#parse(source) else Err("invalid JSON in " + name)
+    let count = try doc.passed else Err("missing passed in " + name)
+    return Ok(count)
+>>>>>>> REPLACE

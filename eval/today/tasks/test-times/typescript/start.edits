@@ -1,0 +1,8 @@
+FILE src/durations.ts
+<<<<<<< SEARCH
+=======
+/** One line for the test runner. */
+export function summary(times: readonly number[]): string {
+  return times.length === 1 ? "1 test" : `${times.length} tests`;
+}
+>>>>>>> REPLACE

@@ -1,0 +1,14 @@
+FILE src/ranking.ts
+<<<<<<< SEARCH
+=======
+/** A label and the number of open issues carrying it. */
+export interface Label {
+  readonly name: string;
+  readonly count: number;
+}
+
+/** Labels with at least one open issue. */
+export function active(labels: readonly Label[]): Label[] {
+  return labels.filter((label) => label.count > 0);
+}
+>>>>>>> REPLACE

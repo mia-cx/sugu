@@ -1,0 +1,1 @@
+`setLimit(limit: number): void` on `History`

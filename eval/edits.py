@@ -23,6 +23,12 @@ TASKS = EVAL / "edits" / "tasks"
 BASE = EVAL / "edits" / "base"
 SAMPLES = ROOT / "docs/research/module-interface/samples/src/ditherette"
 MODULES = ("pixels", "palette", "dither", "history", "palette_files", "atlas")
+# `--today` uses these instead, which the real compiler accepts. What the folder doesn't
+# have in Rust or TypeScript comes from BASE.
+TODAY = EVAL / "today"
+TODAY_MODULES = ("pixels", "palette", "dither", "history", "palette_text")
+COMPILER = "/opt/sugu/sugu"
+today = False
 CHECKER = "/opt/sugu/sugu-modules"
 NAMES = {"sugu": "Sugu", "rust": "Rust (edition 2021, standard library only)", "typescript": "TypeScript (strict)"}
 
@@ -46,6 +52,8 @@ NOTES = {
 
 
 def path_of(lang, module):
+    if today and lang == "sugu":
+        return f"{module}.sg"
     folder = {"sugu": "src/ditherette/", "rust": "src/", "typescript": "src/"}[lang]
     if lang == "sugu" and module == "files":
         folder = "src/std/"
@@ -54,6 +62,12 @@ def path_of(lang, module):
 
 def base(lang):
     files = {}
+    if today:
+        for module in TODAY_MODULES:
+            name = f"{module}.{EXT[lang]}"
+            own = TODAY / "base" / lang / name
+            files[path_of(lang, module)] = (own if own.exists() else BASE / lang / name).read_text()
+        return files
     for module in MODULES + (("files",) if lang != "sugu" else ()):
         folder = SAMPLES if lang == "sugu" and module != "atlas" else BASE / lang
         files[path_of(lang, module)] = (folder / f"{module}.{EXT[lang]}").read_text()
@@ -97,9 +111,13 @@ def apply(files, edits, allowed=None):
     return files
 
 
+def tasks_folder():
+    return TODAY / "tasks" if today else TASKS
+
+
 class Task:
     def __init__(self, name, lang):
-        self.name, self.lang, self.folder = name, lang, TASKS / name
+        self.name, self.lang, self.folder = name, lang, tasks_folder() / name
         self.meta = json.loads((self.folder / "task.json").read_text())
         self.path = path_of(lang, self.meta["edit"])
         own = self.folder / lang
@@ -125,7 +143,10 @@ def crate(files, extra=""):
 
 def compile_project(lang, files, flags=()):
     """None when it compiles, else the compiler's messages."""
-    if lang == "sugu":
+    if lang == "sugu" and today:
+        with Work({**files, "main.sg": "fn main() {}\n"}) as work:
+            status, _, err = sandbox(work, [COMPILER, "check", "."], 20)
+    elif lang == "sugu":
         with Work(files) as work:
             status, _, err = sandbox(work, [CHECKER, "check", "/work", *flags], 20)
     elif lang == "rust":
@@ -141,6 +162,9 @@ def compile_project(lang, files, flags=()):
 
 def run_check(lang, files, check, flags=()):
     """(status, stdout, stderr) of a project with one more module that calls it."""
+    if lang == "sugu" and today:
+        with Work({**files, "main.sg": check}) as work:
+            return sandbox(work, [COMPILER, "run", "."], 60)
     if lang == "sugu":
         with Work({**files, "src/check.sg": check}) as work:
             return sandbox(work, [CHECKER, "run", "/work", "check", *flags], 60)
@@ -195,6 +219,14 @@ def interfaces(lang, files, modules):
                 out[m] = re.sub(r"(?m)^ +#private;\n", "", text)
             return out
     shown = {}
+    if today:
+        with Work({**files, "main.sg": "fn main() {}\n"}) as work:
+            status, out, err = sandbox(work, [COMPILER, "interface", "."], 20)
+        assert status == 0, err
+        # Every module starts with a comment that names its file.
+        found = re.split(r"(?m)^// (?:\./)?(\S+)\.sg\n", out)
+        found = dict(zip(found[1::2], found[2::2]))
+        return {m: found[m].strip() for m in modules}
     with Work(files) as work:
         for m in modules:
             module = f"std::{m}" if m in ("files", "text") else f"ditherette::{m}"
@@ -297,6 +329,11 @@ def system(lang, refs, variant):
         return text
     if not refs:
         return text + "\nSugu is a new language. Learn it from the code you see.\n"
+    if today:
+        with Work({}) as work:
+            status, library, err = sandbox(work, [COMPILER, "interface", "std"], 20)
+        assert status == 0, err
+        return text + "\n" + "\n".join(common.versioned("c")) + "\n" + library
     parts = {"short": ("core", "modules"), "tiny": ("tiny",)}[refs]
     full = common.reference(*parts)
     return text + "\n" + (variant.reference(full) if refs == "short" else full)
@@ -355,6 +392,15 @@ def self_test(tasks, langs, write, jobs):
         broken = task.meta.get("new") or compile_project(task.lang, task.files)
         return None if broken or judge(task, task.files, VARIANTS["current"]()) else "it already passes"
 
+    def prompted(task):
+        """What the agent reads declares something for every module the task can use."""
+        shown = interfaces(task.lang, task.files, task.meta["deps"])
+        declares = r"(?m)^\s*(export |pub |declare )*(move )?(struct|fn|class|interface|function|constructor)\b"
+        missing = [m for m in task.meta["deps"] if not re.search(declares, shown.get(m, ""))]
+        text = prompt(task, "interfaces", VARIANTS["current"](), task.files)
+        missing += [m for m in task.meta["deps"] if shown[m].strip() not in text]
+        return f"nothing shown for {', '.join(missing)}" if missing else None
+
     def varied(task, label):
         variant, files = VARIANTS[label](), {}
         for path, text in variant.prepare(task.solution).items():
@@ -370,7 +416,8 @@ def self_test(tasks, langs, write, jobs):
                 task = Task(name, lang)
                 checks[f"{name} {lang}: solution passes"] = pool.submit(solution, task)
                 checks[f"{name} {lang}: start fails"] = pool.submit(start, task)
-                for label in VARIANTS if lang == "sugu" else ():
+                checks[f"{name} {lang}: prompt shows its modules"] = pool.submit(prompted, task)
+                for label in VARIANTS if lang == "sugu" and not today else ():
                     checks[f"{name} sugu in {label}"] = pool.submit(varied, task, label)
         problems = {label: future.result() for label, future in checks.items()}
     for label, problem in problems.items():
@@ -390,12 +437,15 @@ def main():
     parser.add_argument("--trials", type=int, default=2)
     parser.add_argument("--max-attempts", type=int, default=4)
     parser.add_argument("--jobs", type=int, default=8)
+    parser.add_argument("--today", action="store_true", help="the tasks for today's compiler")
     parser.add_argument("--self-test", action="store_true", help="check tasks and solutions; no API calls")
     parser.add_argument("--write-expected", action="store_true", help="with --self-test, fill in missing expected.txt")
     parser.add_argument("--show", action="store_true", help="print the prompts; no API calls")
     args = parser.parse_args()
+    global today
+    today = args.today
 
-    tasks = args.tasks.split(",") if args.tasks else sorted(p.name for p in TASKS.iterdir())
+    tasks = args.tasks.split(",") if args.tasks else sorted(p.name for p in tasks_folder().iterdir())
     langs = args.langs.split(",")
     common.build_tools()
     if args.self_test:

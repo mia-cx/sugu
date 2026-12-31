@@ -1,0 +1,7 @@
+[
+  {"title":"Slate", "seconds":2, "skip":true},
+  {"title":"Opening", "seconds":30},
+  {"title":"The quiet hour", "seconds":210, "skip":false},
+  {"title":"Interlude", "seconds":15, "skip":true},
+  {"title":"Last train", "seconds":55}
+]

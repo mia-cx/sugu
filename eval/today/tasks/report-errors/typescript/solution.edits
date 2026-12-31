@@ -1,0 +1,21 @@
+FILE src/report.ts
+<<<<<<< SEARCH
+  const source = reader.read(name);
+  const doc = reader.parse(source);
+  return doc.passed ?? 0;
+=======
+  let source: string;
+  try {
+    source = reader.read(name);
+  } catch {
+    throw new Error(`cannot read ${name}`);
+  }
+  let doc: reader.Report;
+  try {
+    doc = reader.parse(source);
+  } catch {
+    throw new Error(`invalid JSON in ${name}`);
+  }
+  if (doc.passed === undefined) throw new Error(`missing passed in ${name}`);
+  return doc.passed;
+>>>>>>> REPLACE

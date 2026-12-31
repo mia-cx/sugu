@@ -1,0 +1,7 @@
+menu.open=Open
+zoom.in=Zoom in
+
+count.label=Total = 0
+menu.exit=Quit
+file.save=Save
+zoom.out=Zoom out

@@ -1,0 +1,6 @@
+FILE src/ranking.ts
+<<<<<<< SEARCH
+  return labels.filter((label) => label.count > 0);
+=======
+  return labels.filter((label) => label.count > 0).sort((a, b) => b.count - a.count);
+>>>>>>> REPLACE

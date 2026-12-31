@@ -1,5 +1,8 @@
 # Which language choices save agents tokens?
 
+> Measured on December 29, 2026 with a prototype. [Two days later](agent-tokens-2.md) the real compiler
+> had a library, and Sugu took 1.3 times the tokens of Rust without the guide.
+
 **Answer for [#27](https://github.com/mia-cx/sugu/issues/27).** Sugu does not save
 tokens today. A correct change to existing code cost **1.5 to 2.6 times** the tokens of
 the same change in Rust or TypeScript. Agents can learn Sugu from a short reference:

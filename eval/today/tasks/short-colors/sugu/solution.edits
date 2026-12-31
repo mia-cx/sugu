@@ -1,0 +1,11 @@
+FILE palette_text.sg
+<<<<<<< SEARCH
+    if String#len(line) != 7 or not text#startsWith(line, prefix: "#") {
+=======
+    if String#len(line) == 4 and text#startsWith(line, prefix: "#") {
+        let red = try digit(line, 1) * 17
+        let green = try digit(line, 2) * 17
+        return Some(palette::Color(red: red, green: green, blue: try digit(line, 3) * 17))
+    }
+    if String#len(line) != 7 or not text#startsWith(line, prefix: "#") {
+>>>>>>> REPLACE

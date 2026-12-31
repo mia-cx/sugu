@@ -1,0 +1,15 @@
+FILE history.sg
+<<<<<<< SEARCH
+export fn canUndo(history: &History) -> Bool {
+=======
+/// Changes how many steps are kept. Forgets the oldest ones beyond it, and every step that could be redone.
+export fn setLimit(history: &mut History, limit: Int) {
+    history.limit = math#max(limit, 1)
+    history.undone = []
+    while Array#len(&history.done) > history.limit {
+        Array#remove(&mut history.done, 0)
+    }
+}
+
+export fn canUndo(history: &History) -> Bool {
+>>>>>>> REPLACE

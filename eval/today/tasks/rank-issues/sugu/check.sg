@@ -1,0 +1,22 @@
+import ranking
+
+fn show(labels: Array<ranking::Label>) {
+    let rows = ranking#active(&labels)
+    print(Array#len(&rows))
+    for row in &rows {
+        print(row.name, row.count)
+    }
+}
+
+fn main() {
+    show([
+        ranking::Label(name: "web", count: 3),
+        ranking::Label(name: "docs", count: 12),
+        ranking::Label(name: "old", count: 0),
+        ranking::Label(name: "build", count: 1),
+        ranking::Label(name: "api", count: 12),
+        ranking::Label(name: "worker", count: 3),
+    ])
+    show([])
+    show([ranking::Label(name: "tests", count: 2)])
+}

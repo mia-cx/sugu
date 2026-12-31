@@ -1,0 +1,11 @@
+FILE src/durations.rs
+<<<<<<< SEARCH
+=======
+/// One line for the test runner.
+pub fn summary(times: &[i32]) -> String {
+    match times.len() {
+        1 => "1 test".into(),
+        count => format!("{count} tests"),
+    }
+}
+>>>>>>> REPLACE

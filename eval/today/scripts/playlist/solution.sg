@@ -1,0 +1,25 @@
+import std::files
+import std::json
+
+struct Track {
+    title: String
+    seconds: Int
+    skip: Option<Bool>
+}
+
+fn main() -> Result<Nothing, String> {
+    let source = try files#read("tracks.json") else Err("cannot read tracks")
+    let tracks: Array<Track> = try json#decode(source) else e => Err(e.reason)
+    let start = 0
+    for track in &tracks {
+        if let Some(skip) = track.skip {
+            if skip {
+                continue
+            }
+        }
+        print(start, track.title)
+        start += track.seconds
+    }
+    print("total", start)
+    return Ok()
+}

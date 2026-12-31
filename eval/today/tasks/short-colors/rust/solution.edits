@@ -1,0 +1,19 @@
+FILE src/palette_text.rs
+<<<<<<< SEARCH
+    if digits.len() != 6 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let pair = |at: usize| i32::from_str_radix(&digits[at..at + 2], 16).ok();
+    Some(Color { red: pair(0)?, green: pair(2)?, blue: pair(4)? })
+=======
+    if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let value = |text: &str| i32::from_str_radix(text, 16).ok();
+    let (red, green, blue) = match digits.len() {
+        3 => (value(&digits[..1])? * 17, value(&digits[1..2])? * 17, value(&digits[2..])? * 17),
+        6 => (value(&digits[..2])?, value(&digits[2..4])?, value(&digits[4..])?),
+        _ => return None,
+    };
+    Some(Color { red, green, blue })
+>>>>>>> REPLACE

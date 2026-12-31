@@ -1,0 +1,12 @@
+import palette_text
+
+fn main() {
+    let parsed = palette_text#parse("; short\n#f80\n#FF8800\n#0aB\r\n\n#12\n#1234\n#12345\n#1234567\n#xyz\nf80\n#é1\n#123\n#010203", "Mixed")
+    for color in &parsed.palette.colors {
+        print(color.red, color.green, color.blue)
+    }
+    for line in &parsed.badLines {
+        print(line)
+    }
+    print(palette_text#format(&parsed.palette))
+}

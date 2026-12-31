@@ -1,0 +1,25 @@
+FILE durations.sg
+<<<<<<< SEARCH
+    if count == 1 {
+        return "1 test"
+    }
+    return String#fromInt(count) + " tests"
+=======
+    if count == 0 {
+        return "0 tests"
+    }
+    let label = String#fromInt(count) + " tests"
+    if count == 1 {
+        label = "1 test"
+    }
+    let total = 0
+    let best = times[0]
+    for time in &times {
+        total = total + time
+        if time < best {
+            best = time
+        }
+    }
+    return label + ", " + String#fromInt(total) +
+        " ms total, " + String#fromInt(best) + " ms fastest"
+>>>>>>> REPLACE

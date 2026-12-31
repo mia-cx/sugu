@@ -1,0 +1,19 @@
+FILE src/history.ts
+<<<<<<< SEARCH
+  readonly #limit: number;
+=======
+  #limit: number;
+>>>>>>> REPLACE
+FILE src/history.ts
+<<<<<<< SEARCH
+  get canUndo(): boolean {
+=======
+  /** Changes how many steps are kept. Forgets the oldest ones beyond it, and every step that could be redone. */
+  setLimit(limit: number): void {
+    this.#limit = Math.max(limit, 1);
+    this.#undone = [];
+    this.#done.splice(0, Math.max(this.#done.length - this.#limit, 0));
+  }
+
+  get canUndo(): boolean {
+>>>>>>> REPLACE
