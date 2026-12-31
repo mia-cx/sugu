@@ -3,13 +3,13 @@
 **Answer for [#27](https://github.com/mia-cx/sugu/issues/27), December 31, 2026.** Yes, both do,
 and Sugu still costs more than Rust. On four small changes to existing code, Haiku 5.5 used
 **31% fewer tokens** than with the Sugu of a day before, not counting the guide. That is 1.3
-times what the same changes took in Rust or TypeScript. All 195 runs ended correct.
+times what the same changes took in Rust or TypeScript. All 220 runs ended correct.
 
 The guide is now the largest part. It goes along with every request, and the one we shipped
 was twice as long as it had to be. A [first draft](../../eval/reference/short.md) of a short one
 had 2,176 tokens instead of 4,234, and the changes to existing code were measured with that. The
-[guide we use now](../for-agents.md) is its second version, with 2,225 tokens. It was measured
-with new scripts only. Each did better than the shipped guide.
+[guide we use now](../for-agents.md) is its third version, with 2,285 tokens. The second and
+third were measured with new scripts only. Each did better than the shipped guide.
 
 ## Changes to existing code
 
@@ -49,15 +49,18 @@ files, run a program, collapse a log. It added two after their results and befor
 version, so that the guide isn't tuned to what measures it: read JSON, look at paths. The agent writes a script and the command
 that runs it, so permissions are part of the answer. It may ask for `sugu interface NAME`.
 
-| Average of five tasks | Tokens per script | Requests | Lookups | Answers refused, in 25 runs |
-| --- | ---: | ---: | ---: | ---: |
-| Shipped guide | 14,765 | 2.1 | 2.3 | 2 |
-| Short guide, first draft | 13,846 | 2.4 | 1.7 | 9 |
-| Short guide, second version | **11,404** | 2.1 | 2.0 | 4 |
+| Average of five tasks, 25 runs each | Tokens per script | Requests | Lookups | Answers refused | Runs that forgot `&` in a loop |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Shipped guide | 14,765 | 2.1 | 2.3 | 2 | 0 |
+| Short guide, first draft | 13,846 | 2.4 | 1.7 | 9 | 4 |
+| Short guide, second version | 11,404 | 2.1 | 2.0 | 4 | 3 |
+| Short guide, third version | **10,233** | 2.0 | 1.8 | 2 | 0 |
 
-- **An example teaches more than a rule.** The first draft said how to loop over a list, but no
-  example did. Agents then wrote `for line in lines` without the `&`. The second version has
-  one such loop, and nobody made that mistake.
+- **Agents need to see the exact case.** They wrote `for line in text#lines(text)` without the
+  `&`. The first draft only stated the rule. The second showed a loop over a variable, which
+  hardly helped. The shipped guide and the third version show a loop over the result of a call,
+  and nobody made the mistake with those. The third was written after we saw this mistake, and
+  measured with the same five tasks, so its lead may be smaller on others.
 - **Agents look things up when they can.** They asked for about two interfaces per script, mostly
   `std::text`. A guide needn't list what the compiler can print.
 
@@ -69,14 +72,16 @@ that runs it, so permissions are part of the answer. It may ask for `sugu interf
   correctness on harder work.
 - The scripts have no version in Python to compare with. The [seven real
   scripts](real-scripts.md) do, and take 2.0 times the tokens there.
-- Two script runs are counted as correct although the test first refused them: one command stood in
-  backticks, and one read its input with `<`, which the test can't run. Both scripts are right.
+- Three script runs are counted as correct although the test first refused them: one command stood in
+  backticks, and two read their input with `<`, which the test can't run. All three are right when
+  the input is piped.
 - Claude Opus 5.6 and GPT-6.3 Astra built the language, the guides and the tasks.
 
 ## How it was measured
 
-195 runs at medium effort. Another 45 were lost, because two tests wrote to one file, and
-were run again. All of them together cost about 35 cents. The API gateway adds 125 tokens to each
+220 runs at medium effort. Another 45 were lost, because two tests wrote to one file, and
+were run again. All of them together cost about 40 cents. The third version ran with the compiler
+of [#297](https://github.com/mia-cx/sugu/pull/297), which has `??`, though no script used it. The API gateway adds 125 tokens to each
 request, which are subtracted. [One row for each run](agent-tokens-2/runs.csv).
 
 ```sh
