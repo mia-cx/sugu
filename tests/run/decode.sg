@@ -53,8 +53,8 @@ fn main() {
         Err(e) => print(e.reason)
     }
     for text in &["2147483647", "2147483648", "2e3"] {
-        let n: Result<Int, j::Error> = j#decode(text)
-        match n {
+        let result: Result<Int, j::Error> = j#decode(text)
+        match result {
             Ok(n) => print(n)
             Err(e) => print(e.reason)
         }
