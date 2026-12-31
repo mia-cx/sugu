@@ -1,0 +1,65 @@
+// Decide which stamps can be reissued at the rain desk.
+
+import std::input
+import std::json
+
+move struct Day {
+    /// Each a serial and its ride.
+    stamps: Array<Array<String>>
+    /// Each an action and a serial.
+    scans: Array<Array<String>>
+    closed: Array<String>
+}
+
+enum State {
+    Unused
+    Aboard
+    Finished
+    Credited
+}
+
+fn rejected(number: Int, reason: String) -> String {
+    return "{\"scan\":\(number),\"reason\":\(json#quote(reason))}"
+}
+
+/// Return eligible serials in print order or the first rejected scan, as JSON.
+fn solve(day: &Day) -> String {
+    let states: Map<String, State> = Map()
+    for stamp in &day.stamps {
+        states[stamp[0]] = State#Unused
+    }
+    let number = 0
+    for scan in &day.scans {
+        number += 1
+        let action = scan[0]
+        let serial = scan[1]
+        let before = try Map#get(&states, serial) else return rejected(number, "unknown")
+        if before == State#Credited {
+            return rejected(number, "credited")
+        }
+        if action == "credit" {
+            states[serial] = State#Credited
+        } else if action == "board" and before == State#Unused {
+            states[serial] = State#Aboard
+        } else if action == "finish" and before == State#Aboard {
+            states[serial] = State#Finished
+        } else {
+            return rejected(number, "order")
+        }
+    }
+
+    let eligible: Array<String> = []
+    for stamp in &day.stamps {
+        if Array#contains(&day.closed, stamp[1]) and states[stamp[0]] == State#Unused {
+            Array#push(&mut eligible, json#quote(stamp[0]))
+        }
+    }
+    return "[\(String#join(&eligible, ","))]"
+}
+
+fn main() -> Result<Nothing, String> {
+    let line = try input#line() else Err("no input")
+    let day: Day = try json#decode(line) else e => Err(e.reason)
+    print(solve(&day))
+    return Ok()
+}
