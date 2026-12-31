@@ -36,7 +36,8 @@ sugu --version                  print the version (also -V)
 ```
 
 `PATH` can be a single source file with any extension, or a
-[package directory](#packages). Try `cargo run -- run examples/bayer`.
+[package directory](#packages). A `main.sg` that imports its neighbours stands for its
+folder. Try `cargo run -- run examples/bayer`.
 
 Pass `--no-alloc` to `check` or `build` for a target without an allocator.
 Both inspect function bodies again, including private functions in imported
@@ -1410,7 +1411,9 @@ For example, [`examples/pixel/main.sg`](../examples/pixel/main.sg) imports
 - `check` checks every source in the directory tree, including new modules
   that nothing imports yet. `run` checks and runs the program reachable
   from `main.sg` through imports.
-- A standalone file can import the [standard library](#standard-library).
+- `check`, `run`, `test`, `build` and `emit` treat a `main.sg` with local imports or
+  exports like its folder, so `check main.sg` also checks every source beside it.
+- Any other file is standalone. It can import the [standard library](#standard-library).
   An embedded script can also import [host modules](embedding.md#host-modules).
   Neither can export declarations.
 

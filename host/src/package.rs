@@ -493,6 +493,21 @@ fn replace(path: &Path, old: &str, text: &str) -> std::io::Result<()> {
     })
 }
 
+/// What a command works on. A `main.sg` that imports its neighbours or exports anything
+/// stands for its folder. Any other file stands for itself.
+pub fn entry(path: PathBuf) -> PathBuf {
+    // As in a package, a link isn't the entry module.
+    let is_main = path.file_name().is_some_and(|name| name == "main.sg")
+        && path.symlink_metadata().is_ok_and(|about| about.is_file());
+    if !is_main || !read(&path).is_ok_and(|source| crate::needs_package(&source)) {
+        return path;
+    }
+    match path.parent() {
+        Some(folder) if folder != Path::new("") => folder.to_owned(),
+        _ => ".".into(),
+    }
+}
+
 /// Compiles a standalone file, which may import from the standard library.
 pub fn compile_file(path: &Path) -> Result<Program, Error> {
     crate::compile(&read(path)?, &[], true).map_err(|error| in_file(path, error))

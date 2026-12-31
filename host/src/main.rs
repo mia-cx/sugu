@@ -149,13 +149,22 @@ fn main() -> ExitCode {
 }
 
 fn execute(args: &[OsString]) -> ExitCode {
-    let cli = match parse_args(args) {
+    let mut cli = match parse_args(args) {
         Ok(cli) => cli,
         Err(message) => {
             eprintln!("sugu: error: {message}\nRun `sugu help` for usage.");
             return ExitCode::from(USAGE_ERROR);
         }
     };
+    if let Cli::Check { source, .. }
+    | Cli::Run { source, .. }
+    | Cli::Test { source, .. }
+    | Cli::Build { source, .. }
+    | Cli::EmitC(source)
+    | Cli::EmitJs(source, _) = &mut cli
+    {
+        *source = package::entry(std::mem::take(source));
+    }
     match cli {
         Cli::Help => write_stdout(format!("{USAGE}\n").as_bytes()),
         Cli::Guide => write_stdout(include_bytes!("../../docs/for-agents.md")),

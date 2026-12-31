@@ -1,7 +1,7 @@
 # Writing Sugu
 
 Save this example as `main.sg`. Run `sugu check main.sg`, `sugu test main.sg`, then `sugu main.sg`.
-For several files, pass the folder containing `main.sg` (e.g. `./`) to all three commands.
+In `main.sg`, `import cards` loads `cards.sg` beside it, and `cards#deal()` calls its `export fn deal()`.
 
 ```sugu
 fn halfPrice(prices: &Array<Int>) -> Array<Int> {
