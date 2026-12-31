@@ -1,0 +1,31 @@
+// Numbers that JavaScript itself spells or rounds in another way.
+import std::text
+
+fn show(word: String, digits: Int) {
+    match text#parseFloat(word) {
+        Ok(n) => print(n, String#fixed(n, digits))
+        Err(e) => print(word, e)
+    }
+}
+
+fn main() {
+    // Halfway between two spellings, and a power of two that needs a digit more.
+    show("1097718834198879.25", digits: 1)
+    show("7.120236347223045e-307", digits: 0)
+    // Halves go to the even digit, and large numbers keep every digit.
+    show("2.5", digits: 0)
+    show("3.5", digits: 0)
+    show("-0.125", digits: 2)
+    show("1e21", digits: 1)
+    show("-0.001", digits: 2)
+    show("9999999999999998", digits: 0)
+    show("1e16", digits: 0)
+    show("0.00001", digits: 6)
+    show("5e-324", digits: 3)
+    show("-0", digits: 1)
+    show("1e999", digits: 0)
+    show("0x10", digits: 0)
+    show("", digits: 0)
+    let zero = 0.0
+    print(-zero, zero * -1.0, -5.0 % 5.0, Float#round(-2.5), Float#round(0.49999999999999994))
+}

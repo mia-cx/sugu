@@ -139,10 +139,9 @@ node app.mjs
 
 It runs in Node and in browsers. `print` writes to the console, and a panic gives the same
 message and place as elsewhere, with status 101 in Node. What `main` returns becomes the
-status there, too. `emit js` can do `Int`, `Bool`, structs, enums, options, results,
-arrays, maps, text, functions, borrows and loops, with the arguments that Node gets. A
-program that needs `Float`, input, files or other programs is refused with the function
-that needs them.
+status there, too. `emit js` can do the whole language, with the arguments that Node gets.
+A program that reads input or files, writes files or runs other programs is refused with
+the function that does so.
 
 ### Exit status
 
