@@ -1,9 +1,8 @@
 # Do agents build better software with Sugu?
 
-Next for [#45](https://github.com/mia-cx/sugu/issues/45) is
-[one more public run](#what-to-spend-next) with Claude Haiku. The
-[two pilots](research/build-pilot.md) tell us what agents spent. We still need to know
-how much that varies from task to task before pricing the blind comparison.
+The [run of nine public tasks](research/build-pilot.md#round-three) for
+[#45](https://github.com/mia-cx/sugu/issues/45) is done. By [the rules](#what-to-spend-next)
+fixed before it, more public tasks come next, and the blind comparison waits.
 
 Mia decided on 2026-12-31 that Haiku and other small models run without asking her. Larger
 ones, such as Terra, Sonnet, Opus and Sol, may follow once we trust both the method and the
