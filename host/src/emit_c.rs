@@ -1669,7 +1669,7 @@ impl Emitter<'_> {
     }
 }
 
-fn c_type(ty: &Ty) -> Cow<'static, str> {
+pub(crate) fn c_type(ty: &Ty) -> Cow<'static, str> {
     match ty {
         Ty::Int => "int32_t".into(),
         Ty::Float => "double".into(),

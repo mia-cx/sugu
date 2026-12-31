@@ -1,0 +1,6 @@
+status 101
+--- stdout
+before
+--- stderr
+panic: exit status out of range
+  at {program}:1:4

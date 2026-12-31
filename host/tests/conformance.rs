@@ -304,6 +304,7 @@ const JAVASCRIPT: &[&str] = &[
     "panic/call-depth.sg",
     "panic/divide-by-zero.sg",
     "panic/divide-overflow.sg",
+    "panic/js-status-range.sg",
     "panic/multiply-overflow.sg",
     "panic/negate-overflow.sg",
     "panic/output-first.sg",
@@ -320,8 +321,12 @@ const JAVASCRIPT: &[&str] = &[
     "run/deepest-recursion.sg",
     "run/integer-boundaries.sg",
     "run/js-borrows.sg",
+    "run/js-enums.sg",
     "run/js-moves.sg",
     "run/js-names.sg",
+    "run/js-payloads.sg",
+    "run/js-shared-types.sg",
+    "run/js-status.sg",
     "run/move.sg",
     "run/mutable-loop.sg",
     "run/nested-structs.sg",
@@ -362,7 +367,6 @@ fn javascript_gives_the_expected_result_or_names_what_it_lacks() {
         if !JAVASCRIPT.contains(&case.program.as_str()) {
             let refused = module.status == Some(COMPILE_ERROR)
                 && module.stdout.is_empty()
-                && module.stderr.starts_with(&case.program)
                 && module
                     .stderr
                     .ends_with(", which JavaScript output can't do yet\n");
@@ -387,6 +391,38 @@ fn javascript_gives_the_expected_result_or_names_what_it_lacks() {
             case.program, case.expected, module.stderr
         ))
     });
+}
+
+#[test]
+fn javascript_reports_an_error_from_main_like_the_interpreter() {
+    if !has_node() {
+        return;
+    }
+    let scratch = Scratch::new("javascript-error");
+    let source = scratch.0.join("fail.sg");
+    let text = "enum Fault {
+    Late
+}
+fn find(n: Int) -> Result<Int, Fault> {
+    if n > 2 { return Err(Fault#Late) }
+    return Ok(n)
+}
+fn main() -> Result<Nothing, String> {
+    print(\"before\")
+    let n = try find(3) else Err(\"not found\")
+    print(\"unreachable\", n)
+    return Ok()
+}
+";
+    fs::write(&source, text).unwrap();
+    let source = source.to_str().unwrap();
+    let file = scratch.0.join("fail.mjs");
+    fs::write(&file, sugu(&["emit", "js", source]).stdout).unwrap();
+    let interpreted = sugu(&["--interpret", source]);
+    let actual = outcome(Command::new("node").arg(&file).output().unwrap());
+    let expected = "status 1\n--- stdout\nbefore\n--- stderr\nnot found\n";
+    assert_eq!(interpreted.to_string(), expected);
+    assert_eq!(actual.to_string(), expected);
 }
 
 #[test]

@@ -1,0 +1,13 @@
+// The number in `Ok` becomes the exit status.
+fn main() -> Result<Int, String> {
+    print("before")
+    let status = try half(14)
+    return Ok(status)
+}
+
+fn half(n: Int) -> Result<Int, String> {
+    if n % 2 != 0 {
+        return Err("odd")
+    }
+    return Ok(n / 2)
+}

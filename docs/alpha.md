@@ -138,10 +138,10 @@ node app.mjs
 ```
 
 It runs in Node and in browsers. `print` writes to the console, and a panic gives the
-same message and place as elsewhere, with status 101 in Node. So far it can do `Int`,
-`Bool`, structs, functions, borrows, loops and text that is only passed on and printed.
-A program that needs more, or whose `main` takes arguments or returns something, is
-refused with the function that needs it.
+same message and place as elsewhere, with status 101 in Node. What `main` returns becomes
+the status there, too. So far `emit js` can do `Int`, `Bool`, structs, enums, options,
+results, functions, borrows, loops and text that is only passed on and printed. A program
+that needs more, or whose `main` takes arguments, is refused with the function that needs it.
 
 ### Exit status
 

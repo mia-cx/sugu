@@ -1,0 +1,100 @@
+// Enums, options and results without arrays or computed text, which JavaScript output lacks.
+enum Light {
+    Red
+    Green
+}
+
+struct Point {
+    x: Int
+    y: Int
+}
+
+enum Shape {
+    Empty
+    Dot(Point)
+    Line(Int)
+    Lamp(Light)
+}
+
+struct Scene {
+    main: Shape
+    spare: Option<Point>
+}
+
+fn area(shape: &Shape) -> Result<Int, Light> {
+    match &shape {
+        Empty => return Ok(0)
+        Dot(at) => return Ok(at.x * at.y)
+        Line(length) => return Ok(length)
+        Lamp(light) => return Err(light)
+    }
+}
+
+fn clear(shape: &mut Shape) -> Shape {
+    return replace(&mut shape, Shape#Empty)
+}
+
+fn both(a: &Shape, b: &Shape) -> Result<Int, Light> {
+    return Ok(try area(&a) + try area(&b))
+}
+
+fn seventh(n: Int) -> Option<Int> {
+    if n % 7 == 0 {
+        return Some(n)
+    }
+    return None
+}
+
+/// The first multiple of 7 above 10. A `break` in an arm leaves the loop.
+fn first(limit: Int) -> Int {
+    let found = -1
+    for n in 1..limit {
+        match seventh(n) {
+            Some(x) => {
+                if x < 10 {
+                    continue
+                }
+                found = x
+                break
+            }
+            None => found = -2
+        }
+    }
+    return found
+}
+
+fn main() {
+    let scene = Scene(main: Shape#Dot(Point(x: 3, y: 4)), spare: Some(Point(x: 1, y: 2)))
+    let copy = scene
+    // The arm keeps the payload it got, although the source changes.
+    match scene.main {
+        Dot(at) => {
+            scene.main = Shape#Line(at.x)
+            at.x = 9
+            print(at.x, at.y)
+        }
+        else => print("no dot")
+    }
+    print(try_area(&scene.main), try_area(&copy.main), try_area(&Shape#Lamp(Light#Green)))
+    let old = clear(&mut copy.main)
+    print(try_area(&old), try_area(&copy.main))
+    if let Some(at) = scene.spare {
+        at.y = 50
+        print(at.y)
+    }
+    scene.spare = None
+    print((scene.spare ?? Point(x: 7, y: 8)).y, (copy.spare ?? Point(x: 7, y: 8)).y)
+    match both(&old, &scene.main) {
+        Ok(sum) => print(sum)
+        Err(light) => print(light == Light#Red)
+    }
+    match both(&old, &Shape#Lamp(Light#Red)) {
+        Ok(sum) => print(sum)
+        Err(light) => print(light == Light#Red)
+    }
+    print(first(10), first(100))
+}
+
+fn try_area(shape: &Shape) -> Int {
+    return try area(&shape) else return -1
+}

@@ -1,0 +1,173 @@
+// Each type has two paths to the one below, 536 million in all. Every type is looked at once.
+
+struct T0 {
+    a: Int
+    b: Int
+}
+
+enum T1 {
+    A(T0)
+    B(T0)
+}
+
+enum T2 {
+    A(T1)
+    B(T1)
+}
+
+enum T3 {
+    A(T2)
+    B(T2)
+}
+
+enum T4 {
+    A(T3)
+    B(T3)
+}
+
+enum T5 {
+    A(T4)
+    B(T4)
+}
+
+enum T6 {
+    A(T5)
+    B(T5)
+}
+
+enum T7 {
+    A(T6)
+    B(T6)
+}
+
+enum T8 {
+    A(T7)
+    B(T7)
+}
+
+enum T9 {
+    A(T8)
+    B(T8)
+}
+
+enum T10 {
+    A(T9)
+    B(T9)
+}
+
+enum T11 {
+    A(T10)
+    B(T10)
+}
+
+enum T12 {
+    A(T11)
+    B(T11)
+}
+
+enum T13 {
+    A(T12)
+    B(T12)
+}
+
+enum T14 {
+    A(T13)
+    B(T13)
+}
+
+enum T15 {
+    A(T14)
+    B(T14)
+}
+
+enum T16 {
+    A(T15)
+    B(T15)
+}
+
+enum T17 {
+    A(T16)
+    B(T16)
+}
+
+enum T18 {
+    A(T17)
+    B(T17)
+}
+
+enum T19 {
+    A(T18)
+    B(T18)
+}
+
+enum T20 {
+    A(T19)
+    B(T19)
+}
+
+enum T21 {
+    A(T20)
+    B(T20)
+}
+
+enum T22 {
+    A(T21)
+    B(T21)
+}
+
+enum T23 {
+    A(T22)
+    B(T22)
+}
+
+enum T24 {
+    A(T23)
+    B(T23)
+}
+
+enum T25 {
+    A(T24)
+    B(T24)
+}
+
+enum T26 {
+    A(T25)
+    B(T25)
+}
+
+enum T27 {
+    A(T26)
+    B(T26)
+}
+
+enum T28 {
+    A(T27)
+    B(T27)
+}
+
+enum T29 {
+    A(T28)
+    B(T28)
+}
+
+fn main() {
+    let bottom = T0(a: 1, b: 2)
+    let first = T1#A(bottom)
+    let second = T2#B(first)
+    let copy = second
+    match second {
+        A(inner) => print("A")
+        B(inner) => match inner {
+            A(last) => print("B A", last.b)
+            B(last) => print("B B")
+        }
+    }
+    print(is_top(&copy, None))
+}
+
+fn is_top(low: &T2, high: Option<T29>) -> Bool {
+    if let Some(top) = high {
+        return false
+    }
+    return true
+}
