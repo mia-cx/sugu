@@ -235,4 +235,5 @@ test "missing quantity means one" {
   `Programs`. Private functions infer them.
 - Supply services with `provide` in tests. Each test must reach
   `expect(actual, expected)`. Spell out the expected value. Compare a
-  fallible call's result directly or unwrap it with `try`. `sugu test --faults PATH` shows changes the tests miss.
+  fallible call's result directly or unwrap it with `try`. `sugu test --faults PATH`
+  shows changes the tests miss.
