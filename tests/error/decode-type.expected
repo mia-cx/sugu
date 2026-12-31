@@ -1,0 +1,3 @@
+status 1
+--- stderr
+{program}:16:12: error: cannot decode Color at Issue.labels[].color from JSON

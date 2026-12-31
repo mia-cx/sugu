@@ -140,6 +140,16 @@ struct Host {
 pub struct Script {
     runtime: u64,
     program: interp::Executable,
+    /// The function that has machine code, if any does.
+    generated: Option<crate::direct::Entry>,
+}
+
+impl Script {
+    /// Whether [`Runtime::compile_entry`] could make machine code for its function. Without
+    /// it, the script works the same and takes longer.
+    pub fn generated(&self) -> bool {
+        self.generated.is_some()
+    }
 }
 
 impl Default for Runtime {
@@ -173,6 +183,7 @@ impl Runtime {
     /// statement and loop iteration costs one unit. Removing an element
     /// costs one more per group of up to 64 elements shifted. Copying an
     /// array costs one more per element and per field, including nested fields.
+    /// Sending or receiving a `Vec<i32>` with [`Runtime::call_as`] costs one per item.
     /// Copying a struct of more than 8 values costs one more per 8 further ones,
     /// and so does a constructor, call or `print` with more than 8 of them.
     /// Building, comparing, printing or exporting text costs one per started
@@ -311,12 +322,39 @@ impl Runtime {
     /// Checks `source` as a library: a list of functions, with no `main`
     /// required. It may call the host functions and import the modules registered so far.
     pub fn compile(&self, source: &str) -> Result<Script, CompileError> {
+        self.prepare(source, None)
+    }
+
+    fn prepare(&self, source: &str, entry: Option<&str>) -> Result<Script, CompileError> {
         let hosts: Vec<HostSig> = self.hosts.iter().map(|host| host.sig.clone()).collect();
         let program = crate::compile_embedded(source, &hosts, &self.modules)?;
         Ok(Script {
             runtime: self.id,
+            generated: entry.and_then(|name| crate::direct::Entry::prepare(&program, name)),
             program: interp::Executable::link(program),
         })
+    }
+
+    /// Like [`Runtime::compile`], and also prepares machine code for calls of the function
+    /// `entry`, where this build and system can. Results, limits and errors are the same
+    /// either way, and [`Script::generated`] says which way it is.
+    ///
+    /// Use it for scripts that you trust not to be hostile. A mistake in the interpreter is
+    /// a wrong result, and one in generated code can damage the memory of your app.
+    ///
+    /// ```
+    /// let mut runtime = sugu::Runtime::new();
+    /// let source = "fn half(row: Array<Int>) -> Array<Int> {
+    ///     for x in &mut row { x /= 2 }
+    ///     return move row
+    /// }";
+    /// let script = runtime.compile_entry(source, "half")?;
+    /// let row: Vec<i32> = runtime.call_as(&script, "half", (vec![8, 6],))?;
+    /// assert_eq!(row, [4, 3]);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn compile_entry(&self, source: &str, entry: &str) -> Result<Script, CompileError> {
+        self.prepare(source, Some(entry))
     }
 
     /// Calls the script function `name` and returns its result, or `None`
@@ -373,13 +411,20 @@ impl Runtime {
             }
         }
 
-        let args = args.iter().cloned().map(Value::into_interp).collect();
+        let args = args
+            .iter()
+            .cloned()
+            .map(Value::into_interp)
+            .map(interp::Incoming::Value)
+            .collect::<Vec<_>>();
+        Self::validate(func, name, &args)?;
         let result = self.run(script, func, name, args)?;
         Ok(result.map(Value::from_interp))
     }
 
     /// Like [`Runtime::call`], with Rust types on both sides. They can include a
-    /// [`HostType`], an `Option` or a `Result`, and `()` stands for no result. A type that doesn't match the script's
+    /// [`HostType`], an `Option` or a `Result`, and `()` stands for no result. A whole
+    /// argument or result can also be a `Vec<i32>` for `Array<Int>`. A type that doesn't match the script's
     /// function gives [`CallError::Arguments`], and nothing runs.
     pub fn call_as<R: Receives>(
         &mut self,
@@ -389,7 +434,17 @@ impl Runtime {
     ) -> Result<R, CallError> {
         let func = self.find(script, name)?;
         self.compare(func, name, args.shapes(), R::shape())?;
-        let result = self.run(script, func, name, args.into_values())?;
+        let args = args.into_values();
+        Self::validate(func, name, &args)?;
+        #[cfg(generator)]
+        if let Some(entry) = &script.generated
+            && entry.name.as_ref() == name
+        {
+            return entry
+                .call(&func.code, args, self.fuel, self.heap_limit)
+                .map(R::integers);
+        }
+        let result = self.run(script, func, name, args)?;
         Ok(R::receive(result))
     }
 
@@ -401,7 +456,9 @@ impl Runtime {
         if script.runtime != self.id {
             return Err(CallError::ForeignScript);
         }
-        let found = script.program.function("", name);
+        // The compiler's own functions begin with a digit, which no source can write.
+        let hidden = name.starts_with(|c: char| c.is_ascii_digit());
+        let found = script.program.function("", name).filter(|_| !hidden);
         found.ok_or_else(|| CallError::UnknownFunction(name.into()))
     }
 
@@ -434,15 +491,24 @@ impl Runtime {
         )))
     }
 
-    /// Runs a function whose arguments and result were compared.
-    fn run(
-        &mut self,
-        script: &Script,
+    fn validate(
         func: &interp::LinkedFunction,
         name: &str,
-        args: Vec<interp::Value>,
-    ) -> Result<Option<interp::Value>, CallError> {
+        args: &[interp::Incoming],
+    ) -> Result<(), CallError> {
         for (arg, param) in args.iter().zip(&func.code.locals) {
+            let arg = match arg {
+                interp::Incoming::Value(arg) => arg,
+                interp::Incoming::Integers(items) => {
+                    if items.len() > i32::MAX as usize {
+                        return Err(CallError::Arguments(format!(
+                            "argument `{}` of `{name}` exceeds 2147483647 items",
+                            param.name
+                        )));
+                    }
+                    continue;
+                }
+            };
             if interp::longest_text(arg) > i32::MAX as usize {
                 return Err(CallError::Arguments(format!(
                     "argument `{}` of `{name}` exceeds 2147483647 bytes",
@@ -456,6 +522,17 @@ impl Runtime {
                 )));
             }
         }
+        Ok(())
+    }
+
+    /// Runs a function whose arguments and result were compared.
+    fn run(
+        &mut self,
+        script: &Script,
+        func: &interp::LinkedFunction,
+        name: &str,
+        args: Vec<interp::Incoming>,
+    ) -> Result<Option<interp::Value>, CallError> {
         let program = &script.program;
         let mut missing = func.code.needs;
         if self.input.is_some() {

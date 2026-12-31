@@ -169,7 +169,12 @@ impl std::fmt::Display for Shape {
 mod sealed {
     pub trait Crosses {}
     pub trait Returns {}
-    pub trait Receives {}
+    pub trait Receives: Sized {
+        #[cfg(generator)]
+        fn integers(_: Vec<i32>) -> Self {
+            unreachable!("only Vec<i32> receives integer arrays")
+        }
+    }
     pub trait Binds<Args> {}
 }
 
@@ -369,7 +374,8 @@ impl<T: Returns> Returns for Result<T, Stop> {
     }
 }
 
-/// What [`Runtime::call_as`] gives back: a value that [`Crosses`], or `()` for none.
+/// What [`Runtime::call_as`] gives back: a value that [`Crosses`], `Vec<i32>` for
+/// `Array<Int>`, or `()` for none.
 pub trait Receives: sealed::Receives + Sized {
     #[doc(hidden)]
     fn shape() -> Option<Shape>;
@@ -393,6 +399,24 @@ impl Receives for () {
         None
     }
     fn receive(_: Option<interp::Value>) {}
+}
+
+impl sealed::Receives for Vec<i32> {
+    #[cfg(generator)]
+    fn integers(items: Vec<i32>) -> Self {
+        items
+    }
+}
+impl Receives for Vec<i32> {
+    fn shape() -> Option<Shape> {
+        Some(Self::argument_shape())
+    }
+    fn receive(value: Option<interp::Value>) -> Self {
+        let Some(interp::Value::Array(array)) = value else {
+            unreachable!("{CHECKED}")
+        };
+        array.integers()
+    }
 }
 
 #[doc(hidden)]
@@ -519,23 +543,48 @@ every!(; A B);
 every!(; A B C);
 every!(; A B C D);
 
-/// The arguments of [`Runtime::call_as`]: a tuple of up to four values that [`Crosses`].
+// The interpreter needs the call's budget before expanding a Rust vector into slots.
+trait Sends {
+    fn argument_shape() -> Shape;
+    fn send(self) -> interp::Incoming;
+}
+
+impl<T: Crosses> Sends for T {
+    fn argument_shape() -> Shape {
+        T::shape()
+    }
+    fn send(self) -> interp::Incoming {
+        interp::Incoming::Value(self.into_value())
+    }
+}
+
+impl Sends for Vec<i32> {
+    fn argument_shape() -> Shape {
+        Shape::Plain(Ty::Array(Rc::new(Ty::Int)))
+    }
+    fn send(self) -> interp::Incoming {
+        interp::Incoming::Integers(self)
+    }
+}
+
+/// The arguments of [`Runtime::call_as`]: up to four values that implement [`Crosses`]
+/// or are `Vec<i32>` for `Array<Int>`.
 pub trait Arguments {
     #[doc(hidden)]
     fn shapes(&self) -> Vec<Shape>;
     #[doc(hidden)]
-    fn into_values(self) -> Vec<interp::Value>;
+    fn into_values(self) -> Vec<interp::Incoming>;
 }
 macro_rules! arguments {
     ($($T:ident)*) => {
-        impl<$($T: Crosses),*> Arguments for ($($T,)*) {
+        impl<$($T: Sends),*> Arguments for ($($T,)*) {
             fn shapes(&self) -> Vec<Shape> {
-                vec![$($T::shape()),*]
+                vec![$($T::argument_shape()),*]
             }
             #[allow(non_snake_case)]
-            fn into_values(self) -> Vec<interp::Value> {
+            fn into_values(self) -> Vec<interp::Incoming> {
                 let ($($T,)*) = self;
-                vec![$($T.into_value()),*]
+                vec![$($T.send()),*]
             }
         }
     };

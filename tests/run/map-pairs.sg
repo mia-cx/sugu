@@ -1,0 +1,42 @@
+fn groups() -> Map<String, Array<String>> {
+    print("made")
+    let rows: Map<String, Array<String>> = Map()
+    rows["first"] = []
+    rows["empty"] = []
+    rows["next"] = ["a", "b"]
+    Map#remove(&mut rows, "first")
+    rows["fir" + "st"] = ["c" + "d"]
+    return move rows
+}
+
+fn last() -> String {
+    for key, row in &groups() {
+        if Array#len(&row) == 0 {
+            continue
+        }
+        for item in &row {
+            print(key, item)
+        }
+        if key == "first" {
+            return row[0]
+        }
+    }
+    return "missing"
+}
+
+fn main() {
+    let saved = last()
+    print("saved", saved)
+    let table: Map<Int, Map<String, String>> = Map()
+    table[4] = Map()
+    table[4]["one"] = saved
+    table[4]["two"] = "xx"
+    for number, group in &table {
+        for name, value in &group {
+            print(number, name, value)
+            break
+        }
+    }
+    table[4]["one"] = "done"
+    print(table[4]["one"])
+}

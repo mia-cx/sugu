@@ -67,6 +67,7 @@ helpers! {
     RunProgram => runtime::run_program,
     ProgramText => runtime::program_text,
     Enter => stack::enter,
+    Site => runtime::site,
     #[cfg(debug_assertions)]
     CheckEmpty => check_empty,
 }

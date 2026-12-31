@@ -1,0 +1,3 @@
+status 1
+--- stderr
+{program}:4:21: error: give the JSON value a type, as in `let rows: Array<Issue> = try json#decode(text)`

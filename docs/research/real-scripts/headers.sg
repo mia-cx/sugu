@@ -1,0 +1,51 @@
+import std::files
+import std::text
+
+// None if the header is there already.
+fn insert(source: String, header: String) -> Option<String> {
+    let prefix = ""
+    let body = source
+    let newline = "\n"
+    if let Some(parts) = text#splitOnce(source, "\n") {
+        if text#endsWith(parts.before, "\r") {
+            newline = "\r\n"
+        }
+        if text#startsWith(parts.before, "#!") {
+            prefix = "\(parts.before)\n"
+            body = parts.after
+        }
+    } else if text#startsWith(source, "#!") {
+        prefix = "\(source)\n"
+        body = ""
+    }
+    if body == header or
+            text#startsWith(body, "\(header)\n") or
+            text#startsWith(body, "\(header)\r\n") {
+        return None
+    }
+    return Some(prefix + header + newline + body)
+}
+
+fn main(args: Array<String>) -> Result<Nothing, String> {
+    let n = Array#len(&args)
+    if n < 1 or n > 2 or (n == 2 and args[1] != "--apply") {
+        return Err("usage: headers.sg TEXT [--apply]")
+    }
+    if text#trim(args[0]) == "" or text#contains(args[0], "\r") or text#contains(args[0], "\n") {
+        return Err("give one line of header text")
+    }
+    for found in &(
+        try files#walk(".", skip: &[]) else e => Err("cannot list \(e.folder): \(e.reason)")
+    ) {
+        if found.kind != files::Kind#File or not text#endsWith(found.name, ".sg") {
+            continue
+        }
+        let source = try files#read(found.name) else e => Err("cannot read \(found.name): \(e)")
+        let next = try insert(source, "// \(args[0])") else continue
+        if n == 2 {
+            try files#overwrite(found.name, next) else e => Err("cannot write \(found.name): \(e)")
+        }
+        print(found.name)
+    }
+    return Ok()
+}

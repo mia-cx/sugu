@@ -5,6 +5,7 @@
 //! overflow builtins. Program text only ever appears inside escaped string
 //! literals and is never used as a format string.
 
+use crate::gather::Gather;
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::fmt::Write;
@@ -156,7 +157,7 @@ pub(crate) fn unit(
         .flat_map(|function| &function.callees)
         .filter(|callee| *callee.module != *path)
         .map(|callee| (&callee.module, &callee.name))
-        .collect();
+        .gather();
     // Every argument of struct type is in a local. A discarded return
     // value still needs its definition for the imported prototype.
     let locals = module
@@ -815,7 +816,11 @@ static const char sugu_source_path[] = {path};
    operating system, which also supplies sugu_stack_end. */
 _Noreturn void sugu_stop(const char *message, const char *path, int line, int col);
 
+/* The running json#decode. Its readers serve every call, so they stand at line 0. */
+static int sugu_site_line, sugu_site_col;
+
 static _Noreturn void sugu_panic(const char *message, int line, int col) {{
+    if (!line) line = sugu_site_line, col = sugu_site_col;
     sugu_stop(message, sugu_source_path, line, col);
 }}
 
@@ -975,6 +980,10 @@ fn emit_function(c: &mut String, prefix: &str, name: &str, function: &Function, 
         let _ = writeln!(c, "    (void)l{id};");
     }
     c.push_str("    (void)depth;\n");
+    if function.stands_for_readers {
+        let crate::Span { line, col } = function.origin;
+        let _ = writeln!(c, "    sugu_site_line = {line}, sugu_site_col = {col};");
+    }
     let transfers = last_use::Transfers::find(function);
     let mut emitter = Emitter {
         c,

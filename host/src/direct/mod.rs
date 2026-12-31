@@ -7,6 +7,8 @@ mod arch;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[path = "arm64.rs"]
 mod arch;
+mod entry;
+pub(crate) use entry::Entry;
 mod float;
 mod helper;
 mod layout;
@@ -17,28 +19,32 @@ mod services;
 mod stack;
 mod variant;
 
-use crate::world::{Outcome, Refused, World};
-use arch::{A, ARGS, B, FP, SP};
+use crate::Span;
+use crate::interp::Trap;
+use crate::ir::{
+    Argument, BinOp, Callee, Function, MapOp, Mode, Offset, Operand, PANIC_CALL_DEPTH,
+    PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_KEY, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_STACK,
+    PANIC_STATUS, Place, Rvalue, Step, Stmt, TextOp, Ty,
+};
+use crate::package::Plan;
+pub use crate::world::{Outcome, Refused, World};
+use arch::{A, ARGS, B, FP, FUEL, SP};
 use helper::Helper;
 use layout::{Kind, Layout, Layouts};
 use link::{Call, Object, Reference};
 use runtime::Runtime;
 use std::rc::Rc;
-use sugu::Span;
-use sugu::interp::Trap;
-use sugu::ir::{
-    Argument, BinOp, Callee, Function, MapOp, Mode, Offset, Operand, PANIC_CALL_DEPTH,
-    PANIC_DIVIDE_BY_ZERO, PANIC_INDEX, PANIC_KEY, PANIC_MEMORY, PANIC_OVERFLOW, PANIC_STACK,
-    PANIC_STATUS, Place, Rvalue, Step, Stmt, TextOp, Ty,
-};
-use sugu::package::Plan;
 
-// Leave space for the saved frame pointer and return address in 4 KiB.
-// The frame size and every local address fit in ARM64's 12-bit immediate.
 const ALIGNMENT: usize = 16;
 const WORD: usize = 8;
-const MAX_FRAME: usize = 4096 - 2 * WORD;
-const FRAME_TOO_LARGE: &str = "direct generator stack frame exceeds 4080 bytes";
+/// The smallest page of memory. A stack ends with one that nothing may touch.
+const PAGE: usize = 4096;
+// Leave space for the saved frame pointer and return address. ARM64 loads and stores
+// reach 4,095 words from the stack pointer.
+const MAX_FRAME: usize = 8 * PAGE - 2 * WORD;
+/// An app calls an entry on a stack of its own, which can be small.
+const MAX_ENTRY_FRAME: usize = PAGE - 2 * WORD;
+const FRAME_TOO_LARGE: &str = "direct generator stack frame exceeds 32752 bytes";
 // SP points at outgoing stack arguments. Both ABIs have enough argument
 // registers to leave room for the result pointer and three private words.
 const MAX_PARAMS: usize = 16;
@@ -51,6 +57,7 @@ const CONTEXT: usize = RESULT + 1;
 const DEPTH: usize = CONTEXT + 1;
 const STATUS: usize = DEPTH + 1;
 const FIRST_LOCAL: usize = STATUS + 1;
+const RUNTIME_FUEL: usize = std::mem::offset_of!(Runtime<'static>, fuel) / WORD;
 // Transfers use two scratch words. Removing an element and replacing a
 // field keep their operands across a transfer in separate outgoing slots.
 const TRANSFER_DST: usize = 0;
@@ -74,6 +81,7 @@ fn indirect(ty: &Ty) -> bool {
 enum Branch {
     Call,
     Always,
+    Borrow,
     Zero,
     Nonzero,
     Nonzero64,
@@ -145,10 +153,13 @@ impl Code {
 /// Check every reachable function before mapping any executable memory. `world` has
 /// what `main` needs, and arguments only if it takes them. An error means that
 /// nothing of the program ran.
-pub(super) fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<Outcome, Refused> {
+pub fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<Outcome, Refused> {
     let entry = plan.main();
-    let mut runtime = Runtime::new(world);
+    let memory = world.memory;
+    let mut runtime = Runtime::new(Some(world), memory);
     let image = link::build(plan, &mut runtime)?;
+    let mapping = memory::map(&image.bytes)
+        .map_err(|error| Refused(format!("cannot run generated code: {error}")))?;
     let argument = match plan.takes_arguments() {
         true => runtime.arguments(),
         false => 0,
@@ -163,24 +174,23 @@ pub(super) fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<O
         });
     }
     let mut result = 0;
-    // SAFETY: all calls target complete procedures. Main takes the
-    // three hidden arguments and at most one list, which it owns from then on. At MAX_CALL_DEPTH, 10,000 calls of at most
-    // 4 KiB use less than 40 MiB of the CLI worker's 512 MiB stack.
+    // SAFETY: all calls target complete procedures. Main takes the three hidden arguments
+    // and at most one list, which it owns from then on. MAX_CALL_DEPTH allows 10,000 calls of
+    // at most 32 KiB, so they use less than 320 MiB of the CLI worker's 512 MiB stack.
     let status = unsafe {
-        memory::execute(
-            &image.bytes,
+        mapping.call(
             image.start,
             &mut runtime,
+            crate::ir::MAX_CALL_DEPTH as usize,
             &mut result,
-            argument,
+            [argument, 0, 0, 0],
         )
-    }
-    .map_err(|error| Refused(format!("cannot run generated code: {error}")))?;
-    let leaked = !runtime.all_released();
+    };
+    let leaked = !runtime.all_released(memory);
     let result = if let Some(error) = runtime.error {
         Err((entry.module.clone(), Trap::Output(error)))
-    } else if let Some(id) = status.checked_sub(1) {
-        let (module, span, message) = image.traps[id].clone();
+    } else if status != 0 {
+        let (module, span, message) = runtime.trap(&image.traps, status);
         // A helper can report a more specific error than the allocation at this site.
         let message = runtime.message.unwrap_or(message);
         Err((module, Trap::Panic { message, span }))
@@ -203,8 +213,15 @@ pub(super) fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<O
     })
 }
 
+#[derive(PartialEq)]
+enum Fuel {
+    Unmetered,
+    Entry,
+    Shared,
+}
+
 impl Object {
-    fn function(&mut self, f: &Function, layouts: &mut Layouts) -> Result<usize> {
+    fn function(&mut self, f: &Function, layouts: &mut Layouts, fuel: Fuel) -> Result<usize> {
         if let Some(ty) = &f.ret {
             layouts.check(ty)?;
         }
@@ -214,7 +231,11 @@ impl Object {
         let mut locals = Vec::new();
         let mut owned = Vec::new();
         let mut temporaries = Vec::<usize>::new();
-        let mut next = FIRST_LOCAL;
+        let mut next = FIRST_LOCAL + usize::from(fuel == Fuel::Entry);
+        let most = match fuel {
+            Fuel::Unmetered => MAX_FRAME,
+            _ => MAX_ENTRY_FRAME,
+        };
         for (id, local) in f.locals.iter().enumerate() {
             let mode = f.param_modes.get(id);
             layouts.check(&local.ty)?;
@@ -243,17 +264,27 @@ impl Object {
                 }
                 next += layout.words.len();
             }
-            if next > MAX_FRAME / WORD {
+            if next > most / WORD {
                 return Err(FRAME_TOO_LARGE);
             }
         }
 
         let start = self.code.bytes.len();
         let frame = (next * WORD).next_multiple_of(ALIGNMENT);
-        self.code.enter(frame as u32);
-        // Touch the new frame immediately so calls cannot skip a guard page.
+        // Touch every page of the new frame in order, so that no step skips a guard page.
+        self.code.enter();
+        for _ in 0..frame / PAGE {
+            self.code.grow_page();
+        }
+        self.code.grow((frame % PAGE) as u32);
         self.code.store(ARGS[0], SP, CONTEXT);
         self.code.store(ARGS[1], SP, DEPTH);
+        // Rust helpers preserve this register. Generated callees share it, so
+        // only the entry saves the host's register and reads the initial budget.
+        if fuel == Fuel::Entry {
+            self.code.store(FUEL, SP, FIRST_LOCAL);
+            self.code.load(FUEL, ARGS[0], RUNTIME_FUEL);
+        }
         if f.ret.is_some() {
             self.code.store(ARGS[2], SP, RESULT);
         }
@@ -305,6 +336,8 @@ impl Object {
             }
         }
         let mut body = Body {
+            metered: fuel != Fuel::Unmetered,
+            exhausted: Vec::new(),
             layouts,
             check_stack: self.check_stack,
             start,
@@ -314,8 +347,21 @@ impl Object {
             f,
             locals,
         };
+        if f.stands_for_readers {
+            // Only its place matters. The message comes from what stopped the reader.
+            body.code.reference(Reference::Trap(f.origin, PANIC_MEMORY));
+            body.code.argument(1);
+            body.code.helper(Helper::Site);
+        }
         body.statements(&f.body, None)?;
         body.code.constant(0);
+        if !body.exhausted.is_empty() {
+            body.exits.push(body.code.branch(Branch::Always));
+            for at in body.exhausted {
+                body.code.patch(at);
+            }
+            body.code.constant(entry::OUT_OF_FUEL);
+        }
         for at in body.exits {
             body.code.patch(at);
         }
@@ -327,6 +373,12 @@ impl Object {
             self.code.put(SP, slot, kind, false);
         }
         self.code.load(A, SP, STATUS);
+        if fuel == Fuel::Entry {
+            // Export pays for the returned list from the remaining budget.
+            self.code.load(B, SP, CONTEXT);
+            self.code.store(FUEL, B, RUNTIME_FUEL);
+            self.code.load(FUEL, SP, FIRST_LOCAL);
+        }
         self.code.leave();
         if self.code.bytes.len() - start > MAX_FUNCTION {
             return Err("direct generator function limit exceeded");
@@ -341,6 +393,8 @@ struct Loop {
 }
 
 struct Body<'a, 'p> {
+    metered: bool,
+    exhausted: Vec<usize>,
     layouts: &'a Layouts,
     check_stack: bool,
     start: usize,
@@ -807,8 +861,19 @@ impl<'p> Body<'_, 'p> {
         }
     }
 
+    // Each debit precedes its operation, even if the operation itself would panic.
+    fn charge(&mut self) {
+        if self.metered {
+            self.exhausted.push(self.code.charge());
+        }
+    }
+
     fn statements(&mut self, body: &[Stmt], mut enclosing: Option<&mut Loop>) -> Result<()> {
         for stmt in body {
+            if self.metered && !entry::supported(stmt) {
+                return Err(UNSUPPORTED);
+            }
+            self.charge();
             if self.code.bytes.len() - self.start > MAX_FUNCTION {
                 return Err("direct generator function limit exceeded");
             }
@@ -916,6 +981,8 @@ impl<'p> Body<'_, 'p> {
                         start: self.code.bytes.len(),
                         breaks: Vec::new(),
                     };
+                    // Both a fallthrough and a continue target this debit.
+                    self.charge();
                     self.statements(body, Some(&mut current))?;
                     let back = self.code.branch(Branch::Always);
                     self.code.patch_to(back, current.start);
@@ -980,15 +1047,16 @@ fn replacement_and_both_exits_release_each_buffer_at_its_last_owner() {
     let main = include_str!("../../tests/direct/main.sg");
     for (flag, printed) in [("false", 2), ("true", 1)] {
         fs::write(root.join("main.sg"), main.replace("false", flag)).unwrap();
-        let program = sugu::package::plan(&root, false).unwrap();
+        let program = crate::package::plan(&root, false).unwrap();
         let world = World {
             arguments: &[],
-            input: &mut sugu::interp::Input::new(std::io::empty()),
+            input: &mut crate::interp::Input::new(std::io::empty()),
             files: None,
             writer: None,
             programs: None,
             out: &mut std::io::sink(),
             err: &mut std::io::sink(),
+            memory: crate::interp::DEFAULT_HEAP_LIMIT,
         };
         let outcome = run(&program, world).unwrap();
         // The old label dies before printing. The temporary dies after

@@ -6,8 +6,14 @@
 
 mod ast;
 #[doc(hidden)]
+pub mod builtins;
+#[doc(hidden)]
 pub mod cache;
+#[doc(hidden)]
+#[cfg_attr(not(generator), path = "no_direct.rs")]
+pub mod direct;
 mod embed;
+mod gather;
 mod incremental;
 mod lexer;
 mod library;
@@ -15,6 +21,7 @@ mod lower;
 mod parser;
 mod structs;
 mod validate;
+mod world;
 
 // Compiler internals the `sugu` CLI uses. They are not a stable API.
 #[doc(hidden)]
@@ -126,7 +133,7 @@ fn lowered(
 /// The standard library with its own tests, as one program.
 #[doc(hidden)]
 pub fn library_tests() -> Result<ir::Program, CompileError> {
-    let files = library::files();
+    let files = library::files(library::WITH_TESTS);
     let interfaces = library::publish(&files);
     let hosts = lower::expectations();
     let mut modules = std::collections::BTreeMap::new();

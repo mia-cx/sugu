@@ -947,6 +947,68 @@ fn a_folder_shows_everything_in_it_and_nothing_below_a_link() {
 }
 
 #[test]
+fn a_walk_shows_the_whole_tree_and_never_leaves_it() {
+    let source = r#"
+import std::files
+fn main(args: Array<String>) {
+    for folder in &args {
+        match files#walk(folder, skip: &["skipped", "file", "inner"]) {
+            Ok(all) => {
+                let line = ""
+                for found in &all {
+                    let ends = ", "
+                    if found.kind == files::Kind#Folder { ends = "/, " }
+                    if found.kind == files::Kind#Link { ends = "@, " }
+                    line += found.name + ends
+                }
+                print(line)
+            }
+            Err(e) => {
+                let why = "another reason"
+                if e.reason == files::ListError#Failed { why = "closed" }
+                if e.reason == files::ListError#Disallowed { why = "disallowed" }
+                print(e.folder, why)
+            }
+        }
+    }
+}
+"#;
+    let program = Program::with("walk", source, "--read");
+    for folder in ["sub/deep/er", "sub/skipped/more", "skipped", "empty"] {
+        fs::create_dir_all(program.inside(folder)).unwrap();
+    }
+    for file in [
+        "file",
+        "sub/a",
+        "sub/deep/er/z",
+        "sub/deep/file",
+        "sub/skipped/x",
+        "skipped/y",
+    ] {
+        fs::write(program.inside(file), "").unwrap();
+    }
+    symlink("sub", program.inside("inner")).unwrap();
+    symlink("..", program.inside("sub/out")).unwrap();
+    let sub = "sub/a, sub/deep/, sub/deep/er/, sub/deep/er/z, sub/deep/file, sub/out@, ";
+    assert_eq!(
+        program.read(&[".", "sub", "skipped", "empty", "inner", "sub/out", ".."]),
+        format!(
+            "empty/, file, inner@, sub/, {sub}\n{sub}\nskipped/y, \n\n\
+             inner disallowed\nsub/out disallowed\n.. disallowed\n"
+        )
+    );
+    // One closed folder below ends it, and has a name.
+    let closed = program.inside("sub/deep/er");
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o000)).unwrap();
+    let allowed = fs::read_dir(&closed).is_ok();
+    let printed = program.read(&["sub"]);
+    fs::set_permissions(&closed, fs::Permissions::from_mode(0o755)).unwrap();
+    if !allowed {
+        assert_eq!(printed, "sub/deep/er closed\n");
+    }
+}
+
+#[test]
 fn a_folder_with_a_name_that_sugu_cannot_say_is_an_error() {
     use std::os::unix::ffi::OsStrExt;
     let program = Program::with("badname", FOLDERS, "--read");
@@ -1006,5 +1068,74 @@ fn main() {
             .current_dir(command.get_current_dir().unwrap());
         let output = limited.output().unwrap();
         assert_eq!(text(&output.stdout), "90000\n", "{command:?} {output:?}");
+    }
+}
+
+#[test]
+fn a_preview_needs_no_folder_to_write_in() {
+    let source = r#"
+import std::files
+fn main(args: Array<String>) -> Result<Nothing, String> {
+    let text = try files#read("old") else Err("cannot read")
+    print("would change", text)
+    if Array#len(&args) > 0 {
+        match files#create("new", text) {
+            Ok => print("made")
+            Err(reason) => print(why(reason))
+        }
+        try files#overwrite("old", "new") else reason => Err(why(reason))
+        print("changed")
+    }
+    return Ok()
+}
+fn why(reason: files::WriteError) -> String {
+    match reason {
+        Disallowed => return "not allowed"
+        else => return "other"
+    }
+}
+"#;
+    let program = Program::with("preview", source, "--write");
+    let old = program.inside("old");
+    fs::write(&old, "text").unwrap();
+    let run = |lane: &str, options: &[&str], args: &[&str]| {
+        let mut all = vec![lane];
+        all.extend(options);
+        all.push("a.sg");
+        all.extend(args);
+        let output = program.sugu(&all);
+        (
+            output.status.code(),
+            text(&output.stdout),
+            text(&output.stderr),
+        )
+    };
+    let mut lanes = vec!["--interpret", "run"];
+    if cfg!(generator) {
+        lanes.push("direct");
+    }
+    for lane in lanes {
+        let preview = ["--read", "in", "--no-write"];
+        let (status, out, err) = run(lane, &preview, &[]);
+        assert_eq!(
+            (status, out.as_str(), err.as_str()),
+            (Some(0), "would change text\n", "")
+        );
+        // It really cannot write, whatever the script tries.
+        let (status, out, err) = run(lane, &preview, &["apply"]);
+        assert_eq!(status, Some(1));
+        assert_eq!(
+            (out.as_str(), err.as_str()),
+            ("would change text\nnot allowed\n", "not allowed\n")
+        );
+        assert_eq!(program.listed(), ["old", "sub"]);
+        assert_eq!(fs::read_to_string(&old).unwrap(), "text");
+        // Without any word about writing, it still doesn't start.
+        let (status, out, err) = run(lane, &["--read", "in"], &[]);
+        assert_eq!((status, out.as_str()), (Some(2), ""));
+        assert!(err.contains("put `--no-write`"), "{err}");
+        let (status, _, err) = run(lane, &["--read", "in", "--write", "in", "--no-write"], &[]);
+        assert_eq!(status, Some(2));
+        assert!(err.contains("don't go together"), "{err}");
     }
 }

@@ -1,3 +1,5 @@
+import std::text
+
 /// Returns the name unchanged for `"."` or `""`. Otherwise puts one `/` between the parts
 /// as written. Only `std::files` checks whether a path is allowed.
 export fn join(folder: String, name: String) -> String {
@@ -15,6 +17,48 @@ test "join leaves off the root and keeps other parts as written" {
     expect(join("a/.", "b"), "a/./b")
     expect(join("a", ""), "a/")
     expect(join("a", "/b"), "a//b")
+}
+
+/// Simplifies `.`, `..` and repeated slashes without reading the filesystem. Keeps a leading
+/// slash on absolute paths and any unmatched `..` on relative paths. An empty path gives `.`.
+export fn normalize(path: String) -> String {
+    let absolute = text#startsWith(path, "/")
+    let parts: Array<String> = []
+    for part in &text#split(path, "/") {
+        if part == "" or part == "." {
+            continue
+        }
+        if part == ".." {
+            let n = Array#len(&parts)
+            if n > 0 and parts[n - 1] != ".." {
+                Array#remove(&mut parts, n - 1)
+                continue
+            }
+            if absolute {
+                continue
+            }
+        }
+        Array#push(&mut parts, part)
+    }
+    if absolute {
+        return "/" + String#join(&parts, "/")
+    }
+    if Array#len(&parts) == 0 {
+        return "."
+    }
+    return String#join(&parts, "/")
+}
+
+test "relative paths keep the steps above the starting folder" {
+    expect(normalize(""), ".")
+    expect(normalize("a/.."), ".")
+    expect(normalize("docs//./guide/../été/"), "docs/été")
+    expect(normalize("a/../../../b"), "../../b")
+}
+
+test "absolute paths stay under a single root" {
+    expect(normalize("/a/.."), "/")
+    expect(normalize("//../a"), "/a")
 }
 
 fn nameStart(path: String) -> Int {

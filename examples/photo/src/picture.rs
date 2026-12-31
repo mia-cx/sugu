@@ -124,11 +124,20 @@ impl Picture {
             r#"{{"family":"diffusion","kernel":"floyd-steinberg","strength":{strength:?},
                 "placement":{{"mode":"everywhere"}},"serpentine":true,"feedback":"srgb-bytes"}}"#
         );
+        self.quantize(&dither);
+    }
+
+    /// The plugin already applied the pattern. Match the fixed palette once.
+    pub fn match_palette(&mut self) {
+        self.quantize(r#"{"family":"none"}"#);
+    }
+
+    fn quantize(&mut self, dither: &str) {
         let request = ProcessRequest {
             source_width: self.width,
             source_height: self.height,
             palette: &PALETTE.map(|rgb| PaletteEntry::Color { rgb }),
-            recipe: recipe(self.width, self.height, &dither),
+            recipe: recipe(self.width, self.height, dither),
         };
         *self = engine()
             .process(request, &mut Pixels(&self.pixels))

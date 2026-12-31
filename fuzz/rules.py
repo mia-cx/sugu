@@ -7,7 +7,9 @@ share a mistake.
 An expression is a tuple that starts with its kind:
 
     ("int", n)                       a number
+    ("float", n)                     a decimal with a known short spelling
     ("text", characters)             a string literal
+    ("holes", parts)                 plain text mixed with expressions to show
     ("place", (name, *fields))       a variable or a field inside it
     ("field", expression, fields)    a field of a returned struct
     ("struct", type, [(field, expression)])
@@ -17,6 +19,7 @@ An expression is a tuple that starts with its kind:
     ("wrap", case, type, expression) with None instead of an expression for a case without a
                                      value. Results, options and enums share this form.
     ("try", expression)
+    ("leap", expression, word)       `try` with `else break` or `else continue`
     ("call", function, [(parameter, mode, expression or place)], named)
     ("move", name)
     ("list", type, [expression])
@@ -28,11 +31,12 @@ A place is a name with steps that lead inside: a field, or `("at", expression)` 
 element, which only a borrow may use. Reading an element is "index" instead. The value at a
 key of a map works the same way, with the key as its index.
 
-A mode is "", "&" or "&mut ". `replace` and the functions of `Array#`, `Map#` and `String#` are
-calls like others.
+A mode is "", "&" or "&mut ". The selector of `Map#sortBy` isn't a value, so it has its
+own statement ("sort", place, selector, optional direction). Other built-ins are ordinary calls.
 """
 
 from itertools import takewhile
+from operator import itemgetter
 
 STRUCTS = {
     "Point": [("x", "Int"), ("y", "Int")],
@@ -52,8 +56,9 @@ STRUCTS = {
 # Most have the same error type, so `try` can pass a failure from one to another.
 ENUMS = {
     "Token": [("Word", "String"), ("Number", "Int"), ("End", None)],
-    # The only one with `==`, because no case has a value.
+    # Only Level can be copied and has no payloads.
     "Level": [("Info", None), ("Warning", None), ("Error", None)],
+    "State": [("Ready", None), ("Done", None)],
     "Shape": [("Dot", "Point"), ("Stroke", "Line"), ("Named", "Label")],
     "Big": [("Full", "Wide"), ("End", None)],
     "Batch": [("Items", "Array<Int>"), ("One", "Tile"), ("Done", None)],
@@ -65,9 +70,9 @@ OPTIONS = ["Option<Token>", "Option<Int>", "Option<Label>", "Option<String>", "O
            "Option<Map<Int, String>>"]
 SUMS = [*RESULTS, *OPTIONS, *ENUMS]
 ARRAYS = ["Array<Token>", "Array<Result<Nothing, String>>", "Array<Batch>", "Array<Option<Int>>", "Array<Result<Label, String>>", "Array<Wide>", "Array<String>", "Array<Label>", "Array<Page>", "Array<Int>", "Array<Point>", "Array<Tile>", "Array<Bag>", "Array<Array<Int>>"]
-MAPS = ["Map<Int, Token>", "Map<String, Batch>", "Map<String, Int>", "Map<Int, String>", "Map<String, Label>", "Map<Int, Tile>", "Map<String, Array<Int>>",
+MAPS = ["Map<Int, Token>", "Map<String, Batch>", "Map<String, Int>", "Map<Int, String>", "Map<Int, Float>", "Map<String, Label>", "Map<Int, Tile>", "Map<String, Array<Int>>",
         "Map<String, Map<Int, String>>", "Map<Int, Wide>"]
-MOVE_ONLY = {"Tile", "Board", "Bag", "Page", "Book", "Crate", "Batch", "Nest", "Option<Map<Int, String>>", *MAPS, "Result<Tile, String>", "Result<Array<Int>, String>", "Result<Int, Tile>",
+MOVE_ONLY = {"Tile", "Board", "Bag", "Page", "Book", "Crate", "State", "Batch", "Nest", "Option<Map<Int, String>>", *MAPS, "Result<Tile, String>", "Result<Array<Int>, String>", "Result<Int, Tile>",
              "Result<Nothing, Tile>", "Option<Tile>", "Option<Array<Int>>", *ARRAYS}
 TYPES = ["Int", "Int", "String", "String", "String", *STRUCTS, "Tile", *ARRAYS, *MAPS, *SUMS]
 # Characters of one to four bytes.
@@ -102,6 +107,14 @@ def sides(ty):
     if ty in ENUMS:
         return [name for name, _ in ENUMS[ty]]
     return ("Some", "None") if ty in OPTIONS else ("Ok", "Err")
+
+
+def plain_case(ty):
+    return ty in ENUMS and ty not in MOVE_ONLY and not any(payloads(ty))
+
+
+def printable(ty):
+    return ty in ("Int", "String", "Float", "Bool") or plain_case(ty)
 
 
 def failure(ty):
@@ -293,6 +306,21 @@ class Writer:
     def text(self, scope, depth):
         """An operation that makes a string."""
         random, chance = self.random, self.random.random()
+        if chance < 0.15:
+            parts = []
+            for _ in range(random.randint(1, 4)):
+                parts.append(random.choice(["", "é", " } ", "\\(", "#", "$"]))
+                choice = random.random()
+                if choice < 0.1:
+                    # These have the same shortest spelling in Python and Sugu.
+                    part = "float", random.choice([0.0, -0.5, 1.25, 1000.0])
+                elif choice < 0.3:
+                    part = "less", self.expression(scope, "Int", depth - 1), 5
+                else:
+                    ty = "Label" if choice > 0.98 else random.choice(["Int", "String", "Level"])
+                    part = self.expression(scope, ty, depth - 1)
+                parts.append(part)
+            return "holes", parts
         if chance < 0.35:
             right = "Int" if random.random() < 0.01 else "String"
             return "plus", self.expression(scope, "String", depth - 1), self.expression(scope, right, depth - 1)
@@ -328,6 +356,11 @@ class Writer:
         if depth > 0 and wanted in SUMS and random.random() < 0.4:
             if attempted := self.attempted(scope, wanted, depth - 1):
                 return "try", attempted
+        if depth > 0 and random.random() < (0.12 if self.inside else 0.001):
+            # In a loop, any failure can skip the round, whatever this function returns.
+            wanted = [whole for whole in [*OPTIONS, *RESULTS] if payloads(whole)[0] == ty]
+            if wanted and (attempted := self.attempted(scope, random.choice(wanted), depth - 1)):
+                return "leap", attempted, random.choice(["break", "continue"])
         fitting = [name for name, function in self.functions.items() if function["returns"] == ty]
         if depth > 0 and fitting and chance < 0.38:
             if call := self.call(scope, random.choice(fitting), depth):
@@ -378,6 +411,8 @@ class Writer:
             if depth > 0 and random.random() < 0.6:
                 return self.text(scope, depth)
             return ("place", place) if place and chance < 0.8 else self.literal()
+        if ty == "Float":
+            return self.fresh(ty)
         if ty != "Int":
             if place and (chance < 0.8 or depth < -1):
                 return "place", place
@@ -479,7 +514,9 @@ class Writer:
             name = payload and self.new_name(inner, payload)
             if name:
                 inner[name] = payload, mode
-            arms.append((which, name, self.block(inner, returns, depth)))
+            # Often nothing happens without a value, as after an `if let` without `else`.
+            idle = which == "None" and random.random() < 0.4
+            arms.append((which, name, [] if idle else self.block(inner, returns, depth)))
             after |= self.gone
         self.gone = after
         return arms
@@ -510,7 +547,10 @@ class Writer:
             counter = f"i{self.names}"
             self.names += 1
             first = random.random() < 0.5
+            # A jump can't stand in here, even if a loop is around this one.
+            around, self.inside = self.inside, 0
             test = "less", self.expression(scope, "Int", 1), 200
+            self.inside = around
             body = self.round(scope, returns, depth)
             for name in sorted(self.gone & set(scope)):
                 if random.random() < 0.9:
@@ -536,13 +576,20 @@ class Writer:
                 each = key_of(array) if array in MAPS else element(array)
                 name = self.new_name(inner, each)
                 inner[name] = each, mode
+                # Only a map has a second name to give. Now and then an array is asked for one.
+                value = None
+                if random.random() < (0.5 if array in MAPS else 0.005):
+                    value = self.new_name(inner, element(array))
+                    inner[value] = element(array), mode
                 self.looped = looped | {tuple(takewhile(lambda step: isinstance(step, str), place))}
                 body = self.round(inner, returns, depth)
                 paths = [path for path, found in inside(element(array)) if found in ("Int", "String")]
                 if array in MAPS and paths and all(isinstance(step, str) for step in place) and random.random() < 0.6:
                     # The usual way to visit the values as well.
                     key = "place", (name,)
-                    body.insert(0, ("print", [key, ("index", place, key, random.choice(paths))]))
+                    path = random.choice(paths)
+                    read = ("place", (value, *path)) if value and random.random() < 0.8 else ("index", place, key, path)
+                    body.insert(0, ("print", [key, read]))
                 if beside and random.random() < 0.7:
                     whole = random.random() < 0.1
                     body.insert(0, ("assign", beside[:1], self.fresh("Bag")) if whole else (
@@ -553,6 +600,8 @@ class Writer:
                         self.gone.discard(lost)
                         body.insert(len(body) - (body[-1][0] in ("return", "break", "continue")), (
                             "assign", (lost,), self.fresh(scope[lost][0])))
+                if value:
+                    return "pairs", name, value, mode, place, body
                 return "each", name, mode, place, body
         if depth > 0 and chance < 0.25:
             # Often empty or reversed. The body may use and change its counter.
@@ -584,6 +633,8 @@ class Writer:
             array = random.choice(ARRAYS + MAPS)
             if place := self.place(scope, array, lambda mode: mode != "&" or random.random() < 0.02, self.untouched()):
                 if array in MAPS:
+                    if random.random() < 0.3:
+                        return "sort", place, random.choice(["key", "value"]), None
                     if random.random() < 0.25:
                         return "call", self.built_in("Map#remove", ("map", "&mut ", place), ("key", "", self.key(scope, array)))
                     path, ty = (), element(array)
@@ -610,6 +661,8 @@ class Writer:
             name = random.choice(list(self.functions))
             if call := self.call(scope, name, 2):
                 ty = self.functions[name]["returns"]
+                if ty in SUMS and ty not in ENUMS and self.inside and random.random() < 0.3:
+                    return "call", ("leap", call, random.choice(["break", "continue"]))
                 if ty in SUMS and random.random() < (0.95 if ty in RESULTS else 0.5):
                     if failure(ty) == self.fails and (ty not in ENUMS or random.random() < 0.01):
                         if payloads(ty)[0] is None and random.random() < 0.05:
@@ -618,7 +671,13 @@ class Writer:
                         return "call", ("try", call)
                     return "let", self.new_name(scope, ty), call, ty
                 return "call", call
-        return "print", [self.expression(scope, random.choice(["Int", "Int", "String"]), 2) for _ in range(random.randint(1, 3))]
+        output = "printError" if random.random() < 0.2 else "print"
+        if random.random() < 0.02:
+            # Neither case holds a value. Token has payloads elsewhere and State has a single owner.
+            case = random.choice([("wrap", "End", "Token", None), ("wrap", "Ready", "State", None)])
+            return output, [case if random.random() < 0.5 else ("holes", ["", case])]
+        kinds = ["Int", "Int", "String", "Level"]
+        return output, [self.expression(scope, random.choice(kinds), 2) for _ in range(random.randint(1, 3))]
 
     def function(self):
         random = self.random
@@ -704,8 +763,7 @@ class Writer:
                                                      "result": ("wrap", "Ok", returns, value), "chain": True}
 
     def tally(self):
-        """A function that fills two maps with up to a hundred keys, in rising or mixed order,
-        and removes some on the way. The other functions rarely get beyond a few keys."""
+        """Fill, trim and sort maps with up to 97 keys. Other functions rarely get beyond a few."""
         random = self.random
         i, n = ("place", ("i",)), ("place", ("p0",))
         # 97 is a prime, so each step visits every key once before any comes back.
@@ -722,9 +780,19 @@ class Writer:
                 ("store", ("v0",), text(some(step())), (), ("math", i, n, "+")),
                 ("store", ("v1",), some(step()), (), text(i)),
                 ("if", ("and", ("less", some(step()), seldom), ("less", i, 200)), removes, [])]))
+            # Give several keys the same value. A second round changes a map after sorting.
+            table = random.choice(["v0", "v1"])
+            for k in random.sample(range(97), 5):
+                key, value = (text(("int", k)), n) if table == "v0" else (("int", k), text(n))
+                body.append(("store", (table,), key, (), value))
+            for by in ("key", "value"):
+                body.append(("sort", (table,), by, ("less", n, random.randrange(10))))
         for map in ("v0", "v1"):
             key = "place", ("k",)
             body.append(("each", "k", "&", (map,), [("print", [key, ("index", (map,), key, ())])]))
+            keys = self.built_in("Map#keys", ("map", "&", (map,)))
+            ty = "Array<String>" if map == "v0" else "Array<Int>"
+            body += [("let", map + "keys", keys, ty), ("show", map + "keys", ty)]
         size = lambda map: ("call", "Map#len", [("map", "&", (map,))], False)
         self.functions[f"f{len(self.functions)}"] = {
             "parameters": {"p0": ("Int", "")}, "returns": "Int", "body": body,
@@ -792,6 +860,8 @@ class Writer:
             return "int", self.random.randrange(50)
         if ty == "String":
             return self.literal()
+        if ty == "Float":
+            return "float", self.random.choice([-2.5, 0.0, 0.25, 10.0])
         if ty in MAPS:
             return "map", ty
         if ty in ARRAYS:
@@ -811,6 +881,11 @@ class Writer:
                     if value in MAPS:
                         body.append(("store", (name, *path, ("at", key)), self.common(key_of(value)), (),
                                      self.fresh(element(value))))
+                if map in MAPS and self.random.random() < 0.12:
+                    by = "value" if element(map) in ("Int", "String", "Float") else "key"
+                    if self.random.random() < 0.05:
+                        by = self.random.choice(["value", "value.n"])
+                    body.append(("sort", (name, *path), by, None))
         start = list(scope.items())
         # Each chain runs a few times, with numbers that fail in different places.
         log = next(name for name, (ty, _) in scope.items() if ty == "Array<String>")
@@ -831,7 +906,7 @@ class Writer:
 
 def shown(name, ty, level=0):
     """The lines that print everything inside a variable."""
-    values = [".".join([name, *path]) for path, found in inside(ty) if found in ("Int", "String")]
+    values = [".".join([name, *path]) for path, found in inside(ty) if found in ("Int", "String", "Float")]
     lines = [f"print({', '.join(values)})"] if values else []
     for path, found in inside(ty):
         place = ".".join([name, *path])
@@ -839,9 +914,13 @@ def shown(name, ty, level=0):
             lines += [f"print(Array#len(&{place}))", f"for e{level} in &{place} {{",
                       *shown(f"e{level}", element(found), level + 1), "}"]
         if found in MAPS:
-            lines += [f"print(Map#len(&{place}))", f"for e{level} in &{place} {{", f"print(e{level})",
-                      *shown(f"{place}[e{level}]", element(found), level + 1), "}"]
-        if found in SUMS:
+            # Both ways to visit everything show the same.
+            pairs = len(place) % 2
+            lines += [f"print(Map#len(&{place}))", f"for e{level}{f', x{level}' * pairs} in &{place} {{", f"print(e{level})",
+                      *shown(f"x{level}" if pairs else f"{place}[e{level}]", element(found), level + 1), "}"]
+        if plain_case(found):
+            lines.append(f"print({place})")
+        elif found in SUMS:
             lines.append(f"match {'&' * (found in MOVE_ONLY)}{place} {{")
             for which, payload in zip(sides(found), payloads(found)):
                 inner = shown(f"e{level}", payload, level + 1) if payload else []
@@ -852,15 +931,20 @@ def shown(name, ty, level=0):
 
 def written(e):
     match e:
-        case "int", n:
+        case ("int" | "float"), n:
             return str(n)
         case "text", characters:
             return f'"{characters}"'
+        case "holes", parts:
+            return '"' + "".join(part.replace("\\", "\\\\") if isinstance(part, str)
+                                 else f"\\({written(part)})" for part in parts) + '"'
         case "wrap", which, ty, value:
             which = f"{ty}#{which}" if ty in ENUMS else which
             return f"{which}({written(value)})" if value else which + "()" * (which == "Ok")
         case "try", value:
             return f"(try {written(value)})"
+        case "leap", value, word:
+            return f"(try {written(value)} else {word})"
         case "plus", left, right:
             return f"({written(left)} + {written(right)})"
         case "minus", value, n:
@@ -895,10 +979,18 @@ def written(e):
                 for parameter, mode, value in arguments) + ")"
 
 
+def otherwise(body):
+    """The end of an `if` that does this in every other case."""
+    lines = [*map(line, body)]
+    if len(body) == 1 and lines[0].startswith("if "):
+        return f"}} else {lines[0]}"
+    return "\n".join(["} else {", *lines, "}"]) if body else "}"
+
+
 def line(statement):
     match statement:
-        case "print", values:
-            return f"print({', '.join(map(written, values))})"
+        case ("print" | "printError") as output, values:
+            return f"{output}({', '.join(map(written, values))})"
         case "let", name, value, ty:
             # An empty array or one side of a result has no type of its own.
             named = f": {ty}" if any(part in written(value) for part in ("[]", "Map()", "Ok(", "Err(", "Some(", "None")) else ""
@@ -907,8 +999,16 @@ def line(statement):
             return f"{written(('index', array, index, path))} = {written(value)}"
         case "show", name, ty:
             return "\n".join(shown(name, ty))
+        case "sort", place, by, down:
+            direction = f", descending: {written(down)}" if down else ""
+            return f"Map#sortBy(&mut {text_of(place)}, by: .{by}{direction})"
         case ("match" | "look") as kind, subject, _, arms:
-            lines = [f"match {written(subject) if kind == 'match' else '&' + text_of(subject)} {{"]
+            subject = written(subject) if kind == "match" else "&" + text_of(subject)
+            # `if let` is a match on an option with these arms, so either may stand here.
+            if [which for which, _, _ in arms] == ["Some", "None"] and int(arms[0][1][1:]) % 3:
+                (_, name, yes), (_, _, no) = arms
+                return "\n".join([f"if let Some({name}) = {subject} {{", *map(line, yes), otherwise(no)])
+            lines = [f"match {subject} {{"]
             for which, name, body in arms:
                 short = len(body) == 1 and body[0][0] in ("print", "assign", "call", "return", "match", "look", "if", "break", "continue")
                 inner = "\n".join(map(line, body))
@@ -918,6 +1018,8 @@ def line(statement):
             return f"{'.'.join(place)} = {written(value)}"
         case "call", ("try", call):
             return f"try {written(call)}"
+        case "call", ("leap", call, word):
+            return f"try {written(call)} else {word}"
         case "call", call:
             return written(call)
         case "return", value:
@@ -925,7 +1027,9 @@ def line(statement):
         case ("break" | "continue") as word,:
             return word
         case "if", condition, yes, no:
-            return "\n".join([f"if {written(condition)} {{", *map(line, yes), "} else {", *map(line, no), "}"])
+            return "\n".join([f"if {written(condition)} {{", *map(line, yes), otherwise(no)])
+        case "pairs", name, value, mode, table, body:
+            return "\n".join([f"for {name}, {value} in {mode}{text_of(table)} {{", *map(line, body), "}"])
         case "each", name, mode, array, body:
             return "\n".join([f"for {name} in {mode}{text_of(array)} {{", *map(line, body), "}"])
         case "for", counter, start, end, body:
@@ -984,6 +1088,7 @@ class Rules:
         # For each loop around this point: the variables from before it, what was moved
         # when it began, and what was moved at any `break`.
         self.rounds = []
+        self.testing = False
         self.reached = True
         self.block(body)
 
@@ -1023,7 +1128,14 @@ class Rules:
         match e:
             case "int", _:
                 return "Int"
+            case "float", _:
+                return "Float"
             case "text", _:
+                return "String"
+            case "holes", parts:
+                for part in parts:
+                    if not isinstance(part, str):
+                        self.need(printable(self.value(part, reserved)))
                 return "String"
             case "wrap", _, ty, value:
                 if value:
@@ -1032,6 +1144,10 @@ class Rules:
             case "try", value:
                 got = self.attempt(value, reserved)
                 # `Nothing` can't be used, only a statement of its own can stand here.
+                self.need(got is not None)
+                return got
+            case "leap", value, word:
+                got = self.leap(value, word, reserved)
                 self.need(got is not None)
                 return got
             case "plus", left, right:
@@ -1043,7 +1159,7 @@ class Rules:
             case "same", left, right, _:
                 ty = self.value(left, reserved)
                 self.need(ty == self.value(right, reserved))
-                self.need(ty == "String" or ty in ENUMS and not any(payloads(ty)))
+                self.need(ty == "String" or plain_case(ty))
             case "place", place:
                 self.need(place[0] not in self.moved)
                 ty = self.type_of(place)
@@ -1085,6 +1201,7 @@ class Rules:
                 return "Int"
             case "less", value, _:
                 self.value(value, reserved)
+                return "Bool"
             case ("and" | "or"), left, right:
                 # The right side may not run, and a move there counts all the same.
                 self.value(left, reserved)
@@ -1111,6 +1228,8 @@ class Rules:
                         return "Int"
                     case "Map#has":
                         return "Bool"
+                    case "Map#keys":
+                        return f"Array<{key_of(ty)}>"
                     case "Map#get" | "Map#getOr":
                         self.need(element(ty) not in MOVE_ONLY)
                         return element(ty) if name == "Map#getOr" else f"Option<{element(ty)}>"
@@ -1155,15 +1274,43 @@ class Rules:
         self.need(ty not in ENUMS and failure(ty) == self.fails)
         return payloads(ty)[0]
 
+    def leap(self, value, word, reserved):
+        """The same for `try` with `else break` or `else continue`."""
+        ty = self.value(value, reserved)
+        self.need(ty in OPTIONS or ty in RESULTS)
+        self.need(not self.testing)
+        self.jump(word)
+        return payloads(ty)[0]
+
+    def jump(self, word):
+        """Leaves this round with what is moved by now."""
+        self.need(self.rounds)
+        names, before, broken = self.rounds[-1]
+        moved = {name: at for name, at in self.moved.items() if name in names}
+        if word == "break":
+            broken |= moved if self.reached else {}
+        elif self.reached:
+            self.need(all(name in before for name in moved))
+
     def statement(self, statement):
         match statement:
-            case "print", values:
+            case "print" | "printError", values:
                 for value in values:
-                    self.value(value)
+                    self.need(printable(self.value(value)))
             case "call", ("try", call):
                 self.need(self.attempt(call, ()) not in RESULTS)
+            case "call", ("leap", call, word):
+                self.need(self.leap(call, word, ()) not in RESULTS)
             case "call", call:
                 self.need(self.value(call) not in RESULTS)
+            case "sort", place, by, down:
+                self.reach(place, ())
+                self.change(place)
+                ty = self.type_of(place)
+                self.need(ty in MAPS and by in ("key", "value"))
+                self.need(by == "key" or element(ty) in ("Int", "Float", "String"))
+                if down:
+                    self.need(self.value(down, (self.full(place),)) == "Bool")
             case ("match" | "look") as kind, subject, ty, arms:
                 names = [which for which, _, _ in arms]
                 if names and names[-1] == "else":
@@ -1215,13 +1362,7 @@ class Rules:
                 self.value(value)
                 return True
             case ("break" | "continue") as word,:
-                self.need(self.rounds)
-                names, before, broken = self.rounds[-1]
-                moved = {name: at for name, at in self.moved.items() if name in names}
-                if word == "break":
-                    broken |= moved if self.reached else {}
-                elif self.reached:
-                    self.need(all(name in before for name in moved))
+                self.jump(word)
                 return True
             case "if", condition, yes, no:
                 self.value(condition)
@@ -1237,7 +1378,9 @@ class Rules:
                 return first and second
             case "while", _, _, _, test, body:
                 before = dict(self.moved)
+                self.testing = True
                 self.value(test)
+                self.testing = False
                 self.round(body, before, dict(self.moved))
             case "each", name, mode, array, body:
                 self.reach(array, ())
@@ -1253,6 +1396,20 @@ class Rules:
                 self.round(body, before, before)
                 self.loops.pop()
                 del self.stands_for[name], self.types[name], self.modes[name]
+            case "pairs", name, value, mode, table, body:
+                self.reach(table, ())
+                ty = self.type_of(table)
+                self.need(ty in MAPS and mode == "&")
+                before = dict(self.moved)
+                lent = self.stands_for.get(table[0], ((), ()))[1]
+                for one, kind in (name, key_of(ty)), (value, element(ty)):
+                    self.stands_for[one] = (*self.full(table), ("each", one)), (*lent, len(self.loops))
+                    self.types[one], self.modes[one] = kind, mode
+                self.loops.append(self.full(table))
+                self.round(body, before, before)
+                self.loops.pop()
+                for one in name, value:
+                    del self.stands_for[one], self.types[one], self.modes[one]
             case "for", counter, start, end, body:
                 self.value(start)
                 self.value(end)
@@ -1290,13 +1447,20 @@ class TooLong(Exception):
     """A string grew beyond what the model compares."""
 
 
+def displayed(value):
+    if isinstance(value, dict):
+        (name,) = value
+        return name
+    return str(value).lower() if isinstance(value, bool) else str(value)
+
+
 class Machine:
     """Runs a program. A variable is a container and a key, so a borrow is the same pair
     in another scope. A struct is a dictionary that is copied when read as a value, and
-    handed over when moved. A map is one too, which keeps the order its keys came in."""
+    handed over when moved. A map is one too, in its current iteration order."""
 
     def __init__(self, functions):
-        self.functions, self.printed = functions, []
+        self.functions, self.printed, self.errors = functions, [], []
 
     def find(self, scope, place):
         name, *steps = place
@@ -1338,14 +1502,25 @@ class Machine:
 
     def value(self, e, scope):
         match e:
-            case ("int" | "text"), literal:
+            case ("int" | "float" | "text"), literal:
                 return literal
+            case "holes", parts:
+                text = []
+                for part in parts:
+                    value = part if isinstance(part, str) else self.value(part, scope)
+                    text.append(displayed(value))
+                return self.short("".join(text))
             case "wrap", which, _, value:
                 return {which: value and self.value(value, scope)}
             case "try", value:
                 (which, payload), = self.value(value, scope).items()
                 if which in ("Err", "None"):
                     raise Failed({which: payload})
+                return payload
+            case "leap", value, word:
+                (which, payload), = self.value(value, scope).items()
+                if which in ("Err", "None"):
+                    raise Left(word)
                 return payload
             case "plus", left, right:
                 return self.short(self.value(left, scope) + self.value(right, scope))
@@ -1427,6 +1602,8 @@ class Machine:
                             return len(map)
                         case "Map#has":
                             return at in map
+                        case "Map#keys":
+                            return list(map)
                         case "Map#getOr":
                             return self.copy(map[at]) if at in map else inner["fallback"][0][0]
                         case "Map#get":
@@ -1449,7 +1626,7 @@ class Machine:
             part = value
             for field in path:
                 part = part[field]
-            if found in ("Int", "String"):
+            if found in ("Int", "String", "Float"):
                 numbers.append(str(part))
             elif found.startswith("Array<"):
                 rest.append((None, len(part)))
@@ -1483,8 +1660,9 @@ class Machine:
         for statement in statements:
             returned = None
             match statement:
-                case "print", values:
-                    self.printed.append(" ".join(str(self.value(value, scope)) for value in values))
+                case ("print" | "printError") as output, values:
+                    stream = self.printed if output == "print" else self.errors
+                    stream.append(" ".join(displayed(self.value(value, scope)) for value in values))
                 case "let", name, value, _:
                     scope[name] = [self.value(value, scope)], 0
                 case "store", place, index, path, value:
@@ -1501,6 +1679,11 @@ class Machine:
                 case "show", name, ty:
                     container, key = scope[name]
                     self.show(container[key], ty)
+                case "sort", place, by, down:
+                    container, key = self.find(scope, place)
+                    reverse = self.value(down, scope) if down else False
+                    select = itemgetter(0 if by == "key" else 1)
+                    container[key] = dict(sorted(container[key].items(), key=select, reverse=reverse))
                 case "match", subject, _, arms:
                     (which, payload), = self.value(subject, scope).items()
                     name, body = next(arm[1:] for arm in arms if arm[0] in (which, "else"))
@@ -1538,6 +1721,14 @@ class Machine:
                         (array, index) for index in range(len(array))]
                     for this in rounds:
                         goes_on, returned = self.round(body, scope | {name: this})
+                        if not goes_on:
+                            break
+                case "pairs", name, value, _, table, body:
+                    container, key = self.find(scope, table)
+                    table = container[key]
+                    for at in table:
+                        # The second name stands for the entry where it is.
+                        goes_on, returned = self.round(body, scope | {name: ([at], 0), value: (table, at)})
                         if not goes_on:
                             break
                 case "for", counter, start, end, body:
@@ -1581,20 +1772,22 @@ def attack(random, sugu, failure):
         except TooLong:
             continue
         expected = "".join(f"{printed}\n" for printed in machine.printed).encode()
+        stderr = "".join(f"{printed}\n" for printed in machine.errors).encode()
 
         def differs(status, output, errors):
             """Where a panic happened isn't part of the model."""
-            return status != (101 if end else 0) or output != expected or not errors.startswith(end)
+            same_errors = errors.startswith(stderr + end) if end else errors == stderr
+            return status != (101 if end else 0) or output != expected or not same_errors
 
         if ran is None or differs(ran.returncode, ran.stdout, ran.stderr):
-            raise failure(f"the model prints:\n{(expected + end).decode()}\nSugu: {ran}\n{text}")
+            raise failure(f"the model prints:\n{(expected + stderr + end).decode()}\nSugu: {ran}\n{text}")
         counts = {"accepted": 1, "panicked": int(bool(end))}
         if random.random() < 0.15:
             counts["built"] = 1
             built = sugu("build", "--no-cache", "a.sg", "-o", "program", seconds=60)
             native = built and built.returncode == 0 and sugu.finished()
             if not native or differs(native.returncode, native.stdout, native.stderr):
-                raise failure(f"the model prints:\n{(expected + end).decode()}\nbuilt: {built}\nnative: {native}\n{text}")
+                raise failure(f"the model prints:\n{(expected + stderr + end).decode()}\nbuilt: {built}\nnative: {native}\n{text}")
             if oversized := sugu.oversized("a.sg"):
                 raise failure(f"more stack than callers assume: {oversized}\n{text}")
         yield counts

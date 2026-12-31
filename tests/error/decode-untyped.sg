@@ -1,0 +1,7 @@
+import std::json
+
+fn main() -> Result<Nothing, String> {
+    let row = try json#decode("{}") else e => Err(e.reason)
+    print(row)
+    return Ok()
+}

@@ -1,0 +1,52 @@
+//! Compare installed versions by path in two npm lockfiles (v2 or v3).
+import std::files
+import std::json
+
+struct Package {
+    version: Option<String>
+}
+
+move struct Lock {
+    packages: Map<String, Package>
+}
+
+fn versions(name: String) -> Result<Map<String, String>, String> {
+    let source = try files#read(name) else e => Err("cannot read \(name): \(e)")
+    let lock: Lock = try json#decode(source) else e => Err("\(name): \(e.reason)")
+    let result: Map<String, String> = Map()
+    for path, package in &lock.packages {
+        if path == "" {
+            continue
+        }
+        result[path] = try package.version else continue
+    }
+    return Ok(move result)
+}
+
+fn main(args: Array<String>) -> Result<Nothing, String> {
+    if Array#len(&args) != 2 {
+        return Err("usage: lock.sg BEFORE AFTER")
+    }
+    let before = try versions(args[0])
+    let after = try versions(args[1])
+    let changes: Array<String> = []
+    for path, version in &after {
+        if let Some(old) = Map#get(&before, path) {
+            if old != version {
+                Array#push(&mut changes, "~ \(path) \(old) -> \(version)")
+            }
+        } else {
+            Array#push(&mut changes, "+ \(path) \(version)")
+        }
+    }
+    for path, version in &before {
+        if not Map#has(&after, path) {
+            Array#push(&mut changes, "- \(path) \(version)")
+        }
+    }
+    Array#sort(&mut changes)
+    for line in &changes {
+        print(line)
+    }
+    return Ok()
+}

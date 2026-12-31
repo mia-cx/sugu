@@ -1,15 +1,16 @@
 //! A module summary describes all its functions. The caller chooses which
 //! ones need code, and whether calls must check their stack usage.
 use super::{Call, Code, Helper, Layout, Loan, Object, Reference, Result, Summary, load};
+use crate::Span;
+use crate::cache::{Cache, Digest, sha256};
 use crate::direct::layout::Kind;
 use crate::direct::stack::{Sizes, Stack};
+use crate::gather::Gather;
+use crate::ir::{self, Symbol};
+use crate::package::Plan;
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
 use std::rc::Rc;
-use sugu::Span;
-use sugu::cache::{Cache, Digest, sha256};
-use sugu::ir::{self, Symbol};
-use sugu::package::Plan;
 
 type Summaries = BTreeMap<Rc<str>, Summary>;
 
@@ -39,7 +40,7 @@ fn module(plan: &Plan, name: &str, cache: &Cache, key: &Digest) -> Result<Summar
         .functions
         .iter()
         .map(|(name, f)| (name.clone(), Summary::of(f)))
-        .collect();
+        .gather();
     cache.store(key, &encode(&functions));
     Ok(functions)
 }
@@ -204,7 +205,7 @@ impl Lookup<'_> {
         {
             return Ok(object);
         }
-        let object = Object::generate(load(plan, module)?, names, check, remaining)?;
+        let object = Object::generate(load(plan, module)?, names, check, remaining, None)?;
         if let Some((cache, key)) = self.entry
             && let Some(bytes) = save(&object)
         {

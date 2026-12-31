@@ -4,6 +4,8 @@ mod array;
 mod float;
 mod map;
 mod services;
+use crate::interp::TEXT_BUFFER_OVERHEAD;
+use crate::ir::{PANIC_BOUNDARY, PANIC_SLICE};
 use crate::world::World;
 pub(super) use array::*;
 pub(super) use float::*;
@@ -12,15 +14,16 @@ pub(super) use services::*;
 use std::cell::Cell;
 use std::io;
 use std::rc::Rc;
-use sugu::interp::{DEFAULT_HEAP_LIMIT, TEXT_BUFFER_OVERHEAD};
-use sugu::ir::{PANIC_BOUNDARY, PANIC_SLICE};
 
 pub(super) struct Runtime<'a> {
-    world: World<'a>,
+    world: Option<World<'a>>,
+    pub fuel: u64,
     /// What the last program wrote to both its outputs, until the library takes it.
     wrote: [String; 2],
     pub error: Option<io::Error>,
     pub message: Option<&'static str>,
+    /// The number of a trap at the running `json#decode`, for a panic in a shared reader.
+    site: usize,
     pool: Pool,
     free: Vec<usize>,
     arrays: Vec<array::Array>,
@@ -59,19 +62,21 @@ struct Text {
 }
 
 impl<'a> Runtime<'a> {
-    pub fn new(world: World<'a>) -> Self {
+    pub fn new(world: Option<World<'a>>, heap_limit: usize) -> Self {
         Self {
             world,
+            fuel: 0,
             wrote: Default::default(),
             error: None,
             message: None,
+            site: 0,
             pool: Pool::default(),
             free: Vec::new(),
             arrays: Vec::new(),
             free_arrays: Vec::new(),
             layouts: Vec::new(),
             stack: Default::default(),
-            remaining: Rc::new(Cell::new(DEFAULT_HEAP_LIMIT)),
+            remaining: Rc::new(Cell::new(heap_limit)),
             #[cfg(test)]
             lines: 0,
             #[cfg(test)]
@@ -79,10 +84,19 @@ impl<'a> Runtime<'a> {
         }
     }
 
-    pub fn all_released(&self) -> bool {
+    /// The trap with this number, which stands at the running decoder if it has no place.
+    pub fn trap(&self, traps: &[super::Site], number: usize) -> super::Site {
+        let (module, mut span, message) = traps[number - 1].clone();
+        if span.line == 0 {
+            span = traps[self.site - 1].1;
+        }
+        (module, span, message)
+    }
+
+    pub fn all_released(&self, heap_limit: usize) -> bool {
         self.pool.strings.len() == self.free.len()
             && self.arrays.len() == self.free_arrays.len()
-            && self.remaining.get() == DEFAULT_HEAP_LIMIT
+            && self.remaining.get() == heap_limit
     }
 
     pub fn literals(&mut self, strings: impl IntoIterator<Item = Rc<str>>) -> usize {
@@ -99,7 +113,9 @@ impl<'a> Runtime<'a> {
 
     // Check the budget before copying, while the old destination is still live.
     fn allocate(&self, len: usize) -> Option<String> {
-        self.remaining.get().checked_sub(cost(len))?;
+        if len > self.longest() {
+            return None;
+        }
         let mut value = String::new();
         value.try_reserve_exact(len).ok()?;
         Some(value)
@@ -168,7 +184,7 @@ pub(super) extern "C" fn from_int(rt: &mut Runtime, n: usize) -> usize {
 }
 
 pub(super) extern "C" fn encode(rt: &mut Runtime, n: usize) -> usize {
-    number(rt, sugu::interp::encode(n as i32).into())
+    number(rt, crate::interp::encode(n as i32).into())
 }
 
 fn number(rt: &mut Runtime, value: String) -> usize {
@@ -234,12 +250,16 @@ pub(super) const INT: u32 = 0;
 pub(super) const TEXT: u32 = 1;
 pub(super) const BOOL: u32 = 2;
 pub(super) const FLOAT: u32 = 3;
+pub extern "C" fn site(rt: &mut Runtime, id: usize) {
+    rt.site = id;
+}
+
 /// Added to the kind for `printError`.
 pub(super) const ERROR: u32 = 4;
 
 /// A failed write uses the same cleanup path as a panic.
 pub(super) extern "C" fn print(rt: &mut Runtime, value: usize, kind: u32, last: usize) -> usize {
-    let World { out, err, .. } = &mut rt.world;
+    let World { out, err, .. } = rt.world.as_mut().expect("only CLI code can print");
     // What was printed before stands first, whoever reads both.
     let (to, ready) = match kind & ERROR {
         0 => (out, Ok(())),
@@ -247,7 +267,7 @@ pub(super) extern "C" fn print(rt: &mut Runtime, value: usize, kind: u32, last: 
     };
     let result = ready.and_then(|()| match kind & !ERROR {
         INT => write!(to, "{}", value as i32),
-        FLOAT => to.write_all(sugu::float::text(f64::from_bits(value as u64)).as_bytes()),
+        FLOAT => to.write_all(crate::float::text(f64::from_bits(value as u64)).as_bytes()),
         TEXT => to.write_all(rt.pool.get(value).as_bytes()),
         BOOL => to.write_all(if value == 0 { b"false" } else { b"true" }),
         _ => unreachable!(),

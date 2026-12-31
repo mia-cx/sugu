@@ -524,6 +524,10 @@ pub struct Function {
     pub exported: bool,
     /// File position of the name, shared by all operations in this function.
     pub origin: Span,
+    /// Whether this is made for one call of `json#decode`. The readers that it calls serve
+    /// every call in the module, so they have no place in the source and stand at line 0. A
+    /// panic in one of them is reported at the call that is running, which this one knows.
+    pub stands_for_readers: bool,
     /// Parameters occupy the first locals, in declaration order.
     pub param_modes: Vec<Mode>,
     pub locals: Vec<Local>,
@@ -591,7 +595,7 @@ pub enum Step {
     Field(usize),
     /// An alias in the matching arm of a borrowed value.
     Payload(usize),
-    /// An array index or the slot already found by `MapOp::Index`.
+    /// An array index or the map slot already found by a lookup or loop.
     Index(Operand, Offset),
 }
 
@@ -931,6 +935,33 @@ impl Function {
         stmts.iter().find_map(|stmt| match stmt {
             Stmt::Push { span, .. } | Stmt::Insert { span, .. } => Some(span.at(self.origin)),
             Stmt::Drop(id) if self.locals[*id].ty.owns_collection() => Some(self.origin),
+            // These build text, a scalar decode only for an error. Point at the source call
+            // because what the compiler adds is hidden from --no-alloc.
+            Stmt::Assign {
+                value:
+                    Rvalue::Call {
+                        callee: Callee::Fn(id),
+                        span,
+                        ..
+                    },
+                ..
+            } if ["0decode", "0fromCodePoint"]
+                .iter()
+                .any(|name| self.callees[*id].name.starts_with(name)) =>
+            {
+                Some(span.at(self.origin))
+            }
+            // Sorting a map makes a list of its entries, and gives nothing back.
+            Stmt::Call {
+                callee: Callee::Fn(id),
+                span,
+                ..
+            } if ["0sortKeys", "0sortValues"]
+                .iter()
+                .any(|name| self.callees[*id].name.starts_with(name)) =>
+            {
+                Some(span.at(self.origin))
+            }
             Stmt::Assign {
                 value: Rvalue::Text(op, span),
                 ..

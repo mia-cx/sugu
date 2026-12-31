@@ -5,6 +5,7 @@
 //! statement left out, so every report is an edit that the reader can try. Some change nothing anyone could see, which is why the result
 //! is a list to look at and never a verdict on the tests.
 
+use crate::gather::Gather;
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::rc::Rc;
@@ -122,7 +123,9 @@ pub fn find(path: &Path) -> Result<Outcome, Error> {
         faults.extend(possible(&module, &function, span, &pieces, &chars));
     }
     let place = |span: &Span| (span.line, span.col);
-    faults.sort_by(|a, b| (&a.module, place(&a.span)).cmp(&(&b.module, place(&b.span))));
+    crate::gather::sort_by(&mut faults, &|a, b| {
+        (&a.module, place(&a.span)).cmp(&(&b.module, place(&b.span)))
+    });
     let left_out = faults.len().saturating_sub(LIMIT);
     faults.truncate(LIMIT);
 
@@ -265,7 +268,10 @@ fn possible(
         if let Some(now) = instead(tok, after_operand) {
             plant(piece, piece, &now);
         }
-        if matches!(tok, Tok::If | Tok::While) {
+        in_values(piece, &mut plant);
+        // The name in `if let Some(x)` is needed in the block, so there is no fault to plant.
+        let named = code.get(at + 1).is_some_and(|(next, _)| **next == Tok::Let);
+        if matches!(tok, Tok::If | Tok::While) && !named {
             // No expression has braces, so the first one opens the block.
             let block = (at..code.len()).find(|at| *code[*at].0 == Tok::LBrace);
             let block = block.expect("a condition has a block");
@@ -290,6 +296,19 @@ fn possible(
         }
     }
     faults
+}
+
+/// Plants what fits in the values of a string.
+fn in_values(string: &Piece, plant: &mut dyn FnMut(&Piece, &Piece, &str)) {
+    let mut after_operand = false;
+    for piece in &string.inside {
+        let Some(tok) = &piece.tok else { continue };
+        if let Some(now) = instead(tok, after_operand) {
+            plant(piece, piece, &now);
+        }
+        in_values(piece, plant);
+        after_operand = lexer::ends_operand(tok);
+    }
 }
 
 /// Whether a statement ends between two neighbors, outside brackets.
@@ -344,6 +363,7 @@ fn instead(tok: &Tok, after_operand: bool) -> Option<String> {
         Tok::Break => "continue",
         Tok::Continue => "break",
         Tok::Str(text) if !text.is_empty() => "\"\"",
+        Tok::Holes(..) => "\"\"",
         Tok::Int(n) if *n >= i32::MAX as u32 => return Some((n - 1).to_string()),
         Tok::Int(n) => return Some((n + 1).to_string()),
         Tok::Float(bits) => {
@@ -380,7 +400,7 @@ impl<'a> Bench<'a> {
         Bench {
             program: Executable::link(parts.program),
             interfaces: parts.interfaces,
-            sources: sources.iter().map(chars).collect(),
+            sources: sources.iter().map(chars).gather(),
             tests,
         }
     }

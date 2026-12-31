@@ -46,6 +46,80 @@ impl Drop for Folder {
 }
 
 #[test]
+fn callers_can_use_every_signature_that_the_built_in_types_publish() {
+    let dir = Folder::new("built-ins", &[("program.sg", "")]);
+    let mut source = String::from("struct Row { field: Int }\nfn main() {}\n");
+    for owner in ["Array", "Map", "String", "Float"] {
+        let (status, full) = dir.answer(&["interface", owner]);
+        assert_eq!(status, Some(0), "{full}");
+        let (status, short) = dir.answer(&["interface", "--no-docs", owner]);
+        assert_eq!(status, Some(0), "{short}");
+        assert!(full.contains("/// "), "{full}");
+        assert_eq!(
+            full.lines()
+                .filter(|l| !l.starts_with("///"))
+                .collect::<Vec<_>>(),
+            short.lines().collect::<Vec<_>>()
+        );
+        assert!(short.starts_with(&format!("// {owner}\nfn ")), "{short}");
+        for line in short.lines().filter(|line| line.starts_with("fn ")) {
+            source.push_str(&forward_call(owner, line));
+        }
+    }
+    fs::write(dir.0.join("program.sg"), &source).unwrap();
+    assert_eq!(
+        dir.answer(&["check", "program.sg"]),
+        (Some(0), String::new()),
+        "{source}"
+    );
+}
+
+// Make a concrete wrapper with the published signature and forward its arguments
+// by name. Selectors are written at the call site and cannot be parameters.
+fn forward_call(owner: &str, line: &str) -> String {
+    let (element, selector) = match (owner, line.starts_with("fn sortBy(")) {
+        ("Array", true) => ("Row", ", by: .field"),
+        ("Map", true) => ("Int", ", by: .key"),
+        _ => ("Int", ""),
+    };
+    let concrete = line
+        .replace('T', element)
+        .replace('K', "String")
+        .replace('V', "Int")
+        .replace(" = false", "")
+        .replace(", by: .field", "")
+        .replace(", by: .key | .value", "");
+    let declaration = format!("struct Row {{ field: Int }}\n{concrete}\n");
+    let parsed = sugu::interface::Interface::parse("", &declaration).unwrap();
+    let export = &parsed.exports[0];
+    let name = &export.name;
+    let sig = &export.signature;
+    let args = sig
+        .params
+        .iter()
+        .zip(&sig.modes)
+        .map(|((key, _), mode)| format!("{key}: {}{key}", mode.prefix()))
+        .collect::<Vec<_>>();
+    let mut wrapper = format!("fn {owner}_{name}{sig} {{\n");
+    if line.contains(" = false") {
+        let short = args[..args.len() - 1].join(", ");
+        wrapper.push_str(&format!("{owner}#{name}({short}{selector})\n"));
+    }
+    let selector = selector.replace(".key", ".value");
+    let give = if sig.ret.is_some() { "return " } else { "" };
+    wrapper + &format!("{give}{owner}#{name}({}{selector})\n}}\n", args.join(", "))
+}
+
+#[test]
+fn a_local_path_takes_precedence_over_a_built_in_type() {
+    let dir = Folder::new("local", &[("Array", "export fn own() {}")]);
+    assert_eq!(
+        dir.answer(&["interface", "Array"]),
+        (Some(0), "// Array\nfn own()\n".into())
+    );
+}
+
+#[test]
 fn every_module_passes_its_tests_and_ships() {
     let std = Path::new(env!("CARGO_MANIFEST_DIR")).join("std");
     let dir = Folder::new("own", &[("a.sg", "")]);
@@ -64,6 +138,152 @@ fn every_module_passes_its_tests_and_ships() {
             "{name}: {shipped}"
         );
     }
+}
+
+/// All decoders in a module share their readers, which can't tell whose turn it is.
+#[test]
+fn running_out_of_memory_names_the_decoder_that_runs() {
+    let fields: String = (0..16).map(|i| format!("f{i}: Option<String>\n")).collect();
+    // Small as text, and large as rows.
+    let source = format!(
+        r#"
+import std::json
+struct Row {{
+    {fields}
+}}
+fn number(text: String) -> Result<Int, json::Error> {{ return json#decode(text) }}
+fn some(text: String) -> Result<Array<Row>, json::Error> {{ return json#decode(text) }}
+fn more(text: String) -> Result<Array<Row>, json::Error> {{ return json#decode(text) }}
+fn size(rows: Result<Array<Row>, json::Error>) -> Int {{
+    match move rows {{
+        Ok(all) => return Array#len(&all)
+        Err(e) => return e.at
+    }}
+}}
+fn main(args: Array<String>) {{
+    let parts: Array<String> = []
+    for i in 0..100000 {{ Array#push(&mut parts, "{{}}") }}
+    let text = "[" + String#join(&parts, ",") + "]"
+    print(size(some("[]")), size(more("[{{}}]")), size(some("x")))
+    if Array#len(&args) == 0 {{ print(size(some(text))) }} else {{ print(size(more(text))) }}
+}}
+"#
+    );
+    let dir = Folder::new("places", &[("a.sg", &source)]);
+    let place = |name: &str| {
+        let (line, text) = source
+            .lines()
+            .enumerate()
+            .find(|(_, line)| line.starts_with(&format!("fn {name}(")))
+            .unwrap();
+        format!("{}:{}", line + 1, text.find("json#decode").unwrap() + 1)
+    };
+    let stops = |output: Output, name: &str| {
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.stdout, b"0 1 0\n", "{text}");
+        let mut lines = text.lines();
+        assert_eq!(lines.next(), Some("panic: out of memory"));
+        let expected = format!("a.sg:{}", place(name));
+        assert!(lines.next().unwrap().ends_with(&expected), "{text}");
+    };
+    let native = cfg!(target_os = "linux") && {
+        let built = dir.sugu(&["build", "a.sg", "-o", "a"]);
+        assert!(built.status.success(), "{built:?}");
+        true
+    };
+    for (name, given) in [("some", &[][..]), ("more", &["x"])] {
+        for lane in ["run", "--interpret"] {
+            let command = if lane == "run" {
+                &["run"][..]
+            } else {
+                &["run", lane]
+            };
+            let limit = ["--memory", "24", "a.sg"];
+            stops(dir.sugu(&[command, &limit, given].concat()), name);
+        }
+        if native {
+            let script = format!("ulimit -v 24000 && exec ./a {}", given.join(" "));
+            let mut shell = Command::new("sh");
+            let output = shell.current_dir(&dir.0).args(["-c", &script]).output();
+            stops(output.unwrap(), name);
+        }
+    }
+}
+
+#[cfg(generator)]
+#[test]
+fn wide_json_rows_run_as_machine_code() {
+    let fields: String = (0..40).map(|i| format!("f{i}: Option<String>\n")).collect();
+    let source = format!(
+        r#"
+import std::json
+struct Row {{
+    {fields}
+}}
+struct Box {{
+    row: Row
+}}
+fn main() -> Result<Nothing, String> {{
+    let text = "[{{\"row\":{{\"f0\":\"old\"}},\"row\":{{\"f39\":\"end\"}}}}]"
+    let rows: Array<Box> = try json#decode(text) else e => Err(e.reason)
+    if let Some(first) = rows[0].row.f0 {{
+        print(first)
+    }}
+    if let Some(last) = rows[0].row.f39 {{
+        print(last)
+    }}
+    return Ok()
+}}
+"#
+    );
+    let dir = Folder::new("wide", &[("wide.sg", &source)]);
+    assert_eq!(
+        dir.answer(&["direct", "wide.sg"]),
+        (Some(0), "end\n".into())
+    );
+}
+
+#[test]
+fn scalar_json_decoding_needs_an_allocator_at_the_call() {
+    let source = "import std::json\nfn read(s: String) -> Result<Int, json::Error> {\n    return json#decode(s)\n}\nfn main() {}\n";
+    let dir = Folder::new("decode-alloc", &[("a.sg", source)]);
+    let (status, message) = dir.answer(&["check", "--no-alloc", "a.sg"]);
+    assert_eq!(status, Some(1));
+    assert!(
+        message
+            .lines()
+            .any(|line| line.starts_with("a.sg:3:12:") && line.contains("requires an allocator")),
+        "{message}"
+    );
+}
+
+#[test]
+fn json_collections_hold_a_full_size_struct() {
+    let fields: String = (0..512).map(|i| format!("f{i}: Float\n")).collect();
+    let row = (0..512)
+        .map(|i| format!(r#"\"f{i}\":{i}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    let source = format!(
+        r#"
+import std::json
+struct Row {{
+    {fields}
+}}
+fn main() -> Result<Nothing, String> {{
+    let empty: Array<Row> = try json#decode("[]") else e => Err(e.reason)
+    let rows: Array<Row> = try json#decode("[{{{row}}}]") else e => Err(e.reason)
+    let byName: Map<String, Row> = try json#decode("{{\"x\":{{{row}}}}}") else e => Err(e.reason)
+    print(Array#len(&empty), rows[0].f511, byName["x"].f1)
+    return Ok()
+}}
+"#
+    );
+    let dir = Folder::new("full", &[("full.sg", &source)]);
+    assert_eq!(
+        dir.answer(&["--interpret", "full.sg"]),
+        (Some(0), "0 511.0 1.0\n".into())
+    );
 }
 
 #[cfg(generator)]
@@ -213,12 +433,22 @@ fn an_embedded_script_uses_it_and_a_panic_names_its_module() {
     let error = runtime
         .call(&script, "g", &[sugu::Value::Int(i32::MIN)])
         .unwrap_err();
-    assert!(
-        error
-            .to_string()
-            .starts_with("panic: integer overflow at std::math:"),
-        "{error}"
-    );
+    // The error must point past the tests omitted from the embedded source.
+    let sugu::CallError::Panic {
+        message,
+        module,
+        span,
+    } = error
+    else {
+        panic!("{error}");
+    };
+    assert_eq!(message, "integer overflow");
+    assert_eq!(module, "std::math");
+    let line = include_str!("../std/math.sg")
+        .lines()
+        .nth(span.line as usize - 1)
+        .unwrap();
+    assert_eq!(&line[span.col as usize - 1..], "-n");
 }
 
 #[test]

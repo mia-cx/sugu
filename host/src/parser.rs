@@ -1,16 +1,13 @@
 //! Recursive-descent parser. Stops at the first syntax error.
 
 use crate::ast::{
-    Arg, Arm, BinOp, Callee, Expr, ExprKind, File, FnDecl, Import, Instead, Over, Param, Stmt,
-    TypeDecl, TypeName,
+    Arg, Arm, BinOp, Callee, Expr, ExprKind, File, FnDecl, Holes, Import, Instead, Jump, Over,
+    Param, Stmt, TypeDecl, TypeName,
 };
 use crate::diag::{Code, Diagnostic, Span};
+use crate::gather::Gather;
 use crate::ir::Mode;
-use crate::lexer::{EXPORT, MAX_LITERAL_MAGNITUDE, Tok, Token};
-
-/// Deepest nesting of blocks and expressions; keeps the recursive passes off
-/// the end of the host stack.
-const MAX_NESTING: u32 = 200;
+use crate::lexer::{EXPORT, MAX_LITERAL_MAGNITUDE, MAX_NESTING, Tok, Token};
 
 /// Boxed, because every nested expression keeps room for one on the stack.
 type PResult<T> = Result<T, Box<Diagnostic>>;
@@ -35,6 +32,7 @@ struct Parser {
     tokens: Vec<Token>,
     pos: usize,
     depth: u32,
+    in_while_condition: bool,
     /// Complete before the first function, so every later name can be checked
     /// against it.
     imports: Vec<Import>,
@@ -50,12 +48,13 @@ impl Parser {
                 (Tok::Enum, Tok::Ident(name)) => Some(name.clone()),
                 _ => None,
             })
-            .collect();
+            .gather();
         Parser {
             enums,
             tokens,
             pos: 0,
             depth: 0,
+            in_while_condition: false,
             imports: Vec::new(),
         }
     }
@@ -66,7 +65,7 @@ impl Parser {
         let mut tests = Vec::new();
         loop {
             self.skip_newlines();
-            let docs = self.docs()?;
+            let docs = self.docs(false)?;
             if *self.peek() == Tok::Eof {
                 return Ok(File {
                     imports: self.imports,
@@ -121,6 +120,11 @@ impl Parser {
                 {
                     tests.push(self.test()?);
                     self.end_of("test")?;
+                }
+                Tok::Ident(word) if word == "test" && matches!(self.peek_at(1), Tok::Holes(..)) => {
+                    self.bump();
+                    let message = "the name of a test is fixed, so it can't hold a value";
+                    return Err(self.error(Code::UnexpectedToken, message));
                 }
                 _ if export.is_some() => {
                     return Err(
@@ -177,6 +181,7 @@ impl Parser {
         }
         let mut members = Vec::new();
         while has_body && !self.eat(&Tok::RBrace) {
+            let docs = self.docs(true)?;
             let (name, span) = self.ident(if is_enum {
                 "a case name"
             } else {
@@ -193,7 +198,12 @@ impl Parser {
             } else {
                 None
             };
-            members.push(crate::ast::Member { name, span, ty });
+            members.push(crate::ast::Member {
+                name,
+                span,
+                docs,
+                ty,
+            });
             if !self.eat(&Tok::Newline) && *self.peek() != Tok::RBrace {
                 return Err(self.unexpected("a newline or `}` after a field or case"));
             }
@@ -219,7 +229,7 @@ impl Parser {
     }
 
     /// Reads the `///` lines above a declaration.
-    fn docs(&mut self) -> PResult<Option<String>> {
+    fn docs(&mut self, member: bool) -> PResult<Option<String>> {
         let start = self.span();
         let mut lines = Vec::new();
         while let Tok::Doc(line) = self.peek() {
@@ -230,10 +240,13 @@ impl Parser {
             return Ok(None);
         }
         // Text the lexer rejected gets its own, more useful message.
-        if !matches!(
-            self.peek(),
-            Tok::Fn | Tok::Move | Tok::Struct | Tok::Enum | Tok::Export | Tok::Invalid(_)
-        ) {
+        let follows = match self.peek() {
+            Tok::Invalid(_) => true,
+            Tok::Ident(_) => member,
+            Tok::Fn | Tok::Move | Tok::Struct | Tok::Enum | Tok::Export => !member,
+            _ => false,
+        };
+        if !follows {
             let message = "`///` documents the declaration below it, and there is none; use `//` for other comments";
             return Err(error_at(Code::StrayDocs, start, message));
         }
@@ -463,124 +476,162 @@ impl Parser {
         Ok(stmts)
     }
 
+    /// Blocks nest through here, so each statement has a function of its own.
     fn stmt(&mut self) -> PResult<Stmt> {
         match self.peek() {
-            Tok::Let => {
-                self.bump();
-                let (name, span) = self.ident("a variable name")?;
-                let ty = if self.eat(&Tok::Colon) {
-                    Some(self.type_name()?)
-                } else {
-                    None
-                };
-                self.expect(Tok::Assign, "`=`")?;
-                let value = self.expr()?;
-                Ok(Stmt::Let {
-                    name,
-                    span,
-                    ty,
-                    value,
-                })
-            }
+            Tok::Let => self.let_stmt(),
             Tok::If => self.if_stmt(),
             Tok::Match => self.match_stmt(),
             Tok::Ident(_) if self.names_block("provide") => self.provide_stmt(),
-            Tok::While => {
-                self.bump();
-                let cond = self.expr()?;
-                let body = self.block()?;
-                Ok(Stmt::While { cond, body })
-            }
-            Tok::For => {
-                self.bump();
-                let (name, span) = self.ident("a variable name")?;
-                self.expect(Tok::In, "`in`")?;
-                let mode = self.mode();
-                let value = self.expr()?;
-                let over = if mode == Mode::Value {
-                    let or = "`..`, as in `0..10`, or `&` before an array, as in `for x in &xs`";
-                    self.expect(Tok::DotDot, or)?;
-                    Over::Range(value, self.expr()?)
-                } else {
-                    Over::Array(Arg {
-                        name: None,
-                        value,
-                        mode,
-                    })
-                };
-                Ok(Stmt::For {
-                    name,
-                    span,
-                    over,
-                    body: self.block()?,
-                })
-            }
-            Tok::Break | Tok::Continue => {
-                let span = self.span();
-                let leaves = *self.peek() == Tok::Break;
-                self.bump();
-                Ok(if leaves {
-                    Stmt::Break(span)
-                } else {
-                    Stmt::Continue(span)
-                })
-            }
-            Tok::Return => {
-                let span = self.span();
-                self.bump();
-                let value = match self.peek() {
-                    Tok::Newline | Tok::RBrace | Tok::Eof => None,
-                    _ => Some(self.expr()?),
-                };
-                Ok(Stmt::Return { span, value })
-            }
+            Tok::While => self.while_stmt(),
+            Tok::For => self.for_stmt(),
+            Tok::Break | Tok::Continue => Ok(Stmt::Jump(self.jump())),
+            Tok::Return => self.return_stmt(),
             Tok::Else => Err(self.error(
                 Code::MisplacedElse,
                 "`else` must be on the same line as the `}` that closes the `if` block, or as the `try` before it",
             )),
-            _ => {
-                let start = self.pos;
-                let target = self.expr()?;
-                let update = match *self.peek() {
-                    Tok::Assign => None,
-                    Tok::Update(op) => Some((op, self.span())),
-                    _ => return Ok(Stmt::Expr(target)),
-                };
-                self.bump();
-                // Parentheses disappear from the expression tree.
-                let first = &self.tokens[start];
-                let mut base = &target;
-                while let ExprKind::Field(inner, _) | ExprKind::Index(inner, _) = &base.kind {
-                    base = inner;
-                }
-                if !matches!(first.tok, Tok::Ident(_)) || !matches!(base.kind, ExprKind::Var(..)) {
-                    return Err(error_at(
-                        Code::UnexpectedToken,
-                        first.span,
-                        "assign to a variable or one of its fields, as in `line.to.x = 2`",
-                    ));
-                }
-                Ok(Stmt::Assign {
-                    target: Box::new(target),
-                    update,
-                    value: self.expr()?,
-                })
-            }
+            _ => self.assign_or_call(),
         }
     }
 
-    fn match_stmt(&mut self) -> PResult<Stmt> {
+    fn let_stmt(&mut self) -> PResult<Stmt> {
         self.bump();
+        let (name, span) = self.ident("a variable name")?;
+        let ty = if self.eat(&Tok::Colon) {
+            Some(self.type_name()?)
+        } else {
+            None
+        };
+        self.expect(Tok::Assign, "`=`")?;
+        let value = self.expr()?;
+        Ok(Stmt::Let {
+            name,
+            span,
+            ty,
+            value,
+        })
+    }
+
+    fn while_stmt(&mut self) -> PResult<Stmt> {
+        self.bump();
+        self.in_while_condition = true;
+        let cond = self.expr()?;
+        self.in_while_condition = false;
+        let body = self.block()?;
+        Ok(Stmt::While { cond, body })
+    }
+
+    fn for_stmt(&mut self) -> PResult<Stmt> {
+        self.bump();
+        let (name, span) = self.ident("a variable name")?;
+        let second = if self.eat(&Tok::Comma) {
+            Some(self.ident("a name for the map value")?)
+        } else {
+            None
+        };
+        self.expect(Tok::In, "`in`")?;
+        let mode = self.mode();
+        if second.is_some() && mode != Mode::Read {
+            let code = if mode == Mode::Mut {
+                Code::ReadOnly
+            } else {
+                Code::InvalidBorrow
+            };
+            return Err(self.error(code, "use `for key, value in &map` to read entries"));
+        }
+        let value = self.expr()?;
+        let over = if mode == Mode::Value {
+            let or = "`..`, as in `0..10`, or `&` before an array, as in `for x in &xs`";
+            self.expect(Tok::DotDot, or)?;
+            Over::Range(value, self.expr()?)
+        } else {
+            let collection = Arg {
+                name: None,
+                value,
+                mode,
+            };
+            Over::Each(collection, second)
+        };
+        Ok(Stmt::For {
+            name,
+            span,
+            over,
+            body: self.block()?,
+        })
+    }
+
+    fn return_stmt(&mut self) -> PResult<Stmt> {
+        let span = self.span();
+        self.bump();
+        let value = match self.peek() {
+            Tok::Newline | Tok::RBrace | Tok::Eof => None,
+            _ => Some(self.expr()?),
+        };
+        Ok(Stmt::Return { span, value })
+    }
+
+    /// A statement that starts with an expression.
+    fn assign_or_call(&mut self) -> PResult<Stmt> {
+        let start = self.pos;
+        let target = self.expr()?;
+        let update = match *self.peek() {
+            Tok::Assign => None,
+            Tok::Update(op) => Some((op, self.span())),
+            _ => return Ok(Stmt::Expr(target)),
+        };
+        self.bump();
+        // Parentheses disappear from the expression tree.
+        let first = &self.tokens[start];
+        let mut base = &target;
+        while let ExprKind::Field(inner, _) | ExprKind::Index(inner, _) = &base.kind {
+            base = inner;
+        }
+        if !matches!(first.tok, Tok::Ident(_)) || !matches!(base.kind, ExprKind::Var(..)) {
+            return Err(error_at(
+                Code::UnexpectedToken,
+                first.span,
+                "assign to a variable or one of its fields, as in `line.to.x = 2`",
+            ));
+        }
+        Ok(Stmt::Assign {
+            target: Box::new(target),
+            update,
+            value: self.expr()?,
+        })
+    }
+
+    /// What a `match` or `if let` looks at.
+    fn matched(&mut self) -> PResult<Arg> {
         let mode = if self.eat(&Tok::Amp) {
             Mode::Read
         } else {
             Mode::Value
         };
-        let input = Arg {
+        Ok(Arg {
             mode,
             name: None,
             value: self.expr()?,
-        };
+        })
+    }
+
+    /// The name for what is in a case, up to the closing parenthesis.
+    fn payload(&mut self) -> PResult<(String, Span)> {
+        let (name, span) = self.ident("a payload name")?;
+        if name == "_" {
+            return Err(error_at(
+                Code::UnexpectedToken,
+                span,
+                "give the payload a name instead of `_`",
+            ));
+        }
+        self.expect(Tok::RParen, "`)`")?;
+        Ok((name, span))
+    }
+
+    fn match_stmt(&mut self) -> PResult<Stmt> {
+        self.bump();
+        let input = self.matched()?;
         self.expect(Tok::LBrace, "`{`")?;
         self.enter()?;
         let mut arms = Vec::new();
@@ -595,16 +646,7 @@ impl Parser {
             };
             self.bump();
             let binding = if self.eat(&Tok::LParen) {
-                let (name, span) = self.ident("a payload name")?;
-                if name == "_" {
-                    return Err(error_at(
-                        Code::UnexpectedToken,
-                        span,
-                        "give the payload a name instead of `_`",
-                    ));
-                }
-                self.expect(Tok::RParen, "`)`")?;
-                Some((name, span))
+                Some(self.payload()?)
             } else {
                 None
             };
@@ -630,10 +672,57 @@ impl Parser {
     }
 
     fn if_stmt(&mut self) -> PResult<Stmt> {
+        let start = self.span();
         self.bump();
+        if self.eat(&Tok::Let) {
+            return self.if_let(start);
+        }
         let cond = self.expr()?;
         let then_body = self.block()?;
-        let else_body = if !self.eat(&Tok::Else) {
+        let else_body = self.else_body()?;
+        Ok(Stmt::If {
+            cond,
+            then_body,
+            else_body,
+        })
+    }
+
+    /// `if let Some(x) = y { ... }` is a `match` whose `None` arm is the `else`.
+    fn if_let(&mut self, start: Span) -> PResult<Stmt> {
+        let span = self.span();
+        if !matches!(self.peek(), Tok::Ident(name) if name == "Some") {
+            return Err(error_at(
+                Code::UnexpectedToken,
+                span,
+                "`if let` looks for the value of an option, as in `if let Some(x) = y`. For a result, use `match`, or `try` with `else`",
+            ));
+        }
+        self.bump();
+        self.expect(Tok::LParen, "`(` and a name for the value")?;
+        let binding = Some(self.payload()?);
+        self.expect(Tok::Assign, "`=`")?;
+        let input = self.matched()?;
+        let some = Arm {
+            name: "Some".into(),
+            span,
+            binding,
+            body: self.block()?,
+        };
+        let none = Arm {
+            name: "None".into(),
+            span: start,
+            binding: None,
+            body: self.else_body()?,
+        };
+        Ok(Stmt::Match {
+            input,
+            arms: vec![some, none],
+        })
+    }
+
+    /// The statements after `else`, or none without it.
+    fn else_body(&mut self) -> PResult<Vec<Stmt>> {
+        Ok(if !self.eat(&Tok::Else) {
             Vec::new()
         } else if *self.peek() == Tok::If {
             // Each `else if` nests one level deeper in the tree.
@@ -643,11 +732,6 @@ impl Parser {
             vec![nested]
         } else {
             self.block()?
-        };
-        Ok(Stmt::If {
-            cond,
-            then_body,
-            else_body,
         })
     }
 
@@ -682,7 +766,18 @@ impl Parser {
         self.node(expr.kind, expr.span)
     }
 
-    /// What a function returns if its `try` fails.
+    fn jump(&mut self) -> Jump {
+        let span = self.span();
+        let jump = match self.peek() {
+            Tok::Break => Jump::Break(span),
+            Tok::Continue => Jump::Continue(span),
+            _ => unreachable!(),
+        };
+        self.bump();
+        jump
+    }
+
+    /// What to do if a `try` fails.
     fn instead(&mut self) -> PResult<Instead> {
         self.bump();
         let reason = match (self.peek().clone(), self.peek_at(1)) {
@@ -694,6 +789,21 @@ impl Parser {
             }
             _ => None,
         };
+        if matches!(self.peek(), Tok::Break | Tok::Continue) {
+            if self.in_while_condition {
+                return Err(self.error(
+                    Code::MisplacedElse,
+                    "a `while` condition cannot jump. Take the value in the loop body and use `break` or `continue` there",
+                ));
+            }
+            if reason.is_some() {
+                return Err(self.error(
+                    Code::MisplacedElse,
+                    "write `else break` or `else continue` without an error name. Use `match` to handle the error",
+                ));
+            }
+            return Ok(Instead::Jump(self.jump()));
+        }
         let at = self.span();
         let value = self.expr()?;
         let fails = match &value.kind {
@@ -702,7 +812,7 @@ impl Parser {
             _ => false,
         };
         if fails {
-            return Ok(Instead { reason, value });
+            return Ok(Instead::Return { reason, value });
         }
         Err(error_at(
             Code::MisplacedElse,
@@ -794,48 +904,43 @@ impl Parser {
         self.node(ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)), span)
     }
 
+    /// Every nested expression comes through here, so each prefix has a function of its own.
     fn unary(&mut self) -> PResult<Expr> {
-        if *self.peek() == Tok::Try {
-            let span = self.span();
-            self.bump();
-            self.enter()?;
-            let operand = self.unary()?;
-            self.depth -= 1;
-            return self.node(ExprKind::Try(Box::new(operand), None), span);
+        match self.peek() {
+            Tok::Try => self.tried(),
+            Tok::Move => self.moved(),
+            Tok::Minus => self.negative(),
+            _ => self.postfix(),
         }
-        if *self.peek() == Tok::Move {
-            let at = self.span();
-            self.bump();
-            let (name, _) = self.ident("the variable to move")?;
-            if matches!(
-                self.peek(),
-                Tok::Dot | Tok::LParen | Tok::LBracket | Tok::Hash | Tok::ColonColon
-            ) {
-                return Err(error_at(
-                    Code::InvalidMove,
-                    at,
-                    "move a whole variable, as in `move tile`",
-                ));
-            }
-            return self.node(ExprKind::Move(name), at);
+    }
+
+    fn tried(&mut self) -> PResult<Expr> {
+        let span = self.span();
+        self.bump();
+        self.enter()?;
+        let operand = self.unary()?;
+        self.depth -= 1;
+        self.node(ExprKind::Try(Box::new(operand), None), span)
+    }
+
+    fn moved(&mut self) -> PResult<Expr> {
+        let at = self.span();
+        self.bump();
+        let (name, _) = self.ident("the variable to move")?;
+        if matches!(
+            self.peek(),
+            Tok::Dot | Tok::LParen | Tok::LBracket | Tok::Hash | Tok::ColonColon
+        ) {
+            return Err(error_at(
+                Code::InvalidMove,
+                at,
+                "move a whole variable, as in `move tile`",
+            ));
         }
-        if *self.peek() != Tok::Minus {
-            let mut expr = self.primary()?;
-            loop {
-                let at = self.span();
-                if self.eat(&Tok::Dot) {
-                    let (name, span) = self.ident("a field name")?;
-                    expr = self.node(ExprKind::Field(Box::new(expr), name), span)?;
-                } else if self.eat(&Tok::LBracket) {
-                    let index = self.expr()?;
-                    self.expect(Tok::RBracket, "`]`")?;
-                    expr = self.node(ExprKind::Index(Box::new(expr), Box::new(index)), at)?;
-                } else {
-                    break;
-                }
-            }
-            return Ok(expr);
-        }
+        self.node(ExprKind::Move(name), at)
+    }
+
+    fn negative(&mut self) -> PResult<Expr> {
         let span = self.span();
         self.bump();
         // A minus applied to a literal is part of the literal, so the most
@@ -855,6 +960,50 @@ impl Parser {
         let operand = self.unary()?;
         self.depth -= 1;
         self.node(ExprKind::Neg(Box::new(operand)), span)
+    }
+
+    /// A value and the fields and elements taken from it.
+    fn postfix(&mut self) -> PResult<Expr> {
+        let mut expr = self.primary()?;
+        loop {
+            let at = self.span();
+            if self.eat(&Tok::Dot) {
+                let (name, span) = self.ident("a field name")?;
+                expr = self.node(ExprKind::Field(Box::new(expr), name), span)?;
+            } else if self.eat(&Tok::LBracket) {
+                let index = self.expr()?;
+                self.expect(Tok::RBracket, "`]`")?;
+                expr = self.node(ExprKind::Index(Box::new(expr), Box::new(index)), at)?;
+            } else {
+                return Ok(expr);
+            }
+        }
+    }
+
+    /// A string with values in it. The tokens of each value stand apart, up to its `)`.
+    #[inline(never)]
+    fn holes(&mut self, holes: Holes<Vec<Token>>) -> PResult<Expr> {
+        let span = self.span();
+        self.bump();
+        self.enter()?;
+        let mut values = Vec::new();
+        for (before, tokens) in holes.values {
+            let outer = std::mem::replace(&mut self.tokens, tokens);
+            let pos = std::mem::take(&mut self.pos);
+            if *self.peek() == Tok::Eof {
+                let message = "put a value between `\\(` and `)`";
+                return Err(self.error(Code::UnexpectedToken, message));
+            }
+            values.push((before, self.expr()?));
+            if *self.peek() != Tok::Eof {
+                return Err(self.unexpected("`)` after the value in this string"));
+            }
+            self.tokens = outer;
+            self.pos = pos;
+        }
+        self.depth -= 1;
+        let last = holes.last;
+        self.node(ExprKind::Holes(Box::new(Holes { values, last })), span)
     }
 
     fn primary(&mut self) -> PResult<Expr> {
@@ -880,6 +1029,7 @@ impl Parser {
             Tok::False => ExprKind::Bool(false),
             Tok::None => ExprKind::None,
             Tok::Str(text) => ExprKind::Str(text),
+            Tok::Holes(holes) => return self.holes(*holes),
             Tok::Ident(_)
                 if matches!(self.peek_at(1), Tok::LParen | Tok::Hash | Tok::ColonColon) =>
             {
@@ -969,6 +1119,16 @@ impl Parser {
     fn call(&mut self) -> PResult<Expr> {
         let span = self.span();
         let callee = Box::new(self.callee()?);
+        if self.peek() == &Tok::Lt
+            && callee.name == "decode"
+            && let Some((alias, _)) = &callee.qualifier
+            && self
+                .imports
+                .iter()
+                .any(|import| import.name == *alias && import.path == ["std", "json"])
+        {
+            return Err(self.error(Code::TypeMismatch, crate::diag::JSON_TARGET));
+        }
         self.expect(Tok::LParen, "`(`")?;
         let mut args: Vec<Arg> = Vec::new();
         while *self.peek() != Tok::RParen {
@@ -1096,16 +1256,25 @@ impl Parser {
             ExprKind::Case { value, .. } => value
                 .as_ref()
                 .map_or((0, false), |v| (v.height + 1, v.may_write)),
-            ExprKind::Try(operand, instead) => {
-                let instead = instead.as_ref().map(|instead| &instead.value);
-                (
-                    operand.height.max(instead.map_or(0, |v| v.height)) + 1,
-                    operand.may_write || instead.is_some_and(|v| v.may_write),
-                )
-            }
+            ExprKind::Try(operand, instead) => match instead.as_deref() {
+                Some(Instead::Return { value, .. }) => (
+                    operand.height.max(value.height) + 1,
+                    operand.may_write || value.may_write,
+                ),
+                _ => (operand.height + 1, operand.may_write),
+            },
             ExprKind::Field(operand, _) | ExprKind::Neg(operand) | ExprKind::Not(operand) => {
                 (operand.height + 1, operand.may_write)
             }
+            ExprKind::Holes(holes) => (
+                holes
+                    .values
+                    .iter()
+                    .map(|(_, v)| v.height + 1)
+                    .max()
+                    .unwrap_or(0),
+                holes.values.iter().any(|(_, v)| v.may_write),
+            ),
             ExprKind::Array(values) => (
                 values.iter().map(|v| v.height + 1).max().unwrap_or(0),
                 values.iter().any(|v| v.may_write),
@@ -1181,6 +1350,7 @@ impl Parser {
             Tok::Int(n) => format!("`{n}`"),
             Tok::Float(bits) => format!("`{}`", crate::float::text(f64::from_bits(*bits))),
             Tok::Str(_) => "a string literal".into(),
+            Tok::Holes(..) => "a string with a value in it".into(),
             Tok::Doc(_) => "a `///` comment".into(),
             Tok::Newline => "the end of the line".into(),
             Tok::Eof => "the end of the file".into(),
@@ -1273,6 +1443,7 @@ fn keyword_or_symbol(tok: &Tok) -> &'static str {
         | Tok::Int(_)
         | Tok::Float(_)
         | Tok::Str(_)
+        | Tok::Holes(..)
         | Tok::Doc(_)
         | Tok::Newline
         | Tok::Eof

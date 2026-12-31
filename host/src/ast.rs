@@ -38,6 +38,7 @@ pub struct TypeDecl {
 pub struct Member {
     pub name: String,
     pub span: Span,
+    pub docs: Option<String>,
     /// Only an enum case can omit the type.
     pub ty: Option<TypeName>,
 }
@@ -136,10 +137,7 @@ pub enum Stmt {
         services: Vec<((String, Span), Arg)>,
         body: Vec<Stmt>,
     },
-    /// Leaves the innermost loop.
-    Break(Span),
-    /// Goes on with the next round of the innermost loop.
-    Continue(Span),
+    Jump(Jump),
     Return {
         span: Span,
         value: Option<Expr>,
@@ -174,18 +172,36 @@ impl Expr {
     }
 }
 
-/// `else reason => Err(…)` after a `try`: what the function returns if it fails.
-pub struct Instead {
-    pub reason: Option<(String, Span)>,
-    pub value: Expr,
+/// A loop jump, on its own or after `try … else`.
+#[derive(Clone, Copy)]
+pub enum Jump {
+    Break(Span),
+    Continue(Span),
+}
+
+/// What to do if a `try` fails.
+pub enum Instead {
+    Return {
+        reason: Option<(String, Span)>,
+        value: Expr,
+    },
+    Jump(Jump),
 }
 
 /// What a `for` loop runs over.
 pub enum Over {
     /// `from..to`, without `to` itself.
     Range(Expr, Expr),
-    /// The elements of a borrowed array.
-    Array(Arg),
+    /// A borrowed array or map, with an optional name for each map value.
+    Each(Arg, Option<(String, Span)>),
+}
+
+/// A string with values in it, as in `"\(n) files"`: the text before each value, the value,
+/// and the text after the last one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Holes<T> {
+    pub values: Vec<(String, T)>,
+    pub last: String,
 }
 
 pub enum ExprKind {
@@ -195,6 +211,8 @@ pub enum ExprKind {
     Bool(bool),
     None,
     Str(String),
+    /// Boxed, because a larger `Expr` overflows a 2 MiB host stack.
+    Holes(Box<Holes<Expr>>),
     Var(String, usize),
     Move(String),
     Array(Vec<Expr>),

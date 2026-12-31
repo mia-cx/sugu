@@ -11,6 +11,7 @@ on:
       - .github/workflows/web*.yml
       - .node-version
       - apps/web/**
+      - docs/for-agents.md
       - host/**
       - Cargo.*
       - package.json

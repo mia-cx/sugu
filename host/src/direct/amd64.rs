@@ -3,15 +3,24 @@ use super::{BinOp, Branch, Code};
 
 pub(super) const A: u8 = 0;
 pub(super) const B: u8 = 10;
+pub(super) const FUEL: u8 = 15;
 pub(super) const SP: u8 = 4;
 pub(super) const FP: u8 = 5;
 pub(super) const ARGS: &[u8] = &[7, 6, 2, 1, 8, 9];
 
 impl Code {
-    pub fn enter(&mut self, frame: u32) {
+    pub fn enter(&mut self) {
         self.bytes.extend([0x55, 0x48, 0x89, 0xe5]); // push rbp, mov rbp,rsp
-        self.bytes.extend([0x48, 0x81, 0xec]);
-        self.bytes.extend(frame.to_le_bytes());
+    }
+
+    pub fn grow_page(&mut self) {
+        self.grow(super::PAGE as u32);
+        self.bytes.extend([0x48, 0x83, 0x0c, 0x24, 0]); // or qword [rsp],0
+    }
+
+    pub fn grow(&mut self, bytes: u32) {
+        self.bytes.extend([0x48, 0x81, 0xec]); // sub rsp,bytes
+        self.bytes.extend(bytes.to_le_bytes());
     }
 
     pub fn leave(&mut self) {
@@ -117,6 +126,11 @@ impl Code {
         self.bytes.extend([0x44, 0x01, 0xd0]); // add eax,r10d
     }
 
+    pub fn charge(&mut self) -> usize {
+        self.bytes.extend([0x49, 0x83, 0xef, 0x01]); // sub r15,1
+        self.branch(Branch::Borrow)
+    }
+
     pub fn subtract(&mut self) {
         self.bytes.extend([0x44, 0x29, 0xd0]); // sub eax,r10d
     }
@@ -170,6 +184,7 @@ impl Code {
         match when {
             Branch::Call => self.bytes.push(0xe8),
             Branch::Always => self.bytes.push(0xe9),
+            Branch::Borrow => self.bytes.extend([0x0f, 0x82]), // jb
             Branch::NoOverflow => self.bytes.extend([0x0f, 0x81]),
             Branch::Equal => self.bytes.extend([0x0f, 0x84]),
             Branch::NotEqual => self.bytes.extend([0x0f, 0x85]),

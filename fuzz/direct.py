@@ -31,7 +31,7 @@ REPO = Path(__file__).resolve().parent.parent
 # Large ones make an overflow likely at any plus sign.
 NUMBERS = [0, 1, -1, 7, 2**31 - 1, -(2**31) + 1, "(-2147483647 - 1)"]
 # A function with very many variables is the only thing that it may refuse.
-TOO_LARGE = (1, b"", b"sugu: error: direct generator stack frame exceeds 4080 bytes\n")
+TOO_LARGE = (1, b"", b"sugu: error: direct generator stack frame exceeds 32752 bytes\n")
 # What a list can hold.
 KINDS = ["Int", "Bool", "String", "Float"]
 DECIMALS = ["0.0", "1.5", "-2.5", "0.1", "3.0", "1e16", "1e-5", "123456.789", "0.5", "-0.0"]
@@ -100,8 +100,9 @@ class Writer:
     def declare_cases(self, n):
         """An enum with an option or result of something."""
         random = self.random
+        plain = random.random() < 0.4
         kinds = random.choices([None, None, *KINDS, *self.types], k=random.randint(1, 5))
-        kinds = [None if kind and self.words(kind) > 7 else kind for kind in kinds]
+        kinds = [None if plain or kind and self.words(kind) > 7 else kind for kind in kinds]
         name = f"E{n}"
         self.cases[name] = [(f"C{at}", kind) for at, kind in enumerate(kinds)]
         if random.random() < 0.2 or any(kind and self.single(kind) for kind in kinds):
@@ -121,6 +122,11 @@ class Writer:
                 ty = f"Result<{kind or 'Nothing'}, {self.error}>"
                 self.cases[ty] = [("Ok", kind), ("Err", self.error)]
             self.types.append(ty)
+
+    def named(self):
+        """The enums that `print` and strings show by name."""
+        return [name for name, cases in self.cases.items()
+                if name[0] == "E" and name not in self.owners and not any(kind for _, kind in cases)]
 
     def declare_map(self, kind):
         """A map to these values, and the option that taking one out gives."""
@@ -279,11 +285,15 @@ class Writer:
         return value
 
     def passed(self, scope, ty):
-        """`try` on a call or a variable, if this function can pass on what goes wrong."""
-        if self.returns not in self.cases or self.returns[0] == "E" or self.nested > 2:
+        """A failure can end the function, the loop or just this round."""
+        if self.nested > 2:
+            return None
+        if self.loops and not self.moved and self.random.random() < 0.6:
+            return self.turned(scope, ty, jump=True)
+        if self.returns not in self.cases or self.returns[0] == "E":
             return None
         optional = self.returns.startswith("Option<")
-        if self.random.random() < 0.4 and (turned := self.turned(scope, ty, optional)):
+        if self.random.random() < 0.4 and (turned := self.turned(scope, ty)):
             return turned
         wanted = f"Option<{ty}>" if optional else f"Result<{ty}, {self.cases[self.returns][1][1]}>"
         fits = lambda has: optional and has in self.maps and self.maps[has][1] == ty
@@ -297,19 +307,25 @@ class Writer:
         place = None if self.single(wanted) or wanted not in self.cases else self.pick(scope, lambda has: has == wanted)
         return f"(try {place[0]})" if place else None
 
-    def turned(self, scope, ty, optional):
-        """`try` on a call that fails in any way, and what this function returns then."""
+    def turned(self, scope, ty, jump=False):
+        """`try` on a call that fails in any way, with an explicit way out."""
         kinds = [has for has in self.cases if has == f"Option<{ty}>" or has.startswith(f"Result<{ty}, ")]
         kind = self.random.choice(kinds) if kinds else None
+        # A jump would skip the statements that give moved variables a new value.
+        moving = self.moving
+        if jump:
+            self.moving = False
         self.nested += 1
         try:
             if not kind or not (call := self.result(scope, kind)):
                 return None
+            if jump:
+                return f"(try {call} else {self.random.choice(['break', 'continue'])})"
             name, error = "", self.cases[self.returns][1][1]
             if kind.startswith("Result<") and self.random.random() < 0.6:
                 self.names += 1
                 name = f"r{self.names}"
-            if optional:
+            if self.returns.startswith("Option<"):
                 instead = "None"
             elif name and self.cases[kind][1][1] == error:
                 instead = f"Err({'move ' * self.single(error)}{name})"
@@ -317,6 +333,7 @@ class Writer:
                 instead = f"Err({self.fresh(scope, error)})"
             return f"(try {call} else {f'{name} => ' * bool(name)}{instead})"
         finally:
+            self.moving = moving
             self.nested -= 1
 
     def new(self, scope, ty):
@@ -354,6 +371,12 @@ class Writer:
             # Mostly something short, so text in a loop grows without doubling each time.
             if random.random() < 0.06:
                 return f"String#fixed({inner('Float')}, digits: {random.choice([0, 1, 2, 5, 20])})"
+            if random.random() < 0.3:
+                # At most one text, for the same reason.
+                kinds = random.choices(["Int", "Int", "Bool", "Float", *self.named()], k=random.randint(0, 2))
+                kinds.insert(random.randint(0, len(kinds)), random.choice(["String", "Int"]))
+                between = lambda: random.choice(["", "", ": ", "é", "\\\\", " (", ")", "\\\""])
+                return '"' + "".join(f"{between()}\\({inner(kind)})" for kind in kinds) + between() + '"'
             more = lambda: inner("String") if random.random() < 0.15 else self.constant("String")
             return f"({inner('String')} + {more()})" if chance < 0.8 else f"({more()} + {inner('String')})"
         if ty == "Float":
@@ -517,6 +540,10 @@ class Writer:
         text, ty = place
         if chance < 0.5 and (some := self.pick(scope, lambda ty: ty in self.maps, writes=True)):
             text, ty = some
+            if random.random() < 0.25:
+                by = random.choice(["key", "value"] if self.maps[ty][1] in ("Int", "Float", "String") else ["key"])
+                down = random.choice(["", "", ", descending: true", ", descending: false"])
+                return [f"Map#sortBy(&mut {text}, by: .{by}{down})"]
             key, value = self.key(self.reading(scope, text), ty), self.maps[ty][1]
             if chance < 0.4:
                 return self.assign(scope, f"{text}[{key}]", value)
@@ -535,14 +562,14 @@ class Writer:
         return self.assign(scope, text, ty)
 
     def attempt(self, scope):
-        """A call that can fail, in a function that then returns something else."""
-        if self.returns not in self.cases or self.returns[0] == "E":
+        """A call that can fail, including inside a loop in a function that returns nothing."""
+        if not self.loops and (self.returns not in self.cases or self.returns[0] == "E"):
             return None
         fails = [gives for _, gives in self.results if gives.startswith(("Result<", "Option<"))]
         if not fails:
             return None
         ty = self.cases[self.random.choice(fails)][0][1]
-        call = self.turned(scope, ty, self.returns.startswith("Option<")) if ty else None
+        call = self.turned(scope, ty, jump=bool(self.loops)) if ty else None
         return [f"let {self.new(scope, ty)}: {ty} = {call[1:-1]}"] if call else None
 
     def looked(self, scope):
@@ -579,7 +606,7 @@ class Writer:
         return value
 
     def choose(self, scope, depth):
-        """A `match` that looks at a value, copies it, takes it or gets it from a call."""
+        """A `match` or `if let` on a borrowed, copied, moved or returned value."""
         random, lines, first = self.random, [], []
         inner, given = dict(scope), ""
         wanted = random.choice(list(self.cases))
@@ -611,7 +638,8 @@ class Writer:
                 given, text = "&", f"&{text}"
         else:
             return []
-        cases = random.sample(self.cases[ty], len(self.cases[ty]))
+        if_let = ty.startswith("Option<") and random.random() < 0.5
+        cases = self.cases[ty] if if_let else random.sample(self.cases[ty], len(self.cases[ty]))
         named = random.randint(1, len(cases) - 1) if ty[0] == "E" and len(cases) > 1 and random.random() < 0.3 else len(cases)
         for at, (name, kind) in enumerate(cases[:named + 1]):
             known = dict(inner)
@@ -629,8 +657,17 @@ class Writer:
                 self.moved.append(first[0])
                 again = [f"{first[0]} = {self.fresh(known, first[1])}"]
                 self.moved.pop()
-            lines += [f"{header} => {{", *again, *self.block(known, depth - 1), "}"]
-        return [f"match {text} {{", *lines, "}"]
+            if if_let:
+                # Both branches must restore an owner needed outside the block.
+                if at and not first and random.random() < 0.5:
+                    break
+                start = f"if let {header} = {text} {{" if not at else "} else {"
+            else:
+                start = f"{header} => {{"
+            lines += [start, *again, *self.block(known, depth - 1)]
+            if not if_let:
+                lines.append("}")
+        return [*lines, "}"] if if_let else [f"match {text} {{", *lines, "}"]
 
     def assign(self, scope, text, ty):
         # A part can only be stored while the whole is there.
@@ -702,7 +739,7 @@ class Writer:
         return [f"for {name} in &({value}) {{", *body, "}"]
 
     def lookup(self, scope, depth):
-        """A loop over the keys of a map, or a block for a key that is there."""
+        """A loop over keys or entries, or a block for a key that is there."""
         place = self.pick(scope, lambda ty: ty in self.maps)
         if not place:
             return []
@@ -716,6 +753,11 @@ class Writer:
             name = f"k{self.names}"
             inner = {**self.beside(scope, text), text: f"&{ty}", name: f"&{self.maps[ty][0]}"}
             self.known[text] = name
+            if self.random.random() < 0.5:
+                value = f"v{self.names}"
+                self.origins[value] = self.root(text)
+                inner[value] = f"&{self.maps[ty][1]}"
+                name += f", {value}"
             self.loops += 1
             lines = [f"for {name} in &{text} {{", *self.block(inner, depth - 1), "}"]
             self.loops -= 1
@@ -763,7 +805,7 @@ class Writer:
             return [f"let {self.new(scope, ty)} = {value}"]
 
         def show():
-            kinds = random.choices(KINDS, k=random.randint(1, 4))
+            kinds = random.choices([*KINDS, *self.named()], k=random.randint(1, 4))
             to = random.choice(["print"] * 5 + ["printError"])
             return [f"{to}({', '.join(self.expression(scope, ty, 1) for ty in kinds)})"]
 
@@ -803,9 +845,14 @@ class Writer:
         return lines
 
     def leave(self, scope):
-        if self.returns == "status":
+        if self.returns in ("status", "status or error"):
             # Now and then it is out of range, which is a panic.
-            return f"return {self.random.choice([0, 0, 1, 3, 101, 255, 256, -1])}"
+            status = self.random.choice([0, 0, 1, 3, 101, 255, 256, -1])
+            if self.returns == "status":
+                return f"return {status}"
+            if self.random.random() < 0.4:
+                return f"return Err({self.expression(scope, 'String')})"
+            return f"return Ok({status})"
         if not self.returns:
             return "return"
         self.moving = True
@@ -851,7 +898,7 @@ class Writer:
         kinds = random.choices(KINDS, k=random.randint(0, 2)) if fails else self.kinds(random.randint(0, 7))
         if not fails and random.random() < 0.4:
             kinds.insert(random.randint(0, len(kinds)), "&mut Row")
-        # Only a function that gives an option or a result can use `try`.
+        # Only a function that gives an option or a result can pass a failure on.
         passing = [ty for ty in self.cases if ty[0] != "E"]
         gives = random.choice(passing if passing and (fails or random.random() < 0.5) else KINDS + self.types)
         parameters = {f"q{n}": kind for n, kind in enumerate(kinds)}
@@ -874,7 +921,12 @@ class Writer:
             count += self.shorten(written, "Row")
             # Only a function that counts may call others.
             scope["calls"] = "none"
-        return [f"fn f{n}({header}) {{", *count, *self.block(scope, 2), "}"]
+        return [f"fn f{n}({header}) {{", *self.pages(), *count, *self.block(scope, 2), "}"]
+
+    def pages(self):
+        """Sometimes enough variables to put what follows beyond the first pages of a frame."""
+        count = self.random.choice([500, 700, 1600]) if self.random.random() < 0.06 else 0
+        return [f"let page{i} = {i}" for i in range(count)]
 
     def program(self):
         random = self.random
@@ -898,9 +950,10 @@ class Writer:
             lines += self.function(n)
         # Ends normally, or at the limit for active calls.
         lines += ["fn deep(n: Int) {", "if n > 0 {", "deep(n - 1)", "}", "}"]
-        self.returns = "status" if random.random() < 0.3 else None
+        self.returns = random.choice([None, None, None, "status", "status or error"])
         takes = "args: Array<String>" if self.given is not None else ""
-        lines.append(f"fn main({takes}) -> Int {{" if self.returns else f"fn main({takes}) {{")
+        returns = {None: "", "status": " -> Int", "status or error": " -> Result<Int, String>"}
+        lines.append(f"fn main({takes}){returns[self.returns]} {{")
         scope = {"r0": "Row", "r1": "Row", "calls": "none"}
         if takes:
             scope["args"] = "Array<String>"
@@ -956,7 +1009,7 @@ def lines(random):
 
 
 def compare(sugu, folder, seed):
-    """How both ended, or "too large", or what differs."""
+    """How both ended, or "too large", "too slow", or what differs."""
     source = random.Random(seed)
     writer = Writer(source)
     program, given = writer.program(), lines(source) if writer.reads else b""
@@ -969,6 +1022,10 @@ def compare(sugu, folder, seed):
             ran = subprocess.run([sugu, command, path.name, *arguments], cwd=folder, input=given,
                                  capture_output=True, timeout=20)
         except subprocess.TimeoutExpired:
+            if command == "--interpret":
+                # A few programs only end at the memory limit, which takes a debug build long.
+                path.unlink()
+                return "too slow", None
             return None, f"seed {seed}: `{command}` took too long\n{source}"
         ends.append((ran.returncode, ran.stdout, ran.stderr))
     path.unlink()
@@ -994,22 +1051,32 @@ def main():
     sugu = Path(os.environ.get("CARGO_TARGET_DIR", REPO / "target")).resolve() / "debug/sugu"
 
     counts, seed = Counter(), options.seed if options.seed is not None else random.randrange(10**9)
+    slow = []
     workers = min(8, os.cpu_count() or 1)
     end = time.monotonic() + options.seconds
     with tempfile.TemporaryDirectory(prefix="sugu-direct-") as folder, ThreadPoolExecutor(workers) as pool:
         while True:
             batch = range(seed, seed + (1 if options.seed is not None else workers * 8))
-            for status, failure in pool.map(lambda n: compare(sugu, Path(folder), n), batch):
+            ends = pool.map(lambda n: compare(sugu, Path(folder), n), batch)
+            for tried, (status, failure) in zip(batch, ends):
                 if failure:
                     sys.exit(failure)
                 counts[status] += 1
+                if status == "too slow":
+                    slow.append(tried)
             seed = batch.stop
             if options.seed is not None or time.monotonic() > end:
                 break
     print(f"{counts['ended']:,} programs ended normally and {counts['panicked']:,} panicked, all as in the interpreter. "
-          f"{counts['too large']:,} were too large.")
+          f"{counts['too large']:,} were too large and {counts['too slow']:,} too slow.")
+    if slow:
+        print(f"Too slow in the interpreter: {', '.join(map(str, slow))}")
+    if options.seed is not None and slow:
+        sys.exit("nothing was compared")
     if counts["too large"] > max(1, counts.total() / 50):
         sys.exit("too many programs were too large, so stack frames may have grown by mistake")
+    if counts["too slow"] > max(3, counts.total() / 50):
+        sys.exit("too many programs were too slow, so the interpreter may loop forever")
 
 
 if __name__ == "__main__":

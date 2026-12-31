@@ -5,6 +5,7 @@ const BL: u32 = 0x94000000;
 
 pub(super) const A: u8 = 0;
 pub(super) const B: u8 = 9;
+pub(super) const FUEL: u8 = 19;
 pub(super) const SP: u8 = 31;
 pub(super) const FP: u8 = 29;
 pub(super) const ARGS: &[u8] = &[0, 1, 2, 3, 4, 5, 6, 7];
@@ -14,10 +15,19 @@ impl Code {
         self.bytes.extend(word.to_le_bytes());
     }
 
-    pub fn enter(&mut self, frame: u32) {
+    pub fn enter(&mut self) {
         self.emit(0xa9bf7bfd); // stp fp,lr,[sp,#-16]!
         self.emit(0x910003fd); // mov fp,sp
-        self.emit(0xd10003ff | frame << 10); // sub sp,sp,#frame
+    }
+
+    pub fn grow_page(&mut self) {
+        self.emit(0xd14007ff); // sub sp,sp,#1,lsl #12
+        self.emit(0xf90003ff); // str xzr,[sp]
+    }
+
+    /// Less than a page.
+    pub fn grow(&mut self, bytes: u32) {
+        self.emit(0xd10003ff | bytes << 10); // sub sp,sp,#bytes
     }
 
     pub fn leave(&mut self) {
@@ -89,11 +99,22 @@ impl Code {
     }
 
     pub fn address(&mut self, dst: u8, base: u8, slot: usize) {
-        self.emit(0x91000000 | (slot as u32 * 8) << 10 | (base as u32) << 5 | dst as u32);
+        let bytes = slot as u32 * 8;
+        let mut base = base as u32;
+        if bytes >> 12 != 0 {
+            self.emit(0x91400000 | (bytes >> 12) << 10 | base << 5 | dst as u32); // add dst,base,#n,lsl #12
+            base = dst as u32;
+        }
+        self.emit(0x91000000 | (bytes & 0xfff) << 10 | base << 5 | dst as u32);
     }
 
     pub fn add(&mut self) {
         self.emit(0x2b090000); // adds w0,w0,w9
+    }
+
+    pub fn charge(&mut self) -> usize {
+        self.emit(0xf1000673); // subs x19,x19,#1
+        self.branch(Branch::Borrow)
     }
 
     pub fn subtract(&mut self) {
@@ -149,6 +170,7 @@ impl Code {
         self.emit(match when {
             Branch::Call => BL,
             Branch::Always => 0x5400000e,     // b.al
+            Branch::Borrow => 0x54000003,     // b.lo
             Branch::NoOverflow => 0x54000007, // b.vc
             Branch::Equal => 0x54000000,      // b.eq
             Branch::NotEqual => 0x54000001,   // b.ne

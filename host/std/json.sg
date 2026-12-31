@@ -17,7 +17,9 @@ export move struct Document {
     objects: Array<Map<String, Value>>
 }
 
-/// Why parsing stopped, and the zero-based byte offset where it stopped.
+/// Why parsing or decoding stopped, and the zero-based byte offset in the source.
+/// For a declared type, use `let rows: Array<Issue> = try json#decode(source)`.
+/// A wrong or missing field gives its path in reason.
 export struct Error {
     at: Int
     reason: String
@@ -143,8 +145,7 @@ export fn parse(source: String) -> Result<Document, Error> {
     let cursor = Cursor(source: source, at: 0)
     let doc = Document(root: Value#Null, lists: [], objects: [])
     let root = try read(&mut cursor, &mut doc, 0)
-    space(&mut cursor)
-    if cursor.at != String#len(source) {
+    if skipSpace(&mut cursor) != -1 {
         return Err(Error(at: cursor.at, reason: "unexpected text after the value"))
     }
     doc.root = root
@@ -168,19 +169,21 @@ fn take(c: &mut Cursor, character: String) -> Bool {
     return true
 }
 
-fn space(c: &mut Cursor) {
-    while true {
-        let b = peek(&c)
+// Skip whitespace and peek at the next byte, or -1 at the end.
+fn skipSpace(c: &mut Cursor) -> Int {
+    let source = c.source
+    while c.at < String#len(source) {
+        let b = String#byteAt(source, c.at)
         if b != 32 and b != 9 and b != 10 and b != 13 {
-            break
+            return b
         }
         c.at += 1
     }
+    return -1
 }
 
 fn read(c: &mut Cursor, doc: &mut Document, depth: Int) -> Result<Value, Error> {
-    space(&mut c)
-    let b = peek(&c)
+    let b = skipSpace(&mut c)
     let doubleQuote = 34
     let minus = 45
     if b == doubleQuote {
@@ -208,7 +211,6 @@ fn read(c: &mut Cursor, doc: &mut Document, depth: Int) -> Result<Value, Error> 
         return Err(Error(at: c.at, reason: "more than 128 nested lists and objects"))
     }
     c.at += 1
-    space(&mut c)
     if b == openList {
         return list(&mut c, &mut doc, depth + 1)
     }
@@ -228,18 +230,22 @@ fn literal(c: &mut Cursor, word: String, value: Value) -> Result<Value, Error> {
 
 fn list(c: &mut Cursor, doc: &mut Document, depth: Int) -> Result<Value, Error> {
     let values: Array<Value> = []
-    if not take(&mut c, "]") {
+    let close = 93
+    let comma = 44
+    if skipSpace(&mut c) != close {
         while true {
             Array#push(&mut values, try read(&mut c, &mut doc, depth))
-            space(&mut c)
-            if take(&mut c, "]") {
+            let b = skipSpace(&mut c)
+            if b == close {
                 break
             }
-            if not take(&mut c, ",") {
+            if b != comma {
                 return Err(Error(at: c.at, reason: "expected , or ]"))
             }
+            c.at += 1
         }
     }
+    c.at += 1
     let i = Array#len(&doc.lists)
     Array#push(&mut doc.lists, move values)
     return Ok(Value#List(i))
@@ -248,27 +254,33 @@ fn list(c: &mut Cursor, doc: &mut Document, depth: Int) -> Result<Value, Error> 
 fn object(c: &mut Cursor, doc: &mut Document, depth: Int) -> Result<Value, Error> {
     let fields: Map<String, Value> = Map()
     let doubleQuote = 34
-    if not take(&mut c, "}") {
+    let close = 125
+    let comma = 44
+    let colon = 58
+    let b = skipSpace(&mut c)
+    if b != close {
         while true {
-            if peek(&c) != doubleQuote {
+            if b != doubleQuote {
                 return Err(Error(at: c.at, reason: "expected a quoted key"))
             }
             let key = try quoted(&mut c)
-            space(&mut c)
-            if not take(&mut c, ":") {
+            if skipSpace(&mut c) != colon {
                 return Err(Error(at: c.at, reason: "expected : after the key"))
             }
+            c.at += 1
             fields[key] = try read(&mut c, &mut doc, depth)
-            space(&mut c)
-            if take(&mut c, "}") {
+            b = skipSpace(&mut c)
+            if b == close {
                 break
             }
-            if not take(&mut c, ",") {
+            if b != comma {
                 return Err(Error(at: c.at, reason: "expected , or }"))
             }
-            space(&mut c)
+            c.at += 1
+            b = skipSpace(&mut c)
         }
     }
+    c.at += 1
     let i = Array#len(&doc.objects)
     Array#push(&mut doc.objects, move fields)
     return Ok(Value#Object(i))
@@ -334,38 +346,54 @@ fn finish(out: &mut Fragments) -> String {
     return String#join(&out.chunks, "")
 }
 
-// Copy a whole run of UTF-8 at once. Only an ASCII quote or backslash ends a run.
-fn quoted(c: &mut Cursor) -> Result<String, Error> {
+// Passing the source once avoids retaining and releasing c.source for every byte.
+// A quote, a backslash or a control byte always falls on a UTF-8 boundary.
+fn endOfRun(source: String, start: Int) -> Int {
     let doubleQuote = 34
     let backslash = 92
-    c.at += 1
-    let first = c.at
-    let start = first
-    let out = Fragments(parts: [], chunks: [])
-    while c.at < String#len(c.source) {
-        let b = String#byteAt(c.source, c.at)
-        if b < 32 {
-            return Err(Error(at: c.at, reason: "unescaped control character"))
-        }
-        if b == doubleQuote or b == backslash {
-            let part = String#slice(c.source, start, c.at)
-            c.at += 1
-            if b == doubleQuote and start == first {
-                return Ok(part)
-            }
-            if part != "" {
-                append(&mut out, part)
-            }
-            if b == doubleQuote {
-                return Ok(finish(&mut out))
-            }
-            append(&mut out, try escape(&mut c))
-            start = c.at
-        } else {
-            c.at += 1
+    for i in start..String#len(source) {
+        let b = String#byteAt(source, i)
+        if b == doubleQuote or b == backslash or b < 32 {
+            return i
         }
     }
-    return Err(Error(at: c.at, reason: "missing closing quote"))
+    return String#len(source)
+}
+
+fn quoted(c: &mut Cursor) -> Result<String, Error> {
+    let source = c.source
+    let doubleQuote = 34
+    let start = c.at + 1
+    let end = endOfRun(source, start)
+    if end < String#len(source) and String#byteAt(source, end) == doubleQuote {
+        c.at = end + 1
+        return Ok(String#slice(source, start, end))
+    }
+    return withEscapes(&mut c, start, end)
+}
+
+// An escape or invalid byte interrupted the first run. Only this path needs fragments.
+fn withEscapes(c: &mut Cursor, start: Int, end: Int) -> Result<String, Error> {
+    let source = c.source
+    let doubleQuote = 34
+    let out = Fragments(parts: [], chunks: [])
+    while end < String#len(source) {
+        let b = String#byteAt(source, end)
+        if b < 32 {
+            return Err(Error(at: end, reason: "unescaped control character"))
+        }
+        if start != end {
+            append(&mut out, String#slice(source, start, end))
+        }
+        c.at = end + 1
+        if b == doubleQuote {
+            return Ok(finish(&mut out))
+        }
+        append(&mut out, try escape(&mut c))
+        start = c.at
+        end = endOfRun(source, start)
+    }
+    return Err(Error(at: end, reason: "missing closing quote"))
 }
 
 fn escape(c: &mut Cursor) -> Result<String, Error> {

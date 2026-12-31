@@ -2,6 +2,9 @@
 
 use std::fmt::{self, Write};
 
+pub(crate) const JSON_TARGET: &str =
+    "give the JSON value a type, as in `let rows: Array<Issue> = try json#decode(text)`";
+
 /// A 1-based line and column within a source file. Columns count Unicode
 /// scalar values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,7 +184,7 @@ codes! {
     NeedsPackage "needs-package" "In a single file, only modules of the standard library can be imported, such as `std::math`. For anything else, and for exports, make a folder with `main.sg` and pass that."
 
     MissingMain "missing-main" "A program needs `fn main()`."
-    InvalidMain "invalid-main" "`main` takes nothing or one `Array<String>`, and returns nothing, an Int or a `Result<Nothing, String>`."
+    InvalidMain "invalid-main" "`main` takes nothing or one `Array<String>`, and returns nothing, an Int, or a `Result<Nothing, String>` or `Result<Int, String>`."
     DuplicateName "duplicate-name" "The name is already taken here. Choose another."
     UnknownVariable "unknown-variable" "No variable with this name is visible here."
     UnknownFunction "unknown-function" "This file has no function with this name."

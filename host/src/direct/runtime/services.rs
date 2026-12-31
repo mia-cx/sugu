@@ -1,12 +1,12 @@
 //! The outside world, with the same limits and errors as in the interpreter.
 use super::{Runtime, array, assign};
 use crate::direct::layout::Kind;
-use crate::world::World;
-use std::mem::MaybeUninit;
-use sugu::interp::{
+use crate::interp::{
     FileError, LARGEST_FILE, ReadError, RunError, WriteError, WriteMode, too_large,
 };
-use sugu::ir::{PANIC_INPUT, PANIC_MEMORY};
+use crate::ir::{PANIC_INPUT, PANIC_MEMORY};
+use crate::world::World;
+use std::mem::MaybeUninit;
 
 /// Where the text and the number of `Result<String, Int>` stand.
 pub const FILE_RESULT: [usize; 2] = [1, 2];
@@ -45,9 +45,10 @@ pub struct Status {
 impl Runtime<'_> {
     /// The list for `main`, or zero if it is too long. Its texts are free, like literals.
     pub fn arguments(&mut self) -> usize {
-        let first = self.literals(self.world.arguments.iter().cloned());
+        let arguments = self.world.as_ref().expect("CLI arguments").arguments;
+        let first = self.literals(arguments.iter().cloned());
         let list = array::empty(self, Kind::Text as usize);
-        for text in first..first + self.world.arguments.len() {
+        for text in first..first + arguments.len() {
             let slot = array::push(self, list);
             if slot.is_null() {
                 let mut list = list;
@@ -74,7 +75,7 @@ impl Runtime<'_> {
 /// Gives zero if it fails. A message other than the one for memory is kept for the panic.
 pub extern "C" fn read_line(rt: &mut Runtime, to: &mut Line) -> usize {
     let most = rt.longest();
-    let World { input, out, .. } = &mut rt.world;
+    let World { input, out, .. } = rt.world.as_mut().expect("CLI services");
     let line = match input.line(most, || out.flush()) {
         Ok(line) => line,
         Err(error) => {
@@ -97,7 +98,7 @@ pub extern "C" fn read_line(rt: &mut Runtime, to: &mut Line) -> usize {
 }
 
 pub extern "C" fn read_file(rt: &mut Runtime, to: &mut FileText, name: usize) -> usize {
-    let files = rt.world.files.as_mut();
+    let files = rt.world.as_mut().expect("CLI services").files.as_mut();
     let files = files.expect("the caller checked what the program needs");
     let name = rt.pool.get(name);
     let text = files(name).and_then(|text| match too_large(name, &text) {
@@ -123,7 +124,7 @@ pub extern "C" fn run_program(
     name: usize,
     to: &mut Status,
 ) -> usize {
-    let World { out, err, .. } = &mut rt.world;
+    let World { out, err, .. } = rt.world.as_mut().expect("CLI services");
     if let Err(error) = out.flush().and_then(|()| err.flush()) {
         rt.error = Some(error);
         return 1;
@@ -136,7 +137,7 @@ pub extern "C" fn run_program(
     } else if name.contains('\0') {
         Err(RunError::NotAllowed)
     } else {
-        let programs = rt.world.programs.as_mut();
+        let programs = rt.world.as_mut().expect("CLI services").programs.as_mut();
         let programs = programs.expect("the caller checked what the program needs");
         programs(name, &args)
     };
@@ -168,7 +169,7 @@ pub extern "C" fn overwrite_file(rt: &mut Runtime, to: &mut Written, name: usize
 }
 
 fn write_file(rt: &mut Runtime, to: &mut Written, name: usize, text: usize, mode: WriteMode) {
-    let writer = rt.world.writer.as_mut();
+    let writer = rt.world.as_mut().expect("CLI services").writer.as_mut();
     let writer = writer.expect("the caller checked what the program needs");
     let (name, text) = (rt.pool.get(name), rt.pool.get(text));
     let done = match text.len() > LARGEST_FILE {

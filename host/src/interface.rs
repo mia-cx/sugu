@@ -4,6 +4,7 @@
 //! file serves the checker, agents and people.
 //! `docs/research/module-interface.md` gives the reasons.
 
+use crate::gather::Gather;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
@@ -44,6 +45,8 @@ pub type Fingerprint = Digest;
 pub struct TypeExport {
     pub def: Rc<Definition>,
     pub docs: Option<String>,
+    /// One entry per field or case in declaration order, separate from the shared layout.
+    pub member_docs: Vec<Option<String>>,
     pub fingerprint: Fingerprint,
 }
 
@@ -103,7 +106,7 @@ impl Interface {
         let imports = dependencies
             .iter()
             .map(|i| (Rc::from(i.path.as_str()), Some((*i).clone())))
-            .collect();
+            .gather();
         Self::publish(path, &file, &imports)
     }
 
@@ -126,6 +129,7 @@ impl Interface {
             types.push(TypeExport {
                 fingerprint,
                 docs: decl.docs.clone(),
+                member_docs: decl.members.iter().map(|m| m.docs.clone()).collect(),
                 def,
             });
         }
@@ -241,24 +245,28 @@ impl Signature {
     }
 }
 
-impl Definition {
+impl TypeExport {
     fn write(&self, f: &mut fmt::Formatter, name_of: impl Fn(&Ty) -> String) -> fmt::Result {
-        if self.move_only {
+        docs(f, &self.docs, "")?;
+        let def = &self.def;
+        if def.move_only {
             f.write_str("move ")?;
         }
-        let kind = if self.members.cases().is_empty() {
+        let kind = if def.members.cases().is_empty() {
             "struct"
         } else {
             "enum"
         };
-        if self.is_foreign() {
-            return writeln!(f, "{kind} {}", self.name);
+        if def.is_foreign() {
+            return writeln!(f, "{kind} {}", def.name);
         }
-        writeln!(f, "{kind} {} {{", self.name)?;
-        for (name, ty) in self.members.fields() {
+        writeln!(f, "{kind} {} {{", def.name)?;
+        for (i, (name, ty)) in def.members.fields().iter().enumerate() {
+            docs(f, &self.member_docs[i], "    ")?;
             writeln!(f, "    {name}: {}", name_of(ty))?;
         }
-        for (name, payload) in self.members.cases() {
+        for (i, (name, payload)) in def.members.cases().iter().enumerate() {
+            docs(f, &self.member_docs[i], "    ")?;
             write!(f, "    {name}")?;
             if let Some(ty) = payload {
                 write!(f, "({})", name_of(ty))?;
@@ -269,12 +277,12 @@ impl Definition {
     }
 }
 
-fn docs(f: &mut fmt::Formatter, docs: &Option<String>) -> fmt::Result {
+fn docs(f: &mut fmt::Formatter, docs: &Option<String>, indent: &str) -> fmt::Result {
     if f.alternate() {
         return Ok(());
     }
     for line in docs.iter().flat_map(|docs| docs.split('\n')) {
-        writeln!(f, "{}", format!("/// {line}").trim_end())?;
+        writeln!(f, "{indent}{}", format!("/// {line}").trim_end())?;
     }
     Ok(())
 }
@@ -305,13 +313,12 @@ impl fmt::Display for Interface {
         }
         for export in &self.types {
             f.write_str(gap)?;
-            docs(f, &export.docs)?;
-            export.def.write(f, name_of)?;
+            export.write(f, name_of)?;
             gap = "\n";
         }
         for export in &self.exports {
             f.write_str(gap)?;
-            docs(f, &export.docs)?;
+            docs(f, &export.docs, "")?;
             write!(f, "fn {}", export.name)?;
             export.signature.write(f, name_of)?;
             writeln!(f)?;

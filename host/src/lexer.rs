@@ -1,6 +1,6 @@
 //! Turns source text into tokens, inserting statement-ending newlines.
 
-use crate::ast::BinOp;
+use crate::ast::{BinOp, Holes};
 use crate::diag::{Code, Diagnostic, Fix, Span};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -11,6 +11,8 @@ pub enum Tok {
     /// The bits of a decimal literal.
     Float(u64),
     Str(String),
+    /// The tokens of each value end in `Eof`.
+    Holes(Box<Holes<Vec<Token>>>),
     Import,
     Export,
     Struct,
@@ -66,8 +68,7 @@ pub enum Tok {
     Le,
     Gt,
     Ge,
-    /// One `///` line outside any function body or parentheses, without the
-    /// marker and one space. Anywhere else `///` is an ordinary comment.
+    /// One `///` line above a declaration or member, without the marker and one space.
     Doc(String),
     /// A newline that ends a statement.
     Newline,
@@ -77,13 +78,24 @@ pub enum Tok {
     Invalid(Box<Diagnostic>),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Eq)]
 pub struct Token {
     /// Start of the token in source bytes, for precise edits.
     pub byte: usize,
     pub tok: Tok,
     pub span: Span,
 }
+
+/// The formatter compares programs whose tokens moved.
+impl PartialEq for Token {
+    fn eq(&self, other: &Self) -> bool {
+        self.tok == other.tok
+    }
+}
+
+/// Deepest nesting of blocks and expressions; keeps the recursive passes off
+/// the end of the host stack.
+pub const MAX_NESTING: u32 = 200;
 
 /// Largest literal magnitude: `2147483648`, valid only after a unary minus.
 pub const MAX_LITERAL_MAGNITUDE: u32 = 1 << 31;
@@ -118,6 +130,8 @@ pub struct Piece {
     pub col: u32,
     /// Its first character, counted from the start of the source.
     pub start: usize,
+    /// The tokens of the values in a string. `Eof` ends each value.
+    pub inside: Vec<Piece>,
 }
 
 /// Lexes a file without errors, keeping comments and leaving out newlines that
@@ -137,9 +151,13 @@ struct Lexer {
     paren_depth: u32,
     type_depth: u32,
     brace_depth: u32,
-    in_enum: bool,
+    in_type: bool,
+    /// How many strings with values are around the cursor.
+    holes: u32,
     tokens: Vec<Token>,
     pieces: Option<Vec<Piece>>,
+    /// The pieces in the string that is being read.
+    inside: Vec<Piece>,
 }
 
 impl Lexer {
@@ -153,9 +171,11 @@ impl Lexer {
             paren_depth: 0,
             type_depth: 0,
             brace_depth: 0,
-            in_enum: false,
+            in_type: false,
+            holes: 0,
             tokens: Vec::new(),
             pieces,
+            inside: Vec::new(),
         }
     }
 
@@ -168,6 +188,7 @@ impl Lexer {
                 line: span.line,
                 col: span.col,
                 start,
+                inside: std::mem::take(&mut self.inside),
             });
         }
     }
@@ -208,10 +229,7 @@ impl Lexer {
                     };
                     Tok::Doc(doc)
                 }
-                '"' => self.string(span),
-                '0'..='9' => self.number(span),
-                c if c.is_ascii_alphabetic() || c == '_' => self.word(span),
-                _ => self.punct(c, span),
+                _ => self.token(c, span),
             };
             self.keep(Some(&tok), start, span);
             let stop = matches!(tok, Tok::Invalid(_));
@@ -220,6 +238,68 @@ impl Lexer {
                 return;
             }
         }
+    }
+
+    fn token(&mut self, c: char, span: Span) -> Tok {
+        match c {
+            '"' => self.string(span),
+            '0'..='9' => self.number(span),
+            c if c.is_ascii_alphabetic() || c == '_' => self.word(span),
+            _ => self.punct(c, span),
+        }
+    }
+
+    /// Reads the value in a string from behind its `\(` to the matching `)`. Gives its
+    /// tokens, or what is wrong with it.
+    fn hole(&mut self, opened: Span) -> Result<Vec<Token>, Tok> {
+        if self.holes == MAX_NESTING {
+            let message = format!("nesting is too deep; the limit is {MAX_NESTING} levels");
+            return Err(invalid(Code::NestingTooDeep, opened, message));
+        }
+        let outer = std::mem::take(&mut self.tokens);
+        let mut inside = std::mem::take(&mut self.inside);
+        let pieces = self.pieces.as_mut().map(std::mem::take);
+        let depth = self.paren_depth;
+        self.paren_depth += 1;
+        self.holes += 1;
+        let unclosed = || {
+            let message = "this value in a string needs its `)` on the same line";
+            invalid(Code::UnterminatedString, opened, message)
+        };
+        let wrong = loop {
+            let (start, byte, span) = (self.pos, self.byte, self.span());
+            let tok = match self.peek(0) {
+                None | Some('\n') => unclosed(),
+                Some(' ' | '\t' | '\r') => {
+                    self.bump();
+                    continue;
+                }
+                Some('/') if self.peek(1) == Some('/') => {
+                    let message = "a comment can't stand inside a string";
+                    invalid(Code::InvalidString, span, message)
+                }
+                Some(')') if self.paren_depth == depth + 1 => {
+                    self.keep(Some(&Tok::Eof), start, span);
+                    self.push(Tok::Eof, span, byte);
+                    self.bump();
+                    break None;
+                }
+                Some(c) => self.token(c, span),
+            };
+            if let Tok::Invalid(error) = &tok {
+                // Without its `)`, the quote that ends the string seems to start another.
+                let open = error.code == Code::UnterminatedString;
+                break Some(if open { unclosed() } else { tok });
+            }
+            self.keep(Some(&tok), start, span);
+            self.push(tok, span, byte);
+        };
+        self.holes -= 1;
+        self.paren_depth = depth;
+        let tokens = std::mem::replace(&mut self.tokens, outer);
+        inside.extend(std::mem::replace(&mut self.pieces, pieces).unwrap_or_default());
+        self.inside = inside;
+        wrong.map_or(Ok(tokens), Err)
     }
 
     /// Skips a comment. Returns its text if it documents a declaration.
@@ -232,7 +312,16 @@ impl Lexer {
             return None;
         };
         // A row of slashes is decoration.
-        if text.first() == Some(&'/') || self.brace_depth > 0 || self.paren_depth > 0 {
+        if text.first() == Some(&'/') || self.paren_depth > 0 {
+            return None;
+        }
+        // Inside a type only a line of its own between members can document one.
+        let above_member = self.in_type
+            && self.tokens.last().is_some_and(|last| {
+                last.span.line < self.line
+                    && matches!(last.tok, Tok::LBrace | Tok::Newline | Tok::Doc(_))
+            });
+        if self.brace_depth > 0 && !above_member {
             return None;
         }
         let text: String = text.strip_prefix(&[' ']).unwrap_or(text).iter().collect();
@@ -323,10 +412,14 @@ impl Lexer {
             Tok::TypeClose => self.type_depth -= 1,
             Tok::LParen | Tok::LBracket => self.paren_depth += 1,
             Tok::RParen | Tok::RBracket => self.paren_depth = self.paren_depth.saturating_sub(1),
-            Tok::LBrace => self.brace_depth += 1,
+            Tok::LBrace => {
+                self.brace_depth += 1;
+                self.in_type = matches!(&self.tokens[..], [.., keyword, name]
+                    if matches!(keyword.tok, Tok::Struct | Tok::Enum) && matches!(name.tok, Tok::Ident(_)));
+            }
             Tok::RBrace => {
                 self.brace_depth = self.brace_depth.saturating_sub(1);
-                self.in_enum = false;
+                self.in_type = false;
             }
             _ => {}
         }
@@ -340,9 +433,9 @@ impl Lexer {
     fn opens_type(&self) -> bool {
         matches!(&self.tokens[..], [.., before, name]
             if matches!(&name.tok, Tok::Ident(s) if matches!(s.as_str(), "Array" | "Map" | "Result" | "Option"))
-                && (self.in_enum || self.brace_depth == 0 || self.paren_depth == 0)
+                && (self.in_type || self.brace_depth == 0 || self.paren_depth == 0)
                 && (matches!(before.tok, Tok::Colon | Tok::Arrow | Tok::Amp | Tok::Mut | Tok::TypeOpen)
-                    || self.in_enum && before.tok == Tok::LParen
+                    || self.in_type && before.tok == Tok::LParen
                     || self.type_depth > 0 && before.tok == Tok::Comma))
     }
 
@@ -359,10 +452,7 @@ impl Lexer {
             "import" => Tok::Import,
             EXPORT => Tok::Export,
             "struct" => Tok::Struct,
-            "enum" => {
-                self.in_enum = true;
-                Tok::Enum
-            }
+            "enum" => Tok::Enum,
             "move" => Tok::Move,
             "fn" => Tok::Fn,
             "let" => Tok::Let,
@@ -451,6 +541,7 @@ impl Lexer {
     fn string(&mut self, span: Span) -> Tok {
         self.bump();
         let mut value = String::new();
+        let mut values = Vec::new();
         loop {
             let here = self.span();
             match self.peek(0) {
@@ -470,7 +561,11 @@ impl Lexer {
                 }
                 Some('"') => {
                     self.bump();
-                    return Tok::Str(value);
+                    if values.is_empty() {
+                        return Tok::Str(value);
+                    }
+                    let last = value;
+                    return Tok::Holes(Box::new(Holes { values, last }));
                 }
                 Some('\\') => {
                     self.bump();
@@ -480,11 +575,19 @@ impl Lexer {
                         Some('r') => '\r',
                         Some('\\') => '\\',
                         Some('"') => '"',
+                        Some('(') => {
+                            self.bump();
+                            match self.hole(here) {
+                                Ok(tokens) => values.push((std::mem::take(&mut value), tokens)),
+                                Err(wrong) => return wrong,
+                            }
+                            continue;
+                        }
                         _ => {
                             return invalid(
                                 Code::InvalidString,
                                 here,
-                                "unknown escape; use \\n, \\t, \\r, \\\\, or \\\"",
+                                "unknown escape; use \\n, \\t, \\r, \\\\, \\\" or \\(value)",
                             );
                         }
                     };
@@ -640,6 +743,7 @@ pub fn ends_operand(tok: &Tok) -> bool {
             | Tok::Int(_)
             | Tok::Float(_)
             | Tok::Str(_)
+            | Tok::Holes(..)
             | Tok::True
             | Tok::False
             | Tok::None

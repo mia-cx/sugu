@@ -1,0 +1,6 @@
+status 1
+--- stderr
+{program}:6:14: error: a string shows String, Int, Float, Bool and enums without values, found Point
+{program}:10:14: error: a string shows String, Int, Float, Bool and enums without values, found Array<Int>
+{program}:14:16: error: unknown variable `b`
+{program}:18:16: error: use `String#fromInt` to turn the Int into a String before adding

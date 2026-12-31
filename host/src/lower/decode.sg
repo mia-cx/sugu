@@ -1,0 +1,190 @@
+// Private helpers for a generated reader. The scanner functions and Fragments
+// come from std::json. All readers for a call share this cursor.
+import std::json
+
+struct Cursor {
+    source: String
+    at: Int
+    syntax: Option<json::Error>
+}
+
+// A shape error can be replaced by a later occurrence of the same key.
+// A syntax error, even in a skipped value, ends the whole decode.
+fn syntax(c: &mut Cursor, e: Error) -> Error {
+    c.syntax = Some(e)
+    return e
+}
+
+fn wrong(at: Int, expected: String, actual: String) -> Error {
+    return Error(at: at, reason: ": expected " + expected + ", got " + actual)
+}
+
+fn prefix(part: String, e: Error) -> Error {
+    return Error(at: e.at, reason: part + e.reason)
+}
+
+// Remember errors only for fields that failed. The caller keeps a flag for
+// each field, so a later valid value can supersede an earlier error.
+fn record(errors: &mut Map<Int, Error>, index: Int, result: Result<Nothing, Error>) -> Bool {
+    match result {
+        Ok => return true
+        Err(e) => {
+            errors[index] = e
+            return false
+        }
+    }
+}
+
+fn fieldFailure(
+    errors: &Map<Int, Error>,
+    index: Int,
+    field: String,
+    kind: String,
+    end: Int,
+) -> Error {
+    if Map#has(&errors, index) {
+        return prefix(field, errors[index])
+    }
+    return prefix(field, wrong(end, kind, "missing"))
+}
+
+fn key(c: &mut Cursor) -> Result<String, Error> {
+    if skipSpace(&mut c) != 34 {
+        return Err(syntax(&mut c, Error(at: c.at, reason: "expected a quoted key")))
+    }
+    let name = try quoted(&mut c) else e => Err(syntax(&mut c, e))
+    if skipSpace(&mut c) != 58 {
+        return Err(syntax(&mut c, Error(at: c.at, reason: "expected : after the key")))
+    }
+    c.at += 1
+    return Ok(name)
+}
+
+// Either the container ended or a comma must precede the next item.
+fn more(c: &mut Cursor, close: Int) -> Result<Bool, Error> {
+    if let Some(e) = c.syntax {
+        return Err(e)
+    }
+    let b = skipSpace(&mut c)
+    if b == close {
+        c.at += 1
+        return Ok(false)
+    }
+    if b != 44 {
+        let reason = "expected , or }"
+        if close == 93 {
+            reason = "expected , or ]"
+        }
+        return Err(syntax(&mut c, Error(at: c.at, reason: reason)))
+    }
+    c.at += 1
+    return Ok(true)
+}
+
+// Read a complete value without building a document. Only its kind matters.
+fn skip(c: &mut Cursor, depth: Int) -> Result<String, Error> {
+    let b = skipSpace(&mut c)
+    if b == 34 {
+        try quoted(&mut c) else e => Err(syntax(&mut c, e))
+        return Ok("string")
+    }
+    if b == 45 or digit(b) {
+        try numeric(&mut c) else e => Err(syntax(&mut c, e))
+        return Ok("number")
+    }
+    if b == 110 {
+        try literal(&mut c, "null", json::Value#Null) else e => Err(syntax(&mut c, e))
+        return Ok("null")
+    }
+    if b == 116 or b == 102 {
+        try readBool(&mut c, depth)
+        return Ok("boolean")
+    }
+    if b != 91 and b != 123 {
+        return Err(syntax(&mut c, Error(at: c.at, reason: "expected a value")))
+    }
+    if depth == 128 {
+        return Err(
+            syntax(&mut c, Error(at: c.at, reason: "more than 128 nested lists and objects")),
+        )
+    }
+    c.at += 1
+    let close = 93
+    let kind = "array"
+    if b == 123 {
+        close = 125
+        kind = "object"
+    }
+    if skipSpace(&mut c) == close {
+        c.at += 1
+        return Ok(kind)
+    }
+    let remaining = true
+    while remaining {
+        if b == 123 {
+            try key(&mut c)
+        }
+        try skip(&mut c, depth + 1)
+        remaining = try more(&mut c, close)
+    }
+    return Ok(kind)
+}
+
+fn mismatch(c: &mut Cursor, depth: Int, expected: String) -> Error {
+    let start = c.at
+    match skip(&mut c, depth) {
+        Ok(kind) => return wrong(start, expected, kind)
+        Err(e) => return e
+    }
+}
+
+fn readBool(c: &mut Cursor, depth: Int) -> Result<Bool, Error> {
+    let b = skipSpace(&mut c)
+    if b == 116 {
+        try literal(&mut c, "true", json::Value#Null) else e => Err(syntax(&mut c, e))
+        return Ok(true)
+    }
+    if b == 102 {
+        try literal(&mut c, "false", json::Value#Null) else e => Err(syntax(&mut c, e))
+        return Ok(false)
+    }
+    return Err(mismatch(&mut c, depth, "Bool"))
+}
+
+fn readString(c: &mut Cursor, depth: Int) -> Result<String, Error> {
+    if skipSpace(&mut c) != 34 {
+        return Err(mismatch(&mut c, depth, "String"))
+    }
+    return Ok(try quoted(&mut c) else e => Err(syntax(&mut c, e)))
+}
+
+fn readNumber(c: &mut Cursor, depth: Int, expected: String) -> Result<String, Error> {
+    let b = skipSpace(&mut c)
+    if b != 45 and not digit(b) {
+        return Err(mismatch(&mut c, depth, expected))
+    }
+    return Ok(try numeric(&mut c) else e => Err(syntax(&mut c, e)))
+}
+
+fn readInt(c: &mut Cursor, depth: Int) -> Result<Int, Error> {
+    let raw = try readNumber(&mut c, depth, "Int")
+    if let Some(n) = json#int(json::Value#Number(raw)) {
+        return Ok(n)
+    }
+    let start = c.at - String#len(raw)
+    for i in 0..String#len(raw) {
+        let b = String#byteAt(raw, i)
+        if b == 46 or b == 69 or b == 101 {
+            return Err(wrong(start, "Int", "number with a fraction or exponent"))
+        }
+    }
+    return Err(wrong(start, "Int", "number out of range"))
+}
+
+fn readFloat(c: &mut Cursor, depth: Int) -> Result<Float, Error> {
+    let raw = try readNumber(&mut c, depth, "Float")
+    if let Some(n) = json#float(json::Value#Number(raw)) {
+        return Ok(n)
+    }
+    return Err(wrong(c.at - String#len(raw), "Float", "number out of range"))
+}

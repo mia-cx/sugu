@@ -1,0 +1,71 @@
+//! Compares two logs of `go test -json ./...` and lists what changed.
+import std::files
+import std::json
+import std::text
+
+struct Event {
+    Action: String
+    Test: Option<String>
+    Package: Option<String>
+}
+
+fn read(name: String) -> Result<Map<String, String>, String> {
+    let results: Map<String, String> = Map()
+    let log = try files#read(name) else e => Err("cannot read \(name): \(e)")
+    for line in &text#lines(log) {
+        // A broken build writes plain lines in between.
+        if not text#startsWith(line, "{") {
+            continue
+        }
+        let event: Event = try json#decode(line) else e => Err("\(name): \(e.reason)")
+        let action = event.Action
+        if action == "pass" or action == "fail" or action == "skip" {
+            let test = try event.Test else continue
+            let package = try event.Package else Err("\(name): no package")
+            results["\(package) \(test)"] = action
+        }
+    }
+    return Ok(move results)
+}
+
+fn show(title: String, names: &mut Array<String>) {
+    if Array#len(&names) > 0 {
+        print("\(title) (\(Array#len(&names))):")
+        Array#sort(&mut names)
+        for name in &names {
+            print("  \(name)")
+        }
+    }
+}
+
+fn main(args: Array<String>) -> Result<Int, String> {
+    let before = try read(args[0])
+    let after = try read(args[1])
+    let failing: Array<String> = []
+    let fixed: Array<String> = []
+    let gone: Array<String> = []
+    let still = 0
+    for name, now in &after {
+        let old = Map#getOr(&before, name, "")
+        if now == "fail" and old == "fail" {
+            still += 1
+        } else if now == "fail" {
+            Array#push(&mut failing, name)
+        } else if now == "pass" and old == "fail" {
+            Array#push(&mut fixed, name)
+        }
+    }
+    for name in &before {
+        if not Map#has(&after, name) {
+            Array#push(&mut gone, name)
+        }
+    }
+    show("Newly failing", &mut failing)
+    show("Fixed", &mut fixed)
+    show("Gone", &mut gone)
+    print(Map#len(&after), "tests,", still, "still failing")
+    if Array#len(&failing) > 0 {
+        return Ok(1)
+    }
+    return Ok(0)
+}

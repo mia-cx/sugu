@@ -1,0 +1,44 @@
+fn maybe() -> Option<Int> {
+    return Some(1)
+}
+
+fn attempt() -> Result<Int, String> {
+    return Ok(1)
+}
+
+fn ofResult() {
+    if let Some(n) = attempt() {
+        print(n)
+    }
+}
+
+fn ofNumber() {
+    if let Some(n) = 3 {
+        print(n)
+    }
+}
+
+fn afterwards() {
+    if let Some(n) = maybe() {
+        print(n)
+    } else {
+        print(n)
+    }
+}
+
+fn notEveryPath() -> Int {
+    if let Some(n) = maybe() {
+        return n
+    }
+}
+
+fn twice(numbers: Option<Array<Int>>) {
+    if let Some(mine) = move numbers {
+        print(Array#len(&mine))
+    }
+    if let Some(mine) = &numbers {
+        print(Array#len(&mine))
+    }
+}
+
+fn main() {}

@@ -6,6 +6,10 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
+/// The budget that these programs are made for.
+const MEMORY: [&str; 2] = ["--memory", "64"];
+const MORE: &str = "  The limit is 64 MiB. `--memory MIB` before the path sets another\n";
+
 #[test]
 fn cached_modules_follow_edits_to_their_callers_and_recover_from_damage() {
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("edits-{}", std::process::id()));
@@ -224,10 +228,10 @@ fn temporary_texts_fit_across_statements_without_replacing_loop_state() {
 fn a_full_frame_runs_and_one_more_word_refuses_the_whole_program() {
     let path =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("frame-{}.sg", std::process::id()));
-    // 19 private and outgoing words plus 490 integers leave the last
+    // 19 private and outgoing words plus 4,074 integers leave the last
     // word for text, whose address is also used during cleanup.
     let mut source = String::from("fn main() {\nprint(7)\nfill()\n}\nfn fill() {\n");
-    for i in 0..490 {
+    for i in 0..4074 {
         source.push_str(&format!("let v{i} = {i}\n"));
     }
     let run = |extra: &str| {
@@ -251,8 +255,53 @@ fn a_full_frame_runs_and_one_more_word_refuses_the_whole_program() {
     assert!(larger.stdout.is_empty());
     assert_eq!(
         larger.stderr,
-        b"sugu: error: direct generator stack frame exceeds 4080 bytes\n"
+        b"sugu: error: direct generator stack frame exceeds 32752 bytes\n"
     );
+}
+
+#[test]
+fn values_beyond_the_first_page_of_a_frame_work_at_every_depth() {
+    let path =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("pages-{}.sg", std::process::id()));
+    let numbers: String = (0..600).map(|i| format!("let v{i} = n + {i}\n")).collect();
+    let source = format!(
+        r#"struct Row {{
+    name: String
+    n: Int
+}}
+fn grow(row: &mut Row, rows: &mut Array<Row>) {{
+    row.n += 1
+    Array#push(&mut rows, row)
+}}
+fn down(n: Int, row: Row) -> Row {{
+    {numbers}
+    let last = row
+    let rows: Array<Row> = []
+    grow(&mut last, &mut rows)
+    if n == 0 {{ return last }}
+    last.name = "\(v599) \(Array#len(&rows))"
+    return down(n - 1, last)
+}}
+fn main(args: Array<String>) {{
+    let row = down(900, Row(name: "start", n: 0))
+    print(row.name, row.n)
+    if Array#len(&args) == 1 {{ down(9000, row) }}
+}}"#
+    );
+    fs::write(&path, source).unwrap();
+    let run = |lane: &str, given: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sugu"));
+        command.arg(lane).arg(&path).args(given).output().unwrap()
+    };
+    let output = run("direct", &[]);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"600 1 901\n");
+    // Deeper calls run out of stack at the same place as in the interpreter.
+    let output = run("direct", &["x"]);
+    assert_eq!(output.status.code(), Some(101), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).starts_with("panic: out of stack space\n"));
+    assert_eq!(output, run("--interpret", &["x"]));
+    fs::remove_file(path).unwrap();
 }
 
 #[test]
@@ -296,14 +345,16 @@ fn main() {
     fs::write(&path, source).unwrap();
     for command in ["--interpret", "direct"] {
         let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
-            .args([command, path.to_str().unwrap()])
+            .arg(command)
+            .args(MEMORY)
+            .arg(&path)
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(101), "{command}: {output:?}");
         assert_eq!(output.stdout, b"33554432\n");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
-            format!("panic: out of memory\n  at {}:2:17\n", path.display())
+            format!("panic: out of memory\n  at {}:2:17\n{MORE}", path.display())
         );
     }
     fs::remove_file(path).unwrap();
@@ -329,6 +380,7 @@ fn main() {
         for command in ["--interpret", "direct"] {
             let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
                 .arg(command)
+                .args(MEMORY)
                 .arg(&path)
                 .output()
                 .unwrap();
@@ -336,7 +388,7 @@ fn main() {
             assert_eq!(output.stdout, b"512\n");
             assert_eq!(
                 String::from_utf8_lossy(&output.stderr),
-                format!("panic: out of memory\n  at {}:8:5\n", path.display())
+                format!("panic: out of memory\n  at {}:8:5\n{MORE}", path.display())
             );
         }
     }
@@ -369,6 +421,7 @@ fn main() {
     for command in ["--interpret", "direct"] {
         let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
             .arg(command)
+            .args(MEMORY)
             .arg(&path)
             .output()
             .unwrap();
@@ -376,7 +429,10 @@ fn main() {
         assert_eq!(output.stdout, b"256 false true\n");
         assert_eq!(
             String::from_utf8_lossy(&output.stderr),
-            format!("panic: out of memory\n  at {}:15:11\n", path.display())
+            format!(
+                "panic: out of memory\n  at {}:15:11\n{MORE}",
+                path.display()
+            )
         );
     }
     fs::remove_file(path).unwrap();
@@ -494,7 +550,9 @@ fn main(args: Array<String>) {
         fs::write(folder.join("file"), "x".repeat(size)).unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_sugu"))
             .current_dir(&folder)
-            .args([lane, "--read", ".", "a.sg"])
+            .arg(lane)
+            .args(MEMORY)
+            .args(["--read", ".", "a.sg"])
             .args(name)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

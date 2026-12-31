@@ -1,0 +1,90 @@
+//! Shows each open pull request of a repository, and its checks that are pending or failed.
+import std::json
+import std::process
+import std::text
+
+struct Check {
+    name: Option<String>
+    context: Option<String>
+    startedAt: String
+    conclusion: Option<String>
+    state: Option<String>
+}
+
+move struct Pull {
+    number: Int
+    title: String
+    headRefOid: String
+    mergeable: String
+    mergeStateStatus: String
+    statusCheckRollup: Array<Check>
+}
+
+fn result(check: Check) -> String {
+    for field in &[check.conclusion, check.state] {
+        let found = try field else continue
+        if found != "" {
+            return found
+        }
+    }
+    return "PENDING"
+}
+
+fn report(pr: &Pull) -> Result<Bool, String> {
+    // A check that ran again is in the list twice.
+    let newest: Map<String, Check> = Map()
+    for check in &pr.statusCheckRollup {
+        let name = ""
+        if let Some(value) = check.name {
+            name = value
+        } else {
+            name = try check.context else Err("#\(pr.number): check needs name or context")
+        }
+        if let Some(earlier) = Map#get(&newest, name) {
+            if check.startedAt < earlier.startedAt {
+                continue
+            }
+        }
+        newest[name] = check
+    }
+    print("#\(pr.number) \(pr.title)")
+    print(" ", String#slice(pr.headRefOid, 0, 7), pr.mergeable, pr.mergeStateStatus)
+    let bad = ["FAILURE", "ERROR", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"]
+    let pending: Array<String> = []
+    let failed: Array<String> = []
+    for name, check in &newest {
+        let outcome = result(check)
+        if outcome == "PENDING" {
+            Array#push(&mut pending, name)
+        } else if Array#contains(&bad, outcome) {
+            Array#push(&mut failed, name)
+        }
+    }
+    if Array#len(&pending) > 0 {
+        print("  pending:", String#join(&pending, ", "))
+    }
+    if Array#len(&failed) > 0 {
+        print("  failed:", String#join(&failed, ", "))
+    }
+    return Ok(Array#len(&failed) == 0)
+}
+
+fn main(args: Array<String>) -> Result<Int, String> {
+    let fields = "number,title,headRefOid,mergeable,mergeStateStatus,statusCheckRollup"
+    let gh = try process#run(
+        "gh",
+        ["pr", "list", "--repo", args[0], "--limit", "999", "--json", fields],
+    ) else e => Err("cannot run gh: \(e)")
+    if gh.status != 0 {
+        return Err(text#trim(gh.stderr))
+    }
+    let rows: Array<Pull> = try json#decode(gh.stdout) else e => Err("gh: \(e.reason)")
+    Array#sortBy(&mut rows, by: .number)
+    let status = 0
+    for row in &rows {
+        if not (try report(&row)) {
+            status = 1
+        }
+    }
+    return Ok(status)
+}

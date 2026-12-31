@@ -1,0 +1,7 @@
+status 1
+--- stderr
+{program}:10:12: error: Result<Int, String> has no case `Some`. Choose from Ok, Err
+{program}:16:22: error: cannot match Int
+{program}:25:15: error: unknown variable `n`
+{program}:29:4: error: `notEveryPath` can reach the end of its body without returning a value
+{program}:39:26: error: `numbers` may have been moved on line 36. Assign a new value before using it

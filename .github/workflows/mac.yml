@@ -1,0 +1,42 @@
+name: Mac
+
+# Macs are scarce and cost the most. A pull request gets one once its final commit is approved:
+# the label `mac` starts it. After another commit, take the label off and put it on again. Work
+# on macOS or Apple silicon itself can ask for it early. The repository's variable MAC_RUNNER
+# names the Mac for that, such as `blacksmith-6vcpu-macos-15`. Without it, and at night, it is
+# one of GitHub's.
+on:
+  pull_request:
+    types: [labeled]
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    name: Direct (macos)
+    if: github.event_name != 'pull_request' || github.event.label.name == 'mac'
+    runs-on: ${{ github.event_name == 'pull_request' && vars.MAC_RUNNER || 'macos-15' }}
+    timeout-minutes: 15
+    # Down here, because another label starts this workflow too, and then skips the job.
+    concurrency:
+      group: mac-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@807c3e19403fc1e274490ad35856ac39b69c19a1 # 1.97.0
+        with:
+          components: clippy
+      # Some code only exists on macOS, so the Linux job never sees it.
+      - run: cargo clippy --bin sugu --lib -- -D warnings
+      # The machine code, and the system calls with their own numbers on each platform.
+      - run: cargo test --bin sugu --test direct --test entry --test entry_random --test files --test input --test programs
+      - run: cargo test --lib -- interp direct
+      - run: cargo test --test conformance direct_matches_every_run_and_panic
+      - run: python3 fuzz/direct.py --seconds 20
+      # The same results on both processors, and as in Python.
+      - if: github.event_name != 'pull_request'
+        run: python3 fuzz/float.py --seconds 30

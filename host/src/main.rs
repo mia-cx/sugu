@@ -15,14 +15,7 @@ use sugu::package::{self, Problem};
 use sugu::testing::{self, Failure};
 use sugu::{emit_c, ir, native};
 
-#[cfg(generator)]
-mod direct;
-#[cfg(not(generator))]
-#[path = "no_direct.rs"]
-mod direct;
-mod world;
-
-use world::{Refused, World};
+use sugu::direct::{self, Refused, World};
 
 const USAGE: &str = "\
 Usage:
@@ -31,15 +24,19 @@ Usage:
   sugu PATH [ARGUMENT]...     the same, when PATH ends in .sg or has a slash
   sugu --read FOLDER PATH ... the same, and let it read the files in FOLDER
   sugu --write FOLDER PATH ... the same, and let it write files there
+  sugu --no-write PATH ...    the same for a program that writes, but refuse every write
   sugu --run NAME PATH ...    the same, and let it start this program, once for each
+  sugu --memory MIB PATH ...  the same, with up to this many MiB for its data, not 512
   sugu --interpret PATH ...   the same, without generating machine code
   sugu test [--json] PATH     run the tests in a file or package
   sugu test --faults PATH     plant faults and list those that no test notices
   sugu fmt [--check] PATH     lay out a file or package, or list what isn't
   sugu interface PATH         print what a file or package exports
   sugu interface std          print what the standard library offers
+  sugu interface TYPE         list calls on Array, Map, String or Float
   sugu emit c PATH            print the generated C to stdout
   sugu build PATH -o OUTPUT   compile a program to a native executable
+  sugu guide                  print a short guide to the language, with examples
   sugu help                   show this help
   sugu --version              show the version
 
@@ -63,6 +60,10 @@ const CLOSED_PIPE: u8 = 141;
 /// nesting limit bounds. The interpreter keeps Sugu calls on the heap.
 const STACK_BYTES: usize = 512 << 20;
 
+/// What a script may take for its data. It is more than one with a mistake should get before
+/// it stops, and enough for the files that people have lying around.
+const MEMORY_MIB: u32 = 512;
+
 /// What runs a program.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Lane {
@@ -78,6 +79,8 @@ enum Lane {
 struct Grants {
     read: Option<PathBuf>,
     write: Option<PathBuf>,
+    /// Start a program that writes, although it can't.
+    no_write: bool,
     run: interp::Programs,
 }
 
@@ -92,6 +95,7 @@ enum Cli {
         source: PathBuf,
         grants: Grants,
         lane: Lane,
+        memory_mib: u32,
         /// Everything after the path belongs to the program.
         arguments: Vec<OsString>,
     },
@@ -115,6 +119,7 @@ enum Cli {
         reuse: bool,
         no_alloc: bool,
     },
+    Guide,
     Help,
     Version,
 }
@@ -145,6 +150,7 @@ fn execute(args: &[OsString]) -> ExitCode {
     };
     match cli {
         Cli::Help => write_stdout(format!("{USAGE}\n").as_bytes()),
+        Cli::Guide => write_stdout(include_bytes!("../../docs/for-agents.md")),
         Cli::Version => write_stdout(format!("sugu {}\n", env!("CARGO_PKG_VERSION")).as_bytes()),
         Cli::Check {
             source,
@@ -162,8 +168,9 @@ fn execute(args: &[OsString]) -> ExitCode {
             grants,
             arguments,
             lane,
+            memory_mib,
         } => match package::plan(&source, lane != Lane::Interpreter) {
-            Ok(plan) => run(plan, arguments, &source, &grants, lane),
+            Ok(plan) => run(plan, arguments, &source, &grants, lane, memory_mib),
             Err(error) => report(error),
         },
         Cli::Test {
@@ -194,10 +201,18 @@ fn execute(args: &[OsString]) -> ExitCode {
             Ok((changed, problems)) => format_result(&changed, problems, write),
             Err(error) => report(error),
         },
-        Cli::Interface { source, docs } => match package::interfaces(&source) {
-            Ok(interfaces) => write_stdout(interface_text(interfaces, docs).as_bytes()),
-            Err(error) => report(error),
-        },
+        Cli::Interface { source, docs } => {
+            if let Some(name) = source.to_str()
+                && let Some(text) = sugu::builtins::interface(name, docs)
+                && !source.exists()
+            {
+                return write_stdout(text.as_bytes());
+            }
+            match package::interfaces(&source) {
+                Ok(interfaces) => write_stdout(interface_text(interfaces, docs).as_bytes()),
+                Err(error) => report(error),
+            }
+        }
         Cli::EmitC(path) => match package::compile(&path) {
             Ok(program) => write_stdout(units(&program, &path).join("\n").as_bytes()),
             Err(error) => report(error),
@@ -220,8 +235,9 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
         // For tests and comparisons, so the usage doesn't mention it.
         Some("direct") => parse_run(&rest, Lane::Direct),
         Some("help" | "-h" | "--help") if rest.is_empty() => Ok(Cli::Help),
+        Some("guide") if rest.is_empty() => Ok(Cli::Guide),
         Some("--version" | "-V") if rest.is_empty() => Ok(Cli::Version),
-        Some("help" | "-h" | "--help" | "--version" | "-V") => Err(format!(
+        Some("help" | "-h" | "--help" | "guide" | "--version" | "-V") => Err(format!(
             "`{}` takes no arguments",
             command.to_string_lossy()
         )),
@@ -239,7 +255,7 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
             })
         }
         Some("run") => parse_run(&rest, Lane::Fastest),
-        Some("--read" | "--write" | "--run" | "--interpret") => {
+        Some("--read" | "--write" | "--no-write" | "--run" | "--memory" | "--interpret") => {
             parse_run(&args.iter().collect::<Vec<_>>(), Lane::Fastest)
         }
         Some("test") => {
@@ -283,16 +299,18 @@ fn parse_args(args: &[OsString]) -> Result<Cli, String> {
             source: command.into(),
             grants: Grants::default(),
             lane: Lane::Fastest,
+            memory_mib: MEMORY_MIB,
             arguments: rest.into_iter().cloned().collect(),
         }),
         _ => Err(format!("unknown command `{}`", command.to_string_lossy())),
     }
 }
 
-/// Accepts `[--read FOLDER] [--write FOLDER] [--run NAME]... [--interpret] PATH
-/// [ARGUMENT]...`, with the options in any order.
+/// Accepts `[--read FOLDER] [--write FOLDER | --no-write] [--run NAME]... [--memory MIB]
+/// [--interpret] PATH [ARGUMENT]...`, with the options in any order.
 fn parse_run(mut rest: &[&OsString], mut lane: Lane) -> Result<Cli, String> {
     let mut grants = Grants::default();
+    let mut memory = None;
     while let [option, after @ ..] = rest {
         let (name, folder) = match option.to_str() {
             Some("--read") => ("--read", &mut grants.read),
@@ -302,6 +320,28 @@ fn parse_run(mut rest: &[&OsString], mut lane: Lane) -> Result<Cli, String> {
                     return Err("`--run` needs the NAME of a program".into());
                 };
                 allow(&mut grants.run, given)?;
+                rest = after;
+                continue;
+            }
+            Some("--memory") => {
+                let [given, after @ ..] = after else {
+                    return Err("`--memory` needs a number of MiB".into());
+                };
+                let size = given.to_str().and_then(|n| n.parse().ok());
+                let Some(size @ 1..) = size else {
+                    let given = given.to_string_lossy();
+                    return Err(format!(
+                        "`--memory` takes a whole number of MiB from 1, such as 1024, and not `{given}`"
+                    ));
+                };
+                if memory.replace(size).is_some() {
+                    return Err("`--memory` is given more than once".into());
+                }
+                rest = after;
+                continue;
+            }
+            Some("--no-write") => {
+                grants.no_write = true;
                 rest = after;
                 continue;
             }
@@ -323,11 +363,15 @@ fn parse_run(mut rest: &[&OsString], mut lane: Lane) -> Result<Cli, String> {
         }
         rest = after;
     }
+    if grants.no_write && grants.write.is_some() {
+        return Err("`--write` and `--no-write` don't go together".into());
+    }
     let (path, arguments) = rest.split_at(rest.len().min(1));
     Ok(Cli::Run {
         source: single_path("run", path)?,
         grants,
         lane,
+        memory_mib: memory.unwrap_or(MEMORY_MIB),
         arguments: arguments.iter().copied().cloned().collect(),
     })
 }
@@ -681,6 +725,7 @@ fn run(
     path: &Path,
     grants: &Grants,
     lane: Lane,
+    memory_mib: u32,
 ) -> ExitCode {
     let open = |folder: &Option<PathBuf>, verb: &str| {
         let folder = folder.as_ref()?;
@@ -696,20 +741,20 @@ fn run(
         (Err(status), _) | (_, Err(status)) => return status,
     };
     let path_text = path.display();
-    for (service, folder, message) in [
+    for (service, settled, message) in [
         (
             ir::Services::FILE_READ,
-            &read,
-            "reads files. To allow it the files in one folder, put `--read FOLDER`",
+            read.is_some(),
+            "reads files. To allow it the files in one folder, put `--read FOLDER` before its path",
         ),
         (
             ir::Services::FILE_WRITE,
-            &write,
-            "writes files. To let it write in one folder, put `--write FOLDER`",
+            write.is_some() || grants.no_write,
+            "writes files. To let it write in one folder, put `--write FOLDER` before its path. If this run changes nothing, such as a preview, put `--no-write`",
         ),
     ] {
-        if plan.needs().has(service) && folder.is_none() {
-            complain(&format!("{path_text} {message} before its path"));
+        if plan.needs().has(service) && !settled {
+            complain(&format!("{path_text} {message}"));
             return ExitCode::from(USAGE_ERROR);
         }
     }
@@ -748,8 +793,11 @@ fn run(
             None => folder.read(name),
         }
     });
-    let mut writer =
-        write.map(|folder| move |name: &str, text: &str, mode| folder.write(name, text, mode));
+    let writes = write.is_some() || grants.no_write;
+    let mut writer = writes.then_some(|name: &str, text: &str, mode| match &write {
+        Some(folder) => folder.write(name, text, mode),
+        None => Err(interp::WriteError::Disallowed),
+    });
     let mut run = |name: &str, args: &[&str]| programs.run(name, args);
     // Each way of running borrows all of it, one after the other.
     macro_rules! world {
@@ -762,6 +810,7 @@ fn run(
                 programs: Some(&mut run),
                 out: &mut out,
                 err: &mut err,
+                memory: usize::try_from(u64::from(memory_mib) << 20).unwrap_or(usize::MAX),
             }
         };
     }
@@ -770,7 +819,7 @@ fn run(
             Ok(outcome) if outcome.leaked && lane == Lane::Direct => {
                 return fail("the direct generator left owned storage alive");
             }
-            Ok(outcome) => return finish_run(path, outcome.result, &mut out),
+            Ok(outcome) => return finish_run(path, outcome.result, &mut out, memory_mib),
             Err(Refused(reason)) if lane == Lane::Direct => return fail(&reason),
             // Nothing has run or read anything yet.
             Err(Refused(_)) => {}
@@ -782,18 +831,27 @@ fn run(
     };
     let result = interp::run(program, world!());
     drop(err);
-    finish_run(path, result, &mut out)
+    finish_run(path, result, &mut out, memory_mib)
 }
 
 fn finish_run(
     path: &Path,
     result: Result<u8, (std::rc::Rc<str>, Trap)>,
     out: &mut impl Write,
+    memory_mib: u32,
 ) -> ExitCode {
     // Flush before reporting a panic so stdout output precedes it.
     let flushed = out.flush();
     match (result, flushed) {
-        (Err((module, Trap::Panic { message, span })), _) => panic_at(path, &module, span, message),
+        (Err((module, Trap::Panic { message, span })), _) => {
+            let status = panic_at(path, &module, span, message);
+            if message == ir::PANIC_MEMORY {
+                complain(&format!(
+                    "  The limit is {memory_mib} MiB. `--memory MIB` before the path sets another"
+                ));
+            }
+            status
+        }
         (Err((_, Trap::Output(error))), _) | (Ok(_), Err(error)) => program_output_error(error),
         (Err((_, Trap::OutOfFuel | Trap::Host { .. })), _) => {
             unreachable!("the CLI runs with unlimited fuel and no host functions")

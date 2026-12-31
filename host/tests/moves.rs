@@ -88,6 +88,13 @@ fn map_writes_need_exclusive_access_and_removal_transfers_ownership() {
         ("for k in &m { k = 1 }", ReadOnly),
         ("for k in &m { m[k] = [] }", BorrowConflict),
         ("for k in &m { Map#remove(&mut m, k) }", BorrowConflict),
+        ("for k, row in &m { Array#push(&mut row, k) }", ReadOnly),
+        ("for k, row in &m { let x = move row }", InvalidMove),
+        ("for k, row in &m { m[k] = [] }", BorrowConflict),
+        ("for k, k in &m {}", DuplicateName),
+        ("for k, row in &mut m {}", ReadOnly),
+        ("for k, row in &[1] {}", TypeMismatch),
+        ("for k, row in 0..1 {}", InvalidBorrow),
         ("replace(&mut m[0], replace(&mut m[1], []))", BorrowConflict),
     ] {
         let errors = check(&format!("let m: Map<Int, Array<Int>> = Map()\n{body}"));

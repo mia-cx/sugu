@@ -1,11 +1,7 @@
 # Sugu alpha
 
-> **Status:** `0.1.0-alpha.1`, an early alpha of the stage-zero host in `host/`.
-> It implements scalars, structs, enums, arrays, maps, results and options.
-> It cannot compile itself and has no regions or resources.
-
-This document is the contract for what the alpha accepts and how programs behave.
-Anything it does not list is rejected with a diagnostic.
+This is the language and CLI contract for `0.1.0-alpha.1`. For a first program,
+run `sugu guide` or read the [guide for agents](for-agents.md).
 
 ## Commands
 
@@ -16,17 +12,21 @@ sugu run PATH [ARGUMENT]...     check, then run the program
 sugu PATH [ARGUMENT]...         the same, when PATH ends in .sg or has a slash
 sugu --read FOLDER PATH ...     the same, and let it read the files in FOLDER
 sugu --write FOLDER PATH ...    the same, and let it write files there
-sugu --run NAME PATH ...        the same, and let it start this program, once for each
+sugu --no-write PATH ...        the same for a program that writes, but refuse every write
+sugu --run NAME PATH ...        allow this program (repeat --run for each name)
+sugu --memory MIB PATH ...      set the script's heap limit in MiB (default 512)
 sugu --interpret PATH ...       the same, without generating machine code
                                 (also after `run`)
 sugu test [--json] PATH         run the tests in a file or package
 sugu test --faults [--json] PATH
                                 plant faults and list those that no test notices
 sugu fmt [--check] PATH         lay out a file, or every file of a package
-sugu interface PATH|MODULE      print what a file or package exports
+sugu interface [--no-docs] PATH|MODULE|TYPE
+                                print exports or the calls on a built-in type
 sugu emit c PATH                check, then print the generated C to stdout
 sugu build PATH -o OUTPUT       check, generate C, and compile it to a native executable
                                 (--no-cache compiles every module again)
+sugu guide                      print a short guide to the language, with examples
 sugu help                       print usage (also -h, --help)
 sugu --version                  print the version (also -V)
 ```
@@ -40,9 +40,9 @@ modules. `check` includes unused modules and still type-checks tests, which
 may allocate even when the target has no allocator. `build` checks only
 the modules it compiles and leaves tests out. Creating or growing an array or
 map, or freeing its storage, requires an allocator. Borrowed reads work without
-one. For text, only `+`, `String#slice`, `String#join`,
-`String#fromInt`, `String#fromFloat` and `String#fixed` require an allocator, even when the result would be empty.
-This checks Sugu operations, not the C library or the OS.
+one. Creating text also requires an allocator, including interpolation,
+`String#fromCodePoint`, reading input and even `json#decode` of an integer,
+which may need an error message. The check covers Sugu operations only.
 
 For a package, `check` reads each file and reuses a successful check when
 the source text is unchanged, its imports still exist and the declarations
@@ -51,7 +51,7 @@ Results live in `check-2` beside the object cache described below, up to 64 MiB.
 You can delete them at any time. `--no-cache` skips both reading and writing
 the cache and works with `--json`.
 
-On Linux amd64 and Apple silicon, `run` reuses machine code for unchanged
+On Linux x86-64 and macOS on Apple silicon, `run` reuses machine code for unchanged
 modules of a package. It checks that the declarations they use still match
 and that the program needs the same functions and stack checks. The code
 and function summaries live in `code-1` beside `check-2`, up to 256 MiB.
@@ -60,8 +60,8 @@ You can delete them at any time. Running a single file or passing
 
 `fmt` gives every program one layout, whatever its line breaks and spacing were. A
 statement or signature stays on one line if it fits in 100 columns. Otherwise it breaks
-after its loosest operators, or without any, inside its last brackets with one item per
-line. Blocks always break, and `{}` is an empty one. Comments stay with the code they
+after its loosest operators, or without any, inside the last brackets that open within the
+100 columns, with one item per line. Blocks always break, and `{}` is an empty one. Comments stay with the code they
 stand beside or above, and at most one blank line is kept between statements. A file with
 a syntax error is reported and left as it is. `fmt --check` changes nothing, prints the
 files that would change and exits with 1 if there are any.
@@ -74,12 +74,22 @@ from that root and prints only the requested file. Without a `main.sg`, pass
 the directory to resolve local imports. It reports syntax errors and mistakes
 in exported declarations, and leaves the rest to `check`.
 
+`sugu interface Array` lists calls such as `Array#len(&xs)`. The other built-in
+types with calls are `Map`, `String` and `Float`. They need no import. An existing
+file or directory with the same name takes precedence.
+
+In these listings, `T` stands for an element type, `K` for a key and `V` for a value.
+`by: .field` takes a field path such as `by: .person.age`. For a map, choose
+`by: .key` or `by: .value`. The notation `descending: Bool = false` means you may
+omit this named argument when sorting. These are forms the built-ins accept.
+Functions you declare yourself take neither type parameters nor default arguments.
+
 Each module becomes one C file. `build` compiles them in parallel and links
 them. The C goes to the compiler on standard input, and object files live in a
 private temporary folder that is removed afterwards. The compiler is the program
 named by the `CC` environment variable, or `cc` when `CC` is unset or empty. `CC`
 names one program, run directly without a shell; it is not split into arguments.
-The options are `-std=c11 -O2`. GCC and Clang are the supported compilers,
+The options include `-std=c11 -O2 -ffp-contract=off`. GCC and Clang are the supported compilers,
 because the generated code uses `__builtin_*_overflow`. `build` refuses an
 `OUTPUT` that is a source file of the program or any other existing `.sg` file,
 including through a symlink.
@@ -87,7 +97,7 @@ including through a symlink.
 `build` keeps object files in `$XDG_CACHE_HOME/sugu/objects-2`, or `~/.cache/sugu/objects-2`
 (`~/Library/Caches/sugu/objects-2` on macOS), and reuses those of modules that haven't
 changed. A new compiler, option or system header compiles everything again. The folder
-holds up to 256 MB, drops what was unused for longest, and can be deleted at any time.
+holds up to 256 MiB, drops what was unused for longest, and can be deleted at any time.
 On a package build, Sugu follows imports from `main.sg`. When a module's check
 is current and its object is intact, Sugu links the object without checking the
 module or generating its C again. A missing object triggers an ordinary build
@@ -133,6 +143,18 @@ is for reading and doesn't compile as one file.
 A program that runs can choose any status from 0 to 255 for itself, as described under
 [arguments and input](#arguments-and-input).
 
+### How much memory a script gets
+
+By default, `sugu run` allows 512 MiB for live arrays, maps and computed text,
+including input and file contents. Each nonempty computed string costs its
+UTF-8 length plus 96 bytes. Exceeding the budget panics with `out of memory`.
+
+Set a different limit in whole MiB, from 1 up, with `sugu --memory 2048 report.sg`.
+The same limit applies with `--interpret`. Tests get 64 MiB each. An app that
+embeds scripts [sets its own limit](embedding.md#execution-limits).
+Executables from `sugu build` have no Sugu heap budget. The [file size
+limit](#reading-a-file) applies in all cases.
+
 ### Diagnostics
 
 Compile errors go to stderr, one per line:
@@ -172,9 +194,10 @@ also reports at most one body error per function, in source order.
 - A first line that starts with `#!` is skipped, so an executable file with
   `#!/usr/bin/env sugu` on top runs by itself.
 - `//` starts a comment that runs to the end of the line. There are no block
-  comments. Lines starting with `///` document the struct, enum or function below
-  them. Inside braces they are ordinary comments, and
-  so is a line with four or more slashes anywhere.
+  comments. Lines starting with `///` document the struct, enum, function, field or
+  enum case below them. A `///` line just before the closing brace of a struct or
+  enum has nothing to document and is an error. Inside a function or beside a field
+  or case, `///` is an ordinary comment. So are four or more slashes anywhere.
 - Spaces, tabs, and carriage returns separate tokens. Newlines end statements
   (see [Statement ends](#statement-ends)).
 - Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. Identifiers are ASCII only;
@@ -207,20 +230,49 @@ Consequences:
   alone, or after a binary `-` as in `1 - 2147483648`, is not.
 - **Booleans** are `true` and `false`.
 - **Strings** are written in double quotes and cannot span lines. Escapes:
-  `\n` newline, `\t` tab, `\r` carriage return, `\\` backslash, `\"` quote. Any
+  `\n` newline, `\t` tab, `\r` carriage return, `\\` backslash, `\"` quote. `\(` starts
+  a [value inside the string](#values-inside-a-string). Any
   other backslash sequence is an error. A raw NUL character is an error. Every
   other character, including tabs and non-ASCII UTF-8, stands for itself.
+
+### Values inside a string
+
+`\(` and the matching `)` in a string hold an expression. Its value stands there as text.
+
+```sugu
+fn change(path: String, old: Int, new: Int) -> String {
+    return "~ \(path): \(old) -> \(new), \(new - old) more"
+}
+
+test "says what changed" {
+    expect(change("a.txt", old: 2, new: 5), "~ a.txt: 2 -> 5, 3 more")
+}
+```
+
+- The value is a `String`, `Int`, `Float`, `Bool` or [an enum that shows its name](#showing-a-case),
+  and looks as `print` shows it. Nothing is added around it. For anything else, choose a field or
+  write a function that gives a string.
+- Values are evaluated once, from left to right. Each becomes text before the next one is
+  evaluated, so a later one that changes a variable doesn't change what an earlier one shows.
+- A `try` in there works as in the argument of a call, also with `else`.
+- The expression follows the usual rules, but stays on the line of its string. It can hold calls,
+  parentheses and other strings, which can have values inside, too. It can't hold a comment, and
+  it can't be empty.
+- To write a backslash before a parenthesis, double it: `"\\("`. Braces and `$` mean nothing special.
+- Such a string is made while the program runs, like one that `String#join` gives. So it needs
+  memory, and can't be the name of a test.
+- `sugu fmt` leaves the string as it is written.
 
 ### Types
 
 | Type | Values |
 | --- | --- |
 | `Int` | signed 32-bit integers, -2147483648 to 2147483647 |
-| [`Float`](#decimal-numbers) | finite 64-bit decimal numbers, such as `1.5` |
+| [`Float`](#decimal-numbers) | finite IEEE 754 binary64 numbers, such as `1.5` |
 | `Bool` | `true`, `false` |
 | [`String`](#strings) | immutable UTF-8 text |
 | [`Array<T>`](#arrays) | an ordered, growable list of values of one type |
-| [`Map<K, V>`](#maps) | values looked up by integer or text keys, visited in insertion order |
+| [`Map<K, V>`](#maps) | values looked up by integer or text keys, in [insertion or sorted order](#sorting-a-map) |
 | [`Result<T, E>`](#recoverable-failures) | either a success `Ok(T)` or a failure `Err(E)` |
 | [`Option<T>`](#optional-values) | either a value `Some(T)` or `None` |
 | [Named enum](#enums) | one of the declared cases, with or without a value |
@@ -262,13 +314,14 @@ fn main() {
   type through a return, typed binding, assignment, field, array element or
   argument. For example, write `let r: Result<Int, String> = Ok(3)`.
   The compiler cannot infer the other type from `let r = Ok(3)`.
-- `try e` evaluates `e` once. For `Ok(value)` it gives the value. For
-  `Err(error)` it immediately returns `Err(error)` from the enclosing function.
+- `try e` evaluates `e` once. For `Ok(value)` it gives the value. By default,
+  `Err(error)` immediately returns `Err(error)` from the enclosing function.
   Both result types must have exactly the same error type, unless an
-  [`else`](#another-error-for-try) says what to return. Their success types
+  [`else`](#another-error-for-try) says what to do on failure. Their success types
   may differ. Write `(try read()).field` to select a field of the success value.
-- A failed `try` skips the rest of the expression and function. Earlier writes
-  stand. Earlier arguments and other live owners are released as on return.
+- A failed `try` skips the rest of the expression. Earlier writes stand.
+  It leaves the function unless [`else` says to `break` or `continue`](#try-in-a-loop).
+  A return releases earlier arguments and other live owners as usual.
   A skipped operand of `and` or `or` never runs its `try`. A panic stays a panic.
 - `match` is a statement. It evaluates its result once and runs just the
   matching arm. Write `Ok(name)` and `Err(name)` once each, in either order,
@@ -297,7 +350,7 @@ import std::json
 import std::text
 
 fn port(config: String) -> Result<Int, String> {
-    let doc = try json#parse(config) else e => Err("not JSON at byte " + String#fromInt(e.at))
+    let doc = try json#parse(config) else e => Err("not JSON at byte \(e.at)")
     let word = try json#stringField(&doc, doc.root, "port") else Err("no port")
     return Ok(try text#parseInt(word) else Err("the port is no number"))
 }
@@ -310,8 +363,8 @@ test "says what is wrong" {
 }
 ```
 
-- After `else` stands `Err(...)` or `None`, whichever the function returns. It is evaluated
-  only if the `try` fails, and the function returns it at once.
+- To return on failure, write `Err(...)` or `None` after `else`, whichever the function
+  returns. It is evaluated only if the `try` fails, and the function returns it at once.
 - `else e => Err(...)` names the error of the failed `Result` first. `e` is a variable of its
   own, by the same rules as in an arm of `match`. Without a name, the error is released.
   A failed `Option` has nothing to name.
@@ -321,7 +374,34 @@ test "says what is wrong" {
   `1 + (try f() else None)`. An argument doesn't need them.
 - The value after `else` can fail as well, as in `Err(try reason())`. The function then
   returns that failure.
-- What moves after `else` is only gone if the `try` failed, and then the function has ended.
+- What moves into the returned error is only gone if the `try` failed, and then the
+  function has ended.
+
+### `try` in a loop
+
+Use `else continue` to skip one item and `else break` to leave the loop.
+
+```sugu
+import std::input
+import std::text
+
+fn main() {
+    while true {
+        let line = try input#line() else break
+        let n = try text#parseInt(line) else continue
+        print(n)
+    }
+}
+```
+
+- Both work on an `Option` or a `Result`, whatever the function returns. Success gives
+  the usual value. On failure, the error is released. To name it, use `match`.
+- The jump skips the rest of the expression and releases its temporaries, including
+  earlier arguments. The usual rules for `break` and `continue` apply to moves and to
+  everything owned by the blocks they leave.
+- The jump belongs to the innermost loop whose body contains it. A `for` evaluates its
+  range or collection before it starts, so a jump there belongs to the surrounding loop.
+  A jump outside a loop body or in a `while` condition is an error, even in a nested `while`.
 
 ### Success without a value
 
@@ -395,11 +475,38 @@ fn main() {
   value of `Some` or immediately returns `None`. The two payload types may
   differ. Evaluation order, short-circuiting and cleanup follow the result
   rules. To switch between an option and a result, say what to return
-  [after `else`](#another-error-for-try).
+  [after `else`](#another-error-for-try). In a loop, [`else` can also skip an item
+  or leave the loop](#try-in-a-loop).
 - An option is move-only exactly when its payload type is, even when empty.
   Use `match move x` or `try move x` for a stored move-only option.
   Use [`match &x`](#copying-moving-and-borrowing) to keep it. An expression
   statement may discard an option.
+
+`if let` runs a block only if there is a value.
+
+```sugu
+fn label(name: Option<String>) -> String {
+    let text = "nobody"
+    if let Some(found) = name {
+        text = "for \(found)"
+    }
+    return text
+}
+
+test "names who it is for" {
+    expect(label(Some("Mia")), "for Mia")
+    expect(label(None), "nobody")
+}
+```
+
+- `if let Some(found) = name { ... } else { ... }` is a `match` on `name` with a
+  `Some(found)` arm and a `None` arm. Without `else`, the `None` arm is empty. `found` is
+  visible only in the first block.
+- Everything else follows `match`: it evaluates the option once, `move name` consumes it, and
+  `&name` lends it, as in `if let Some(found) = &row.label`.
+- `else if let` and `else if` can follow, as after any `if`.
+- It takes options only. The missing half of a result is a failure, which `match` or
+  [`try` with `else`](#another-error-for-try) handles.
 
 ### Enums
 
@@ -444,6 +551,28 @@ fn main() {
   **every** case has no payload. Equal values have the same case.
   Enums cannot be map keys. Only results and options support `try`.
   In a test, `expect` compares the case first, then any payload.
+
+#### Showing a case
+
+If an enum is copyable and **no** case of it carries a value, `print`, `printError` and
+[values inside a string](#values-inside-a-string) show the name of the case as it is declared.
+
+```sugu
+import std::files
+
+fn load(name: String) -> Result<String, String> {
+    return Ok(try files#read(name) else e => Err("cannot read \(name): \(e)"))
+}
+```
+
+For a file that isn't there, this gives `cannot read notes.md: Missing`.
+
+- The module and the type aren't shown, also for an enum of another module.
+- An enum with a value in any of its cases is refused, whichever case a variable holds, and so is
+  a `move enum`. Use `match` and show what you need. The same goes for a result or an option.
+- To show a name needs no memory. A string with values inside needs it as always.
+- Renaming a case changes what is shown. For text that others rely on, such as a file format,
+  choose each word with `match`.
 
 #### Matching cases
 
@@ -530,11 +659,7 @@ fn average(xs: &Array<Float>) -> Option<Float> {
     if Array#len(&xs) == 0 {
         return None
     }
-    let total = 0.0
-    for x in &xs {
-        total = total + x
-    }
-    return Some(total / Float#fromInt(Array#len(&xs)))
+    return Some(Array#sum(&xs) / Float#fromInt(Array#len(&xs)))
 }
 
 test "the average of nothing is missing" {
@@ -608,10 +733,11 @@ a zero can have a sign. Compile that C with `-ffp-contract=off` and link it with
 ### Strings
 
 ```sugu
-let name = "café"
-let label = String#slice(name, 3, 5) + String#fromInt(2)
-let parts = [name, label]
-print(String#join(&parts, " / ")) // café / é2
+fn main() {
+    let name = "café"
+    let label = String#slice(name, 3, 5) + String#fromInt(2)
+    print(String#join(&[name, label], " / ")) // café / é2
+}
 ```
 
 A `String` is copyable. Assigning, passing or returning it shares its bytes.
@@ -819,15 +945,6 @@ test "sort people by age, then add them up" {
     expect(Array#max(&ages), Some(41))
     expect(Array#find(&ages, 41), Some(1))
 }
-
-test "print the keys of a map in order" {
-    let stock: Map<String, Int> = Map()
-    stock["pear"] = 2
-    stock["apple"] = 5
-    let names = Map#keys(&stock)
-    Array#sort(&mut names)
-    expect(names, ["apple", "pear"])
-}
 ```
 
 | Function | What it does | Elements |
@@ -840,6 +957,7 @@ test "print the keys of a map in order" {
 | `Array#contains(&xs, value)` | Whether an element equals the value, as a `Bool` | whatever `==` compares |
 | `Array#find(&xs, value)` | `Some` with the index of the first such element, or `None` | whatever `==` compares |
 | `Map#keys(&map)` | A new array with the keys, in the order of the map | |
+| `Map#sortBy(&mut map, by: .key)`, or `.value` | Puts the entries of a [map](#sorting-a-map) in order | |
 
 - **Order.** Numbers go by value. Text goes by its bytes, so `"Z"` comes before `"a"`, and
   `"10"` before `"9"`. `min` and `max` use the same order.
@@ -848,13 +966,13 @@ test "print the keys of a map in order" {
   has its name.
 - **Equal elements keep their order** in `sortBy`, in both directions. To sort by two fields,
   sort by the less important one first.
-- **`by:` takes a field** of the struct, or one inside it, such as `.person.age`. The dot
+- **`by:` takes a field** of the struct in `Array#sortBy`, or one inside it, such as `.person.age`. The dot
   stands for each element. The field must be an `Int`, `Float` or `String` that this module
   may read. The path can't lead through an array, a map or a payload. It is no value, so it
   can't be stored or given to a function of your own.
 - `sum` checks each step. It panics with `integer overflow` or `float overflow`, even if later elements would bring it back.
-- Sorting and reversing happen in place. They move elements and copy none, need no
-  allocator and can't run out of memory. Only `Map#keys` makes storage.
+- Sorting and reversing an array happen in place. They move elements and copy none, need no
+  allocator and can't run out of memory. `Map#keys` and `Map#sortBy` make storage.
 - These functions are written in Sugu, and each call gets its own copy for its types. So
   whatever goes wrong inside names the place of the call. A call counts as one level of the [call depth](#runtime-behavior), and
   `sortBy` takes a few more for many rows.
@@ -871,8 +989,8 @@ fn main() {
     for word in &words {
         counts[word] = Map#getOr(&counts, word, 0) + 1
     }
-    for word in &counts {
-        print(word, counts[word])
+    for word, count in &counts {
+        print(word, count)
     }
     match Map#get(&counts, "green") {
         Some(n) => print(n)
@@ -938,35 +1056,74 @@ fn main() {
 
 #### Order and cost
 
-`for key in &m` visits the live keys in insertion order. Replacing a value
-keeps its place. Removing and reinserting a key puts it last. The loop
-borrows the map once for reading. The key is read-only. The body can read
-`m[key]`, but cannot change or move the map or any of its entries. There is
-no `for key in &mut m`.
+`for key in &m` visits the live keys in insertion order. `for key, value in &m`
+also gives the value at each key. Replacing a value keeps its place. Removing
+and reinserting a key puts it last. [`Map#sortBy`](#sorting-a-map) changes the order.
 
+- Both forms evaluate the map once and borrow it for reading until the loop
+  ends. The body can read `m[key]`, but cannot change or move the map or any
+  of its entries. Neither form takes `&mut`.
+- The names belong to the body and are read-only. They must be distinct.
+  Like an [array element](#loops-over-arrays) in a loop with `&`, `value`
+  names the entry itself. A copyable value gives a copy when read. Even a
+  move-only value can be borrowed, as in `Array#len(&value)`.
+- Only a map takes two names. Arrays and ranges take one.
 - With `n` entries, a lookup, insertion, replacement or removal compares at
   most `2 × ceil(log2(n + 1))` keys, even when the input chooses every key.
   Each comparison costs one extra unit of [fuel](embedding.md#execution-limits).
   Compare string lengths first. Equal lengths cost a further unit per
   started 64 bytes of one key. For example, a lookup among seven keys
   comparing 100-byte strings costs at most 18 extra units for the search.
-- Length takes constant time. Visiting the keys takes time proportional to
-  the number still present. Visiting every key **and** reading its value
-  with `m[key]` adds one lookup per key.
+- Length takes constant time. Both loops take time proportional to the number
+  of entries still present. Reading `value` needs no lookup. Reading `m[key]`
+  adds one lookup.
 - Storage for entries and their index is bounded by the largest number of
   entries live at once, regardless of how often keys are removed and added.
   It counts toward the interpreter's heap limit. A map holds at most
   2,147,483,647 entries. Exceeding that limit or failing to obtain storage
   panics with `out of memory`.
 
+#### Sorting a map
+
+`Map#sortBy` puts the entries of a map in order by their keys or their values. Loops and
+`Map#keys` then go through them in that order.
+
+```sugu
+test "the most frequent word first" {
+    let counts: Map<String, Int> = Map()
+    for word in &["pear", "fig", "kiwi", "fig"] {
+        counts[word] = Map#getOr(&counts, word, 0) + 1
+    }
+    Map#sortBy(&mut counts, by: .key)
+    Map#sortBy(&mut counts, by: .value, descending: true)
+    expect(Map#keys(&counts), ["fig", "kiwi", "pear"])
+}
+```
+
+- `by:` takes `.key` or `.value` and nothing else, so no field of a value. By `.key`, the values
+  can have any type, also a move-only one. By `.value`, they must be `Int`, `Float` or `String`.
+- Keys and values are compared as `Array#sort` compares them. `descending: true` turns the order
+  around. It can be any `Bool` and always has its name.
+- Entries with equal values keep the order that they have in the map, in both directions. So
+  sort by key first and by value second to have equal values in the order of their keys.
+- It only changes the order. Every key keeps its value. Afterwards the map works as always:
+  replacing a value keeps its place, and a new key goes last, whatever its size.
+- It needs memory for a list of the entries while it sorts, but not for the values when it sorts
+  by key. If that is missing, it panics with `out of memory`, and the program ends.
+- `Map#sortBy` takes an entry out to put it at its place. So it refuses a type of value that
+  [`Map#remove`](#borrowing-and-removing-values) refuses, because an option of it would take more
+  than 4,096 bytes.
+
 ### Loops over arrays
 
 ```sugu
+move struct Tile { shade: Int }
+
 fn brighten(tiles: &mut Array<Tile>) -> Int {
     let total = 0
     for tile in &mut tiles {
-        tile.shade = tile.shade + 1
-        total = total + tile.shade
+        tile.shade += 1
+        total += tile.shade
     }
     return total
 }
@@ -1019,12 +1176,13 @@ arm       = ( IDENT [ "(" IDENT ")" ] | "None" | "else" ) "=>" ( stmt | block ) 
 let       = "let" IDENT [ ":" type ] "=" expr ;
 assign    = IDENT { selector } ( "=" | "+=" | "-=" | "*=" | "/=" | "%=" ) expr ;
 selector  = "." IDENT | "[" expr "]" ;
-if        = "if" expr block [ "else" ( block | if ) ] ;
+if        = "if" ( expr | some ) block [ "else" ( block | if ) ] ;
+some      = "let" "Some" "(" IDENT ")" "=" [ "&" ] expr ;
 while     = "while" expr block ;
-for       = "for" IDENT "in" ( expr ".." expr | mode expr ) block ;
+for       = "for" IDENT ( "in" ( expr ".." expr | mode expr ) | "," IDENT "in" "&" expr ) block ;
 return    = "return" [ expr ] ;
 
-expr      = or [ "else" [ IDENT "=>" ] expr ] ;   (* `else` only after a "try" *)
+expr      = or [ "else" ( "break" | "continue" | [ IDENT "=>" ] expr ) ] ;   (* only after a "try" *)
 or        = and { "or" and } ;
 and       = not { "and" not } ;
 not       = "not" not | compare ;
@@ -1032,7 +1190,8 @@ compare   = sum [ ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) sum ] ;
 sum       = product { ( "+" | "-" ) product } ;
 product   = unary { ( "*" | "/" | "%" ) unary } ;
 unary     = ( "-" | "try" ) unary | "move" IDENT | primary { selector } ;
-primary   = INT | FLOAT | STRING | "true" | "false" | "None" | IDENT | call | construct | array | "(" expr ")" ;
+primary   = INT | FLOAT | string | "true" | "false" | "None" | IDENT | call | construct | array | "(" expr ")" ;
+string    = STRING | '"' { CHARACTERS | "\(" expr ")" } '"' ;   (* on one line *)
 construct = [ IDENT "::" ] IDENT "#" IDENT [ "(" expr [ "," ] ")" ] ;
 array     = "[" [ expr { "," expr } [ "," ] ] "]" ;
 call      = [ IDENT ( "#" | "::" ) ] IDENT "(" [ args ] ")" ;
@@ -1054,7 +1213,7 @@ expressions with `let`.
 ### Tests
 
 ```sugu
-export fn half(n: Int) -> Int {
+fn half(n: Int) -> Int {
     return n / 2
 }
 
@@ -1064,7 +1223,8 @@ test "half rounds towards zero" {
 }
 ```
 
-`sugu test` runs the tests of a file, or of every file in a package. It prints each
+Save the example as `half.sg` and run `sugu test half.sg`.
+Use `sugu test` on a file or a whole package. It prints each
 failure with its place and both values, and exits with 1 if there is one. A file or
 package that is only tested needs no `main`.
 
@@ -1082,7 +1242,7 @@ package that is only tested needs no `main`.
   fails.
 - Each test runs alone in the interpreter, reaches nothing outside the program, and
   has 10,000,000 [units of fuel](embedding.md#execution-limits). A panic or a stop fails that
-  test only. What a test prints is shown when it fails, up to 16 KB.
+  test only. What a test prints is shown when it fails, up to 16 KiB.
 - `check` also checks tests. `run`, `build`, `emit c`, `interface` and embedded scripts
   leave them out.
 - `test` is special only at the top level, before a string. The names of the tests in a
@@ -1123,16 +1283,12 @@ A package is a directory with `main.sg` as its entry point. Every regular
 inside the directory, and files and directories whose names start with a dot. Each directory name and the file name without `.sg`
 must be a Sugu identifier. Names are case-sensitive.
 
-```sugu
-import net::http as client
+For example, [`examples/pixel/main.sg`](../examples/pixel/main.sg) imports
+[`color.sg`](../examples/pixel/color.sg) and calls `color#invert(&mut inverted)`.
 
-fn main() {
-    client#listen(8080)
-}
-```
-
-- Imports precede all declarations. Here `net::http` means `net/http.sg` under
-  the package root. Without `as client`, the call would be `http#listen(8080)`.
+- Imports precede all declarations. In a nested folder, `import net::http as client`
+  loads `net/http.sg` under the package root. Use `client#listen(8080)` to call
+  its exported `listen` function, or `http#listen(8080)` without the alias.
 - Each import binds one name in its file. No other import, struct, enum or function in that
   file may have the same name. A parameter or variable may, as in
   `fn clean(text: String) -> String { return text#trim(text) }`, because `text#` and
@@ -1142,8 +1298,9 @@ fn main() {
 - `check` checks every source in the directory tree, including new modules
   that nothing imports yet. `run` checks and runs the program reachable
   from `main.sg` through imports.
-- Standalone files and embedded scripts can import only from the
-  [standard library](#standard-library), and export nothing.
+- A standalone file can import the [standard library](#standard-library).
+  An embedded script can also import [host modules](embedding.md#host-modules).
+  Neither can export declarations.
 
 ### Standard library
 
@@ -1158,13 +1315,15 @@ fn main() {
 }
 ```
 
-- `sugu interface std` prints everything the library offers, and `sugu interface std::math`
-  one module of it.
+- `sugu interface std` lists the library modules and their declarations.
+  `sugu interface std::math` shows one module. The compiler supplies
+  [`json#decode`](#reading-json) from the requested type, so it has no
+  separate signature in the listing.
 - `std::math` has `min`, `max`, `clamp` and `abs`.
 - `std::input` has [`line`](#reading-lines), and `std::files` has [`read`](#reading-a-file),
-  [`list`](#listing-a-folder), and [`create` and `overwrite`](#writing-a-file).
+  [`list`](#listing-a-folder), [`walk`](#everything-below-a-folder), and [`create` and `overwrite`](#writing-a-file).
 - `std::process` has [`run`](#starting-programs).
-- `std::path` has [`join`, `name`, `parent` and `extension`](#working-with-paths).
+- `std::path` has [`join`, `normalize`, `name`, `parent` and `extension`](#working-with-paths).
 - `std::json` [reads JSON and quotes strings](#reading-json).
 - `std::text` has `startsWith`, `endsWith`, `contains`, `find`, `findFrom`, `split`,
   `splitOnce`, `lines`, `trim`, `replaceAll`, `parseInt` and `parseFloat`. They compare exact bytes, like `==`.
@@ -1196,6 +1355,9 @@ empty. An empty separator or one that doesn't occur gives `None`.
 | `path#join("photos", "été.png")` | `"photos/été.png"` |
 | `path#join(".", "été.png")` | `"été.png"` |
 | `path#join("", "été.png")` | `"été.png"` |
+| `path#normalize("photos//./raw/../été.png")` | `"photos/été.png"` |
+| `path#normalize("photos/../../été.png")` | `"../été.png"` |
+| `path#normalize("//../photos/")` | `"/photos"` |
 | `path#name("photos/été.png")` | `"été.png"` |
 | `path#parent("photos/été.png")` | `Some("photos")` |
 | `path#parent("été.png")` | `None` |
@@ -1209,10 +1371,47 @@ name unchanged. Otherwise it puts one `/` between the parts as written. Only
 [file operations](#reading-a-file) check the path. For example, `path#join("photos", "/a")`
 gives `"photos//a"`, which `files#read` refuses.
 
+`normalize` removes empty parts and `.`. Each `..` cancels the last ordinary part, if any.
+A relative path keeps any remaining `..` and gives `"."` if nothing is left, even for `""`.
+An absolute path keeps one leading `/` and stops at the root. The function only looks at
+the text. If `a` is a symbolic link, another program may follow it and reach a different
+file through `a/../b` than through `b`. Sugu's file operations follow no links.
+
 #### Reading JSON
 
-This program reads the titles from a list of issues. It handles invalid JSON separately
-from a missing title.
+To read a known shape, give the result a type. This function reads a list of
+issues and prints their titles.
+
+```sugu
+import std::json
+
+struct Issue {
+    title: String
+    body: Option<String>
+}
+
+fn titles(source: String) -> Result<Nothing, String> {
+    let rows: Array<Issue> = try json#decode(source) else e => Err(e.reason)
+    for row in &rows {
+        print(row.title)
+    }
+    return Ok()
+}
+```
+
+`json#decode(source)` gives a `Result<T, json::Error>`. A declared variable,
+return type or parameter supplies `T`, including through `try`. The reader
+accepts strings, booleans, integers, floats, arrays, maps with string keys,
+structs and options. A struct needs every declared field except options and
+ignores extra keys. An absent field or `null` gives `None` for an option.
+The last occurrence of a key wins. A syntax error anywhere takes precedence.
+
+For `[{"title":7}]`, `e.reason` is `$[0].title: expected String, got number`
+and `e.at` is 10, the byte offset of the 7. A missing field points at its
+object's closing brace. See the [complete rules](research/json-decode.md).
+
+Use `json#parse` to check fields as you go. Here a missing title and invalid
+JSON give different messages.
 
 ```sugu
 import std::json
@@ -1282,24 +1481,18 @@ import std::text
 fn main(args: Array<String>) -> Int {
     let counts: Map<String, Int> = Map()
     while true {
-        match input#line() {
-            Some(line) => count(&mut counts, line)
-            None => break
-        }
+        let line = try input#line() else break
+        let word = text#split(line, " ")[0]
+        counts[word] = Map#getOr(&counts, word, 0) + 1
     }
-    for word in &counts {
-        print(word, counts[word])
+    for word, count in &counts {
+        print(word, count)
     }
     if Map#has(&counts, "error") {
         printError("found errors")
         return 1
     }
     return 0
-}
-
-fn count(counts: &mut Map<String, Int>, line: String) {
-    let words = text#split(line, " ")
-    counts[words[0]] = Map#getOr(&counts, words[0], 0) + 1
 }
 
 test "counts errors" {
@@ -1327,8 +1520,11 @@ make 2>&1 | sugu errors.sg
   the message and a line end to stderr, like `printError`, and exits with 1. With
   [`else`](#another-error-for-try), a script needs just one line for each step that can fail.
   Only the start of the program does this. A call to `main` gives the result.
-- A test can call `main` like any other function. Its result is then an ordinary number,
-  which may be out of that range.
+- `Result<Int, String>` is for a `main` that chooses its status. `Ok(status)` exits like a
+  returned `Int`. `Err(message)` writes the message in the same way and exits with 2, so 1
+  stays free for what the script found, as in `grep` and `diff`.
+- A test can call `main` like any other function. It gets the return value directly,
+  without printing an error or checking the exit status.
 - `printError(…)` takes the same values as `print` and writes them to stderr. Everything
   printed before appears first.
 - When the reader of the output has closed it, as `head` does, the next write ends the
@@ -1463,65 +1659,18 @@ sugu --read logs compare.sg monday.log tuesday.log
   versions. Bytes are counted as they arrive, so one that grows can still give `TooLarge`.
 - The size comes first. A file that is too large gives `TooLarge` even if it isn't UTF-8,
   and `NotText` means that the whole file was read.
-- The text counts toward the [memory limit](embedding.md#execution-limits) like a line of
-  input, whether it comes from a folder or from a host. A script has 64 MiB for everything
-  it holds at once, and panics with `out of memory` beyond that. So a script that also
-  splits a file into lines can work with a few megabytes at a time. A native program is only
-  limited by the machine. In a test, the text is the one in the map and takes nothing extra.
+- The text counts toward the [heap limit](#how-much-memory-a-script-gets) like a
+  line of input. A test shares the text in its map of files at no extra cost.
 - Arguments are always UTF-8, so a program can't be given a file name that isn't. The `�`
   that stands for wrong bytes only finds a file that has `�` in its name.
 
 #### Writing a file
 
-This script keeps the errors of a build in a new report.
-
-```sugu
-import std::files
-import std::input
-import std::text
-
-fn main(args: Array<String>) -> Int {
-    if Array#len(&args) != 1 {
-        printError("give the name of the report")
-        return 2
-    }
-    match save(args[0]) {
-        Ok => return 0
-        Err(reason) => match reason {
-            AlreadyExists => printError("there is a report with this name already")
-            else => printError("cannot write it")
-        }
-    }
-    return 1
-}
-
-fn save(name: String) -> Result<Nothing, files::WriteError> {
-    let errors: Array<String> = []
-    while true {
-        match input#line() {
-            Some(line) => {
-                if text#contains(line, part: "error") {
-                    Array#push(&mut errors, line + "\n")
-                }
-            }
-            None => break
-        }
-    }
-    return files#create(name, String#join(&errors, ""))
-}
-
-test "keeps errors and never replaces a report" {
-    let files: Map<String, String> = Map()
-    provide {Input = "ok\nerror a\n", FileWrite = &mut files} {
-        expect(save("today"), Ok())
-        expect(save("today"), Err(files::WriteError#AlreadyExists))
-    }
-    expect(files["today"], "error a\n")
-}
-```
+[`examples/keep.sg`](../examples/keep.sg) saves the errors of a build in a new report.
+Create the `reports` folder first.
 
 ```sh
-make 2>&1 | sugu --write reports keep.sg today.txt
+make 2>&1 | sugu --write reports examples/keep.sg today.txt
 ```
 
 There are two functions, so a script always says whether an old file may be lost.
@@ -1540,7 +1689,7 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
 | `Missing` | a folder in the name doesn't exist. No folder is made |
 | `AlreadyExists` | only for `create`: something has this name, also a folder or a link |
 | `NotAFile` | only for `overwrite`: it is a folder, or something else that isn't a regular file |
-| `TooLarge` | the text has more than 67,108,864 bytes. A script runs out of memory before that, so only an app with a higher limit sees this |
+| `TooLarge` | the text exceeds 67,108,864 bytes (64 MiB), even with a larger heap limit |
 | `Failed` | anything else, such as a full disk or a file that this user can't change |
 
 - Anyone who opens the file sees all of the old text or all of the new one, also when the
@@ -1566,41 +1715,8 @@ Both are declared with `(name: String, text: String) -> Result<Nothing, WriteErr
 
 #### Listing a folder
 
-This script counts the files in the allowed folder and everything below it.
-
-```sugu
-import std::files
-import std::path
-
-fn main() -> Result<Nothing, String> {
-    let files = try count(".") else Err("cannot look into every folder")
-    print(files, "files")
-    return Ok()
-}
-
-fn count(folder: String) -> Result<Int, files::ListError> {
-    let total = 0
-    for entry in &(try files#list(folder)) {
-        match entry.kind {
-            File => total += 1
-            Folder => total += try count(path#join(folder, entry.name))
-            else => {}
-        }
-    }
-    return Ok(total)
-}
-
-test "counts files in folders, too" {
-    let files: Map<String, String> = Map()
-    files["a.txt"] = ""
-    files["notes/b.txt"] = ""
-    files["notes/old/c.txt"] = ""
-    provide {FileRead = &files} {
-        expect(count("."), Ok(3))
-        expect(count("notes"), Ok(2))
-    }
-}
-```
+[`examples/count.sg`](../examples/count.sg) counts files in a folder and its
+subfolders. Run it with `sugu --read docs examples/count.sg`.
 
 `files#list(folder: String) -> Result<Array<Entry>, ListError> needs {FileRead}` gives what
 lies directly in a folder. An `Entry` has a `name: String`, which is only the last part, and a
@@ -1621,7 +1737,7 @@ lies directly in a folder. An `Entry` has a `name: String`, which is only the la
 | `BadName` | something in the folder has a name that isn't UTF-8 or has more than 255 bytes, so no other function here could take it |
 | `Failed` | anything else, such as a folder that this user can't look into |
 
-- **`"."` stands for the allowed folder itself,** and only as the whole argument of `list`. For
+- **`"."` stands for the allowed folder itself,** as the whole folder argument to `list` or `walk`. For
   `read`, `create` and `overwrite` it stays disallowed, and so does `./a` everywhere.
 - The entries are in the order of the bytes of their names, on every system. Names that
   begin with a dot are among them, but never `.` and `..`.
@@ -1629,7 +1745,8 @@ lies directly in a folder. An `Entry` has a `name: String`, which is only the la
   move it out of the folder.
 - Something that comes, goes or changes while the folder is read may be in the list or not.
   Each kind is what it was at that moment, and `read` checks again.
-- `list` looks at one folder and follows no links. Going deeper is up to the script, as above.
+- `list` looks at one folder and follows no links. To go deeper, call it again
+  for each subfolder or use [`walk`](#everything-below-a-folder).
 - `--read FOLDER` allows it. Whoever may read every file by its name may know the names, too.
 - A list that is too large for the memory of the script panics with `out of memory`.
 - In a test, the names in the map make the folders: `notes/old/c.txt` gives a folder `notes`
@@ -1638,6 +1755,40 @@ lies directly in a folder. An `Entry` has a `name: String`, which is only the la
   folders, no links and no other kinds, and names that `read` would refuse don't show up.
 - An app offers it with a function of its own beside the one for [reading](embedding.md).
   Without one, `list` gives `Failed`.
+
+#### Everything below a folder
+
+`files#walk` goes through a folder and all folders below it. This script lists the Markdown files.
+
+```sugu
+import std::files
+import std::text
+
+fn main() -> Result<Nothing, String> {
+    let all = try files#walk(".", skip: &[".git"]) else e => Err("cannot list " + e.folder)
+    for found in &all {
+        if found.kind == files::Kind#File and text#endsWith(found.name, ".md") {
+            print(found.name)
+        }
+    }
+    return Ok()
+}
+```
+
+`files#walk(folder: String, skip: &Array<String>) -> Result<Array<Found>, WalkError> needs {FileRead}`
+gives a `Found` for each entry, with a `kind: Kind` and a `name: String`. That name starts at the
+allowed folder, as in `notes/old/c.txt`, so `read`, `list` and `overwrite` take it as it is.
+
+- Each folder stands before what is in it. Otherwise the order is that of `list`.
+- A folder whose own name is in `skip` is left out, with everything in it, wherever it is. Files
+  and links with such a name stay. The folder that `walk` starts in is never skipped, and isn't
+  in the result.
+- A link is in the result, and `walk` doesn't follow it.
+- If one folder can't be listed, there is no result. The `WalkError` has the name of that `folder`
+  and, as its `reason`, the `ListError`.
+- `walk` looks at the whole tree before it returns and keeps all of it in memory. To stop early, or
+  to choose by what is in a folder, call [`list`](#listing-a-folder) for one folder at a time.
+- For permission, tests and apps, the same applies as for `list`.
 
 #### Staying inside the folder
 
@@ -1675,6 +1826,10 @@ lies directly in a folder. An `Entry` has a `name: String`, which is only the la
 - Writing works the same way with `--write FOLDER` and the service `FileWrite`. It is a
   permission of its own. `--write` doesn't allow reading, both can name the same folder or
   two different ones, and each stands at most once, in any order.
+- `--no-write` starts a program that writes without giving it any folder. The script's own
+  `create` and `overwrite` calls always give `Disallowed`, and nothing is opened. Use it for a
+  preview. Programs allowed with `--run` keep their usual access, so they can still change
+  files. It doesn't go together with `--write`.
 - A folder is a real limit only if nothing in it is trusted by others. A script that may
   write where programs, settings or a `.git` folder are can change what they do. Give it a
   folder for its results.
@@ -1688,51 +1843,12 @@ lies directly in a folder. An `Entry` has a `name: String`, which is only the la
 
 ### Starting programs
 
-This script says how many files changed since the last commit.
-
-```sugu
-import std::process
-import std::text
-
-fn main() -> Result<Nothing, String> {
-    print(try changed(), "changed")
-    return Ok()
-}
-
-fn changed() -> Result<Int, String> {
-    let args = ["status", "--short", "--untracked-files=all"]
-    let result = try process#run("git", move args) else Err("cannot start git")
-    if result.status != 0 {
-        return Err(result.stderr)
-    }
-    let lines = text#lines(result.stdout)
-    return Ok(Array#len(&lines))
-}
-
-test "counts the lines that git prints" {
-    let clean = process::Output(status: 0, stdout: "", stderr: "")
-    let two = process::Output(status: 0, stdout: " M a.sg\n?? b.sg\n", stderr: "")
-    let calls = [
-        process::Call(
-            name: "git",
-            args: ["status", "--short", "--untracked-files=all"],
-            result: Ok(clean),
-        ),
-        process::Call(
-            name: "git",
-            args: ["status", "--short", "--untracked-files=all"],
-            result: Ok(two),
-        ),
-    ]
-    provide {Programs = &calls} {
-        expect(changed(), Ok(0))
-        expect(changed(), Ok(2))
-    }
-}
-```
+[`examples/changed.sg`](../examples/changed.sg) counts the lines of `git status --short`.
+Its test supplies two sample responses from Git.
 
 ```sh
-sugu --run git changed.sg
+sugu --run git examples/changed.sg
+sugu test examples/changed.sg
 ```
 
 `process#run(name: String, args: Array<String>) -> Result<Output, RunError> needs {Programs}`
@@ -1795,14 +1911,12 @@ use it at your keyboard.
   name means. Without one, calls that need them are refused. The editor on the website has none.
 - **In a test, no program ever starts.** `provide {Programs = &calls} { … }` gives an
   `Array<process::Call>`. A `Call` is a `move struct` with the fields `name`, `args` and
-  `result`, as in the example. Each `run` must match the next call in name and every argument, and
-  gets its `result`. Another call, one more than expected, or one that is left at the end of the block
-  fails the test and is named in the message.
+  `result`. Each `run` must match the next call in name and every argument, and
+  gets its `result`. A different, extra or missing call fails the test. The message names it.
 
 ### Declarations and names
 
-- The entry file needs `fn main()`. It can take the arguments and return the
-  [exit status](#starting-and-ending).
+- A program needs a [main function](#starting-and-ending) in its entry file.
 - Function names are unique within each module. Functions, structs and enums cannot
   redefine `print`, `printError`, `replace`, `expect`, `Ok`, `Err`, `Some` or `Map`.
 - Functions may call each other in any order, including recursively.
@@ -1836,7 +1950,8 @@ use it at your keyboard.
 - `for x in &xs` runs its body once for each element of an array, in order, and
   `for x in &mut xs` also lets the body change them. See
   [loops over arrays](#loops-over-arrays).
-- `for key in &m` visits the [map](#maps) keys in insertion order.
+- `for key in &m` visits keys in the [map's current order](#order-and-cost).
+  `for key, value in &m` visits each key with its value.
 - `break` leaves the innermost loop, and `continue` goes on with its next round. In a
   `for` loop the counter, element or key still moves on. Both release what the blocks they
   leave own. A variable that was moved on the way to a `break` counts as moved after the
@@ -1914,7 +2029,8 @@ fields of those elements. `read(&xs[0], &xs[1])` works with two readers.
 of a struct are disjoint.
 
 `print` takes one or more positional arguments
-of type `Int`, `Bool`, or `String`. A single argument may be named `value`.
+of type `Int`, `Float`, `Bool` or `String`, or of
+[an enum that shows its name](#showing-a-case). A single argument may be named `value`.
 It evaluates all arguments before writing any of them, separates the values
 with one space and ends the line with `\n`. It returns no value.
 Integers print in decimal with a leading `-` when negative, booleans print
@@ -1963,7 +2079,7 @@ the panic is written to stdout first.
 | `cannot read input` | reading the standard input failed |
 | `exit status out of range` | `main` returned a number below 0 or above 255 |
 
-Arithmetic and index errors happen at the same point in both backends.
+Arithmetic and index errors happen at the same point across backends.
 The call depth limit agrees unless the stack is smaller than usual.
 Memory limits depend on how each backend stores values.
 
@@ -1972,9 +2088,8 @@ Memory limits depend on how each backend stores values.
   2.5 MB is enough for 10,000 of those. With a smaller stack, fewer calls may be active.
   Functions with larger variables share the rest, and can call others only if the stack is
   at least 256 KB.
-- The interpreter keeps calls on the heap, and all active calls may take 64 MB together.
-  Live arrays, maps and computed text share a separate 64 MiB limit, which a host can change with
-  [`set_heap_limit`](embedding.md#execution-limits).
+- The interpreter keeps calls on the heap, and all active calls may take 64 MiB together.
+  Live arrays, maps and computed text have a [limit of their own](#how-much-memory-a-script-gets).
 
 A struct, enum, result or option takes at most 4,096 bytes, and the variables, intermediate values and passed
 arguments of one function at most 65,536. Tests have no such limit. On 64-bit targets, an `Int` takes 4 bytes, a `Float` 8, a `Bool` 1,
@@ -1990,14 +2105,13 @@ A program ends with the status that `main` returns, or 0. See
 
 ```text
 source → lexer → parser → checker + lowering → typed IR → IR validator
-                                                            ├── direct generator → machine code (run)
+                                                            ├── direct generator → machine code (run, embedding)
                                                             ├── interpreter (run, test, embedding)
                                                             └── C emitter → cc (emit c, build)
 ```
 
-The crate is also a library: Rust applications can compile source and call
-its functions through the interpreter. [Embedding](embedding.md) describes that
-API.
+[Rust applications](embedding.md) can interpret scripts or request
+[machine code](embedding.md#machine-code) for a trusted entry function.
 
 - The IR uses blocks, `if`, `match`, `loop`, `break`, and `return`. Every
   operand is a variable or a constant, and every operation stores into a
@@ -2011,10 +2125,11 @@ API.
 - The interpreter is the reference lane. Within the stated host resource and
   output limits, the C backend and the direct generator must match its stdout,
   stderr, and exit status.
-- On Linux amd64 and Apple silicon, `sugu run` generates machine code in memory. It
-  refuses a program before anything runs if it can't, such as one with a function of more
-  than 16 parameters. Then the interpreter runs it, as it does on every other system and
-  with `--interpret`. A program that has started never starts again.
+- With the default `direct` feature on Linux x86-64 and macOS on Apple silicon,
+  `sugu run` tries to generate machine code in memory. If it can't, for example
+  because a function takes more than 16 parameters, the interpreter runs the program.
+  It also runs on other systems and with `--interpret`. A program never restarts
+  after execution begins.
 - Generated C uses `__builtin_*_overflow` for checked arithmetic and never uses
   program text as a format string. String literals and the source path are
   emitted with octal escapes for every byte outside printable ASCII and for

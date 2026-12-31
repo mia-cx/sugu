@@ -51,6 +51,36 @@ fn success(output: &Output) {
 }
 
 #[test]
+fn programs_in_the_agent_reference_check_and_pass_their_tests() {
+    let guide = Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .arg("guide")
+        .output()
+        .unwrap();
+    success(&guide);
+    let guide = String::from_utf8(guide.stdout).unwrap();
+    assert_eq!(guide, include_str!("../../docs/for-agents.md"));
+    // Its readers may have nothing but this text.
+    assert!(
+        !guide.replace("](https://", "").contains("]("),
+        "a relative link"
+    );
+    let mut programs = guide.split("```sugu\n").skip(1).peekable();
+    assert!(programs.peek().is_some(), "no Sugu programs in the guide");
+    for program in programs {
+        let (source, _) = program.split_once("\n```").expect("closing fence");
+        let fixture = Fixture::new(source);
+        for command in ["check", "test"] {
+            let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
+                .arg(command)
+                .arg(&fixture.source)
+                .output()
+                .unwrap();
+            success(&output);
+        }
+    }
+}
+
+#[test]
 fn commands_accept_paths_with_spaces() {
     // Proves source and output paths reach the C compiler and messages unsplit.
     let fixture = Fixture::new("fn main() { print(1 / 0) }");
@@ -81,7 +111,7 @@ fn commands_accept_paths_with_spaces() {
 #[test]
 fn help_and_version_reject_extra_arguments_as_usage_errors() {
     // Proves valid commands with extra arguments remain recognizable in diagnostics.
-    for command in ["help", "-h", "--help", "--version", "-V"] {
+    for command in ["help", "-h", "--help", "guide", "--version", "-V"] {
         let output = Command::new(env!("CARGO_BIN_EXE_sugu"))
             .args([command, "extra"])
             .output()
@@ -97,7 +127,7 @@ fn help_and_version_reject_extra_arguments_as_usage_errors() {
 #[test]
 fn help_and_version_report_output_failure_without_panicking() {
     // Proves an unwritable output stream is an ordinary error for informational commands.
-    for command in ["help", "--version"] {
+    for command in ["help", "guide", "--version"] {
         let full = fs::OpenOptions::new()
             .write(true)
             .open("/dev/full")
@@ -680,7 +710,68 @@ fn ends(dir: &Path, program: &str, args: &[&str]) -> (Option<i32>, String, Strin
 }
 
 #[test]
-fn an_error_from_main_is_printed_and_gives_status_1() {
+fn a_script_gets_512_mib_or_what_the_command_line_allows() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("memory-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    // Growing takes room for the old and the new list, so this needs several times as many MiB
+    // as the numbers have.
+    let source = "import std::text\n\
+        fn main(args: Array<String>) -> Result<Nothing, String> {\n\
+        let mib = try text#parseInt(args[0])\nlet xs = [0.0]\n\
+        while Array#len(&xs) < mib * 131072 { Array#push(&mut xs, 1.0) }\n\
+        print(\"done\")\nreturn Ok()\n}";
+    fs::write(dir.join("a.sg"), source).unwrap();
+    let run = |args: &[&str]| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sugu"));
+        let output = command.current_dir(&dir).args(args).output().unwrap();
+        let text = |bytes| String::from_utf8(bytes).unwrap();
+        (
+            output.status.code(),
+            text(output.stdout),
+            text(output.stderr),
+        )
+    };
+    let done = (Some(0), "done\n".to_string(), String::new());
+    // This takes more than the 64 MiB of an embedded script.
+    assert_eq!(run(&["--memory", "64", "a.sg", "16"]).0, Some(101));
+    assert_eq!(run(&["a.sg", "16"]), done);
+    for lane in [&[][..], &["--interpret"]] {
+        let (status, out, err) = run(&[lane, &["--memory", "2", "a.sg", "1"]].concat());
+        assert_eq!((status, out.as_str()), (Some(101), ""), "{err}");
+        assert!(err.starts_with("panic: out of memory\n  at a.sg:"), "{err}");
+        let hint = "  The limit is 2 MiB. `--memory MIB` before the path sets another\n";
+        assert!(err.ends_with(hint), "{err}");
+        assert_eq!(
+            run(&[lane, &["--memory", "16", "a.sg", "1"]].concat()),
+            done
+        );
+    }
+    // A text has a longest length of its own, which more memory doesn't change.
+    let joined = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/panic/string-size.sg");
+    for lane in [&[][..], &["--interpret"]] {
+        let (status, _, err) =
+            run(&[lane, &["--memory", "9000", joined.to_str().unwrap()]].concat());
+        assert_eq!(status, Some(101), "{err}");
+        assert!(err.starts_with("panic: out of memory\n"), "{err}");
+    }
+    for (args, message) in [
+        (&["--memory"][..], "needs a number of MiB"),
+        (&["--memory", "0", "a.sg"], "and not `0`"),
+        (&["--memory", "2G", "a.sg"], "and not `2G`"),
+        (
+            &["--memory", "1", "--memory", "2", "a.sg"],
+            "more than once",
+        ),
+    ] {
+        let (status, _, err) = run(args);
+        assert_eq!(status, Some(2), "{err}");
+        assert!(err.contains(message), "{err}");
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_error_from_main_is_printed_and_gives_a_status() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("main-{}", std::process::id()));
     fs::create_dir_all(dir.join("p")).unwrap();
     let end = |status, out: &str, err: &str| (Some(status), out.to_string(), err.to_string());
@@ -730,6 +821,15 @@ fn an_error_from_main_is_printed_and_gives_status_1() {
         "import lib\nfn main(args: Array<String>) -> Result<Nothing, String> { return Err(lib#word() + args[0]) }",
     );
     assert_eq!(ends(&dir, "p", &["!"]), end(1, "", "two!\n"));
+    // With a status of its own, 1 is what the script found and 2 is an error.
+    write(
+        "main.sg",
+        "import lib\nfn main(args: Array<String>) -> Result<Int, String> {\n\
+         if args[0] == \"!\" {\nreturn Err(lib#word())\n}\nreturn Ok(String#len(args[0]))\n}",
+    );
+    assert_eq!(ends(&dir, "p", &["!"]), end(2, "", "two\n"));
+    assert_eq!(ends(&dir, "p", &[""]), end(0, "", ""));
+    assert_eq!(ends(&dir, "p", &["a"]), end(1, "", ""));
     write("main.sg", "import lib\nfn main() { print(lib#word()) }");
     assert_eq!(ends(&dir, "p", &[]), end(0, "two\n", ""));
     write("main.sg", fails);

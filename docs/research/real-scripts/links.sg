@@ -1,0 +1,111 @@
+import std::files
+import std::path
+import std::text
+
+struct Link {
+    source: String
+    line: Int
+    target: String
+}
+
+// The ASCII headings used in this repository.
+fn anchor(line: String) -> Option<String> {
+    if not text#startsWith(line, "#") {
+        return None
+    }
+    let parts = try text#splitOnce(line, " ")
+    if String#len(parts.before) > 6 or text#replaceAll(parts.before, "#", "") != "" {
+        return None
+    }
+    let title = text#trim(parts.after)
+    let lower = "abcdefghijklmnopqrstuvwxyz"
+    let id = ""
+    for i in 0..String#len(title) {
+        let c = String#byteAt(title, i)
+        if c >= 65 and c <= 90 {
+            id += String#slice(lower, c - 65, c - 64)
+        } else if c == 32 {
+            id += "-"
+        } else if (c >= 97 and c <= 122) or (c >= 48 and c <= 57) or c == 45 or c == 95 {
+            id += String#slice(title, i, i + 1)
+        }
+    }
+    return Some(id)
+}
+
+fn scan(file: String, source: String, known: &mut Map<String, Bool>, links: &mut Array<Link>) {
+    let fenced = false
+    let number = 0
+    for line in &text#lines(source) {
+        number += 1
+        if text#startsWith(line, "```") {
+            fenced = not fenced
+            continue
+        }
+        if fenced {
+            continue
+        }
+        if let Some(id) = anchor(line) {
+            let base = "\(file)#\(id)"
+            let key = base
+            let n = 0
+            while Map#has(&known, key) {
+                n += 1
+                key = "\(base)-\(n)"
+            }
+            known[key] = true
+        }
+        let parts = text#split(line, "](")
+        for i in 1..Array#len(&parts) {
+            let target = (try text#splitOnce(parts[i], ")") else continue).before
+            if not text#startsWith(target, "/") and not text#contains(target, ":") {
+                Array#push(&mut links, Link(source: file, line: number, target: target))
+            }
+        }
+    }
+}
+
+fn resolve(link: Link) -> String {
+    let file = link.target
+    let fragment = ""
+    if let Some(parts) = text#splitOnce(file, "#") {
+        file = parts.before
+        if parts.after != "" {
+            fragment = "#" + parts.after
+        }
+    }
+    if file == "" {
+        return link.source + fragment
+    }
+    if let Some(folder) = path#parent(link.source) {
+        file = path#join(folder, file)
+    }
+    return path#normalize(file) + fragment
+}
+
+fn main() -> Result<Int, String> {
+    let known: Map<String, Bool> = Map()
+    known["."] = true
+    let links: Array<Link> = []
+    let all = try files#walk(".", skip: &[".git", "target", "node_modules"]) else e => Err(
+        "cannot list \(e.folder): \(e.reason)",
+    )
+    for found in &all {
+        if found.kind == files::Kind#Link or found.kind == files::Kind#Other {
+            continue
+        }
+        known[found.name] = true
+        if found.kind == files::Kind#File and text#endsWith(found.name, ".md") {
+            let source = try files#read(found.name) else e => Err("cannot read \(found.name): \(e)")
+            scan(found.name, source, &mut known, &mut links)
+        }
+    }
+    let status = 0
+    for link in &links {
+        if not Map#has(&known, resolve(link)) {
+            print("\(link.source):\(link.line): \(link.target)")
+            status = 1
+        }
+    }
+    return Ok(status)
+}
