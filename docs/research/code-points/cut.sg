@@ -1,0 +1,34 @@
+import points
+
+// Given a decoded title and an already chosen cut, return the two halves.
+// Assume 0 <= count <= the number of code points.
+export fn fromList(title: String, count: Int) -> Array<String> {
+    let parts = points#codePoints(title)
+    let at = 0
+    for i in 0..count {
+        at += String#len(parts[i])
+    }
+    return [String#slice(title, 0, at), String#slice(title, at, String#len(title))]
+}
+
+export fn fromPrefix(title: String, count: Int) -> Array<String> {
+    let left = points#prefix(title, count)
+    return [left, String#slice(title, String#len(left), String#len(title))]
+}
+
+export fn fromOffset(title: String, count: Int) -> Array<String> {
+    let at = points#offset(title, 0, count)
+    return [String#slice(title, 0, at), String#slice(title, at, String#len(title))]
+}
+
+/// The list needed by the editor if only the byte offset is available.
+export fn codePoints(source: String) -> Array<String> {
+    let points: Array<String> = []
+    let at = 0
+    while at < String#len(source) {
+        let end = points#offset(source, at, 1)
+        Array#push(&mut points, String#slice(source, at, end))
+        at = end
+    }
+    return move points
+}

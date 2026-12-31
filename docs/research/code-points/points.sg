@@ -30,3 +30,15 @@ export fn prefix(source: String, count: Int) -> String {
     }
     return String#slice(source, 0, end)
 }
+
+/// Starting on a code point boundary, advance up to `count` code points and return a byte offset.
+export fn offset(source: String, start: Int, count: Int) -> Int {
+    let end = start
+    for i in 0..count {
+        if end == String#len(source) {
+            break
+        }
+        end = next(source, end)
+    }
+    return end
+}
