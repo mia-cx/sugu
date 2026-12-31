@@ -636,6 +636,8 @@ def report(path):
     every = [s for r in records for s in stages(r)]
     unknown = sum(sum(s["lost"]) for s in every)
     print(f"{len(records)} runs, ${sum(map(cost, every)):.2f}" + (f", and at most ${unknown:.2f} for requests whose answer never came." if unknown else "."))
+    if pathlib.Path(path).with_suffix(".requests.jsonl").exists():
+        print(f"${charged(pathlib.Path(path)):.2f} charged in all, with the setup probe, interrupted blocks and the most that lost requests can cost.")
 
 
 def lines(path):
@@ -646,14 +648,18 @@ def lines(path):
                 yield json.loads(line)
 
 
+def charged(path):
+    """Everything spent or still reserved by a run and the interrupted ones before it."""
+    return math.fsum(entry["reserved"] if "reserved" in entry else entry["cost"] - entry["settled"]
+                     for entry in lines(path.with_suffix(".requests.jsonl")))
+
+
 def resume(path, previous, current, purse):
     """Charge everything already spent or still reserved, even on an interrupted block."""
     for key in current:
         if key not in ("commit", "changed") and current[key] != previous[key]:
             raise ValueError(f"can't resume: {key} changed")
-    charges = (entry["reserved"] if "reserved" in entry else entry["cost"] - entry["settled"]
-               for entry in lines(path.with_suffix(".requests.jsonl")))
-    carried = math.fsum(charges)
+    carried = charged(path)
     purse.left -= carried
     purse.note(settled=0, cost=carried, carried=True)
     records = list(lines(path))

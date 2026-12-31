@@ -88,6 +88,7 @@ class Comparison(unittest.TestCase):
             self.assertEqual(len(prompts), 2)
             carried = next(compare.lines(second.with_suffix(".requests.jsonl")))
             self.assertAlmostEqual(carried["cost"], 0.125 + 6 * 0.000003)
+            self.assertGreater(compare.charged(second), carried["cost"])
             setup = second.with_suffix(".setup.json")
             info = json.loads(setup.read_text())
             info["inputs"] = {}

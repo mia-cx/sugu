@@ -226,8 +226,10 @@ These decisions guide the design. The [alpha reference](docs/alpha.md) records w
 - **Reading other modules.** Files import a module and then call
   `files#read(...)`. Writing the full path in a call, as in
   `std::files#read(...)`, is tested with agents before Sugu commits to both.
-- **Marks at a call.** `&x`, `&mut x` and `move x` are always written, because a
-  bare `x` can mean a copy. The compiler suggests a missing mark.
+- **Marks at a call.** `move x` and `&mut x` are always written, so every place that can
+  change or give away a value shows it. Lending a value you own to a reader takes `&x`. A
+  borrowed parameter goes on to a reader as plain `x`, because its type already says so.
+  Agents left out the mark there most. The compiler suggests a missing mark.
 - **Tokens.** Sugu costs more tokens than Rust or TypeScript today. On four small edits
   it took about 1.2 times as many as Rust without its guide, and three times with it. With
   a cached prompt an edit cost 1.4 times as much. A shorter guide saved nothing there. The
