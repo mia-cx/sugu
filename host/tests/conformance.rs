@@ -487,11 +487,16 @@ fn javascript_counters_have_separate_hosts_and_recover_after_a_panic() {
         import { create } from "./app.mjs";
         import assert from "node:assert/strict";
         const shown = [];
-        const a = create({view: {show(text) { shown.push(text); }}});
-        const b = create({view: {show(text) { a.view(7); shown.push(text); }}});
+        const a = create({view: {show: text => shown.push(text)}});
+        assert.equal(a.view(0), undefined);
+        class View {
+            other = a;
+            show(text) { this.other.view(7); shown.push(text); }
+        }
+        const b = create({view: new View()});
         assert.throws(() => a.update(2147483647, 1), /overflow.*\n.*main.sg/);
         assert.throws(() => a.view("0"), TypeError);
-        a.view(0);
+        assert.throws(() => a.view(), /takes 1 argument$/);
         b.view(b.update(0, 1));
         assert.deepEqual(shown, ["0", "7", "1"]);
     "#;

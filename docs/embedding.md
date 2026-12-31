@@ -62,12 +62,14 @@ counter.view(count); // prints 1
   Importing the module runs no Sugu code and leaves the process exit status alone.
 - Give one `--host NAME=FILE` per [host module](#host-modules). The file uses
   the same interface syntax as Rust. `create` checks and binds the functions
-  reachable from the exports once per instance. With no host, use `create()`.
+  reachable from the exports once per instance. A method keeps its receiver,
+  so `create({ view: new View() })` works too. With no host, use `create()`.
 - In either direction, pass exactly the declared arguments by value. `Int` takes
   a whole number from −2,147,483,648 to 2,147,483,647, `Float` a finite number,
   `Bool` a boolean and `String` a string without unpaired surrogates. Both zeros
-  become positive zero. A function without a result returns `undefined`.
-  The compiler refuses other types and borrows at the declaration.
+  become positive zero. The compiler refuses other types and borrows at the declaration.
+- A Sugu function without a result returns `undefined`. If a host function declares
+  no result, Sugu ignores whatever it returns. Sugu never waits for a promise.
 - Calls are synchronous. A callback can call another instance. Calling back into
   the same one throws. A missing function, a wrong argument or a wrong result
   throws a `TypeError`. A Sugu panic throws an error with its source location.

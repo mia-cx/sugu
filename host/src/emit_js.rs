@@ -204,29 +204,34 @@ const input = (x, type, name) => {
         case "Float": if (Number.isFinite(x)) return x + 0; break;
         case "Bool": if (typeof x === "boolean") return x; break;
         case "String": if (typeof x === "string" && !/[\ud800-\udfff]/u.test(x)) return text(x); break;
-        case "": if (x === undefined) return; break;
     }
-    throw new TypeError(`${name} expected ${type || "no result"}`);
+    throw new TypeError(`${name} expected ${type}`);
 };
 const output = (x) => typeof x === "object" ? x.s : x;
 const bind = (module, name, result) => {
     const path = `host::${module}#${name}`;
-    const owner = Object.hasOwn(host, module) && host[module];
-    const fn = owner && Object.hasOwn(owner, name) && owner[name];
-    if (typeof fn !== "function") throw new TypeError(`missing function ${path}`);
+    const owner = Object.hasOwn(host, module) ? host[module] : undefined;
+    const fn = owner?.[name];
+    // Accept methods without mistaking an inherited constructor or Object method for a callback.
+    if (typeof fn !== "function" || (!Object.hasOwn(owner, name) &&
+        (name === "constructor" || fn === Object.prototype[name]))) {
+        throw new TypeError(`missing function ${path}`);
+    }
     return (...args) => {
         let value;
         try {
-            value = fn.apply(owner, args.map(output));
+            value = Reflect.apply(fn, owner, args.map(output));
         } catch (error) {
             throw new HostError(error);
         }
-        return input(value, result, path);
+        if (result) return input(value, result, path);
     };
 };
 const expose = (name, fn, types) => (...args) => {
     if (running) throw new Error("this Sugu instance is already running");
-    if (args.length !== types.length) throw new TypeError(`${name} takes ${types.length} arguments`);
+    if (args.length !== types.length) {
+        throw new TypeError(`${name} takes ${types.length} argument${types.length === 1 ? "" : "s"}`);
+    }
     running = true;
     depth = 1;
     site = name;
