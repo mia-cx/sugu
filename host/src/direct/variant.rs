@@ -3,7 +3,7 @@
 use super::{A, ARGS, B, BinOp, Body, Branch, Loop, Operand, Place, Result, Ty, UNSUPPORTED};
 use crate::ir::{MatchArm, MatchMode};
 
-impl Body<'_, '_> {
+impl<'p> Body<'_, 'p> {
     pub(super) fn variant(&mut self, dst: usize, tag: usize, value: Option<Operand>) -> Result<()> {
         let ty = &self.f.locals[dst].ty;
         let layout = self.layouts.get(ty);
@@ -43,7 +43,7 @@ impl Body<'_, '_> {
         &mut self,
         source: &Place,
         mode: MatchMode,
-        arms: &[MatchArm],
+        arms: &'p [MatchArm],
         mut enclosing: Option<&mut Loop>,
     ) -> Result<()> {
         // Even a single arm must evaluate subscripts and check bounds.

@@ -235,6 +235,61 @@ fn a_function_that_never_repeats_still_counts_towards_the_stack() {
 }
 
 #[test]
+fn a_text_read_from_its_owner_sees_every_change_and_panics_in_order() {
+    let path =
+        Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("read-{}.sg", std::process::id()));
+    let source = r#"struct Cursor {
+    source: String
+    at: Int
+}
+move struct Page {
+    cursors: Array<Cursor>
+    names: Map<String, String>
+}
+fn advance(c: &mut Cursor) -> Int {
+    c.source = "\(c.source)!"
+    c.at += 1
+    return c.at
+}
+fn peek(c: &Cursor) -> Int { return String#byteAt(c.source, c.at) }
+fn main(args: Array<String>) {
+    let c = Cursor(source: "h\(String#len("i"))", at: 0)
+    print(peek(&c), String#byteAt(c.source, c.at + 1), String#len(c.source))
+    print(String#byteAt(c.source, advance(&mut c)), c.source, String#len(c.source) + advance(&mut c))
+    print(String#slice(c.source, c.at - 1, c.at), c.source == "h1!!", c.source < "h")
+    let names: Map<String, String> = Map()
+    names["a"] = c.source
+    let page = Page(cursors: [c, Cursor(source: "", at: 2147483647)], names: move names)
+    for i in 0..Array#len(&page.cursors) {
+        print(String#len(page.cursors[i].source), page.cursors[i].source == page.names["a"])
+    }
+    let case = String#len(args[0])
+    if case == 1 { print(String#byteAt(page.cursors[1].source, page.cursors[1].at + 1)) }
+    if case == 2 { print(String#byteAt(page.cursors[2].source, page.cursors[1].at + 1)) }
+    if case == 3 { print(String#byteAt(page.names["b"], page.cursors[2].at)) }
+    c.at = 2147483647
+    if case == 4 { print(String#byteAt(c.source, c.at + 1)) }
+    if case == 5 { print(String#byteAt(c.source, page.cursors[c.at].at)) }
+    if case == 6 { print(peek(&c)) }
+    print(String#slice(c.source, 0 - c.at, c.at))
+}
+"#;
+    fs::write(&path, source).unwrap();
+    for case in ["1", "22", "333", "4444", "55555", "666666", "7777777"] {
+        let [expected, direct] = ["--interpret", "direct"].map(|lane| {
+            let mut command = Command::new(env!("CARGO_BIN_EXE_sugu"));
+            command.arg(lane).arg(&path).arg(case).output().unwrap()
+        });
+        assert!(
+            expected.stdout.starts_with(b"104 49 2\n") && expected.stderr.starts_with(b"panic: "),
+            "{expected:?}"
+        );
+        assert_eq!(direct, expected, "case {case}");
+    }
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn temporary_texts_fit_across_statements_without_replacing_loop_state() {
     let path =
         Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("temps-{}.sg", std::process::id()));

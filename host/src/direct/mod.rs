@@ -356,6 +356,8 @@ impl Object {
             exits: Vec::new(),
             f,
             locals,
+            in_place: None,
+            unset: vec![false; f.locals.len()],
         };
         if f.stands_for_readers {
             // Only its place matters. The message comes from what stopped the reader.
@@ -412,6 +414,10 @@ struct Body<'a, 'p> {
     exits: Vec<usize>,
     f: &'p Function,
     locals: Vec<usize>,
+    /// The place of a text that its next reader takes from there. The temporary stays empty.
+    in_place: Option<(usize, &'p Place)>,
+    /// Which temporaries stayed empty. Nothing else can read them.
+    unset: Vec<bool>,
 }
 
 impl<'p> Body<'_, 'p> {
@@ -437,6 +443,7 @@ impl<'p> Body<'_, 'p> {
 
     fn operand(&mut self, value: Operand) -> Result<()> {
         match value {
+            Operand::Local(id) | Operand::Take(id) if self.unset[id] => return Err(UNSUPPORTED),
             Operand::Int(n) => self.code.constant(n as u32),
             Operand::Float(bits) => self.code.float_bits(bits),
             Operand::Bool(b) => self.code.constant(b.into()),
@@ -467,6 +474,9 @@ impl<'p> Body<'_, 'p> {
     // Leave the selected address in ARGS[1]. Resolve it only when used,
     // since the right side of a store can change a list after indexing.
     fn address(&mut self, place: &Place) -> Result<&'p Ty> {
+        if self.unset[place.root] {
+            return Err(UNSUPPORTED);
+        }
         self.pointer(ARGS[1], place.root);
         let mut ty = &self.f.locals[place.root].ty;
         for step in &place.path {
@@ -746,10 +756,7 @@ impl<'p> Body<'_, 'p> {
             TextOp::Less(a, b, _) => (Helper::Less, &[a, b]),
             TextOp::Concat(a, b) => (Helper::Concat, &[a, b]),
             TextOp::Slice(s, start, end) => (Helper::Slice, &[s, start, end]),
-            TextOp::ByteAt(s, index) => {
-                self.pointer(ARGS[3], dst);
-                (Helper::ByteAt, &[s, index])
-            }
+            TextOp::ByteAt(s, index) => (Helper::ByteAt, &[s, index]),
             TextOp::Join(ref place, sep) => {
                 self.buffer(place)?;
                 self.operand(sep)?;
@@ -758,8 +765,18 @@ impl<'p> Body<'_, 'p> {
             }
         };
         for (i, &arg) in args.iter().enumerate() {
-            self.operand(arg)?;
+            match (arg, self.in_place) {
+                (Operand::Local(id), Some((text, place))) if i == 0 && id == text => {
+                    self.in_place = None;
+                    self.address(place)?;
+                    self.code.load(A, ARGS[1], 0);
+                }
+                _ => self.operand(arg)?,
+            }
             self.code.argument(i + 1);
+        }
+        if matches!(op, TextOp::ByteAt(..)) {
+            self.pointer(ARGS[3], dst);
         }
         self.code.helper(helper);
         match op {
@@ -876,8 +893,38 @@ impl<'p> Body<'_, 'p> {
         }
     }
 
-    fn statements(&mut self, body: &[Stmt], mut enclosing: Option<&mut Loop>) -> Result<()> {
-        for stmt in body {
+    /// Whether the text in this temporary can stay where it is until its only reader, which
+    /// saves counting one more reference. Nothing before that reader may change the text, and
+    /// a panic must not come earlier or later than it would.
+    fn reads_in_place(&self, id: usize, place: &Place, after: &[Stmt]) -> bool {
+        let local = &self.f.locals[id];
+        if local.ty != Ty::String || local.reusable_from == usize::MAX {
+            return false;
+        }
+        let indexed = place.path.iter().any(|s| matches!(s, Step::Index(..)));
+        for stmt in after {
+            let Stmt::Assign { dst, value } = stmt else {
+                return false;
+            };
+            match value {
+                Rvalue::Text(
+                    TextOp::Len(text)
+                    | TextOp::ByteAt(text, _)
+                    | TextOp::Slice(text, ..)
+                    | TextOp::Equal(text, ..)
+                    | TextOp::Less(text, ..),
+                    _,
+                ) => return *text == Operand::Local(id),
+                Rvalue::Field(_) | Rvalue::Binary { .. } | Rvalue::Neg { .. }
+                    if !indexed && matches!(self.f.locals[*dst].ty, Ty::Int | Ty::Bool) => {}
+                _ => return false,
+            }
+        }
+        false
+    }
+
+    fn statements(&mut self, body: &'p [Stmt], mut enclosing: Option<&mut Loop>) -> Result<()> {
+        for (at, stmt) in body.iter().enumerate() {
             if self.metered && !entry::supported(stmt) {
                 return Err(UNSUPPORTED);
             }
@@ -896,6 +943,14 @@ impl<'p> Body<'_, 'p> {
                 _ => {}
             }
             match stmt {
+                Stmt::Assign {
+                    dst,
+                    value: Rvalue::Field(place),
+                } if self.reads_in_place(*dst, place, &body[at + 1..]) => {
+                    self.in_place = Some((*dst, place));
+                    self.unset[*dst] = true;
+                }
+                Stmt::Drop(id) if self.unset[*id] => {}
                 Stmt::Assign { dst, value } => self.assign(*dst, value)?,
                 Stmt::Match { source, mode, arms } => {
                     self.match_cases(source, *mode, arms, enclosing.as_deref_mut())?;
