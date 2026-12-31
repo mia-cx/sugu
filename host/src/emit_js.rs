@@ -33,7 +33,9 @@ const rem = (a, b, at) => b === 0 ? panic(DIVISION, at) : (a % b) | 0;
 const START: &str = r#"try {
     main();
 } catch (error) {
-    const stack = !(error instanceof Panic) && /call stack|too much recursion/.test(error.message);
+    // Firefox has an error of its own for this.
+    const stack = error instanceof RangeError && /call stack/.test(error.message)
+        || error?.name === "InternalError" && /recursion/.test(error.message);
     if (!stack && !(error instanceof Panic)) throw error;
     console.error(stack ? `panic: ${STACK}\n  at ${site}` : error.message);
     if (globalThis.process) process.exitCode = 101;
@@ -82,7 +84,11 @@ pub fn emit(
             };
         written.map_err(|what| Unsupported {
             module: symbol.module.clone(),
-            function: symbol.name.clone(),
+            // The one that starts the program can be the compiler's own, around the user's.
+            function: match symbol == *main {
+                true => "main".into(),
+                false => symbol.name.clone(),
+            },
             origin: function.origin,
             what,
         })?;
@@ -127,7 +133,7 @@ impl Names {
         if id == next {
             self.order.push(symbol.clone());
         }
-        format!("{}_{id}", word(&symbol.name))
+        format!("${}_{id}", word(&symbol.name))
     }
 
     fn copy(&mut self, def: &Definition) -> String {
@@ -156,10 +162,11 @@ impl Names {
 }
 
 /// A name from the source as part of a JavaScript name. The compiler's own names can hold
-/// anything and start with a digit.
+/// anything and start with a digit. So functions start with `$` and locals with `_`, which
+/// also keeps them apart from each other and from the runtime.
 fn word(name: &str) -> String {
     let safe = |c: char| if c.is_ascii_alphanumeric() { c } else { '_' };
-    format!("${}", name.chars().map(safe).collect::<String>())
+    name.chars().map(safe).collect()
 }
 
 fn literal(text: &str) -> String {
@@ -229,7 +236,7 @@ impl Body<'_> {
     }
 
     fn name(&self, id: LocalId) -> String {
-        format!("{}_{id}", word(&self.f.locals[id].name))
+        format!("_{}_{id}", word(&self.f.locals[id].name))
     }
 
     /// Whether this parameter comes as an object and the name of a field.
@@ -309,12 +316,12 @@ impl Body<'_> {
     /// Reads without a copy.
     fn operand(&self, op: Operand) -> Result<String> {
         Ok(match op {
-            Operand::Local(id) => self.local(id),
+            // What is moved out keeps its object, and nothing else has it.
+            Operand::Local(id) | Operand::Take(id) => self.local(id),
             Operand::Int(n) => n.to_string(),
             Operand::Bool(b) => b.to_string(),
             Operand::Str(id) => literal(&self.strings[id]),
             Operand::Float(_) => return Err("Float"),
-            Operand::Take(_) => return Err("arrays, maps and enums"),
         })
     }
 
@@ -428,6 +435,16 @@ impl Body<'_> {
         self.line(depth, &line);
     }
 
+    fn set(&mut self, depth: usize, place: &Place, value: &str) -> Result<()> {
+        if place.path.is_empty() {
+            self.store(depth, place.root, value);
+        } else {
+            let (target, _) = self.place(place)?;
+            self.line(depth, &format!("{target} = {value};"));
+        }
+        Ok(())
+    }
+
     fn block(&mut self, body: &[Stmt], depth: usize) -> Result<()> {
         for stmt in body {
             match stmt {
@@ -457,12 +474,14 @@ impl Body<'_> {
                 }
                 Stmt::SetField { place, value } => {
                     let js = self.owned(*value)?;
-                    if place.path.is_empty() {
-                        self.store(depth, place.root, &js);
-                    } else {
-                        let (target, _) = self.place(place)?;
-                        self.line(depth, &format!("{target} = {js};"));
-                    }
+                    self.set(depth, place, &js)?;
+                }
+                Stmt::Replace { dst, place, next } => {
+                    let (old, ty) = self.place(place)?;
+                    let old = self.copy(old, &ty);
+                    self.store(depth, *dst, &old);
+                    let next = self.owned(*next)?;
+                    self.set(depth, place, &next)?;
                 }
                 Stmt::Print { values, error } => {
                     let values = values.iter().map(|op| match op {
@@ -519,8 +538,7 @@ impl Body<'_> {
                 | Stmt::Unpack { .. }
                 | Stmt::Swap { .. }
                 | Stmt::Push { .. }
-                | Stmt::Insert { .. }
-                | Stmt::Replace { .. } => return Err("arrays, maps and enums"),
+                | Stmt::Insert { .. } => return Err("arrays, maps and enums"),
                 Stmt::CompareOwned { .. } | Stmt::Fail { .. } | Stmt::Provide { .. } => {
                     unreachable!("tests are interpreted")
                 }

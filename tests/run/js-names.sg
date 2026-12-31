@@ -1,0 +1,31 @@
+// Functions named like locals and like what the compiler adds, and values taken out by replace.
+struct Pair {
+    a: Int
+    b: Int
+}
+
+fn tmp(n: Int) -> Int {
+    return n + 1
+}
+
+fn count(main: &mut Int) -> Int {
+    let old = replace(&mut main, main + 10)
+    return old
+}
+
+fn renew(pair: &mut Pair) -> Pair {
+    return replace(&mut pair, Pair(a: pair.b, b: pair.a))
+}
+
+fn main() {
+    print(tmp(2), tmp(5))
+    let count_1 = 1
+    let depth = count(&mut count_1)
+    print(depth, count_1, replace(&mut count_1, 2), count_1)
+    let pair = Pair(a: 1, b: 2)
+    let old = renew(&mut pair)
+    pair.a = 9
+    print(old.a, old.b, pair.a, pair.b)
+    old = replace(&mut pair, old)
+    print(old.a, pair.a, replace(&mut pair.b, 7), pair.b)
+}
