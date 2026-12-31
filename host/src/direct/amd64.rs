@@ -191,6 +191,7 @@ impl Code {
             Branch::Zero => self.bytes.extend([0x85, 0xc0, 0x0f, 0x84]),
             Branch::Nonzero => self.bytes.extend([0x85, 0xc0, 0x0f, 0x85]),
             Branch::Nonzero64 => self.bytes.extend([0x48, 0x85, 0xc0, 0x0f, 0x85]), // test rax,rax; jnz
+            Branch::Zero64 => self.bytes.extend([0x48, 0x85, 0xc0, 0x0f, 0x84]),
         }
         let at = self.bytes.len();
         self.bytes.extend([0; 4]);

@@ -85,6 +85,7 @@ enum Branch {
     Zero,
     Nonzero,
     Nonzero64,
+    Zero64,
     NoOverflow,
     Equal,
     NotEqual,
@@ -133,7 +134,7 @@ impl Code {
     /// Lets go of what a slot owns. An empty one needs no helper.
     fn clear(&mut self, base: u8, slot: usize, kind: Kind) {
         self.load(A, base, slot);
-        let empty = self.branch(Branch::Zero);
+        let empty = self.branch(Branch::Zero64);
         self.constant(0);
         self.put(base, slot, kind, false);
         self.patch(empty);
