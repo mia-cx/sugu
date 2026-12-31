@@ -297,6 +297,109 @@ fn every_program_gives_its_expected_result_in_every_lane() {
     });
 }
 
+/// The programs that JavaScript output can do so far. A new one belongs here, and one that
+/// drops out is a mistake.
+const JAVASCRIPT: &[&str] = &[
+    "panic/add-overflow.sg",
+    "panic/call-depth.sg",
+    "panic/divide-by-zero.sg",
+    "panic/divide-overflow.sg",
+    "panic/multiply-overflow.sg",
+    "panic/negate-overflow.sg",
+    "panic/output-first.sg",
+    "panic/print-arguments.sg",
+    "panic/remainder-by-zero.sg",
+    "panic/subtract-overflow.sg",
+    "run/argument-order.sg",
+    "run/arithmetic.sg",
+    "run/bare-return.sg",
+    "run/bayer.sg",
+    "run/borrow-order.sg",
+    "run/comparisons.sg",
+    "run/deepest-recursion.sg",
+    "run/integer-boundaries.sg",
+    "run/js-borrows.sg",
+    "run/mutable-loop.sg",
+    "run/nested-structs.sg",
+    "run/operand-order.sg",
+    "run/print.sg",
+    "run/reborrow.sg",
+    "run/recursive-factorial.sg",
+    "run/scopes.sg",
+    "run/short-circuit.sg",
+    "run/statement-ends.sg",
+    "run/strings.sg",
+    "run/struct.sg",
+];
+
+/// Whether Node is here. Only a checkout on somebody's own machine may do without.
+fn has_node() -> bool {
+    let found = Command::new("node").arg("--version").output().is_ok();
+    assert!(found || std::env::var_os("CI").is_none(), "CI needs Node");
+    if !found {
+        eprintln!("skipped, because Node isn't installed");
+    }
+    found
+}
+
+#[test]
+fn javascript_gives_the_expected_result_or_names_what_it_lacks() {
+    if !has_node() {
+        return;
+    }
+    let scratch = Scratch::new("javascript");
+    let mut cases = cases();
+    cases.retain(|case| case.program.starts_with("run/") || case.program.starts_with("panic/"));
+    for name in JAVASCRIPT {
+        assert!(cases.iter().any(|case| case.program == *name), "no {name}");
+    }
+    check_all(&cases, |case| {
+        let module = sugu(&["emit", "js", &case.program]);
+        if !JAVASCRIPT.contains(&case.program.as_str()) {
+            let refused = module.status == Some(COMPILE_ERROR)
+                && module.stdout.is_empty()
+                && module.stderr.starts_with(&case.program)
+                && module
+                    .stderr
+                    .ends_with(", which JavaScript output can't do yet\n");
+            return match refused {
+                true => Ok(()),
+                false => Err(format!(
+                    "{} belongs in the list, or gave\n{module}",
+                    case.program
+                )),
+            };
+        }
+        let file = scratch.subdirectory(&case.program).join("program.mjs");
+        fs::write(&file, &module.stdout).unwrap();
+        // Node's own stack ends after about 8,000 calls, before Sugu's limit does.
+        let mut node = Command::new("node");
+        let actual = outcome(node.arg("--stack-size=3900").arg(&file).output().unwrap());
+        if module.status == Some(0) && case.accepts(&actual) {
+            return Ok(());
+        }
+        Err(format!(
+            "{}\n=== expected\n{}=== got\n{actual}{}",
+            case.program, case.expected, module.stderr
+        ))
+    });
+}
+
+#[test]
+fn javascript_that_runs_out_of_the_engines_stack_ends_in_a_panic() {
+    if !has_node() {
+        return;
+    }
+    let module = sugu(&["emit", "js", "run/deepest-recursion.sg"]);
+    let scratch = Scratch::new("javascript-stack");
+    let file = scratch.0.join("program.mjs");
+    fs::write(&file, module.stdout).unwrap();
+    let mut node = Command::new("node");
+    let actual = outcome(node.arg("--stack-size=200").arg(&file).output().unwrap());
+    let expected = "panic: out of stack space\n  at run/deepest-recursion.sg:4:9\n";
+    assert_eq!((actual.status, &*actual.stderr), (Some(101), expected));
+}
+
 /// A leak changes nothing that a program prints, so the lanes above can't see one.
 #[cfg(target_os = "linux")]
 #[test]

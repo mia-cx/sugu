@@ -24,6 +24,7 @@ sugu fmt [--check] PATH         lay out a file, or every file of a package
 sugu interface [--no-docs] PATH|MODULE|TYPE
                                 print exports or the calls on a built-in type
 sugu emit c PATH                check, then print the generated C to stdout
+sugu emit js PATH               check, then print a JavaScript module to stdout
 sugu build PATH -o OUTPUT       check, generate C, and compile it to a native executable
                                 (--no-cache compiles every module again)
 sugu guide                      print a short guide to the language, with examples
@@ -128,6 +129,19 @@ its own options, pass `--no-cache`.
 `emit c` prints a package's C files one after another, each starting with a
 `/* Module NAME */` comment. They are separate files, so the output of a package
 is for reading and doesn't compile as one file.
+
+`emit js` prints one JavaScript module with everything that `main` reaches:
+
+```sh
+sugu emit js app.sg > app.mjs
+node app.mjs
+```
+
+It runs in Node and in browsers. `print` writes to the console, and a panic gives the
+same message and place as elsewhere, with status 101 in Node. So far it can do `Int`,
+`Bool`, structs, functions, borrows, loops and text that is only passed on and printed.
+A program that needs more, or whose `main` takes arguments or returns something, is
+refused with the function that needs it.
 
 ### Exit status
 
@@ -2180,6 +2194,9 @@ Memory limits depend on how each backend stores values.
   2.5 MB is enough for 10,000 of those. With a smaller stack, fewer calls may be active.
   Functions with larger variables share the rest, and can call others only if the stack is
   at least 256 KB.
+- A JavaScript module uses the engine's own stack. In Node it ends after about 8,000 small
+  calls, with `out of stack space`. `node --stack-size=3900` leaves room for 10,000. The
+  place it names is the last call that began.
 - The interpreter keeps calls on the heap, and all active calls may take 64 MiB together.
   Live arrays, maps and computed text have a [limit of their own](#how-much-memory-a-script-gets).
 
@@ -2199,7 +2216,8 @@ A program ends with the status that `main` returns, or 0. See
 source → lexer → parser → checker + lowering → typed IR → IR validator
                                                             ├── direct generator → machine code (run, embedding)
                                                             ├── interpreter (run, test, embedding)
-                                                            └── C emitter → cc (emit c, build)
+                                                            ├── C emitter → cc (emit c, build)
+                                                            └── JavaScript emitter (emit js)
 ```
 
 [Rust applications](embedding.md) can interpret scripts or request
@@ -2231,5 +2249,5 @@ source → lexer → parser → checker + lowering → typed IR → IR validator
 
 Explicit `panic`, default arguments, `I64`, `U8`,
 barrel modules, inline paths such as `net::http#listen()`, regions, resources,
-closures, generics, async, the JavaScript backend, and token, AST, or IR dumps.
+closures, generics, async, and token, AST, or IR dumps.
 Each is rejected with a diagnostic where the lexer or parser can recognize it.

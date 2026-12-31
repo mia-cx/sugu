@@ -8,7 +8,7 @@ use std::alloc::Layout;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crate::diag::Span;
+pub use crate::diag::Span;
 
 pub type HostId = usize;
 pub type LocalId = usize;
