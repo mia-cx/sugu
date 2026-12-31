@@ -6,6 +6,10 @@ hidden check, and with Rust and TypeScript for a second table. Everything the ag
 writes counts, also the guide, compiler messages, repairs and runs that failed. Different
 tasks use different versions from before, so the results stay apart by task.
 
+`sugu-guide` is the compiler of December 31 with the guide it ships, as `sugu guide` prints
+it. The other two Sugu arms get a guide written for this eval, which describes the same
+language at two moments. So `sugu-guide` against `sugu-now` compares guides more than languages.
+
 Three of the tasks were chosen because they need what is new. So the first table shows what
 the change can save, not what it saves on average. `fix-undo` needs none of it and shows what
 the longer guide costs.
@@ -25,9 +29,10 @@ from common import RESULTS, Work, ask, compare, sandbox
 
 edits.today = True
 NOW = "344b0c7"
+GUIDE = "f0ff3c7"
 # What `reference/today.md` calls each version at the start of a line.
 MARKS = {"c869368": "a", "df771e9": "b", NOW: "c"}
-ARMS = ("sugu-before", "sugu-now", "rust", "typescript")
+ARMS = ("sugu-before", "sugu-now", "sugu-guide", "rust", "typescript")
 TASKS = ("rank-issues", "test-times", "report-errors", "fix-undo")
 
 
@@ -38,7 +43,7 @@ class Case:
         self.name, self.arm, self.folder = name, arm, edits.TODAY / "tasks" / name
         self.lang = arm.split("-")[0]
         self.meta = json.loads((self.folder / "task.json").read_text())
-        self.version = self.meta.get("before", "c869368") if arm == "sugu-before" else NOW
+        self.version = {"sugu-before": self.meta.get("before", "c869368"), "sugu-guide": GUIDE}.get(arm, NOW)
         self.path = edits.path_of(self.lang, self.meta["edit"])
         own = self.folder / self.lang
         api = own / "api.txt"
@@ -92,8 +97,13 @@ class Case:
         the task names. Never what a solution uses."""
         if self.lang != "sugu":
             return ""
-        lines = []
-        for line in common.reference("today").splitlines():
+        if self.arm == "sugu-guide":
+            status, out, err = self.sugu({}, "guide")
+            assert status == 0, err
+            lines, own = [out.strip()], ""
+        else:
+            lines, own = [], common.reference("today")
+        for line in own.splitlines():
             only = re.match(r"([abc]+)\|", line)
             if not only or MARKS[self.version] in only[1]:
                 lines.append(line[only.end():] if only else line)
