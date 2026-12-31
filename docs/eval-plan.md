@@ -136,7 +136,9 @@ The middle 95% of those ratios gives the practice interval.
 - **Stop** if both languages complete over 95% of first attempts and the whole interval lies
   between 1/1.15 and 1.15. A blind run would buy little. Practice alone can't establish a tie.
 - **Otherwise, simulate 10,000 runs** of 72 families drawn with replacement. Pick one of
-  the two blocks at random per draw. For the observed ratio R, the middle 95% of simulated
+  the two blocks at random per draw. Draw across all nine families because drawing within
+  each cell would repeat its only family and hide how much families differ.
+  For the observed ratio R, the middle 95% of simulated
   ratios should fit inside [R / 1.15, R × 1.15]. Quote the mean spend across both stages
   and all four languages, with a cap covering the 95th percentile and request reservations.
 - **Get more public data first** if the budget cuts the run short, a ratio is undefined,
