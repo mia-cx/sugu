@@ -7,7 +7,8 @@
 
 The rule was fixed before the first result. The draft wins if a correct answer is cheaper in at
 least seven of ten tasks and over all of them, each weighing the same, and if no more answers
-are refused or wrong. The price takes the guide as read from the cache and the rest as new.
+are refused or wrong. The price takes the fixed part of the prompt as read from the cache, which
+is the instructions, the guide and the interfaces next to it, and the rest as new.
 """
 
 import json

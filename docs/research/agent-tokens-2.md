@@ -1,6 +1,7 @@
 # Do the new library and a shorter guide save agents tokens?
 
-> A [later test](guide-length.md) the same day measured today's compiler and guide, and found that an even shorter guide saves nothing.
+> A [later test](guide-length.md) the same day measured today's compiler and guide, and found that
+> an even shorter guide saves nothing with a cached prompt.
 
 **Answer for [#27](https://github.com/mia-cx/sugu/issues/27), December 31, 2026.** Together, yes,
 and Sugu still costs more than Rust. On four small changes to existing code, Haiku 5.5 used
