@@ -84,7 +84,8 @@ test "round down" {
 - Put imports first, e.g. `import std::text`. Use `::` for paths and types, `#` for
   calls. Import each module you use (text, files, input, process, json, path, math).
 - Join with `a + b` or `String#join(&parts, ",")`. `String#len(s)` counts bytes.
-  `text#trim(s)` returns text, `text#split(s, ",")` and `text#lines(s)` return arrays.
+  `text#trim(s)` returns text, `text#split(s, ",")` an array.
+  Loop over a call with `&` too, as in `for line in &text#lines(s) { ... }`.
 - For stdin, put `let line = try input#line() else break` inside `while true { ... }`.
 - `let out = try process#run("git", ["status"]) else Err("failed")` gives
   `.stdout`, `.stderr` and `.status`. Check the status even on success.
