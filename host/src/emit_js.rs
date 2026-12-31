@@ -135,6 +135,8 @@ type Numbers = BTreeMap<Rc<str>, BTreeMap<Rc<str>, usize>>;
 struct Names {
     functions: Numbers,
     order: Vec<Symbol>,
+    /// The named types that are known to be supported.
+    supported: Numbers,
     /// A function for each type that gets copied.
     copied: Vec<String>,
     copies: String,
@@ -149,6 +151,23 @@ impl Names {
             self.order.push(symbol.clone());
         }
         format!("${}_{id}", word(&symbol.name))
+    }
+
+    /// Looks at each named type once, because types that share others have many paths to them.
+    fn supported(&mut self, ty: &Ty) -> Result<()> {
+        match ty {
+            Ty::Int | Ty::Bool | Ty::String => Ok(()),
+            Ty::Float => Err("Float"),
+            Ty::Array(_) | Ty::Map(_) => Err("arrays and maps"),
+            Ty::Variant(types) => types.payloads().try_for_each(|ty| self.supported(ty)),
+            Ty::Named(def) => {
+                let known = self.supported.entry(def.module.clone()).or_default();
+                if known.insert(def.name.as_str().into(), 0).is_some() {
+                    return Ok(());
+                }
+                def.members.contents().try_for_each(|ty| self.supported(ty))
+            }
+        }
     }
 
     /// The function that copies a value of this type, which is an object.
@@ -229,7 +248,7 @@ struct Body<'a> {
 impl Body<'_> {
     fn function(&mut self, symbol: &Symbol) -> Result<()> {
         for local in &self.f.locals {
-            supported(&local.ty)?;
+            self.names.supported(&local.ty)?;
         }
         self.find_lent(&self.f.body);
         let count = self.f.param_modes.len();
@@ -646,19 +665,5 @@ impl Body<'_> {
             }
         }
         Ok(())
-    }
-}
-
-fn supported(ty: &Ty) -> Result<()> {
-    match ty {
-        Ty::Int | Ty::Bool | Ty::String => Ok(()),
-        Ty::Float => Err("Float"),
-        Ty::Array(_) | Ty::Map(_) => Err("arrays and maps"),
-        Ty::Variant(types) => types.payloads().try_for_each(supported),
-        Ty::Named(def) => {
-            let cases = def.members.cases().iter().filter_map(|(_, ty)| ty.as_ref());
-            let fields = def.members.fields().iter().map(|(_, ty)| ty);
-            fields.chain(cases).try_for_each(supported)
-        }
     }
 }
