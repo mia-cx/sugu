@@ -1,9 +1,10 @@
 # Do the new library and a shorter guide save agents tokens?
 
-**Answer for [#27](https://github.com/mia-cx/sugu/issues/27), December 31, 2026.** Yes, both do,
+**Answer for [#27](https://github.com/mia-cx/sugu/issues/27), December 31, 2026.** Together, yes,
 and Sugu still costs more than Rust. On four small changes to existing code, Haiku 5.5 used
-**31% fewer tokens** with today's compiler and guide together than with those of a day before.
-That leaves out the tokens of the guide itself, but not what it taught. It is 1.3 times what the same changes took in Rust or TypeScript. All 220 runs ended correct.
+**31% fewer tokens** with today's compiler and guide than with those of a day before. That leaves
+out the tokens of the guide itself, but not what it taught. Sugu then takes 1.3 times as many as
+Rust or TypeScript. All 220 runs ended correct.
 
 The guide is now the largest part. It goes along with every request, and the one we shipped
 was twice as long as it had to be. A [first draft](../../eval/reference/short.md) of a short one
@@ -81,11 +82,11 @@ that runs it, so permissions are part of the answer. It may ask for `sugu interf
 
 ## How it was measured
 
-220 runs at medium effort. Another 45 were lost, because two tests wrote to one file, and
-were run again. The kept runs cost 27 cents, and
-the lost ones about 9 more. The third version ran with the compiler
-of [#297](https://github.com/mia-cx/sugu/pull/297), which has `??`, though no script used it. The API gateway adds 125 tokens to each
-request, which are subtracted. [One row for each run](agent-tokens-2/runs.csv).
+220 runs at medium effort. Another 45 were lost, because two tests wrote to one file, and were
+run again. The kept runs cost 27 cents, and the lost ones about 9 more. The third version ran
+with the compiler of [#297](https://github.com/mia-cx/sugu/pull/297), which has `??`, though no
+script used it. The API gateway adds 125 tokens to each request, which are subtracted. [One row
+for each run](agent-tokens-2/runs.csv).
 
 ```sh
 python3 eval/pilot.py --self-test      # changes to existing code
