@@ -114,6 +114,93 @@ They run on the same models that build Sugu, so they may think of the same kinds
 Real briefs published after Sugu's version is frozen would be stronger evidence, and can be
 added before the full run.
 
+## Did the three changes make Sugu cheaper?
+
+Round four led us to change how Sugu reads all of standard input, finds neighbours of
+`main.sg` and passes a borrowed parameter to a reader. We chose the changes after
+studying the 24 tasks. Compare the two versions on **nine fresh public families**.
+This tests the three changes and their documentation together. A comparison with Rust
+and a decision about the blind set still need the four-language run.
+
+### Public tasks
+
+Two fresh authors get the [writing rules](../eval/AUTHORING.md), their slots, the
+names of the earlier tasks and three examples of the format. They know the name Sugu.
+Their sessions start at `9a790a9`, before the three changes, and they are asked to
+ignore the checkout. They get no results or description of the changes.
+
+Fill 025–033 first. Each author writes one and solves the other's before writing
+the rest. Keep the independent solves, challenges and checks in the writing rules.
+Have the Sugu starters written from the contract and Python starter alone, with the
+older compiler. Require exactly the declared failures on both builds. Freeze the
+tasks before scoring. The Rust and TypeScript starters can follow before the
+four-language run.
+
+The table was drawn before writing, with seed 45. Each batch covers every kind
+and size combination and nine different [areas](../eval/AUTHORING.md#the-mix).
+Each need goes to both authors in different areas across the two batches.
+
+| Family | Author | Kind | Size | Area | Need |
+| --- | --- | --- | --- | ---: | --- |
+| 025 | Astra | new | small | 7 |  |
+| 026 | Opus | new | medium | 4 | cancel-cleanup |
+| 027 | Astra | new | large | 9 |  |
+| 028 | Opus | change | small | 10 | slow-method-fails |
+| 029 | Astra | change | medium | 1 | non-ascii-malformed |
+| 030 | Opus | change | large | 8 |  |
+| 031 | Astra | repair | small | 3 | shared-callers |
+| 032 | Opus | repair | medium | 2 |  |
+| 033 | Astra | repair | large | 6 |  |
+| 034 | Opus | new | small | 8 |  |
+| 035 | Astra | new | medium | 5 | cancel-cleanup |
+| 036 | Opus | new | large | 7 |  |
+| 037 | Astra | change | small | 6 |  |
+| 038 | Opus | change | medium | 10 |  |
+| 039 | Astra | change | large | 2 | slow-method-fails |
+| 040 | Opus | repair | small | 9 | shared-callers |
+| 041 | Astra | repair | medium | 1 |  |
+| 042 | Opus | repair | large | 3 | non-ascii-malformed |
+
+### Paired runs
+
+Use the [same limits, model, effort and cache policy](#how-agents-work) as in
+round four. Build each commit with `cargo build --release --locked` on Linux amd64
+with Rust 1.97.0. Give each agent just its compiler, guide and two reference files.
+
+| Commit | SHA-256 of the compiler |
+| --- | --- |
+| `560dec1` | `95f996aeffd55ff530b26fd2131601e48a2c4f3c87b64d38b9fd627107ca8126` |
+| `1c09b89` | `2c4cdb1d3fb7c092e1aabd1fbed82ccee2846b5f1d229bd3cbaad7fea810c591` |
+
+Make three passes in shuffled order. In each pass run both versions back to back
+on each family in fresh sessions from the same files, with no later change. Use
+seed 45 separately to shuffle which version starts. Alternate within each family
+on later passes. The old version starts 14 times and the new one 13.
+
+Allow $3 and 3,000 further requests for the 54 sessions, including the setup probe
+and retries. [Resume](../eval/README.md#run) whole pairs only, charging interrupted
+ones to the budget. A session at its time, token or reply limit counts as usual.
+Without all 27 pairs there is no decision.
+
+### What counts as an improvement
+
+Divide each version's total first-attempt spend, failures included, by the number
+of programs passing every case. Give each attempt equal weight.
+
+- **Better** if the new version costs at least 15% less per complete program and
+  completes at most one fewer of the 27 attempts.
+- **Worse** if the old version meets the same rule.
+- **Undecided** otherwise, including an undefined price. This leaves open a gain or a loss.
+
+Show both prices and completions per family, then how the overall ratio changes
+when leaving each family out. Also show the spend strictly before the first reply
+that changes a source file, counting all spend when no edit happens. Count attempts
+with no edit and those that already pass after the first command that edits source,
+including scratch files. These counts help explain a result and never decide it.
+
+If better or undecided, two fresh authors get slots 034–042 under the same rules,
+without the first batch's results. Keep that replication separate.
+
 ## Round four
 
 Run **all 24 public families twice**. That gives every combination of kind and size at
