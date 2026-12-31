@@ -1,5 +1,12 @@
 # @sugu/web
 
+## 0.4.5
+
+### Patch Changes
+
+- 1c09b89: When a function receives `xs: &Array<Int>` or `xs: &mut Array<Int>`, it can read the array with `Array#len(xs)` and `for x in xs`. Calls and loops that can change it still need `&mut`.
+- af5a571: The guide for agents shows how to import another file, and how to read the whole input unchanged with `input#all()`.
+
 ## 0.4.4
 
 ### Patch Changes
