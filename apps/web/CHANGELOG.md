@@ -1,5 +1,13 @@
 # @sugu/web
 
+## 0.4.6
+
+### Patch Changes
+
+- d0ffb0b: When a JSON number doesn't fit an `Int`, the message says what holds it: a `Float` up to 2^53, or its text from `json#number`.
+- d4dd7f3: `json#decode` reads a list into a struct, with the items in the order of its fields. For example, `["Ada", 30]` fits a struct with `name: String` followed by `age: Int`.
+- cceb6b6: The guide shows how to read a borrowed array with `Array#len(xs)` and change it with `Array#push(&mut xs, 1)`.
+
 ## 0.4.5
 
 ### Patch Changes
