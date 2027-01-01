@@ -76,6 +76,12 @@ programs of those who went first and 26 of those who went second were complete. 
 so it may be chance.
 Taking turns stays part of every comparison.
 
+In the [early draft experiment](early-draft.md) we found that a backup folder could
+make a working program fail to compile. We checked these ten pairs again. In pairs
+5 and 8 the agent going first left a copy of the starting program in a subfolder.
+Removing just the backup made both programs pass. That would give 6 and 7 completions
+by version and 4 and 9 by position. The original scores stand.
+
 ## What did change
 
 This part wasn't in the rule. It explains, and decides nothing. We ran all 575 commands again to see the
@@ -115,7 +121,8 @@ That's a check of how sensitive the rule is, and no prediction. Any draw that co
 them, loses at least three programs, so it assumes that the split repeats. Real new tasks would also
 balance kind and size.
 
-The next comparison gets a rule that doesn't hang on two or three programs, and tests more changes together.
+The [next comparison](early-draft.md) tested one sentence across all 33 public tasks
+with a new rule.
 
 ## How the tasks were made
 

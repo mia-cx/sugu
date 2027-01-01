@@ -3,8 +3,7 @@
 The [run of all 24 public tasks](research/build-pilot.md#round-four) for
 [#45](https://github.com/mia-cx/sugu/issues/45) is done. By [the rules](#deciding-whether-to-run-72-families)
 fixed before it, we need more public tasks first, and the blind comparison waits.
-The next practice run asks whether [an early draft](#does-an-early-working-draft-save-work)
-helps an agent finish for less.
+The [early draft experiment](research/early-draft.md) was undecided. The guide stays as it is.
 
 Mia decided on 2026-12-31 that Haiku and other small models run without asking her. Larger
 ones, such as Terra, Sonnet, Opus and Sol, may follow once we trust both the method and the
@@ -206,6 +205,8 @@ The run was [undecided](research/version-run.md), and we
 comparison with a new rule.
 
 ## Does an early working draft save work?
+
+[Results and data](research/early-draft.md) from January 1, 2027. The plan below was fixed before the run.
 
 In the [nine-task comparison](research/version-run.md), 20 replies of at least
 10,000 output tokens used 412,192 of the 631,257 output tokens spent before the

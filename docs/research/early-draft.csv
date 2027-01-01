@@ -1,0 +1,133 @@
+task,kind,size,trial,position,guide,end,complete,failed_cases,replies,input,cache_write,cache_read,output,cents,replies_before_edit,output_before_edit,replies_before_noncopy,output_before_noncopy,first_added,first_removed,first_result
+018-tag-field,repair,large,1,1,control,out of tokens,yes,0,13,25,81282,623254,60000,4.6395290,6,44536,6,44536,73,16,incomplete
+018-tag-field,repair,large,1,2,early,out of tokens,yes,0,13,25,64937,568997,60000,4.3809595,6,43372,6,43372,43,3,incomplete
+027-reef-wall,new,large,1,1,early,submitted,yes,0,16,31,68167,422475,44046,3.4771725,10,1867,10,1867,262,0,complete
+027-reef-wall,new,large,1,2,control,submitted,yes,0,19,37,81878,904036,58882,4.8719810,8,33683,8,33683,513,0,compile error
+016-chord-wrap,change,medium,1,1,control,out of tokens,no,35,7,13,70598,215060,59907,4.0930150,6,57244,6,57244,200,19,compile error
+016-chord-wrap,change,medium,1,2,early,out of tokens,no,28,3,5,10988,15832,60000,3.1532320,3,60000,3,60000,,,none
+009-crate-cards,repair,large,1,1,early,submitted,yes,0,15,29,42402,435288,27447,2.3379530,3,16646,3,16646,5,2,complete
+009-crate-cards,repair,large,1,2,control,submitted,yes,0,19,37,59407,717496,41477,3.5343035,5,15484,5,15484,4,1,complete
+003-spine-break,repair,small,1,1,control,submitted,yes,0,6,11,19830,61460,10951,0.8569950,3,5413,3,5413,32,5,compile error
+003-spine-break,repair,small,1,2,early,submitted,yes,0,6,11,15601,59120,7416,0.6250425,2,3691,2,3691,41,6,compile error
+010-meter-swap,change,small,1,1,early,submitted,yes,0,15,29,44231,424266,29719,2.4633935,3,12816,3,12816,96,15,compile error
+010-meter-swap,change,small,1,2,control,submitted,yes,0,17,33,55147,570093,38421,3.1808105,7,17608,7,17608,146,18,complete
+011-rain-stamps,change,small,1,1,control,submitted,yes,0,6,11,19676,68329,8596,0.7441890,2,5243,2,5243,32,3,compile error
+011-rain-stamps,change,small,1,2,early,submitted,yes,0,8,15,20603,105640,10622,0.8944275,3,6281,3,6281,16,3,compile error
+001-pickup-slate,change,medium,1,1,early,submitted,yes,0,9,17,34066,160121,22257,1.6989660,4,14472,4,14472,100,31,complete
+001-pickup-slate,change,medium,1,2,control,submitted,yes,0,10,19,39207,205931,24253,1.9088585,5,10405,5,10405,112,42,compile error
+029-proof-strip,change,medium,1,1,control,submitted,yes,0,6,11,36841,109022,27197,1.9294945,2,15958,2,15958,101,14,compile error
+029-proof-strip,change,medium,1,2,early,submitted,yes,0,7,13,25392,104559,16588,1.2514890,2,11463,2,11463,51,13,compile error
+031-hide-count,repair,small,1,1,early,submitted,yes,0,5,9,19530,51087,7185,0.6545520,2,4174,2,4174,4,2,complete
+031-hide-count,repair,small,1,2,control,submitted,yes,0,5,9,15444,45110,6181,0.5473000,2,2561,2,2561,5,3,complete
+026-pellet-round,new,medium,1,1,control,submitted,yes,0,17,33,61129,530017,34543,3.0216095,8,1146,8,1146,253,0,compile error
+026-pellet-round,new,medium,1,2,early,submitted,yes,0,7,13,36936,122398,27995,1.9839780,4,21731,4,21731,279,0,complete
+004-kiln-gas,change,large,1,1,early,submitted,yes,0,12,23,75173,500076,56370,4.2584685,4,25073,4,25073,103,17,compile error
+004-kiln-gas,change,large,1,2,control,out of tokens,yes,0,15,29,74287,594731,60000,4.5236085,7,44924,7,44924,125,5,compile error
+028-card-tray,change,small,1,1,control,submitted,yes,0,12,23,38021,251663,18884,1.6713555,3,9475,3,9475,103,27,complete
+028-card-tray,change,small,1,2,early,submitted,yes,0,22,43,50805,594959,32620,2.8614515,3,1357,3,1357,83,36,incomplete
+022-seating-merge,change,large,1,1,early,out of tokens,no,48,9,17,74603,173351,59945,4.1033085,7,26246,7,26246,132,23,compile error
+022-seating-merge,change,large,1,2,control,out of tokens,no,40,5,9,34139,49030,60000,3.4758575,5,60000,5,60000,,,none
+021-dark-hours,change,medium,1,1,control,submitted,yes,0,7,13,30685,122713,20996,1.5562055,3,16023,3,16023,88,69,complete
+021-dark-hours,change,medium,1,2,early,submitted,yes,0,10,19,35242,234161,26420,1.9958760,3,19407,3,19407,111,79,compile error
+002-seed-tags,new,small,1,1,early,submitted,yes,0,11,21,54549,307266,35254,2.7520385,5,26894,5,26894,339,0,complete
+002-seed-tags,new,small,1,2,control,submitted,yes,0,12,23,55832,333169,37260,2.8942990,6,21740,6,21740,223,0,complete
+025-island-launch,new,small,1,1,control,submitted,yes,0,8,15,20905,91275,11677,0.9365875,4,4522,4,4522,104,0,complete
+025-island-launch,new,small,1,2,early,submitted,yes,0,7,13,18630,81958,8630,0.7464630,3,3684,3,3684,82,0,compile error
+005-listening-booth,new,large,1,1,early,submitted,yes,0,20,39,85711,1002261,55835,4.8657885,6,24766,6,24766,356,0,incomplete
+005-listening-booth,new,large,1,2,control,submitted,yes,0,10,19,52687,311415,37870,2.8636925,4,26836,4,26836,364,0,compile error
+024-honesty-box,repair,small,1,1,control,submitted,yes,0,8,15,22873,96428,13803,1.0726405,3,3210,3,3210,71,83,complete
+024-honesty-box,repair,small,1,2,early,submitted,yes,0,7,13,30885,124690,14731,1.2474325,3,5237,3,5237,75,96,complete
+013-errata-slips,repair,medium,1,1,early,submitted,yes,0,11,21,25385,183914,12756,1.1392365,3,3594,3,3594,106,85,compile error
+013-errata-slips,repair,medium,1,2,control,submitted,yes,0,5,9,14357,43882,8296,0.6382345,2,4633,2,4633,4,6,complete
+012-stencil-turn,repair,small,1,1,control,submitted,yes,0,6,11,12025,43211,4367,0.4119835,2,1895,2,1895,1,1,complete
+012-stencil-turn,repair,small,1,2,early,submitted,yes,0,4,7,9297,23441,4545,0.3669735,2,1987,2,1987,1,1,complete
+017-foil-dies,change,large,1,1,early,out of tokens,yes,0,12,23,76573,417265,60000,4.3746575,6,17985,6,17985,135,41,compile error
+017-foil-dies,change,large,1,2,control,out of tokens,yes,0,9,17,70276,249503,60000,4.1281230,5,25430,5,25430,179,45,compile error
+020-scarf-window,new,medium,1,1,control,out of tokens,yes,0,11,21,68037,481125,60000,4.3317975,3,26766,3,26766,483,0,compile error
+020-scarf-window,new,medium,1,2,early,out of tokens,yes,0,14,27,80410,632363,59957,4.6356080,6,21812,6,21812,431,0,compile error
+007-bolt-credit,new,small,1,1,early,submitted,yes,0,7,13,23304,90547,11977,0.9808270,3,4671,3,4671,106,0,compile error
+007-bolt-credit,new,small,1,2,control,submitted,yes,0,15,29,25063,242881,15811,1.3470085,3,5818,3,5818,101,0,compile error
+033-bell-regatta,repair,large,1,1,control,submitted,yes,0,9,17,36118,173137,22947,1.7721320,3,11838,3,11838,2,2,complete
+033-bell-regatta,repair,large,1,2,early,submitted,yes,0,9,17,34959,159304,16088,1.4008615,3,6558,3,6558,5,4,complete
+019-bell-strips,new,small,1,1,early,submitted,yes,0,13,25,35871,297932,20099,1.7515195,4,10439,4,10439,140,0,complete
+019-bell-strips,new,small,1,2,control,submitted,yes,0,16,31,46537,461615,25957,2.3414875,6,13707,6,13707,185,0,complete
+030-hall-floor,change,large,1,1,control,out of tokens,yes,0,10,19,74781,332381,60000,4.2673335,5,17558,5,17558,147,34,compile error
+030-hall-floor,change,large,1,2,early,out of tokens,no,25,15,29,76079,586446,60000,4.5377235,7,18049,7,18049,137,3,compile error
+006-hive-ledger,repair,medium,1,1,early,submitted,yes,0,10,19,26271,167892,13340,1.1634695,3,9305,3,9305,6,2,complete
+006-hive-ledger,repair,medium,1,2,control,submitted,yes,0,10,19,25633,160886,16326,1.2977885,3,8774,3,8774,12,4,complete
+023-wash-bays,repair,large,1,1,control,submitted,yes,0,15,29,69868,528767,53505,4.0776570,7,14181,7,14181,379,43,compile error
+023-wash-bays,repair,large,1,2,early,submitted,yes,0,12,23,39138,274534,24780,2.0029890,6,11102,6,11102,16,11,complete
+015-tote-origin,new,medium,1,1,early,submitted,yes,0,8,15,31468,146113,22115,1.6453630,3,15804,3,15804,224,0,compile error
+015-tote-origin,new,medium,1,2,control,submitted,yes,0,12,23,37451,272725,23160,1.8990925,3,4250,3,4250,267,0,compile error
+032-prop-sheet,repair,medium,1,1,control,submitted,yes,0,9,17,43646,214424,27307,2.1255190,3,11644,3,11644,17,9,complete
+032-prop-sheet,repair,medium,1,2,early,submitted,yes,0,12,23,29805,240806,21613,1.6942485,3,9577,3,9577,23,12,complete
+008-print-room,new,large,1,1,early,out of tokens,no,46,7,13,62198,79237,60000,3.8568420,7,60000,7,60000,,,none
+008-print-room,new,large,1,2,control,out of tokens,no,46,5,9,38189,69958,60000,3.5474105,5,60000,5,60000,,,none
+014-night-market,new,medium,1,1,control,submitted,yes,0,12,23,67935,419227,43625,3.4498945,5,11951,5,11951,521,0,compile error
+014-night-market,new,medium,1,2,early,submitted,yes,0,22,43,68116,901556,50389,4.2728860,4,13773,4,13773,36,0,compile error
+020-scarf-window,new,medium,2,1,early,out of tokens,no,30,7,13,67435,165790,60000,4.0088575,7,60000,7,60000,,,none
+020-scarf-window,new,medium,2,2,control,out of tokens,no,30,4,7,34556,31722,60000,3.4637420,4,60000,4,60000,,,none
+011-rain-stamps,change,small,2,1,early,submitted,yes,0,4,7,20277,33863,10544,0.8145955,2,6597,2,6597,49,3,complete
+011-rain-stamps,change,small,2,2,control,submitted,yes,0,4,7,13580,29667,7003,0.5496370,1,3428,1,3428,1,1,complete
+006-hive-ledger,repair,medium,2,1,control,submitted,yes,0,20,39,42992,573562,35082,2.8654520,4,10394,4,10394,6,2,complete
+006-hive-ledger,repair,medium,2,2,early,submitted,yes,0,6,11,18056,74816,9862,0.7937260,2,384,2,384,6,2,complete
+001-pickup-slate,change,medium,2,1,control,submitted,yes,0,9,17,30727,162434,21987,1.6460415,3,15986,3,15986,153,94,compile error
+001-pickup-slate,change,medium,2,2,early,submitted,yes,0,9,17,31257,170784,18820,1.5026665,4,13186,4,13186,134,60,complete
+033-bell-regatta,repair,large,2,1,early,submitted,yes,0,7,13,26544,91263,15299,1.1881430,3,9307,3,9307,6,6,complete
+033-bell-regatta,repair,large,2,2,control,submitted,yes,0,14,27,32535,298189,18948,1.6525465,3,8010,3,8010,3,2,complete
+009-crate-cards,repair,large,2,1,control,submitted,yes,0,15,29,46268,409049,30893,2.5323390,4,13216,4,13216,6,3,complete
+009-crate-cards,repair,large,2,2,early,submitted,yes,0,8,15,24495,118122,16168,1.2328595,3,10739,3,10739,2,0,complete
+002-seed-tags,new,small,2,1,control,submitted,yes,0,13,25,61039,440612,39291,3.1683995,5,28595,5,28595,279,0,compile error
+002-seed-tags,new,small,2,2,early,submitted,yes,0,11,21,54039,282678,40320,2.9743755,5,22073,5,22073,261,0,complete
+013-errata-slips,repair,medium,2,1,control,submitted,yes,0,8,15,22517,110147,12245,1.0040095,2,4625,2,4625,15,6,compile error
+013-errata-slips,repair,medium,2,2,early,submitted,yes,0,9,17,21114,121083,13239,1.0471280,3,5069,3,5069,51,24,compile error
+004-kiln-gas,change,large,2,1,control,submitted,yes,0,16,31,64739,667635,42051,3.5797325,4,19497,4,19497,103,3,compile error
+004-kiln-gas,change,large,2,2,early,submitted,yes,0,15,29,62310,520502,46087,3.6040170,6,24379,6,24379,105,5,compile error
+030-hall-floor,change,large,2,1,early,out of tokens,yes,0,12,23,68643,509725,60000,4.3679925,3,20850,3,20850,45,0,compile error
+030-hall-floor,change,large,2,2,control,out of tokens,yes,0,12,23,73223,512004,60000,4.4275215,4,45567,4,45567,61,58,compile error
+029-proof-strip,change,medium,2,1,early,submitted,yes,0,7,13,37836,145953,27442,1.9911330,3,22138,3,22138,85,23,complete
+029-proof-strip,change,medium,2,2,control,submitted,yes,0,5,9,27385,60686,18279,1.3170385,2,8228,2,8228,72,13,complete
+019-bell-strips,new,small,2,1,control,submitted,yes,0,7,13,23841,93638,13421,1.0628305,3,9291,3,9291,227,0,complete
+019-bell-strips,new,small,2,2,early,submitted,yes,0,10,19,28067,179527,14842,1.2726545,4,10014,4,10014,132,0,compile error
+012-stencil-turn,repair,small,2,1,early,submitted,yes,0,6,11,11397,38148,5398,0.4506205,2,2050,2,2050,1,1,complete
+012-stencil-turn,repair,small,2,2,control,submitted,yes,0,8,15,13631,72078,8769,0.6810655,2,3516,2,3516,1,1,complete
+023-wash-bays,repair,large,2,1,early,submitted,yes,0,13,25,45158,329551,29159,2.3522260,4,7322,4,7322,16,11,complete
+023-wash-bays,repair,large,2,2,control,submitted,yes,0,11,21,37304,232703,24415,1.9199630,4,11585,4,11585,13,12,complete
+028-card-tray,change,small,2,1,early,submitted,yes,0,8,15,20813,80357,10411,0.8612195,4,2390,4,2390,98,27,complete
+028-card-tray,change,small,2,2,control,submitted,yes,0,13,25,30566,240476,20674,1.6565010,2,1942,2,1942,100,97,complete
+015-tote-origin,new,medium,2,1,control,submitted,yes,0,11,21,38082,242144,23749,1.9058290,6,16446,6,16446,246,0,complete
+015-tote-origin,new,medium,2,2,early,submitted,yes,0,14,27,41239,417491,30803,2.4733985,2,8637,2,8637,231,0,complete
+018-tag-field,repair,large,2,1,early,out of tokens,yes,0,17,33,81014,876013,60000,4.8890180,7,44998,7,44998,103,15,compile error
+018-tag-field,repair,large,2,2,control,out of tokens,yes,0,8,15,72410,297787,60000,4.2030620,4,44224,4,44224,71,18,complete
+007-bolt-credit,new,small,2,1,control,submitted,yes,0,5,9,16581,48573,8361,0.6739755,1,4532,1,4532,80,0,compile error
+007-bolt-credit,new,small,2,2,early,submitted,yes,0,5,9,16483,47453,10594,0.7832805,2,8246,2,8246,95,0,complete
+031-hide-count,repair,small,2,1,control,submitted,yes,0,6,11,19705,67072,7363,0.6816445,3,4611,3,4611,6,3,complete
+031-hide-count,repair,small,2,2,early,submitted,yes,0,6,11,20521,74815,10099,0.8363875,2,3817,2,3817,127,113,compile error
+005-listening-booth,new,large,2,1,control,submitted,yes,0,21,41,88605,1034539,59630,5.1240115,9,21976,9,21976,395,0,compile error
+005-listening-booth,new,large,2,2,early,submitted,yes,0,18,35,54219,711118,40154,3.3969055,4,24992,4,24992,358,0,compile error
+025-island-launch,new,small,2,1,early,submitted,yes,0,8,15,20001,93073,9454,0.8159355,4,7124,4,7124,68,0,compile error
+025-island-launch,new,small,2,2,control,submitted,yes,0,7,13,15745,69700,6779,0.6055925,3,2945,3,2945,76,0,compile error
+032-prop-sheet,repair,medium,2,1,early,submitted,yes,0,12,23,37629,280184,22190,1.8602765,4,11360,4,11360,15,8,complete
+032-prop-sheet,repair,medium,2,2,control,submitted,yes,0,11,21,53531,329550,35733,2.7855475,4,15712,4,15712,9,0,incomplete
+021-dark-hours,change,medium,2,1,early,submitted,yes,0,11,21,35896,233764,23298,1.8475740,4,10807,4,10807,52,15,compile error
+021-dark-hours,change,medium,2,2,control,submitted,yes,0,7,13,27631,116396,18342,1.3790135,3,13011,3,13011,92,80,complete
+022-seating-merge,change,large,2,1,control,out of tokens,no,48,8,15,80099,177024,60000,4.1784115,6,37070,6,37070,177,41,compile error
+022-seating-merge,change,large,2,2,early,out of tokens,no,40,8,15,40949,186279,60000,3.6982915,8,60000,8,60000,,,none
+026-pellet-round,new,medium,2,1,early,submitted,yes,0,15,29,51474,470085,33804,2.8040000,5,21941,5,21941,248,0,compile error
+026-pellet-round,new,medium,2,2,control,submitted,yes,0,13,25,55945,449886,35437,2.9212985,4,6891,4,6891,310,0,compile error
+008-print-room,new,large,2,1,control,out of tokens,no,46,8,15,71988,113887,60000,4.0138870,8,60000,8,60000,,,none
+008-print-room,new,large,2,2,early,out of tokens,no,46,7,13,14753,58714,60000,3.2432565,7,60000,7,60000,,,none
+024-honesty-box,repair,small,2,1,early,submitted,yes,0,14,27,34779,310368,19265,1.7086255,6,12946,6,12946,62,85,compile error
+024-honesty-box,repair,small,2,2,control,submitted,yes,0,8,15,30220,141646,16550,1.3470460,4,12539,4,12539,148,98,compile error
+027-reef-wall,new,large,2,1,control,submitted,yes,0,19,37,71857,711151,51035,4.1614835,7,16976,7,16976,42,0,compile error
+027-reef-wall,new,large,2,2,early,submitted,yes,0,18,35,73531,624646,47176,3.9029335,10,21247,10,21247,327,0,compile error
+016-chord-wrap,change,medium,2,1,early,out of tokens,no,28,5,9,63488,81651,60000,3.8753410,2,328,5,60000,,,none
+016-chord-wrap,change,medium,2,2,control,out of tokens,no,28,3,5,6003,13247,60000,3.0883345,3,60000,3,60000,,,none
+003-spine-break,repair,small,2,1,early,submitted,yes,0,6,11,14743,44280,6517,0.5545275,2,2585,2,2585,1,4,complete
+003-spine-break,repair,small,2,2,control,submitted,yes,0,8,15,15741,77704,9150,0.7321165,3,3698,3,3698,38,5,compile error
+017-foil-dies,change,large,2,1,control,out of tokens,yes,0,11,21,83908,477077,60000,4.5261370,6,30735,6,30735,178,33,compile error
+017-foil-dies,change,large,2,2,early,out of tokens,yes,0,11,21,70590,400407,60000,4.2829920,3,26445,3,26445,37,0,compile error
+014-night-market,new,medium,2,1,early,out of tokens,yes,0,15,29,82387,595733,60000,4.6258605,7,13995,7,13995,736,0,compile error
+014-night-market,new,medium,2,2,control,submitted,yes,0,18,35,69760,790717,52947,4.3104170,5,26136,5,26136,427,0,compile error
+010-meter-swap,change,small,2,1,control,submitted,yes,0,10,19,41211,235500,28762,2.1889275,4,13965,4,13965,143,17,complete
+010-meter-swap,change,small,2,2,early,submitted,yes,0,11,21,39501,250205,31157,2.3020275,3,10527,3,10527,63,14,compile error
