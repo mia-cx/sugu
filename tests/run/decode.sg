@@ -49,7 +49,7 @@ fn rows(text: String) {
             for r in &day.readings {
                 print(r.place, r.wind ?? -1, r.birds, r.note ?? "none")
             }
-            print(day.best.place)
+            print(day.best.place, day.best.note ?? "none")
         }
         Err(e) => print(e.at, e.reason)
     }

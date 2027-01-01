@@ -268,7 +268,7 @@ def fit(ty, value, path):
             if row:
                 # The items are the fields in order.
                 if len(members) > len(fields):
-                    raise Wrong(members[len(fields)][1], f"{path}: expected {len(fields)} items, got more")
+                    raise Wrong(members[len(fields)][1], f"{path}: expected {len(fields)} item{'s' * (len(fields) != 1)}, got more")
                 members = {field: item for (field, _), item in zip(fields, members)}
             lines = [name]
             for field, inner in fields:

@@ -133,7 +133,7 @@ A shape error has the reason `PATH: expected EXPECTED, got ACTUAL`.
 | `Label` | `{"x":"é"}` | 9 | `$.name: expected String, got missing` |
 | `Array<Label>` | `[{"name":7}]` | 9 | `$[0].name: expected String, got number` |
 | `Array<Label>` | `[[7]]` | 2 | `$[0].name: expected String, got number` |
-| `Array<Label>` | `[["a",  7]]` | 8 | `$[0]: expected 1 items, got more` |
+| `Array<Label>` | `[["a",  7]]` | 8 | `$[0]: expected 1 item, got more` |
 | `Map<String, Bool>` | `{"a.b":true,"a.b":0}` | 18 | `$["a.b"]: expected Bool, got number` |
 
 Scripts that need only some fields, or deliberately skip values of the wrong kind,

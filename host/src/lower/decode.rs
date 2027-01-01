@@ -316,6 +316,7 @@ fn check{part}(c: &Cursor, ok: &Flags{id}, errors: &Map<Int, Error>) -> Result<N
 
 /// A struct also takes a list, whose items are its fields in order.
 fn object_or_row(dispatch: &str, id: usize, fields: usize) -> String {
+    let items = if fields == 1 { "item" } else { "items" };
     format!(
         r#"
 let close = 125
@@ -334,7 +335,7 @@ if skipSpace(&mut c) == close {{
         if close == 125 {{
             k = try key(&mut c)
         }} else if next == {fields} {{
-            return Err(tooLong(&mut c, depth, {fields}))
+            return Err(tooLong(&mut c, depth, "{fields} {items}"))
         }} else {{
             k = field{id}(next)
         }}
