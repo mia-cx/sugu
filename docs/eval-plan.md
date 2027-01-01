@@ -1,10 +1,9 @@
 # Do agents build better software with Sugu?
 
-The [run of all 24 public tasks](research/build-pilot.md#round-four) for
-[#45](https://github.com/mia-cx/sugu/issues/45) is done. By [the rules](#deciding-whether-to-run-72-families)
-fixed before it, we need more public tasks first, and the blind comparison waits.
+The [fifth round](research/round-five.md) for [#45](https://github.com/mia-cx/sugu/issues/45)
+is done. It compared all four languages on 33 public tasks. By [its rules](#what-to-work-on-next)
+we now look for what Sugu's failed attempts have in common. The blind comparison waits.
 The [early draft experiment](research/early-draft.md) was undecided. The guide stays as it is.
-[Round five](#round-five) compares all four languages on 33 public tasks.
 
 Mia decided on 2026-12-31 that Haiku and other small models run without asking her. Larger
 ones, such as Terra, Sonnet, Opus and Sol, may follow once we trust both the method and the

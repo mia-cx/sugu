@@ -13,6 +13,7 @@ Sugu, Rust, TypeScript and Python cost $11.38 at list price, plus an interrupted
   In six sessions they used up their tokens before they had written one.
 - **[Round four](#round-four)** ran all 24 tasks twice. One of them was impossible with Sugu's
   line-only input. Most of the extra spending came before the first edit.
+- **[Round five](round-five.md)** has its own page. On 33 tasks, Sugu cost 1.7 times as much as Rust.
 - **[The programs themselves](#speed-memory-and-compile-time)** were measured as well. After an edit,
   `sugu run` answers in 6 ms, and Rust needs 91 ms. Finished programs are about as fast as Rust's
   on small inputs, and slower on a large one.
