@@ -3,6 +3,8 @@
 The [run of all 24 public tasks](research/build-pilot.md#round-four) for
 [#45](https://github.com/mia-cx/sugu/issues/45) is done. By [the rules](#deciding-whether-to-run-72-families)
 fixed before it, we need more public tasks first, and the blind comparison waits.
+The next practice run asks whether [an early draft](#does-an-early-working-draft-save-work)
+helps an agent finish for less.
 
 Mia decided on 2026-12-31 that Haiku and other small models run without asking her. Larger
 ones, such as Terra, Sonnet, Opus and Sol, may follow once we trust both the method and the
@@ -202,6 +204,85 @@ The plan was that two fresh authors then get slots 034–042 after "better" or "
 The run was [undecided](research/version-run.md), and we
 [changed that](research/version-run.md#what-we-change-in-the-plan). The slots stay for a
 comparison with a new rule.
+
+## Does an early working draft save work?
+
+In the [nine-task comparison](research/version-run.md), 20 replies of at least
+10,000 output tokens used 412,192 of the 631,257 output tokens spent before the
+first editing reply. Could the agent save work by trying part of its program?
+Test one sentence immediately below the title in the guide in the prompt.
+
+> For a large change, write and check one working part before planning the rest.
+
+Use the shipped guide as the control. Both groups get the same task, starting files,
+references and compiler, including the same output of `sugu guide`. Freeze them at
+`d4dd7f3`. The [release build](#paired-runs) has SHA-256
+`0df189fc8ed92a979ba77856a2ef9dc34635b2b6c11bceba4a0c2aaa575fc90b`.
+
+We have studied all 33 public families. The sentence gives no advice specific to
+any of them, and both groups use the same compiler. That makes these tasks useful
+for deciding what goes in the guide. Confirm any saving on fresh tasks before
+quoting its size outside this experiment. Keep slots 034–042 unused.
+
+### Two passes
+
+Use Haiku 5.5 at medium effort and the [same limits and cache policy](#how-agents-work).
+In each pass shuffle all 33 families and give each guide one fresh session per family,
+back to back. No later changes. Use seed 45 for the task order and a separate shuffle
+with seed 45 to assign who goes first. The control starts 17 pairs in the first pass.
+Reverse each pair in the second, so both guides go first once on every task.
+
+Allow $6 and 6,000 further requests including setup and interruptions. Repeat both
+attempts of an interrupted pair, charging the interruption to the budget. Reaching
+the reply, token or time limit counts as usual. All 66 pairs are needed for a decision.
+
+### Decision about the sentence
+
+Include the whole spend on every attempt, even failures. For each family, average the
+two log ratios of spend (with the sentence divided by control) and the two differences
+in completion (with the sentence minus control, 1 for a complete program and 0 otherwise).
+Give the 33 families equal weight. For each mean, divide the sample standard deviation
+across families by √33 to get its standard error.
+
+- Use the mean log ratio plus and minus 2.037 standard errors for a 95% Student interval.
+  Exponentiate all three numbers to get the geometric mean ratio and its interval.
+- Use the mean completion difference plus and minus 1.694 standard errors for a 90%
+  Student interval. These intervals are approximate, especially with few failures.
+
+**Better** requires all three conditions.
+
+1. The geometric mean ratio is at most 0.95 and its upper limit is below 1.
+2. Total spend divided by the number of complete programs falls too.
+3. Completion drops by at most 5 percentage points and the lower limit is above
+   −10 percentage points.
+
+**Worse** means the same rule holds with the guides reversed. Otherwise the result
+is **undecided**, including when either price per complete program is undefined.
+
+Separately, show total spend, completions, price per complete program and completions
+by position in the pair. Count replies and output tokens strictly before the first
+reply that edits source. Count all of them if no edit happens and report how often
+that occurs. Show this both including and ignoring commands that only add exact
+copies of existing source files. These counts help explain a result and never decide it.
+
+If better, add the sentence to the guide. Every later comparison of languages gives
+it to all languages or none. If worse or undecided, leave it out and don't try
+other wordings on these tasks.
+
+### Why two passes
+
+The [offline simulation](../eval/calibrate_draft.py) draws whole pairs within each
+task from the public results, flips a coin to assign sides and repeats 20,000 times
+with seed 45. On the first 24 tasks it pairs round four's two ordinary Sugu builds.
+On the other nine it includes all three pairs and the ten extra pairs on task 030.
+
+With no saving, the 95% spend interval missed 1 in 4.6% of simulations on the first
+24 tasks. Across all 33 with two passes, the rule said better in 1.7% and worse in
+1.8%. Cutting one side's spend by 20% without changing completion gave better in
+55.3% with one pass and 83.9% with two. As a stress test we independently reversed
+each attempt's completion status with 4% probability. Two passes then gave better
+in 66.6%. This illustrates the rule. We have only one observed pair on each of the
+first 24 tasks, and future attempts could vary more.
 
 ## Round four
 

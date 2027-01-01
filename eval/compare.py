@@ -9,7 +9,8 @@ A block is one task in every language. Blocks run one after the other, and one s
 the money covers all of it at the highest price seen so far.
 
 With --versions a block is two first attempts in Sugu, each with its own compiler, guide
-and references. No later changes. The same interruption and budget rules apply.
+and references. With --early-draft only one sentence in the prompt changes.
+No later changes in either mode. The same interruption and budget rules apply.
 
     python3 eval/compare.py --self-test      # graders and toolchains; no API calls
     python3 eval/compare.py --show           # the prompts; no API calls
@@ -54,6 +55,7 @@ import time
 import urllib.error
 
 import common
+import early_draft
 import versions
 from common import EVAL, PRICES, RESULTS, ROOT, Work, sandbox
 
@@ -305,20 +307,24 @@ def reply(body, purse, lost, written, clock):
         clock.retry_seconds += elapsed
 
 
-def system(task, lang, version, exists, *, tools=None):
+def system(task, lang, version, exists, *, tools=None, early=False):
     notes = NOTES[lang]
     if lang == "sugu":
         with Work({}) as work:
             status, guide, err = sandbox(work, [f"/opt/sugu/sugu-{version}", "guide"], 20, tools=tools)
         assert status == 0, err
+        if early:
+            title, rest = guide.split("\n\n", 1)
+            guide = f"{title}\n\n{early_draft.SENTENCE}\n\n{rest}"
         notes += guide
     form = FORMS[task.meta["input"], task.meta["output"]]
     return SYSTEM.format(name=NAMES[lang], main=MAIN[lang], form=form, notes=notes, requests=REQUESTS, tokens=OUTPUT_TOKENS, exists=CHANGE if exists else "")
 
 
-def session(task, lang, args, purse, files, request, exists, *, tools=None):
+def session(task, lang, args, purse, files, request, exists, *, tools=None, early=False):
     """One agent at work. Returns what it submitted, or else what it left, and what that took."""
-    head = [{"type": "text", "text": system(task, lang, args.version, exists, tools=tools), "cache_control": {"type": "ephemeral"}}]
+    prompt = system(task, lang, args.version, exists, tools=tools, early=early)
+    head = [{"type": "text", "text": prompt, "cache_control": {"type": "ephemeral"}}]
     talk = [{"role": "user", "content": request}]
     requests, commands, lost, end, clock = [], [], [], "out of replies", Clock(SECONDS)
     late = lambda: clock.left() <= 0
@@ -380,6 +386,8 @@ def session(task, lang, args, purse, files, request, exists, *, tools=None):
                         draft = now
                     commands.append({"reply": len(requests), "command": command, "status": status,
                                      "seconds": round(elapsed, 3), "source_changed": now != source})
+                    if args.early_draft and now != source:
+                        commands[-1]["copy_only"] = source.items() <= now.items() and set(now.values()) <= set(source.values())
                     source = now
                     text = out + err
                     if len(text) > SHOWN:
@@ -437,16 +445,26 @@ def stages(record):
     return [record[name] for name in names if name in record]
 
 
+def arm_versions(args, tools):
+    """The compiler for each side of a pair. Only the draft experiment shares one."""
+    if args.early_draft:
+        return dict.fromkeys(early_draft.ARMS, args.version)
+    return {v: v for v in tools}
+
+
 def attempt(task, lang, trial, args, purse, tools):
     record = {"task": task.name, "kind": task.meta["kind"], "size": task.meta["size"], "lang": lang, "trial": trial, "model": args.model,
               "effort": args.effort, "version": args.version, "harness": args.harness, "langs": args.langs}
     files = starter(task, lang)
-    if args.versions:
+    if tools:
         record["attempts"] = {}
-        for version in versions.order(args.tasks.split(","), trial, SEED)[task.name]:
+        builds = arm_versions(args, tools)
+        for arm in versions.order(args.tasks.split(","), trial, SEED, tuple(builds))[task.name]:
+            version = builds[arm]
             options = argparse.Namespace(**(vars(args) | {"version": version}))
-            run = session(task, lang, options, purse, files, task.brief, task.meta["kind"] != "new", tools=tools[version])
-            record["attempts"][version] = run
+            run = session(task, lang, options, purse, files, task.brief, task.meta["kind"] != "new",
+                          tools=tools[version], early=arm == early_draft.EARLY)
+            record["attempts"][arm] = run
             if run["end"].startswith("stopped"):
                 break
         return record
@@ -494,14 +512,14 @@ def setup(args, tasks, compilers):
     def documents(root):
         return {p.name: digest(p) for p in sorted((root / "docs").iterdir())}
 
-    def prompts(version, root):
-        return {f"{task.name} {lang}": system(task, lang, version, task.meta["kind"] != "new", tools=root)
+    def prompts(version, root, early=False):
+        return {f"{task.name} {lang}": system(task, lang, version, task.meta["kind"] != "new", tools=root, early=early)
                 for task in tasks for lang in args.langs}
 
     if compilers:
         builds = {v: digest(root / "sugu" / f"sugu-{v}") for v, root in compilers.items()}
         docs = {v: documents(root) for v, root in compilers.items()}
-        heads = {v: prompts(v, root) for v, root in compilers.items()}
+        heads = {arm: prompts(v, compilers[v], arm == early_draft.EARLY) for arm, v in arm_versions(args, compilers).items()}
     else:
         builds = digest(common.TOOLS / "sugu" / f"sugu-{args.version}")
         docs, heads = documents(common.TOOLS), prompts(args.version, common.TOOLS)
@@ -530,9 +548,10 @@ def judge(record, tools=None):
     cases that passed before and still count, but fail now."""
     task, lang, version = Task(record["task"]), record["lang"], record["version"]
     if "attempts" in record:
-        for version, run in record["attempts"].items():
+        for arm, run in record["attempts"].items():
+            version = record["version"] if arm in early_draft.ARMS else arm
             run["result"] = grade(task, lang, version, run["files"], tools=tools[version])
-            draft = run["draft"]
+            draft = run.get("draft")
             if draft is not None:
                 run["draft_complete"] = grade(task, lang, version, draft, tools=tools[version])["complete"]
         return record
@@ -631,7 +650,7 @@ def table(head, rows):
 def whole(record):
     """A session limit still counts. A stopped request or a missing follow-up doesn't."""
     if "attempts" in record:
-        if set(record["attempts"]) != {versions.OLD, versions.NEW}:
+        if set(record["attempts"]) not in ({versions.OLD, versions.NEW}, set(early_draft.ARMS)):
             return False
     elif "change" not in record:
         return False
@@ -654,8 +673,12 @@ def full_blocks(records, langs):
 def report(path):
     path = pathlib.Path(path)
     setup_file = path.with_suffix(".setup.json")
-    if setup_file.exists() and (info := json.loads(setup_file.read_text()))["options"].get("versions"):
-        return versions.report(list(lines(path)), info["options"], charged(path), SEED)
+    if setup_file.exists():
+        info = json.loads(setup_file.read_text())
+        if info["options"].get("early_draft"):
+            return early_draft.report(list(lines(path)), info, charged(path), SEED)
+        if info["options"].get("versions"):
+            return versions.report(list(lines(path)), info["options"], charged(path), SEED)
     records = [json.loads(line) for line in open(path)]
     mean = statistics.mean
     cost = lambda s: sum(q["cost"] for q in s["requests"])
@@ -737,7 +760,9 @@ def main():
     parser.add_argument("--model", default="claude-haiku-5-5")
     parser.add_argument("--effort", default="medium")
     parser.add_argument("--trials", type=int)
-    parser.add_argument("--versions", action="store_true", help="compare two Sugu versions on first attempts only")
+    experiment = parser.add_mutually_exclusive_group()
+    experiment.add_argument("--versions", action="store_true", help="compare two Sugu versions on first attempts only")
+    experiment.add_argument("--early-draft", action="store_true", help="test one sentence in the guide on 33 tasks")
     parser.add_argument("--paired", action="store_true", help="also try the extra sentence on the new families in trial one")
     parser.add_argument("--resume", type=pathlib.Path, metavar="FILE", help="continue using the original options and remaining budget")
     parser.add_argument("--max-dollars", type=float, default=1.0)
@@ -754,27 +779,37 @@ def main():
         if len(sys.argv) != 3:
             parser.error("--resume FILE takes all options from the original setup")
         previous = json.loads(path.with_suffix(".setup.json").read_text())
-        args = argparse.Namespace(**({"versions": False} | previous["options"]))
-    elif args.versions:
+        args = argparse.Namespace(**({"versions": False, "early_draft": False} | previous["options"]))
+    elif args.versions or args.early_draft:
         if args.paired or args.langs or args.trials is not None or args.version != VERSION:
-            parser.error("--versions fixes the compilers, language, prompt and number of trials")
+            parser.error("this experiment fixes the compilers, language, prompt and number of trials")
         if args.model != versions.MODEL or args.effort != "medium":
-            parser.error("--versions uses Claude Haiku 5.5 at medium effort")
-        args.langs, args.trials = ["sugu"], versions.TRIALS
-        args.tasks = args.tasks or versions.families(PRACTICE)
+            parser.error("this experiment uses Claude Haiku 5.5 at medium effort")
+        args.langs = ["sugu"]
+        if args.early_draft:
+            if args.tasks and not (args.show or args.self_test):
+                parser.error("--early-draft runs all 33 families")
+            args.version, args.trials = early_draft.VERSION, early_draft.TRIALS
+            args.tasks = args.tasks or ",".join(early_draft.families())
+        else:
+            args.trials = versions.TRIALS
+            args.tasks = args.tasks or versions.families(PRACTICE)
     else:
         args.langs = args.langs.split(",") if args.langs else list(LANGS)
         args.tasks = args.tasks or ",".join(TASKS)
         args.trials = 1 if args.trials is None else args.trials
-    if args.self_test and not args.versions:
+    if args.self_test and not (args.versions or args.early_draft):
         raise SystemExit(0 if self_test(args.version, args.tasks.split(",")) else 1)
     with tempfile.TemporaryDirectory(prefix="sugu-tools-") as folder:
-        tools = versions.prepare(pathlib.Path(folder)) if args.versions else {}
+        builds = (args.version,) if args.early_draft else (versions.OLD, versions.NEW)
+        tools = versions.prepare(pathlib.Path(folder), builds) if args.versions or args.early_draft else {}
+        if args.early_draft:
+            early_draft.check_build(tools[args.version])
         run(args, path, previous, tools)
 
 
 def check_starters(tasks, tools):
-    """Check each port against the same contract with both compilers before paying for a pair."""
+    """Check each port against its contract with every compiler before paying for a pair."""
     for task in tasks:
         if task.meta["kind"] == "new":
             continue
@@ -789,14 +824,14 @@ def check_starters(tasks, tools):
 def run(args, path, previous, tools):
     tasks, langs = [Task(name) for name in args.tasks.split(",")], args.langs
     if args.show:
-        for v, root in (tools or {args.version: common.TOOLS}).items():
+        for arm, v in (arm_versions(args, tools) or {args.version: args.version}).items():
             for task in tasks:
                 for lang in langs:
-                    prompt = system(task, lang, v, task.meta["kind"] != "new", tools=root)
-                    label = f"{lang} {v}" if args.versions else lang
+                    prompt = system(task, lang, v, task.meta["kind"] != "new", tools=tools.get(v), early=arm == early_draft.EARLY)
+                    label = f"{lang} {arm}" if tools else lang
                     print(f"######## {task.name} {label}\n{prompt}\n---- user\n{task.brief}\n")
         return
-    if args.versions:
+    if tools:
         check_starters(tasks, tools)
         if args.self_test:
             return
@@ -805,8 +840,8 @@ def run(args, path, previous, tools):
             assert task.meta["kind"] == "new" or MAIN[lang] in starter(task, lang), f"{task.name} has no start in {lang}"
     scripts = [pathlib.Path(__file__), EVAL / "common.py", PRACTICE / "check.py", EVAL / "sandbox.sh",
                *sorted((common.TOOLS / "compare").rglob("*"))]
-    if args.versions:
-        scripts.append(EVAL / "versions.py")
+    if tools:
+        scripts.extend([EVAL / "versions.py", EVAL / "early_draft.py"])
     args.harness = hashlib.sha256(b"".join(p.read_bytes() for p in scripts if p.is_file())).hexdigest()[:12]
     common.MAX_REQUESTS = args.max_requests
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")

@@ -1,4 +1,4 @@
-"""Offline checks for the public comparison. Only the model and its ledger are replaced."""
+"""Offline checks for the public comparison using real compilers and scripted replies."""
 
 import contextlib
 import io
@@ -10,10 +10,63 @@ from pathlib import Path
 from unittest.mock import patch
 
 import compare
+import early_draft
 import versions
 
 
 class Comparison(unittest.TestCase):
+    def test_early_draft_charges_failures_and_keeps_repeats_together(self):
+        def result(ratios, missed=()):
+            pairs = [((1, True), (ratio, i not in missed)) for i, ratio in enumerate(ratios)]
+            return early_draft.assess([early_draft.family(pairs[i:i + 2]) for i in range(0, 66, 2)])
+
+        self.assertEqual(result([0.8] * 66)[0], "better")
+        self.assertEqual(result([1.25] * 66)[0], "worse")
+        self.assertEqual(result([0.8] * 66, range(4))[0], "undecided")
+        self.assertEqual(result([0.8] * 66, range(66))[0], "undecided")
+        # A lower geometric mean alone can't outweigh unchanged total cost.
+        self.assertEqual(result([0.4, 1.6] * 33)[0], "undecided")
+        # Separating the same high and low costs by task widens the interval.
+        together = result([0.4, 1.58] * 33)
+        apart = result([0.4] * 33 + [1.58] * 33)
+        self.assertAlmostEqual(together[1][0], apart[1][0])
+        self.assertEqual((together[0], apart[0]), ("better", "undecided"))
+
+    def test_early_draft_changes_only_the_prompt_and_counts_backups_separately(self):
+        prompts = []
+
+        def answer(path, body, **kwargs):
+            if path == "messages/count_tokens":
+                return {"input_tokens": 10}
+            first = len(body["messages"]) == 1
+            if first:
+                prompts.append(body["system"][0]["text"])
+            command = "cp main.sg backup.sg" if first else "ls /opt/sugu > main.sg"
+            blocks = [{"type": "tool_use", "name": "bash", "id": "1", "input": {"command": command}}]
+            if not first:
+                blocks.append({"type": "tool_use", "name": "submit", "id": "2", "input": {}})
+            return {"model": body["model"], "usage": {"input_tokens": 10, "output_tokens": 4},
+                    "stop_reason": "tool_use", "content": blocks}
+
+        name = "003-spine-break"
+        with tempfile.TemporaryDirectory() as folder, patch.object(compare, "RESULTS", Path(folder)), \
+                patch.object(compare.common, "api", answer), patch.object(compare.common, "spend"), \
+                patch.object(early_draft, "families", return_value=[name]), \
+                patch.object(sys, "argv", ["compare.py", "--early-draft"]), contextlib.redirect_stdout(io.StringIO()):
+            compare.main()
+            path = next(Path(folder).glob("*5-5.jsonl"))
+            first, second = compare.lines(path)
+            setup = json.loads(path.with_suffix(".setup.json").read_text())
+            control, early = [setup["prompts"][arm][name + " sugu"] for arm in early_draft.ARMS]
+            self.assertEqual(prompts[1:], [control, early, early, control])
+            self.assertEqual(early, control.replace("# Writing Sugu\n", "# Writing Sugu\n\n" + early_draft.SENTENCE + "\n"))
+            self.assertNotIn(early_draft.SENTENCE, control)
+            for record in (first, second):
+                for run in record["attempts"].values():
+                    self.assertEqual(run["files"]["main.sg"], "sugu-d4dd7f3\n")
+                    self.assertEqual(early_draft.before_edit(run, False), (0, 0, False))
+                    self.assertEqual(early_draft.before_edit(run, True), (1, 4, False))
+
     def test_savings_include_failures_and_allow_one_fewer_completion(self):
         edited = {"requests": [{"cost": 1}, {"cost": 9}], "commands": [{"reply": 2, "source_changed": True}],
                   "result": {"complete": True}, "draft_complete": False}
