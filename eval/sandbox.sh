@@ -37,5 +37,5 @@ mount --bind "$work" "$root/work"
 mount -t proc proc "$root/proc"
 ulimit -t 120 -f 200000 -u 4000
 exec chroot "$root" /usr/bin/setpriv --no-new-privs --bounding-set=-all --inh-caps=-all \
-    /usr/bin/env -i PATH=/usr/bin:/opt/rust/bin:/opt/node/bin HOME=/tmp TMPDIR=/tmp \
+    /usr/bin/env -i PATH=/opt/rust/bin:/usr/bin:/opt/node/bin HOME=/tmp TMPDIR=/tmp \
     /bin/bash -c 'cd /work && exec "$@"' bash "$@"
