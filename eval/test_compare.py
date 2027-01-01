@@ -1,5 +1,6 @@
 """Offline checks for the public comparison using real compilers and scripted replies."""
 
+import argparse
 import contextlib
 import io
 import json
@@ -17,6 +18,24 @@ import versions
 
 
 class Comparison(unittest.TestCase):
+    def test_tmp_lasts_for_one_attempt_and_the_next_starts_with_its_own(self):
+        def answer(path, body, **kwargs):
+            commands = ["echo x >> /tmp/kept", "wc -l < /tmp/kept"]
+            return {"model": body["model"], "usage": {"input_tokens": 10, "output_tokens": 4},
+                    "stop_reason": "tool_use", "content": [
+                        *({"type": "tool_use", "name": "bash", "id": str(i), "input": {"command": c}}
+                          for i, c in enumerate(commands)),
+                        {"type": "tool_use", "name": "submit", "id": "2", "input": {}}]}
+
+        args = argparse.Namespace(model=versions.MODEL, effort="medium", version=compare.ROUND_FIVE, versions=False)
+        with tempfile.TemporaryDirectory() as folder, patch.object(compare.common, "api", answer), \
+                patch.object(compare.common, "spend"):
+            purse = compare.Purse(1, Path(folder) / "requests.jsonl")
+            for _ in range(2):
+                run = compare.session(compare.Task("002-seed-tags"), "sugu", args, purse,
+                                      {"main.sg": "fn main() {}\n"}, "Build it.", False)
+                self.assertEqual([c["output"] for c in run["commands"]], ["", "1\n"])
+
     def test_effort_restarts_all_four_attempts_with_the_same_prompt_and_order(self):
         requests = []
 

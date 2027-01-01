@@ -84,7 +84,7 @@ LONGEST_PROMPT = 1_000_000  # what the model accepts
 COMMAND_SECONDS, SHOWN = 60, 8000
 TRIES, RETRY_SECONDS = 8, 300
 
-SYSTEM = """You build a program in {name}. Work in the current folder with the `bash` tool. There is no network. Only the current folder is kept between commands, and `/tmp` is empty each time.
+SYSTEM = """You build a program in {name}. Work in the current folder with the `bash` tool. There is no network. Only the current folder and `/tmp` are kept between commands.
 
 - The program starts in `{main}`. You may add other files.{exists}
 - It reads the whole input from standard input and writes only the output to standard output. {form}
@@ -128,17 +128,17 @@ class Task:
         self.later = rules.after_followup(self.meta, self.cases, rules.load_cases(self.folder / "followup-cases"))
 
 
-def shell(work, lang, version, command, timeout, stdin=None, *, tools=None):
+def shell(work, lang, version, command, timeout, stdin=None, *, tools=None, tmp=None):
     """Runs a command in the sandbox as the agent does."""
     setup = f"export PATH=/opt/compare/{lang}:$PATH; "
     if lang == "sugu":
-        setup += f"mkdir -p /tmp/bin; ln -s /opt/sugu/sugu-{version} /tmp/bin/sugu; export PATH=/tmp/bin:$PATH; "
+        setup += f"mkdir -p /tmp/bin; ln -sf /opt/sugu/sugu-{version} /tmp/bin/sugu; export PATH=/tmp/bin:$PATH; "
     if lang == "typescript":
         setup += "export npm_config_offline=true npm_config_prefix=/opt/typescript PATH=/opt/typescript/bin:$PATH; "
     if stdin is not None:
         (pathlib.Path(work) / ".stdin").write_text(stdin)
         command = f"{command} < .stdin"
-    return sandbox(work, ["/bin/bash", "-c", setup + command], timeout, tools=tools)
+    return sandbox(work, ["/bin/bash", "-c", setup + command], timeout, tools=tools, tmp=tmp)
 
 
 def snapshot(work, suffix=""):
@@ -336,7 +336,7 @@ def session(task, lang, args, purse, files, request, exists, *, tools=None, earl
     requests, commands, lost, end, clock = [], [], [], "out of replies", Clock(SECONDS)
     late = lambda: clock.left() <= 0
     draft = None
-    with Work(files) as work:
+    with Work(files) as work, Work({}) as tmp:
         source = snapshot(work, SOURCE[lang])
         while len(requests) < REQUESTS and end != "submitted":
             written = sum(q["output"] for q in requests)
@@ -386,7 +386,7 @@ def session(task, lang, args, purse, files, request, exists, *, tools=None, earl
                     command = str(block["input"].get("command", ""))
                     # A command ends with the agent's time, so nothing is written after it.
                     start = clock.used()
-                    status, out, err = shell(work, lang, args.version, command, max(0, min(COMMAND_SECONDS, clock.left())), tools=tools)
+                    status, out, err = shell(work, lang, args.version, command, max(0, min(COMMAND_SECONDS, clock.left())), tools=tools, tmp=tmp)
                     elapsed = clock.used() - start
                     now = snapshot(work, SOURCE[lang])
                     if args.versions and draft is None and now != source:

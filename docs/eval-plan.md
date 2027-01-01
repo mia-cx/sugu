@@ -84,6 +84,12 @@ Sugu's guide in the cost and show cached tokens separately. Shuffle tasks and ru
 all four languages together, each from a clean copy. Those four attempts and their four
 later changes make one block.
 
+An attempt keeps its current folder and its own `/tmp` between commands. Up to the
+[effort comparison](#does-lower-effort-help-sugu-more-than-rust), `/tmp` was empty for each
+command. There, an agent looked for a file it had saved earlier in at least 15 of 66 Sugu attempts and
+6 of 66 in Rust.
+So don't compare prices across that change.
+
 Results apply to this model and setup. Before adding a second small model, test its tool use
 on the same public tasks and measure its own cost and spread. Report it separately.
 
