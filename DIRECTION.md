@@ -157,7 +157,8 @@ not by what other languages have.
 In the [practice comparison](docs/research/build-pilot.md#round-four) of all 24 public tasks, a
 complete program cost a small model 1.6 times as much in Sugu as in Rust. Most of the
 extra spending came before the first edit. Removing [what gets in the way](docs/research/build-pilot.md#what-gets-in-the-way)
-comes before a blind run or larger models.
+comes before a blind run or larger models. The first three changes of that kind were
+[tested on nine new tasks](docs/research/version-run.md), and whether they save anything is undecided.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.
 

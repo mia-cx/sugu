@@ -198,8 +198,10 @@ that changes a source file, counting all spend when no edit happens. Count attem
 with no edit and those that already pass after the first command that edits source,
 including scratch files. These counts help explain a result and never decide it.
 
-If better or undecided, two fresh authors get slots 034–042 under the same rules,
-without the first batch's results. Keep that replication separate.
+The plan was that two fresh authors then get slots 034–042 after "better" or "undecided".
+The run was [undecided](research/version-run.md), and we
+[changed that](research/version-run.md#what-we-change-in-the-plan). The slots stay for a
+comparison with a new rule.
 
 ## Round four
 
