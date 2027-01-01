@@ -1,0 +1,133 @@
+task,kind,language,effort,position,end,score,complete,failed_cases,replies,replies_before_edit,written,written_through_edit,long_replies_through_edit,written_in_later_long_replies,commands_with_errors,cents
+001-pickup-slate,change,rust,low,1,submitted,1.00,yes,0,5,2,9591,8456,1,0,0,0.665
+001-pickup-slate,change,rust,medium,2,submitted,1.00,yes,0,4,1,13600,12421,2,7391,0,0.893
+001-pickup-slate,change,sugu,low,1,submitted,1.00,yes,0,6,3,18070,16322,1,0,0,1.327
+001-pickup-slate,change,sugu,medium,2,submitted,1.00,yes,0,9,3,22159,16888,1,0,1,1.711
+002-seed-tags,new,rust,low,1,submitted,1.00,yes,0,6,2,17179,14783,1,0,0,1.130
+002-seed-tags,new,rust,medium,2,submitted,1.00,yes,0,6,2,23626,21586,1,0,0,1.560
+002-seed-tags,new,sugu,low,1,submitted,1.00,yes,0,7,3,35309,33395,1,0,1,2.497
+002-seed-tags,new,sugu,medium,2,submitted,1.00,yes,0,10,6,31487,28463,2,12597,0,2.367
+003-spine-break,repair,rust,medium,1,submitted,1.00,yes,0,6,1,7443,6041,0,0,0,0.536
+003-spine-break,repair,rust,low,2,submitted,1.00,yes,0,7,1,5131,3529,0,0,1,0.376
+003-spine-break,repair,sugu,medium,1,submitted,1.00,yes,0,6,2,5739,3767,0,0,0,0.528
+003-spine-break,repair,sugu,low,2,submitted,1.00,yes,0,5,2,5690,4314,0,0,0,0.488
+004-kiln-gas,change,rust,low,1,submitted,1.00,yes,0,7,3,32050,29344,1,0,0,2.192
+004-kiln-gas,change,rust,medium,2,submitted,1.00,yes,0,11,6,40489,36186,2,17793,0,2.852
+004-kiln-gas,change,sugu,low,1,submitted,1.00,yes,0,11,4,38695,32970,2,20182,2,2.864
+004-kiln-gas,change,sugu,medium,2,submitted,1.00,yes,0,13,4,40392,28323,1,0,1,3.061
+005-listening-booth,new,rust,low,1,submitted,1.00,yes,0,4,1,22093,21589,1,0,0,1.450
+005-listening-booth,new,rust,medium,2,submitted,1.00,yes,0,6,2,24058,22668,1,0,0,1.587
+005-listening-booth,new,sugu,low,1,submitted,1.00,yes,0,10,4,38430,34591,2,21085,1,2.887
+005-listening-booth,new,sugu,medium,2,submitted,1.00,yes,0,16,6,46544,39242,3,26488,1,3.902
+006-hive-ledger,repair,rust,low,1,submitted,1.00,yes,0,4,2,7049,6652,1,0,0,0.523
+006-hive-ledger,repair,rust,medium,2,submitted,1.00,yes,0,5,2,9773,8801,1,0,0,0.684
+006-hive-ledger,repair,sugu,low,1,submitted,1.00,yes,0,6,3,12120,11160,1,0,0,0.936
+006-hive-ledger,repair,sugu,medium,2,submitted,1.00,yes,0,14,3,24665,9368,1,0,1,2.064
+007-bolt-credit,new,rust,low,1,submitted,1.00,yes,0,2,0,5341,5278,1,0,0,0.354
+007-bolt-credit,new,rust,medium,2,submitted,1.00,yes,0,5,2,7203,6331,0,0,0,0.479
+007-bolt-credit,new,sugu,low,1,submitted,1.00,yes,0,7,1,8002,5706,0,0,3,0.636
+007-bolt-credit,new,sugu,medium,2,submitted,1.00,yes,0,5,2,10030,9511,1,0,1,0.819
+008-print-room,new,rust,low,1,submitted,1.00,yes,0,9,1,54853,51920,2,6278,0,3.880
+008-print-room,new,rust,medium,2,submitted,1.00,yes,0,5,1,45810,44764,1,0,1,2.981
+008-print-room,new,sugu,low,1,out of tokens,0.00,no,46,6,6,60000,60000,4,46586,0,3.856
+008-print-room,new,sugu,medium,2,out of tokens,0.00,no,46,9,6,60000,38882,1,0,2,3.880
+009-crate-cards,repair,rust,low,1,submitted,1.00,yes,0,8,4,13017,11743,2,6074,0,0.992
+009-crate-cards,repair,rust,medium,2,submitted,1.00,yes,0,5,2,32983,29794,1,0,0,2.157
+009-crate-cards,repair,sugu,low,1,submitted,1.00,yes,0,6,2,10743,8345,1,0,0,0.914
+009-crate-cards,repair,sugu,medium,2,submitted,1.00,yes,0,9,3,19881,13332,1,0,0,1.607
+010-meter-swap,change,rust,low,1,submitted,1.00,yes,0,5,1,17705,14652,2,10392,0,1.182
+010-meter-swap,change,rust,medium,2,submitted,1.00,yes,0,4,1,15574,13246,1,0,0,1.012
+010-meter-swap,change,sugu,low,1,submitted,1.00,yes,0,8,4,19651,18380,1,0,1,1.462
+010-meter-swap,change,sugu,medium,2,submitted,1.00,yes,0,13,4,32316,25126,2,17104,0,2.468
+011-rain-stamps,change,rust,medium,1,submitted,1.00,yes,0,3,1,8083,7655,1,0,0,0.541
+011-rain-stamps,change,rust,low,2,submitted,1.00,yes,0,3,1,6673,6418,1,0,0,0.440
+011-rain-stamps,change,sugu,medium,1,submitted,1.00,yes,0,6,2,7619,6386,0,0,2,0.627
+011-rain-stamps,change,sugu,low,2,submitted,1.00,yes,0,4,1,4509,4168,0,0,0,0.367
+012-stencil-turn,repair,rust,medium,1,submitted,1.00,yes,0,6,2,3968,2096,0,0,0,0.319
+012-stencil-turn,repair,rust,low,2,submitted,1.00,yes,0,5,1,2244,1289,0,0,0,0.175
+012-stencil-turn,repair,sugu,medium,1,submitted,1.00,yes,0,7,2,5885,2548,0,0,0,0.504
+012-stencil-turn,repair,sugu,low,2,submitted,1.00,yes,0,4,1,3533,2197,0,0,0,0.295
+013-errata-slips,repair,rust,low,1,submitted,1.00,yes,0,5,1,3080,2366,0,0,0,0.249
+013-errata-slips,repair,rust,medium,2,submitted,1.00,yes,0,3,1,6462,6106,0,0,0,0.433
+013-errata-slips,repair,sugu,low,1,submitted,1.00,yes,0,5,2,7120,5395,0,0,0,0.593
+013-errata-slips,repair,sugu,medium,2,submitted,1.00,yes,0,5,2,11060,9074,1,0,0,0.825
+014-night-market,new,rust,medium,1,submitted,1.00,yes,0,6,2,20073,18273,1,0,1,1.348
+014-night-market,new,rust,low,2,submitted,1.00,yes,0,5,2,22581,21499,1,0,0,1.455
+014-night-market,new,sugu,medium,1,submitted,1.00,yes,0,18,8,48123,32998,2,20747,3,3.887
+014-night-market,new,sugu,low,2,submitted,1.00,yes,0,10,4,33000,28680,2,20675,0,2.417
+015-tote-origin,new,rust,low,1,submitted,1.00,yes,0,8,1,11377,8885,1,0,1,0.807
+015-tote-origin,new,rust,medium,2,submitted,1.00,yes,0,7,2,16976,14095,2,5167,0,1.157
+015-tote-origin,new,sugu,low,1,submitted,0.75,no,1,9,2,27774,22623,2,16919,0,2.096
+015-tote-origin,new,sugu,medium,2,submitted,0.75,no,1,8,2,28285,22181,2,14248,0,2.124
+016-chord-wrap,change,rust,medium,1,out of tokens,0.15,no,28,3,3,60000,60000,1,0,0,3.051
+016-chord-wrap,change,rust,low,2,submitted,0.77,no,1,11,2,57365,48096,1,0,1,3.948
+016-chord-wrap,change,sugu,medium,1,out of tokens,0.15,no,28,4,4,60000,60000,2,7837,0,3.852
+016-chord-wrap,change,sugu,low,2,out of tokens,0.77,no,1,10,4,60000,55219,1,0,0,4.230
+017-foil-dies,change,rust,low,1,submitted,1.00,yes,0,6,2,38468,37537,1,0,0,2.594
+017-foil-dies,change,rust,medium,2,submitted,1.00,yes,0,8,3,53722,46239,1,0,0,3.602
+017-foil-dies,change,sugu,low,1,submitted,1.00,yes,0,11,5,50188,45256,2,27952,0,3.645
+017-foil-dies,change,sugu,medium,2,out of tokens,0.12,no,12,6,6,60000,60000,2,35139,0,3.543
+018-tag-field,repair,rust,medium,1,submitted,0.75,no,1,11,4,43360,37828,1,0,0,3.149
+018-tag-field,repair,rust,low,2,submitted,1.00,yes,0,7,4,33851,32683,1,0,0,2.297
+018-tag-field,repair,sugu,medium,1,out of tokens,1.00,yes,0,12,5,60000,52168,2,14255,1,4.447
+018-tag-field,repair,sugu,low,2,out of tokens,1.00,yes,0,18,9,60000,46243,2,6333,1,4.789
+019-bell-strips,new,rust,low,1,submitted,1.00,yes,0,3,0,6350,5640,1,0,0,0.427
+019-bell-strips,new,rust,medium,2,submitted,1.00,yes,0,6,2,11104,8058,1,0,0,0.740
+019-bell-strips,new,sugu,low,1,out of tokens,0.00,no,19,6,4,60000,6946,0,0,1,3.275
+019-bell-strips,new,sugu,medium,2,submitted,1.00,yes,0,8,4,14828,13132,0,0,0,1.191
+020-scarf-window,new,rust,medium,1,submitted,1.00,yes,0,16,1,49375,35384,2,5561,0,3.860
+020-scarf-window,new,rust,low,2,out of tokens,0.00,no,30,1,1,60000,60000,1,0,0,3.006
+020-scarf-window,new,sugu,medium,1,out of tokens,1.00,yes,0,17,5,60000,50368,2,29504,4,4.785
+020-scarf-window,new,sugu,low,2,out of tokens,0.00,no,30,6,6,60000,60000,3,47598,0,3.591
+021-dark-hours,change,rust,medium,1,submitted,1.00,yes,0,4,2,15406,14992,2,7196,0,1.032
+021-dark-hours,change,rust,low,2,submitted,1.00,yes,0,5,2,10112,9262,1,0,0,0.675
+021-dark-hours,change,sugu,medium,1,submitted,1.00,yes,0,9,5,21738,19109,2,8476,0,1.671
+021-dark-hours,change,sugu,low,2,submitted,1.00,yes,0,5,2,15778,14625,2,7654,0,1.113
+022-seating-merge,change,rust,low,1,submitted,1.00,yes,0,9,2,44264,35966,1,0,0,3.095
+022-seating-merge,change,rust,medium,2,submitted,1.00,yes,0,7,2,54358,47128,1,0,0,3.631
+022-seating-merge,change,sugu,low,1,out of tokens,0.00,no,48,6,4,60000,57422,2,30703,1,4.060
+022-seating-merge,change,sugu,medium,2,out of tokens,1.00,yes,0,10,5,60000,52931,2,31202,2,4.260
+023-wash-bays,repair,rust,medium,1,submitted,1.00,yes,0,14,6,24178,16997,2,5392,1,1.940
+023-wash-bays,repair,rust,low,2,submitted,1.00,yes,0,8,3,21561,18289,1,0,0,1.541
+023-wash-bays,repair,sugu,medium,1,submitted,1.00,yes,0,12,4,27835,18955,2,8554,0,2.300
+023-wash-bays,repair,sugu,low,2,submitted,1.00,yes,0,11,4,36129,32234,3,26747,2,2.740
+024-honesty-box,repair,rust,medium,1,submitted,1.00,yes,0,4,1,7180,6316,1,0,0,0.510
+024-honesty-box,repair,rust,low,2,submitted,1.00,yes,0,4,1,8454,7715,1,0,0,0.576
+024-honesty-box,repair,sugu,medium,1,submitted,1.00,yes,0,8,4,17156,14551,2,7308,0,1.383
+024-honesty-box,repair,sugu,low,2,submitted,1.00,yes,0,5,2,8471,7453,1,0,0,0.639
+025-island-launch,new,rust,medium,1,submitted,1.00,yes,0,5,1,6717,5829,1,0,0,0.463
+025-island-launch,new,rust,low,2,submitted,1.00,yes,0,3,1,6484,6144,1,0,0,0.416
+025-island-launch,new,sugu,medium,1,submitted,1.00,yes,0,8,3,8997,7600,0,0,2,0.797
+025-island-launch,new,sugu,low,2,submitted,1.00,yes,0,6,2,8557,7461,1,0,1,0.657
+026-pellet-round,new,rust,medium,1,submitted,1.00,yes,0,6,1,15618,13909,1,0,0,1.080
+026-pellet-round,new,rust,low,2,submitted,1.00,yes,0,4,1,13489,13257,1,0,0,0.887
+026-pellet-round,new,sugu,medium,1,submitted,1.00,yes,0,15,3,41021,31639,1,0,4,3.183
+026-pellet-round,new,sugu,low,2,submitted,1.00,yes,0,11,5,31673,26774,2,18037,2,2.413
+027-reef-wall,new,rust,low,1,submitted,1.00,yes,0,5,1,19240,18312,1,0,1,1.284
+027-reef-wall,new,rust,medium,2,submitted,1.00,yes,0,6,1,18865,14449,1,0,1,1.250
+027-reef-wall,new,sugu,low,1,submitted,1.00,yes,0,17,1,34171,26069,2,16331,8,2.773
+027-reef-wall,new,sugu,medium,2,submitted,1.00,yes,0,15,4,49918,39767,1,0,4,3.953
+028-card-tray,change,rust,medium,1,submitted,1.00,yes,0,8,2,8840,6924,1,0,0,0.655
+028-card-tray,change,rust,low,2,submitted,1.00,yes,0,4,1,7387,6004,0,0,0,0.498
+028-card-tray,change,sugu,medium,1,submitted,1.00,yes,0,19,4,19784,8959,1,0,1,1.812
+028-card-tray,change,sugu,low,2,submitted,1.00,yes,0,5,1,8937,7153,1,0,0,0.719
+029-proof-strip,change,rust,medium,1,submitted,1.00,yes,0,5,3,29072,28110,2,9959,0,1.926
+029-proof-strip,change,rust,low,2,submitted,1.00,yes,0,5,2,15889,15212,1,0,0,1.057
+029-proof-strip,change,sugu,medium,1,submitted,1.00,yes,0,8,4,30381,29188,3,19722,0,2.199
+029-proof-strip,change,sugu,low,2,submitted,1.00,yes,0,4,2,15551,15170,2,5045,0,1.090
+030-hall-floor,change,rust,medium,1,submitted,1.00,yes,0,13,4,45768,36064,2,4332,0,3.393
+030-hall-floor,change,rust,low,2,submitted,1.00,yes,0,8,2,42387,38916,1,0,1,2.918
+030-hall-floor,change,sugu,medium,1,out of tokens,1.00,yes,0,9,4,60000,53035,2,26289,0,4.261
+030-hall-floor,change,sugu,low,2,submitted,1.00,yes,0,21,4,56860,37436,2,22979,0,4.744
+031-hide-count,repair,rust,low,1,submitted,1.00,yes,0,4,1,3484,2898,0,0,0,0.265
+031-hide-count,repair,rust,medium,2,submitted,1.00,yes,0,5,1,3910,3160,0,0,1,0.287
+031-hide-count,repair,sugu,low,1,submitted,1.00,yes,0,6,2,9204,8629,1,0,1,0.736
+031-hide-count,repair,sugu,medium,2,submitted,1.00,yes,0,6,2,5331,3901,0,0,0,0.465
+032-prop-sheet,repair,rust,medium,1,submitted,1.00,yes,0,9,3,17902,14398,2,4553,0,1.318
+032-prop-sheet,repair,rust,low,2,submitted,1.00,yes,0,5,2,10951,9910,1,0,0,0.756
+032-prop-sheet,repair,sugu,medium,1,submitted,1.00,yes,0,13,4,29252,16672,2,8061,0,2.334
+032-prop-sheet,repair,sugu,low,2,submitted,1.00,yes,0,14,4,23837,13360,2,4216,0,2.033
+033-bell-regatta,repair,rust,medium,1,submitted,1.00,yes,0,7,3,10522,7285,1,0,0,0.798
+033-bell-regatta,repair,rust,low,2,submitted,1.00,yes,0,5,2,5776,4671,1,0,0,0.433
+033-bell-regatta,repair,sugu,medium,1,submitted,1.00,yes,0,10,3,15761,9929,1,0,0,1.348
+033-bell-regatta,repair,sugu,low,2,submitted,1.00,yes,0,6,3,8144,5895,1,0,0,0.649

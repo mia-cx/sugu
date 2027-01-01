@@ -4,6 +4,8 @@ The [fifth round](research/round-five.md) for [#45](https://github.com/mia-cx/su
 is done. It compared all four languages on 33 public tasks. By [its rules](#what-to-work-on-next)
 we now look for what Sugu's failed attempts have in common. The blind comparison waits.
 The [early draft experiment](research/early-draft.md) was undecided. The guide stays as it is.
+So was the [effort comparison](research/effort.md). It did show that agents often plan twice in
+Sugu, with a lookup in between.
 
 Mia decided on 2026-12-31 that Haiku and other small models run without asking her. Larger
 ones, such as Terra, Sonnet, Opus and Sol, may follow once we trust both the method and the
