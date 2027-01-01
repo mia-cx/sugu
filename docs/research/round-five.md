@@ -68,7 +68,6 @@ GPT-6.3 Astra and Claude Opus 5.6 each made a list of causes before reading the 
 
 - **Something is missing for `008`.** Its programs need a queue ordered by priority and numbers beyond 32 bits.
   Agents have to work around both.
-- **An overflow doesn't say what overflowed.** It names the line, not the two numbers.
 - **Checking one file of a program was refused.** 14 of the 264 Sugu sessions tried that and were told to pass the
   folder. [#368](https://github.com/mia-cx/sugu/pull/368) makes it work.
 - **Longer code isn't it.** Complete Sugu programs are 1.36 times as long as the Rust ones, but without the
