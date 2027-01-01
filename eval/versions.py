@@ -74,15 +74,15 @@ def decision(old, new):
     return "undecided"
 
 
-def check_pairs(records, options, charged, seed, arms, trials):
+def check_pairs(records, options, charged, seed, arms, trials, langs=("sugu",)):
     """Refuse a decision if a pair is missing, interrupted or out of order."""
     names = options["tasks"].split(",")
-    expected = {(name, t) for name in names for t in range(1, trials + 1)}
+    expected = {(name, t, lang) for name in names for t in range(1, trials + 1) for lang in langs}
     print(f"Charged up to ${charged:.4f}, including probes and interrupted pairs.")
-    if len(records) != len(expected) or {(r["task"], r["trial"]) for r in records} != expected:
+    if len(records) != len(expected) or {(r["task"], r["trial"], r["lang"]) for r in records} != expected:
         return print("No decision. Missing or duplicate pairs.")
     for record in records:
-        attempts = record["attempts"]
+        attempts = record.get("attempts", {})
         if (tuple(attempts) != order(names, record["trial"], seed, arms)[record["task"]]
                 or record["harness"] != options["harness"] or record["effort"] != "medium"
                 or any(s["lost"] or s["end"].startswith("stopped") or not s["requests"]

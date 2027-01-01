@@ -12,6 +12,8 @@ SENTENCE = "For a large change, write and check one working part before planning
 CONTROL, EARLY = ARMS = ("control", "early")
 TRIALS = 2
 FAMILIES = 33
+# Two-sided Student intervals across the 33 families (32 degrees of freedom).
+T95, T90 = 2.037, 1.694
 
 
 def families():
@@ -48,7 +50,7 @@ def assess(rows):
     """Use the same decision for the offline calibration and the experiment."""
     logs, changes, old, new, before, after = zip(*rows)
     # Two-sided 95% and 90% t intervals. Calibration also uses round four alone.
-    spend_t, done_t = {24: (2.069, 1.714), FAMILIES: (2.037, 1.694)}[len(rows)]
+    spend_t, done_t = {24: (2.069, 1.714), FAMILIES: (T95, T90)}[len(rows)]
     spend = tuple(map(math.exp, interval(logs, spend_t)))
     done = interval(changes, done_t)
     ratio, low, high = spend
@@ -72,6 +74,18 @@ def before_edit(run, ignore_copies):
     return len(requests), sum(q["output"] for q in requests), first is None
 
 
+def summarize(pairs, arm, label):
+    """Spend, completions and the effect of going first in a pair."""
+    runs = [pair[arm] for pair in pairs]
+    cost, count, *_ = versions.totals(runs)
+    price = f"${cost / count:.5f}" if count else "—"
+    print(f"{label}: ${cost:.5f}, {count}/{len(runs)} complete, {price} per complete")
+    for i, position in enumerate(("first", "second")):
+        group = [pair[arm] for pair in pairs if list(pair)[i] == arm]
+        print(f"  {position}: {sum(r['result']['complete'] for r in group)}/{len(group)} complete")
+    return runs
+
+
 def report(records, info, charged, seed):
     """Only matched attempts on the planned build and all 33 families can decide."""
     options = info["options"]
@@ -87,13 +101,7 @@ def report(records, info, charged, seed):
         paired[record["task"]].append([(math.fsum(q["cost"] for q in run["requests"]), run["result"]["complete"])
                                        for run in pair])
     for arm in ARMS:
-        runs = [r["attempts"][arm] for r in records]
-        cost, count, *_ = versions.totals(runs)
-        price = f"${cost / count:.5f}" if count else "—"
-        print(f"{arm}: ${cost:.5f}, {count}/{len(runs)} complete, {price} per complete")
-        for i, position in enumerate(("first", "second")):
-            group = [r["attempts"][arm] for r in records if list(r["attempts"])[i] == arm]
-            print(f"  {position}: {sum(r['result']['complete'] for r in group)}/{len(group)} complete")
+        runs = summarize([r["attempts"] for r in records], arm, arm)
         for ignore, label in ((False, "any edit"), (True, "excluding copies")):
             replies, tokens, untouched = zip(*(before_edit(run, ignore) for run in runs))
             print(f"  Before edit ({label}): {sum(replies)} replies, {sum(tokens)} output tokens, {sum(untouched)} no edit")

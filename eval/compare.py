@@ -9,13 +9,15 @@ A block is one task in every language. Blocks run one after the other, and one s
 the money covers all of it at the highest price seen so far.
 
 With --versions a block is two first attempts in Sugu, each with its own compiler, guide
-and references. With --early-draft only one sentence in the prompt changes.
-No later changes in either mode. The same interruption and budget rules apply.
+and references. With --early-draft only one sentence in the prompt changes. With
+--compare-effort a block contains both efforts in both Sugu and Rust.
+These pairs have no later change. The same interruption and budget rules apply.
 
     python3 eval/compare.py --self-test      # graders and toolchains; no API calls
     python3 eval/compare.py --show           # the prompts; no API calls
     python3 eval/compare.py --versions --self-test    # both Sugu builds and their starters
     python3 eval/compare.py --round-five --self-test # all four languages, no API calls
+    python3 eval/compare.py --compare-effort --self-test # Sugu and Rust, no API calls
     python3 eval/compare.py --trials 2 --paired --max-dollars 10 --max-requests LIMIT
     python3 eval/compare.py --resume FILE
     python3 eval/compare.py --report FILE
@@ -57,6 +59,7 @@ import urllib.error
 
 import common
 import early_draft
+import effort
 import versions
 from common import EVAL, PRICES, RESULTS, ROOT, Work, sandbox
 
@@ -396,6 +399,7 @@ def session(task, lang, args, purse, files, request, exists, *, tools=None, earl
                     text = out + err
                     if len(text) > SHOWN:
                         text = text[: SHOWN // 2] + "\n[left out]\n" + text[-SHOWN // 2 :]
+                    commands[-1]["output"] = text
                     shown = f"{text}\n[exit status {status}]"
                 results.append({"type": "tool_result", "tool_use_id": block["id"], "content": shown})
             if end == "submitted":
@@ -450,7 +454,9 @@ def stages(record):
 
 
 def arm_versions(args, tools):
-    """The compiler for each side of a pair. Only the draft experiment shares one."""
+    """The compiler for each side of a pair."""
+    if args.compare_effort:
+        return dict.fromkeys(effort.ARMS, args.version)
     if args.early_draft:
         return dict.fromkeys(early_draft.ARMS, args.version)
     return {v: v for v in tools}
@@ -460,14 +466,17 @@ def attempt(task, lang, trial, args, purse, tools):
     record = {"task": task.name, "kind": task.meta["kind"], "size": task.meta["size"], "lang": lang, "trial": trial, "model": args.model,
               "effort": args.effort, "version": args.version, "harness": args.harness, "langs": args.langs}
     files = starter(task, lang)
-    if args.versions or args.early_draft:
+    if args.versions or args.early_draft or args.compare_effort:
         record["attempts"] = {}
         builds = arm_versions(args, tools)
         for arm in versions.order(args.tasks.split(","), trial, SEED, tuple(builds))[task.name]:
             version = builds[arm]
-            options = argparse.Namespace(**(vars(args) | {"version": version}))
+            level = arm if args.compare_effort else args.effort
+            options = argparse.Namespace(**(vars(args) | {"version": version, "effort": level}))
             run = session(task, lang, options, purse, files, task.brief, task.meta["kind"] != "new",
                           tools=tools[version], early=arm == early_draft.EARLY)
+            if args.compare_effort:
+                run["effort"] = level
             record["attempts"][arm] = run
             if run["end"].startswith("stopped"):
                 break
@@ -553,7 +562,7 @@ def judge(record, tools=None):
     task, lang, version = Task(record["task"]), record["lang"], record["version"]
     if "attempts" in record:
         for arm, run in record["attempts"].items():
-            version = record["version"] if arm in early_draft.ARMS else arm
+            version = arm if arm in tools else record["version"]
             run["result"] = grade(task, lang, version, run["files"], tools=tools[version])
             draft = run.get("draft")
             if draft is not None:
@@ -655,7 +664,7 @@ def table(head, rows):
 def whole(record):
     """A session limit still counts. A stopped request or a missing follow-up doesn't."""
     if "attempts" in record:
-        if set(record["attempts"]) not in ({versions.OLD, versions.NEW}, set(early_draft.ARMS)):
+        if set(record["attempts"]) not in ({versions.OLD, versions.NEW}, set(early_draft.ARMS), set(effort.ARMS)):
             return False
     elif "build" not in record or "change" not in record:
         return False
@@ -680,6 +689,8 @@ def report(path):
     setup_file = path.with_suffix(".setup.json")
     if setup_file.exists():
         info = json.loads(setup_file.read_text())
+        if info["options"].get("compare_effort"):
+            return effort.report(list(lines(path)), info, charged(path), SEED, ROUND_FIVE, ROUND_FIVE_SHA256)
         if info["options"].get("early_draft"):
             return early_draft.report(list(lines(path)), info, charged(path), SEED)
         if info["options"].get("versions"):
@@ -771,6 +782,7 @@ def main():
     experiment.add_argument("--versions", action="store_true", help="compare two Sugu versions on first attempts only")
     experiment.add_argument("--early-draft", action="store_true", help="test one sentence in the guide on 33 tasks")
     experiment.add_argument("--round-five", action="store_true", help="compare four languages twice on all 33 public tasks")
+    experiment.add_argument("--compare-effort", action="store_true", help="pair low and medium effort in Sugu and Rust")
     parser.add_argument("--paired", action="store_true", help="also try the extra sentence on the new families in trial one")
     parser.add_argument("--resume", type=pathlib.Path, metavar="FILE", help="continue using the original options and remaining budget")
     parser.add_argument("--max-dollars", type=float, default=1.0)
@@ -787,40 +799,46 @@ def main():
         if len(sys.argv) != 3:
             parser.error("--resume FILE takes all options from the original setup")
         previous = json.loads(path.with_suffix(".setup.json").read_text())
-        args = argparse.Namespace(**({"versions": False, "early_draft": False, "round_five": False} | previous["options"]))
-    elif args.versions or args.early_draft or args.round_five:
+        args = argparse.Namespace(**(vars(args) | previous["options"]))
+    elif args.versions or args.early_draft or args.round_five or args.compare_effort:
         if args.paired or args.langs or args.trials is not None or args.version != VERSION:
             parser.error("this experiment fixes the compilers, language, prompt and number of trials")
         if args.model != versions.MODEL or args.effort != "medium":
-            parser.error("this experiment uses Claude Haiku 5.5 at medium effort")
-        args.langs = list(LANGS) if args.round_five else ["sugu"]
-        if args.early_draft or args.round_five:
+            parser.error("this experiment fixes the model and effort settings")
+        if args.versions:
+            args.langs, args.trials = ["sugu"], versions.TRIALS
+            args.tasks = args.tasks or versions.families(PRACTICE)
+        else:
             if args.tasks and not (args.show or args.self_test):
                 parser.error("this experiment runs all 33 families")
-            args.version, args.trials = (ROUND_FIVE, 2) if args.round_five else (early_draft.VERSION, early_draft.TRIALS)
+            if args.compare_effort:
+                args.langs, args.version, args.trials = list(effort.LANGS), ROUND_FIVE, 1
+            elif args.round_five:
+                args.langs, args.version, args.trials = list(LANGS), ROUND_FIVE, 2
+            else:
+                args.langs, args.version, args.trials = ["sugu"], early_draft.VERSION, early_draft.TRIALS
             args.tasks = args.tasks or ",".join(early_draft.families())
-        else:
-            args.trials = versions.TRIALS
-            args.tasks = args.tasks or versions.families(PRACTICE)
     else:
         args.langs = args.langs.split(",") if args.langs else list(LANGS)
         args.tasks = args.tasks or ",".join(TASKS)
         args.trials = 1 if args.trials is None else args.trials
+        if args.self_test:
+            raise SystemExit(0 if self_test(args.version, args.tasks.split(",")) else 1)
     if args.round_five and not 0 < args.max_dollars <= ROUND_FIVE_BUDGET:
         parser.error(f"round five allows at most ${ROUND_FIVE_BUDGET}")
-    if args.self_test and not (args.versions or args.early_draft or args.round_five):
-        raise SystemExit(0 if self_test(args.version, args.tasks.split(",")) else 1)
+    if args.compare_effort and not 0 < args.max_dollars <= effort.BUDGET:
+        parser.error(f"the effort comparison allows at most ${effort.BUDGET}")
     with tempfile.TemporaryDirectory(prefix="sugu-tools-") as folder:
         tools = {}
         if args.versions:
             tools = versions.prepare(pathlib.Path(folder))
-        if args.early_draft or args.round_five:
-            checksum = ROUND_FIVE_SHA256 if args.round_five else early_draft.SHA256
+        if args.early_draft or args.round_five or args.compare_effort:
+            checksum = early_draft.SHA256 if args.early_draft else ROUND_FIVE_SHA256
             tools = versions.prepare(pathlib.Path(folder), (args.version,))
             root = tools[args.version]
             if hashlib.sha256((root / "sugu" / f"sugu-{args.version}").read_bytes()).hexdigest() != checksum:
                 raise SystemExit(f"Wrong release build for {args.version}.")
-            if args.round_five:
+            if args.round_five or args.compare_effort:
                 for name in ("crates", "node", "rust", "types", "typescript"):
                     (root / name).symlink_to((common.TOOLS / name).resolve(strict=True))
         run(args, path, previous, tools)
@@ -862,6 +880,8 @@ def run(args, path, previous, tools):
                *sorted((common.TOOLS / "compare").rglob("*"))]
     if tools:
         scripts.extend([EVAL / "versions.py", EVAL / "early_draft.py"])
+    if args.compare_effort:
+        scripts.append(EVAL / "effort.py")
     args.harness = hashlib.sha256(b"".join(p.read_bytes() for p in scripts if p.is_file())).hexdigest()[:12]
     common.MAX_REQUESTS = args.max_requests
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S-%f")
@@ -900,7 +920,8 @@ def run(args, path, previous, tools):
                         dearest = max(dearest, spent(record))
                         attempts = record.get("attempts") or {record["lang"]: record.get("build") or record["lookup"]}
                         results = ", ".join(f"{label}: {s['result']['score']:.0%} {s['end']}" for label, s in attempts.items())
-                        print(f"{block} {results}, ${spent(record):.3f}", flush=True)
+                        prefix = f"{block} {record['lang']}" if args.compare_effort else block
+                        print(f"{prefix} {results}, ${spent(record):.3f}", flush=True)
                 print(f"{block} took ${before - purse.left:.3f}", flush=True)
                 if not complete:
                     raise SystemExit(f"Interrupted at {block}. Resume with --resume {out}")
