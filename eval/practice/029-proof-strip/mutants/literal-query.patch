@@ -1,0 +1,9 @@
+--- a/main.py
++++ b/main.py
+@@ -53,5 +53,5 @@
+             index += 1
+             continue
+-        for char in expand(letter):
++        for char in letter:
+             if not pending:
+                 if index == len(row):

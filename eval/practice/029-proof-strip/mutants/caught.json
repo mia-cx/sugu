@@ -1,0 +1,20 @@
+{
+  "half-piece.patch": [
+    "across-pieces",
+    "partial",
+    "overlapping-doubles"
+  ],
+  "ignore-extra-mark.patch": [
+    "example-accent",
+    "damaged",
+    "leading-mark",
+    "two-marks",
+    "accent-gap",
+    "mark-on-a-question"
+  ],
+  "literal-query.patch": [
+    "reverse",
+    "across-pieces",
+    "multiple"
+  ]
+}

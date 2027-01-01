@@ -1,0 +1,11 @@
+--- a/fields.py
++++ b/fields.py
+@@ -18,6 +18,8 @@
+         if char == "\\" and text[position:position + 1] in MEANINGS:
+             char = MEANINGS[text[position]]
+             position += 1
++        elif char == "\\":
++            continue
+         parts[-1] += char
+     return parts
+ 

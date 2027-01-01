@@ -1,0 +1,8 @@
+--- a/course.py
++++ b/course.py
+@@ -14,4 +14,5 @@
+             return start
+         square = start + stroke + bonus
++        square = max(0, square + self.currents.get(square, 0))
+         return max(0, square + self.currents.get(square, 0))
+ 

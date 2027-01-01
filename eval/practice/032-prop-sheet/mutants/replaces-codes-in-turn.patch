@@ -1,0 +1,15 @@
+--- a/fields.py
++++ b/fields.py
+@@ -16,10 +16,10 @@
+             parts.append("")
+             continue
+         if char == "\\" and text[position:position + 1] in MEANINGS:
+-            char = MEANINGS[text[position]]
++            char += text[position]
+             position += 1
+         parts[-1] += char
+-    return parts
++    return [part.replace("\\;", ";").replace("\\n", "\n").replace("\\\\", "\\") for part in parts]
+ 
+ 
+ def join_parts(parts):

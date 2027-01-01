@@ -1,0 +1,14 @@
+--- a/main.py
++++ b/main.py
+@@ -15,10 +15,8 @@
+ 
+     def bills(self, rate, trip):
+         """Return [house, cents] for every house that got pellets."""
++        parts = shares(trip, len(self.houses))
+         served = [(house, kg) for house, kg in zip(self.houses, self.drops) if kg]
+-        if not served:
+-            return []
+-        parts = shares(trip, len(served))
+         return [[house, price(kg, rate) + part] for (house, kg), part in zip(served, parts)]
+ 
+ 

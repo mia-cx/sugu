@@ -1,0 +1,28 @@
+{
+  "family": "card-tray",
+  "kind": "change",
+  "size": "small",
+  "area": 10,
+  "needs": ["slow-method-fails"],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "gone": {"weight": 3, "outcome": "Ticked cards, also from earlier sessions, can't be reached by any key or click."},
+    "focus": {"weight": 3, "outcome": "After a tick the focus goes to the next card, or to the previous one at the end of the tray."},
+    "empty": {"weight": 1, "outcome": "An empty tray reads out 0 and ignores the keys."},
+    "keys": {"weight": 1, "outcome": "Among cards that are still there the keys work as before."},
+    "speed": {"weight": 3, "outcome": "The largest tray stays quick when nearly everything is ticked."}
+  },
+  "limits": {
+    "held-arrow-keys": 3000,
+    "from-the-front": 3000,
+    "from-the-middle": 3000,
+    "all-taken-back": 3000
+  },
+  "followup": {
+    "requirements": {
+      "undo": {"weight": 3, "outcome": "Undo takes back this session's ticks in reverse order, each card to its place and with the focus."}
+    },
+    "replaces": []
+  }
+}

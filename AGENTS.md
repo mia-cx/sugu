@@ -19,8 +19,9 @@ charge.
   Apple silicon itself, use it earlier.
 - What both agree on goes ahead without asking Mia. She gave standing permission for
   that. Tell her what was decided and what she can run. The licence, releases of the
-  compiler and the cost of the full eval run stay her decisions. Website releases and small
-  eval runs, under a dollar with a small model, are yours.
+  compiler stay her decisions. Website releases and eval runs with small models such as
+  Haiku and Luna are yours. Larger models may be tested once you trust both the eval and the
+  language.
 - When you still disagree after one round each, bring Mia both views, each in its
   author's own words, without a hidden favourite.
 - Credit both in what you publish.

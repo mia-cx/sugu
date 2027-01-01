@@ -1,0 +1,17 @@
+--- a/main.py
++++ b/main.py
+@@ -35,13 +35,13 @@
+         total = sum(kg for _, kg in orders)
+         if total > self.yard:
+             return "yard"
++        self.yard -= total
+         rate = rate_for(self.rates, total)
+         houses = [house for house, _ in orders]
+         holds = [price(kg, rate) for _, kg in orders]
+         if any(self.credit[house] - self.held[house] < hold for house, hold in zip(houses, holds)):
+             return "credit"
+ 
+-        self.yard -= total
+         for house, hold in zip(houses, holds):
+             self.held[house] += hold
+         self.running[name] = Round(houses, rate, holds, total)

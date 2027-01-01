@@ -1,0 +1,15 @@
+{
+  "carries-any-last-backslash.patch": ["torn-backslashes", "whole-codes-at-the-fold", "one-letter-lines"],
+  "only-semicolons-joined.patch": ["torn-line-break", "torn-backslashes", "whole-codes-at-the-fold", "one-letter-lines", "add-to-a-torn-field"],
+  "never-folds-inside-a-code.patch": ["code-across-our-fold"],
+  "carried-hash-is-a-comment.patch": ["carried-hash"],
+  "blank-part-removes.patch": ["set-blank"],
+  "strips-all-spaces.patch": ["one-letter-lines", "ordinary-backslashes", "spaces-stay", "fold-of-theirs-stays"],
+  "replaces-codes-in-turn.patch": ["whole-codes-at-the-fold", "add-to-a-torn-field"],
+  "drops-ordinary-backslashes.patch": ["ordinary-backslashes", "find-in-order"],
+  "tidies-every-field.patch": ["torn-line-break", "torn-backslashes", "whole-codes-at-the-fold", "one-letter-lines", "ordinary-backslashes", "spaces-stay", "fold-of-theirs-stays", "find-in-order"],
+  "new-field-below-comments.patch": ["example-sceptre", "comments-between-fields"],
+  "finds-inside-parts.patch": ["one-letter-lines", "empty-parts", "find-in-order"],
+  "finds-twice.patch": ["empty-parts", "find-in-order"],
+  "carried-lines-too-long.patch": ["exactly-full", "code-across-our-fold"]
+}

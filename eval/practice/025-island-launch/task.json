@@ -1,0 +1,21 @@
+{
+  "family": "island-launch",
+  "kind": "new",
+  "size": "small",
+  "area": 7,
+  "needs": [],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "tickets": {"weight": 1, "outcome": "Distinguish invalid tickets from valid parties left waiting, in original ticket order."},
+    "boarding": {"weight": 3, "outcome": "Fill each crossing with the first whole parties that fit, keeping the queue in order."},
+    "limit": {"weight": 3, "outcome": "Allow exactly two parties to pass each waiting party across all crossings before protecting its place."}
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "away": {"weight": 3, "outcome": "Skip absent parties for the listed crossings and preserve their places and remaining passes."}
+    },
+    "replaces": []
+  }
+}

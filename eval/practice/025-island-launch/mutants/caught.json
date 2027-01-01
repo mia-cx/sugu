@@ -1,0 +1,5 @@
+{
+  "per-crossing.patch": ["across-crossings", "whole-line", "different-tallies", "room-after-limit", "past-a-crowd"],
+  "front-only.patch": ["whole-line", "different-tallies", "past-a-crowd"],
+  "people.patch": ["turnaround", "short-day", "count-parties", "look-only", "different-tallies", "past-a-crowd"]
+}

@@ -1,0 +1,11 @@
+--- a/room.py
++++ b/room.py
+@@ -64,7 +64,7 @@
+     for name, box in named:
+         for number, (wall, begin, end) in enumerate(doors, 1):
+             place, first, last = box.side(wall)
+-            if place == floor.side(wall)[0] and first < end and begin < last:
++            if place == floor.side(wall)[0] and first <= end and begin <= last:
+                 yield ["blocks", name, number]
+ 
+ 

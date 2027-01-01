@@ -1,0 +1,14 @@
+--- a/main.py
++++ b/main.py
+@@ -20,7 +20,10 @@
+         if not self.focus:
+             return
+         if key == "down":
+-            self.focus = self.higher[self.focus] or self.focus
++            card = self.focus + 1
++            while card < len(self.higher) and self.higher[card] is None:
++                card += 1
++            self.focus = card if card < len(self.higher) else self.focus
+         elif key == "up":
+             self.focus = self.lower[self.focus] or self.focus
+         elif key == "first":

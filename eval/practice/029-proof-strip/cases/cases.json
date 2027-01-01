@@ -1,0 +1,132 @@
+{
+  "example-double": {
+    "requirement": "fold",
+    "input": {"reading":"oe?","strips":["Œil","O-Ea","œ","coeur"]},
+    "expected": [[[0,2]],[[0,4]],[],[[1,4]]]
+  },
+  "example-accent": {
+    "requirement": "marks",
+    "input": {"reading":"é","strips":["-éeÉ","E-́","æ",""]},
+    "expected": [[[1,3],[4,5]],"damaged",[],[]]
+  },
+  "stock": {
+    "requirement": "fold",
+    "input": {"reading":"AE","strips":["aEæÆAE","aë","a-- e","ǽ"]},
+    "expected": [[[0,2],[2,3],[3,4],[4,6]],[],[[0,5]],"damaged"]
+  },
+  "reverse": {
+    "requirement": "fold",
+    "input": {"reading":"Straße","strips":["STRASSE","straße","Straẞe","Str-a-sse"]},
+    "expected": [[[0,7]],[[0,6]],[[0,6]],[[0,9]]]
+  },
+  "across-pieces": {
+    "requirement": "fold",
+    "input": {"reading":"s-ß","strips":["ßS","sẞ","ssss","ßß"]},
+    "expected": [[[0,2]],[[0,2]],[[0,3],[1,4]],[]]
+  },
+  "partial": {
+    "requirement": "whole",
+    "input": {"reading":"s","strips":["ßẞss","S-ß-S","sÆ"]},
+    "expected": [[[2,3],[3,4]],[[0,1],[4,5]],[[0,1]]]
+  },
+  "no-split": {
+    "requirement": "whole",
+    "input": {"reading":"?e","strips":["æ","ÆE","AE","Œ","ß-e"]},
+    "expected": [[],[[0,2]],[[0,2]],[],[[0,3]]]
+  },
+  "end-boundary": {
+    "requirement": "whole",
+    "input": {"reading":"a?","strips":["æ","aœ","aa","Æ-œ"]},
+    "expected": [[],[[0,2]],[[0,2]],[]]
+  },
+  "multiple": {
+    "requirement": "whole",
+    "input": {"reading":"?ß?","strips":["sßÆ","a-s-s-b","s-ss","æßß"]},
+    "expected": [[[0,3]],[[0,7]],[],[[0,3]]]
+  },
+  "overlap": {
+    "requirement": "spans",
+    "input": {"reading":"??","strips":[" --Æ-É ä--","ä-b-ć","s-s-s","äÉÆ"," - -"]},
+    "expected": [[[3,6],[5,8]],"damaged",[[0,3],[2,5]],[[0,3],[1,4]],[]]
+  },
+  "accent-table": {
+    "requirement": "marks",
+    "input": {"reading":"ü-Á","strips":["Üá","üÁ","UÁ","ü-Ä","üa"]},
+    "expected": [[[0,4]],[[0,3]],[],[],[]]
+  },
+  "damaged": {
+    "requirement": "marks",
+    "input": {"reading":"?","strips":["Á̈","á́","́a","n̈","a-b!","x？","ē","?","abc🌊","áéíóúÄËÏÖÜ"]},
+    "expected": ["damaged","damaged","damaged","damaged","damaged","damaged","damaged","damaged","damaged",[[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,7],[7,8],[8,9],[9,10]]]
+  },
+  "leading-mark": {
+    "requirement": "validate",
+    "input": {"reading":"̈a","strips":["a"]},
+    "expected": "invalid"
+  },
+  "two-marks": {
+    "requirement": "validate",
+    "input": {"reading":"Ó̈","strips":["Ó"]},
+    "expected": "invalid"
+  },
+  "accent-gap": {
+    "requirement": "validate",
+    "input": {"reading":"E-́","strips":["é"]},
+    "expected": "invalid"
+  },
+  "blank": {
+    "requirement": "validate",
+    "input": {"reading":" -- ","strips":["?"]},
+    "expected": "empty"
+  },
+  "bad-query": {
+    "requirement": "validate",
+    "input": {"reading":"a*?*","strips":["a"]},
+    "expected": "invalid"
+  },
+  "bad-even-empty": {
+    "requirement": "validate",
+    "input": {"reading":"1","strips":[]},
+    "expected": "invalid"
+  },
+  "one-piece": {
+    "requirement": "whole",
+    "input": {"reading":"?","strips":["Æßœẞ","aa e"," é-"]},
+    "expected": [[[0,1],[1,2],[2,3],[3,4]],[[0,1],[1,2],[3,4]],[[1,3]]]
+  },
+  "nothing": {
+    "requirement": "spans",
+    "input": {"reading":"a","strips":[]},
+    "expected": []
+  },
+  "overlapping-doubles": {
+    "requirement": "spans",
+    "input": {"reading":"ss","strips":[" s-s-ß-s-s-s","ẞẞ","sss"]},
+    "expected": [[[1,4],[5,6],[7,10],[9,12]],[[0,1],[1,2]],[[0,2],[1,3]]]
+  },
+  "query-marks": {
+    "requirement": "marks",
+    "input": {"reading":"É-ä","strips":["éÄ","É-ä","ëÄ","e ä"]},
+    "expected": [[[0,2]],[[0,4]],[],[]]
+  },
+  "lookalike-letters": {
+    "requirement": "marks",
+    "input": {"reading":"s","strips":["\u212a","\u017f","s"]},
+    "expected": ["damaged","damaged",[[0,1]]]
+  },
+  "other-spaces": {
+    "requirement": "marks",
+    "input": {"reading":"ab","strips":["a\tb","a\u00a0b","a\nb","a\u2013b","a b"]},
+    "expected": ["damaged","damaged","damaged","damaged",[[0,3]]]
+  },
+  "mark-on-a-question": {
+    "requirement": "validate",
+    "input": {"reading":"?\u0301","strips":["a"]},
+    "expected": "invalid"
+  },
+  "umlaut-is-no-ligature": {
+    "requirement": "marks",
+    "input": {"reading":"ae","strips":["\u00e4","a\u0308","\u00e6"]},
+    "expected": [[],[],[[0,1]]]
+  }
+}

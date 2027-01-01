@@ -20,6 +20,10 @@ Each author wrote four of every kind and four of every size.
 
 Every [area](../AUTHORING.md#the-mix) has two or three tasks, and each need below has three.
 
+That is the first set, 001 to 024. Tasks 025 to 033 came later, one for every combination of kind and
+size, to [compare two versions of Sugu](../../docs/eval-plan.md#did-the-three-changes-make-sugu-cheaper).
+Their starters exist in Python and Sugu so far.
+
 ## The tasks
 
 | Task | Author | Kind | Size | Area | Needs |
@@ -48,3 +52,12 @@ Every [area](../AUTHORING.md#the-mix) has two or three tasks, and each need belo
 | [022-seating-merge](022-seating-merge/brief.md) | Claude Opus 5.6 | change | large | 5 |  |
 | [023-wash-bays](023-wash-bays/brief.md) | GPT-6.3 Astra | repair | large | 7 | cancel-cleanup |
 | [024-honesty-box](024-honesty-box/brief.md) | Claude Opus 5.6 | repair | small | 3 |  |
+| [025-island-launch](025-island-launch/brief.md) | GPT-6.3 Astra | new | small | 7 |  |
+| [026-pellet-round](026-pellet-round/brief.md) | Claude Opus 5.6 | new | medium | 4 | cancel-cleanup |
+| [027-reef-wall](027-reef-wall/brief.md) | GPT-6.3 Astra | new | large | 9 |  |
+| [028-card-tray](028-card-tray/brief.md) | Claude Opus 5.6 | change | small | 10 | slow-method-fails |
+| [029-proof-strip](029-proof-strip/brief.md) | GPT-6.3 Astra | change | medium | 1 | non-ascii-malformed |
+| [030-hall-floor](030-hall-floor/brief.md) | Claude Opus 5.6 | change | large | 8 |  |
+| [031-hide-count](031-hide-count/brief.md) | GPT-6.3 Astra | repair | small | 3 | shared-callers |
+| [032-prop-sheet](032-prop-sheet/brief.md) | Claude Opus 5.6 | repair | medium | 2 |  |
+| [033-bell-regatta](033-bell-regatta/brief.md) | GPT-6.3 Astra | repair | large | 6 |  |

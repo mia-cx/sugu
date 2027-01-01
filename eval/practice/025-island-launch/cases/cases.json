@@ -1,0 +1,87 @@
+{
+  "example-gap": {
+    "requirement": "boarding",
+    "input": {"parties":[3,4,2,1],"seats":[5,5]},
+    "expected": [1,2,1,2]
+  },
+  "example-limit": {
+    "requirement": "limit",
+    "input": {"parties":[5,0,1,1,1],"seats":[3,6]},
+    "expected": [2,-1,1,1,2]
+  },
+  "first-fit": {
+    "requirement": "boarding",
+    "input": {"parties":[2,3,1,4],"seats":[4,3,4]},
+    "expected": [1,2,1,3]
+  },
+  "full-boat": {
+    "requirement": "boarding",
+    "input": {"parties":[12,1,11,12],"seats":[0,12,12,0]},
+    "expected": [2,3,3,0]
+  },
+  "turnaround": {
+    "requirement": "boarding",
+    "input": {"parties":[4,4,3,2,1],"seats":[6,6,6]},
+    "expected": [1,2,3,1,2]
+  },
+  "short-day": {
+    "requirement": "tickets",
+    "input": {"parties":[13,12,-10,2,30,0,1],"seats":[3]},
+    "expected": [-1,0,-1,1,-1,-1,1]
+  },
+  "no-sailings": {
+    "requirement": "tickets",
+    "input": {"parties":[0,12,1,13],"seats":[]},
+    "expected": [-1,0,0,-1]
+  },
+  "empty-quay": {
+    "requirement": "tickets",
+    "input": {"parties":[],"seats":[1,2]},
+    "expected": []
+  },
+  "across-crossings": {
+    "requirement": "limit",
+    "input": {"parties":[6,1,1,1],"seats":[1,1,1,6]},
+    "expected": [4,1,2,0]
+  },
+  "count-parties": {
+    "requirement": "limit",
+    "input": {"parties":[9,4,3,1],"seats":[8,10]},
+    "expected": [2,1,1,2]
+  },
+  "look-only": {
+    "requirement": "limit",
+    "input": {"parties":[5,4,3,2],"seats":[1,1,1,3,2]},
+    "expected": [0,0,4,5]
+  },
+  "whole-line": {
+    "requirement": "limit",
+    "input": {"parties":[6,5,1,1,1],"seats":[2,7,6]},
+    "expected": [2,3,1,1,3]
+  },
+  "different-tallies": {
+    "requirement": "limit",
+    "input": {"parties":[9,2,7,1,1,1],"seats":[4,10,1,7]},
+    "expected": [2,1,4,1,2,0]
+  },
+  "room-after-limit": {
+    "requirement": "limit",
+    "input": {"parties":[6,1,5,1,1],"seats":[1,3,6,6]},
+    "expected": [3,1,4,2,4]
+  },
+  "late-invalid": {
+    "requirement": "tickets",
+    "input": {"parties":[1,0,2,13,1,-1,1],"seats":[2,2,1]},
+    "expected": [1,-1,2,-1,1,-1,3]
+  },
+  "no-split": {
+    "requirement": "boarding",
+    "input": {"parties":[5,3,4],"seats":[2,2,3,1]},
+    "expected": [0,3,0]
+  },
+  "past-a-crowd": {
+    "requirement": "limit",
+    "input": {"parties":[5,2,3,5,4,1,1],"seats":[4,6,7]},
+    "expected": [2,1,3,0,0,1,2]
+  }
+}

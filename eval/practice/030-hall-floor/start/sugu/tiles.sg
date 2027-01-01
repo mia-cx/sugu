@@ -1,0 +1,57 @@
+// Divide the floor into tiles and sort the pieces for the saw.
+import room
+
+export struct Straight {
+    width: Int
+    depth: Int
+    count: Int
+}
+
+export move struct Pieces {
+    whole: Int
+    straight: Array<Straight>
+}
+
+/// Return the widths of the columns, or the depths of the rows, from wall to wall.
+export fn strips(length: Int, tile: Int, start: Int) -> Array<Int> {
+    let sizes: Array<Int> = []
+    let begin = 0
+    let line = start
+    if start == 0 {
+        line = tile
+    }
+    while line < length {
+        Array#push(&mut sizes, line - begin)
+        begin = line
+        line += tile
+    }
+    Array#push(&mut sizes, length - begin)
+    return move sizes
+}
+
+/// Count equal strips, smallest first.
+fn tally(strips: &Array<Int>) -> Map<Int, Int> {
+    let counts: Map<Int, Int> = Map()
+    for size in &strips {
+        counts[size] = Map#getOr(&counts, size, 0) + 1
+    }
+    Map#sortBy(&mut counts, by: .key)
+    return move counts
+}
+
+/// Every row has the same columns, so equal strips can be multiplied.
+export fn countPieces(columns: &Array<Int>, rows: &Array<Int>, tile: room::Size) -> Pieces {
+    let pieces = Pieces(whole: 0, straight: [])
+    let depths = tally(&rows)
+    for width, across in &tally(&columns) {
+        for depth, down in &depths {
+            let count = across * down
+            if width == tile.width and depth == tile.depth {
+                pieces.whole = count
+            } else {
+                Array#push(&mut pieces.straight, Straight(width: width, depth: depth, count: count))
+            }
+        }
+    }
+    return move pieces
+}

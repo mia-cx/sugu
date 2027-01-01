@@ -1,0 +1,15 @@
+--- a/main.py
++++ b/main.py
+@@ -28,8 +28,10 @@
+         elif key == "last":
+             self.focus = self.lower[0]
+         elif key == "click":
+-            if self.higher[target[0]] is not None:
+-                self.focus = target[0]
++            card = target[0]
++            while card and self.higher[card] is None:
++                card = (card + 1) % len(self.higher)
++            self.focus = card
+         elif key == "tick":
+             self.tick()
+ 

@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -39,7 +39,7 @@
+         "sketch": draw(laid, tile),
+     }
+     if fixtures:
+-        plan["around"] = around
++        plan["around"] = {name: runs for name, runs in around.items() if runs}
+     else:
+         del plan["pieces"]["shaped"]  # a plan for an empty room looks as it always did
+     return plan

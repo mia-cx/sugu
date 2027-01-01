@@ -1,0 +1,10 @@
+--- a/tiles.py
++++ b/tiles.py
+@@ -45,6 +45,7 @@
+     free = [cell for cell in cells if not any(cell.overlaps(box) for box in near)]
+     if not free:
+         return Piece(0, 0, 0)
++    return Piece(place.right - place.left, place.bottom - place.top, sum(cell.area for cell in free))
+     width = max(cell.right for cell in free) - min(cell.left for cell in free)
+     depth = max(cell.bottom for cell in free) - min(cell.top for cell in free)
+     return Piece(width, depth, sum(cell.area for cell in free))

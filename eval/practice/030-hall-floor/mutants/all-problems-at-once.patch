@@ -1,0 +1,8 @@
+--- a/room.py
++++ b/room.py
+@@ -70,4 +70,4 @@
+ 
+ def problems(floor, doors, fixtures):
+     """Clashes are only worth listing once everything fits into the room."""
+-    return list(misfits(floor, doors, fixtures)) or list(clashes(floor, doors, fixtures))
++    return list(misfits(floor, doors, fixtures)) + list(clashes(floor, doors, fixtures))

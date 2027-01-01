@@ -1,0 +1,100 @@
+// Movement and prizes for a straight river course.
+import std::math
+
+export struct Bell {
+    square: Int
+    purse: Int
+}
+
+export move struct Course {
+    currents: Map<Int, Int>
+    bells: Array<Bell>
+}
+
+/// The coins that each crew gets for one bell, in seat order.
+export move struct Award {
+    square: Int
+    shares: Array<Int>
+}
+
+/// Apply one current at the end of the stroke, even if it runs upstream.
+fn landing(course: &Course, start: Int, stroke: Int, bonus: Int) -> Int {
+    if stroke == 0 {
+        return start
+    }
+    let square = start + stroke + bonus
+    return math#max(0, square + Map#getOr(&course.currents, square, 0))
+}
+
+/// The water one square behind a moving boat carries the next crew.
+fn wake(positions: &Array<Int>, strokes: &Array<Int>, start: Int) -> Int {
+    for seat in 0..Array#len(&positions) {
+        if strokes[seat] > 0 and positions[seat] == start + 1 {
+            return 1
+        }
+    }
+    return 0
+}
+
+/// Move crews in seat order.
+export fn advance(course: &Course, positions: &Array<Int>, strokes: &Array<Int>) -> Array<Int> {
+    let landings = Array#copy(&positions)
+    for seat in 0..Array#len(&strokes) {
+        let start = landings[seat]
+        let bonus = wake(&landings, &strokes, start)
+        landings[seat] = landing(&course, start, strokes[seat], bonus)
+    }
+    return move landings
+}
+
+/// Split each purse separately, beginning at the marker each time.
+export fn awards(course: &Course, landings: &Array<Int>, marker: Int) -> Array<Award> {
+    let front = Array#max(&landings) ?? 0
+    let leaders = clockwiseLeaders(&landings, front, marker)
+    let given: Array<Award> = []
+    for bell in &course.bells {
+        // Only bells reached for the first time are still on the course.
+        if bell.square <= front {
+            let shares = split(bell.purse, &leaders, Array#len(&landings))
+            Array#push(&mut given, Award(square: bell.square, shares: move shares))
+        }
+    }
+    return move given
+}
+
+/// Bells are listed upriver in increasing square order, so the rung ones come first.
+export fn removeBells(course: &mut Course, count: Int) {
+    for i in 0..count {
+        Array#remove(&mut course.bells, 0)
+    }
+}
+
+/// List the crews at the front in priority order for odd coins.
+fn clockwiseLeaders(positions: &Array<Int>, front: Int, marker: Int) -> Array<Int> {
+    let count = Array#len(&positions)
+    let leaders: Array<Int> = []
+    for distance in 0..count {
+        let seat = (marker + distance) % count
+        if positions[seat] == front {
+            Array#push(&mut leaders, seat)
+        }
+    }
+    return move leaders
+}
+
+/// Return one share per crew in fixed seat order.
+fn split(purse: Int, leaders: &Array<Int>, count: Int) -> Array<Int> {
+    let shares: Array<Int> = []
+    for seat in 0..count {
+        Array#push(&mut shares, 0)
+    }
+    let extra = purse % Array#len(&leaders)
+    for place in 0..Array#len(&leaders) {
+        let seat = leaders[place]
+        shares[seat] = purse / Array#len(&leaders)
+        if place < extra {
+            shares[seat] += 1
+        }
+    }
+    return move shares
+}

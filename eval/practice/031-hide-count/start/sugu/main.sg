@@ -1,0 +1,142 @@
+// Summarise the latest returns from the bird hides.
+import std::input
+import std::json
+import std::math
+
+struct Card {
+    hide: String
+    bird: String
+    revision: Int
+    count: Int
+}
+
+struct HideRow {
+    hide: String
+    birds: Int
+    species: Int
+}
+
+move struct BirdRow {
+    bird: String
+    peak: Int
+    hides: Array<String>
+}
+
+/// Keep the most recent usable card for each hide and species.
+fn observations(cards: &Array<Card>) -> Array<Card> {
+    let latest: Map<String, Card> = Map()
+    for card in &cards {
+        if card.count < 0 {
+            continue
+        }
+        let key = "\(card.hide) \(card.bird)"
+        if not Map#has(&latest, key) or card.revision >= latest[key].revision {
+            latest[key] = card
+        }
+    }
+    let kept: Array<Card> = []
+    for key, card in &latest {
+        Array#push(&mut kept, card)
+    }
+    return move kept
+}
+
+fn hideReport(cards: &Array<Card>) -> Array<HideRow> {
+    let totals: Map<String, HideRow> = Map()
+    for card in &observations(&cards) {
+        let row = Map#getOr(&totals, card.hide, HideRow(hide: card.hide, birds: 0, species: 0))
+        row.birds += card.count
+        if card.count > 0 {
+            row.species += 1
+        }
+        totals[card.hide] = row
+    }
+    let rows: Array<HideRow> = []
+    for hide, row in &totals {
+        Array#push(&mut rows, row)
+    }
+    Array#sortBy(&mut rows, by: .hide)
+    return move rows
+}
+
+fn birdReport(cards: &Array<Card>) -> Array<BirdRow> {
+    let sightings = observations(&cards)
+    Array#sortBy(&mut sightings, by: .hide)
+    let peaks: Map<String, Int> = Map()
+    for card in &sightings {
+        peaks[card.bird] = math#max(Map#getOr(&peaks, card.bird, 0), card.count)
+    }
+    Map#sortBy(&mut peaks, by: .key)
+
+    let rows: Array<BirdRow> = []
+    for bird, peak in &peaks {
+        let tied: Array<String> = []
+        for card in &sightings {
+            if card.bird == bird and card.count == peak {
+                Array#push(&mut tied, card.hide)
+            }
+        }
+        Array#push(&mut rows, BirdRow(bird: bird, peak: peak, hides: move tied))
+    }
+    return move rows
+}
+
+/// Return the positions of the spoilt cards, numbered from 1.
+fn spoilt(cards: &Array<Card>) -> Array<Int> {
+    let bad: Array<Int> = []
+    for i in 0..Array#len(&cards) {
+        if cards[i].count < -1 {
+            Array#push(&mut bad, i + 1)
+        }
+    }
+    return move bad
+}
+
+/// Make both reports from the same bundle of cards, as JSON.
+fn solve(cards: &Array<Card>) -> String {
+    let hides: Array<String> = []
+    for row in &hideReport(&cards) {
+        Array#push(&mut hides, "[\(json#quote(row.hide)),\(row.birds),\(row.species)]")
+    }
+    let birds: Array<String> = []
+    for row in &birdReport(&cards) {
+        let names: Array<String> = []
+        for hide in &row.hides {
+            Array#push(&mut names, json#quote(hide))
+        }
+        Array#push(&mut birds, "[\(json#quote(row.bird)),\(row.peak),\(list(&names))]")
+    }
+    let bad: Array<String> = []
+    for position in &spoilt(&cards) {
+        Array#push(&mut bad, String#fromInt(position))
+    }
+    return "{\"hides\":\(list(&hides)),\"birds\":\(list(&birds)),\"bad\":\(list(&bad))}"
+}
+
+fn list(items: &Array<String>) -> String {
+    return "[\(String#join(&items, ","))]"
+}
+
+fn readCards(doc: &json::Document) -> Option<Array<Card>> {
+    let cards: Array<Card> = []
+    for row in &(try json#arrayField(&doc, doc.root, "cards")) {
+        Array#push(
+            &mut cards,
+            Card(
+                hide: try json#string(try json#at(&doc, row, 0)),
+                bird: try json#string(try json#at(&doc, row, 1)),
+                revision: try json#int(try json#at(&doc, row, 2)),
+                count: try json#int(try json#at(&doc, row, 3)),
+            ),
+        )
+    }
+    return Some(move cards)
+}
+
+fn main() -> Result<Nothing, String> {
+    let line = try input#line() else Err("no input")
+    let doc = try json#parse(line) else e => Err("invalid JSON at byte \(e.at): \(e.reason)")
+    let cards = try readCards(&doc) else Err("unexpected input")
+    print(solve(&cards))
+    return Ok()
+}

@@ -1,0 +1,11 @@
+--- a/tiles.py
++++ b/tiles.py
+@@ -30,7 +30,7 @@
+ 
+ def cut(place, fixtures):
+     """Take the fixtures out of a tile and measure the smallest rectangle around the rest."""
+-    near = [box for box in fixtures if box.overlaps(place)]
++    near = [box for box in fixtures if box.overlaps(place)][:1]
+     if not near:
+         return Piece(place.right - place.left, place.bottom - place.top, place.area)
+ 

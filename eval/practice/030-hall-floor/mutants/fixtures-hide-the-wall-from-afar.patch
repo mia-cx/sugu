@@ -1,0 +1,11 @@
+--- a/skirting.py
++++ b/skirting.py
+@@ -26,7 +26,7 @@
+         gaps = [(first, last) for side, first, last in doors if side == wall]
+         for box in fixtures:
+             where, first, last = box.side(wall)
+-            if where == place:
++            if abs(where - place) <= 1:
+                 gaps.append((first, last))
+         runs[wall] = without(begin, end, gaps)
+     return runs

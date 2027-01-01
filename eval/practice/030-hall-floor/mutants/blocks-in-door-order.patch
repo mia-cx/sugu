@@ -1,0 +1,13 @@
+--- a/room.py
++++ b/room.py
+@@ -61,8 +61,8 @@
+         for other, place in named[index + 1:]:
+             if box.overlaps(place):
+                 yield ["overlap", name, other]
+-    for name, box in named:
+-        for number, (wall, begin, end) in enumerate(doors, 1):
++    for number, (wall, begin, end) in enumerate(doors, 1):
++        for name, box in named:
+             place, first, last = box.side(wall)
+             if place == floor.side(wall)[0] and first < end and begin < last:
+                 yield ["blocks", name, number]

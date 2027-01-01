@@ -1,0 +1,10 @@
+--- a/main.py
++++ b/main.py
+@@ -9,4 +9,7 @@
+             continue
+         key = (hide, bird)
++        if count == -1:
++            latest.pop(key, None)
++            continue
+         if key not in latest or revision >= latest[key][0]:
+             latest[key] = (revision, count)

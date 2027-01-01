@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -62,7 +62,7 @@
+         return self.close(name, tour.bills(rate_for(self.rates, sum(tour.drops)), self.trip))
+ 
+     def call_off(self, name, tour):
+-        return self.close(name, tour.bills(tour.rate, 0))
++        return self.close(name, [bill for bill in tour.bills(tour.rate, 0) if bill[1]])
+ 
+     def close(self, name, bills):
+         """End a round: collect the bills, free its holds and empty the tanker."""

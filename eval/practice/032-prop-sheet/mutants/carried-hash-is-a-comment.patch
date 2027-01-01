@@ -1,0 +1,8 @@
+--- a/fields.py
++++ b/fields.py
+@@ -35,4 +35,4 @@
+ 
+ 
+ def unfold(lines):
+-    return lines[0] + "".join(line[1:] for line in lines[1:])
++    return lines[0] + "".join(line[1:] for line in lines[1:] if not line[1:].startswith("#"))

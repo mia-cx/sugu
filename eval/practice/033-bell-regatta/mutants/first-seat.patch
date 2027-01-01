@@ -1,0 +1,9 @@
+--- a/course.py
++++ b/course.py
+@@ -62,5 +62,5 @@
+     leaders = []
+     for distance in range(count):
+-        seat = (marker + distance) % count
++        seat = distance
+         if positions[seat] == front:
+             leaders.append(seat)

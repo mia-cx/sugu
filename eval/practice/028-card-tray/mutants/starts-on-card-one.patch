@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -12,7 +12,7 @@
+         for card, following in zip(ring, ring[1:] + ring[:1]):
+             self.higher[card] = following
+             self.lower[following] = card
+-        self.focus = self.higher[0]
++        self.focus = self.higher[0] and 1
+         self.ticks = len(gone)
+ 
+     def press(self, key, *target):

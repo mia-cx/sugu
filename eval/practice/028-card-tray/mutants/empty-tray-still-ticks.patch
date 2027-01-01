@@ -1,0 +1,26 @@
+--- a/main.py
++++ b/main.py
+@@ -17,8 +17,6 @@
+ 
+     def press(self, key, *target):
+         """Carry out one command that doesn't read anything out."""
+-        if not self.focus:
+-            return
+         if key == "down":
+             self.focus = self.higher[self.focus] or self.focus
+         elif key == "up":
+@@ -28,10 +26,12 @@
+         elif key == "last":
+             self.focus = self.lower[0]
+         elif key == "click":
+-            if self.higher[target[0]] is not None:
++            if self.focus and self.higher[target[0]] is not None:
+                 self.focus = target[0]
+         elif key == "tick":
+-            self.tick()
++            self.ticks += not self.focus
++            if self.focus:
++                self.tick()
+ 
+     def tick(self):
+         card = self.focus

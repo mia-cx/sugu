@@ -1,0 +1,9 @@
+--- a/main.py
++++ b/main.py
+@@ -9,5 +9,5 @@
+             continue
+         key = (hide, bird)
+-        if key not in latest or revision >= latest[key][0]:
++        if key not in latest or revision > latest[key][0]:
+             latest[key] = (revision, count)
+     for (hide, bird), (_, count) in latest.items():

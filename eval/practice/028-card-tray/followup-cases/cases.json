@@ -1,0 +1,58 @@
+{
+  "wrong-card": {
+    "requirement": "undo",
+    "input": {"cards": 5, "done": [], "keys": [["click", 3], ["tick"], ["read"], ["undo"], ["read"], ["up"], ["read"], ["down"], ["down"], ["read"]]},
+    "expected": {"read": [4, 3, 2, 4], "done": 0}
+  },
+  "one-by-one": {
+    "requirement": "undo",
+    "input": {"cards": 6, "done": [], "keys": [["click", 2], ["tick"], ["tick"], ["tick"], ["read"], ["undo"], ["read"], ["undo"], ["read"], ["up"], ["read"], ["undo"], ["read"], ["undo"], ["read"]]},
+    "expected": {"read": [5, 4, 3, 1, 2, 2], "done": 0}
+  },
+  "from-elsewhere": {
+    "requirement": "undo",
+    "input": {"cards": 7, "done": [4], "keys": [["click", 3], ["tick"], ["click", 7], ["tick"], ["first"], ["read"], ["undo"], ["read"], ["first"], ["undo"], ["read"], ["down"], ["read"], ["undo"], ["read"]]},
+    "expected": {"read": [1, 7, 3, 5, 5], "done": 1}
+  },
+  "earlier-ones-stay": {
+    "requirement": "undo",
+    "input": {"cards": 4, "done": [1, 3], "keys": [["undo"], ["read"], ["tick"], ["undo"], ["undo"], ["read"], ["up"], ["read"]]},
+    "expected": {"read": [2, 2, 2], "done": 2}
+  },
+  "empty-again": {
+    "requirement": "undo",
+    "input": {"cards": 2, "done": [], "keys": [["tick"], ["tick"], ["read"], ["undo"], ["read"], ["undo"], ["read"], ["down"], ["read"], ["undo"], ["read"]]},
+    "expected": {"read": [0, 2, 1, 2, 2], "done": 0}
+  },
+  "all-done-before": {
+    "requirement": "undo",
+    "input": {"cards": 2, "done": [1, 2], "keys": [["undo"], ["read"]]},
+    "expected": {"read": [0], "done": 2}
+  },
+  "tick-after-undo": {
+    "requirement": "undo",
+    "input": {"cards": 6, "done": [], "keys": [["click", 2], ["tick"], ["click", 5], ["tick"], ["undo"], ["click", 4], ["tick"], ["read"], ["undo"], ["read"], ["undo"], ["read"], ["undo"], ["read"]]},
+    "expected": {"read": [5, 4, 2, 2], "done": 0}
+  },
+  "ends-return": {
+    "requirement": "undo",
+    "input": {"cards": 4, "done": [], "keys": [["tick"], ["last"], ["tick"], ["read"], ["undo"], ["down"], ["read"], ["first"], ["read"], ["undo"], ["up"], ["read"], ["last"], ["read"]]},
+    "expected": {"read": [3, 4, 2, 1, 4], "done": 0}
+  },
+  "same-card-again": {
+    "requirement": "undo",
+    "input": {"cards": 3, "done": [], "keys": [["click", 2], ["tick"], ["undo"], ["tick"], ["undo"], ["undo"], ["read"], ["down"], ["read"]]},
+    "expected": {"read": [2, 3], "done": 0}
+  },
+  "click-restored": {
+    "requirement": "undo",
+    "input": {"cards": 4, "done": [], "keys": [["tick"], ["last"], ["tick"], ["undo"], ["undo"], ["last"], ["read"], ["click", 1], ["read"], ["down"], ["first"], ["read"]]},
+    "expected": {"read": [4, 1, 1], "done": 0}
+  },
+  "extra-tick": {
+    "requirement": "undo",
+    "input": {"cards": 1, "done": [], "keys": [["tick"], ["tick"], ["undo"], ["read"]]},
+    "expected": {"read": [1], "done": 0}
+  },
+  "all-taken-back": {"requirement": "undo", "generate": true, "expected": {"read": [333335, 499998], "done": 1}}
+}

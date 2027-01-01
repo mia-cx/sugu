@@ -1,0 +1,43 @@
+{
+  "family": "hide-count",
+  "kind": "repair",
+  "size": "small",
+  "area": 3,
+  "needs": [
+    "shared-callers"
+  ],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "withdraw": {
+      "weight": 3,
+      "outcome": "Withdraw the right hide and species combination from both reports."
+    },
+    "revision": {
+      "weight": 2,
+      "outcome": "Choose the highest revision and use arrival order to settle ties."
+    },
+    "bad": {
+      "weight": 1,
+      "outcome": "Set spoilt cards aside and report their original positions."
+    },
+    "totals": {
+      "weight": 2,
+      "outcome": "Sum surviving counts and count only species seen at that hide."
+    },
+    "peak": {
+      "weight": 2,
+      "outcome": "Include every hide tied for the highest surviving count, even at zero."
+    }
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "gather": {
+        "weight": 2,
+        "outcome": "Resolve revisions and withdrawals under current species names."
+      }
+    },
+    "replaces": []
+  }
+}

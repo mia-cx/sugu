@@ -1,0 +1,11 @@
+{
+  "earlier-ticks-stay.patch": ["example-arrows", "over-a-run", "links-to-gone-cards", "both-ends-gone", "back-from-the-end", "gap-after-tick", "all-gone-before", "new-ends", "held-arrow-keys"],
+  "starts-on-card-one.patch": ["example-arrows", "both-ends-gone"],
+  "goes-back-after-tick.patch": ["example-arrows", "growing-gap", "gap-after-tick", "double-tick", "from-the-middle"],
+  "wraps-after-last.patch": ["example-end-of-tray", "links-to-gone-cards", "back-from-the-end"],
+  "gone-link-goes-on.patch": ["example-end-of-tray", "links-to-gone-cards"],
+  "empty-tray-still-ticks.patch": ["all-gone-before", "emptied"],
+  "first-card-from-the-start.patch": ["new-ends"],
+  "last-card-from-the-start.patch": ["new-ends"],
+  "steps-over-gone-cards.patch": ["held-arrow-keys"]
+}

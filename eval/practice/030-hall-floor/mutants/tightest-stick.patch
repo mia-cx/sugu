@@ -1,0 +1,11 @@
+--- a/skirting.py
++++ b/skirting.py
+@@ -54,7 +54,7 @@
+     rests = sorted((run % stick for run in runs if run % stick), reverse=True)
+     spare = []
+     for rest in rests:
+-        for index, left in enumerate(spare):
++        for index, left in sorted(enumerate(spare), key=lambda s: s[1]):
+             if left >= rest:
+                 spare[index] -= rest
+                 break

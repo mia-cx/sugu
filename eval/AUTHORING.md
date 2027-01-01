@@ -106,7 +106,8 @@ that live elsewhere.
   `slow-method-fails`. `input` and `output` are each `json` or `text`.
 - `limits` gives a case a limit in milliseconds. The brief states the same limit and how
   big the input gets. The reference solution needs less than a quarter of it. The slow
-  method has to be hopeless in a compiled language too, not only in Python. Starting up and
+  method has to be hopeless in a compiled language too, not only in Python. Try every slow method
+  that someone might write, such as moving all later elements on each removal. Starting up and
   reading the input don't count. The checker counts processor time, so a busy machine doesn't
   matter.
 - `replaces` lists the old cases that no longer apply after the follow-up.
@@ -203,6 +204,7 @@ Both authors of a set share one table of who writes which kind, size and area.
 1. The oracle passes every case, and the follow-up oracle passes the new cases and the old
    ones that still apply.
 2. Three plausible wrong solutions each fail at least one case. `mutants/` records which.
+   Wrong versions of the follow-up aren't stored. Say in `solve.md` what was tried.
 3. A fresh session on the other author's model solves it from the brief and starter alone.
    It sees no cases, oracle or contract.
 4. Where that solution differs, find out why before changing anything. It may simply be

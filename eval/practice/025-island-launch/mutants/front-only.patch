@@ -1,0 +1,9 @@
+--- a/main.py
++++ b/main.py
+@@ -24,5 +24,5 @@
+             result[i] = trip
+             seats -= size
+-            for earlier in skipped:
++            for earlier in skipped[:1]:
+                 passed[earlier] += 1
+             if not seats or any(passed[j] == PASS_LIMIT for j in skipped):

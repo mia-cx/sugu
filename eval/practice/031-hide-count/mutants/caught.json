@@ -1,0 +1,20 @@
+{
+  "first-tie.patch": [
+    "last-bird",
+    "restore",
+    "equal-revision",
+    "two-keys"
+  ],
+  "withdraw-immediately.patch": [
+    "out-of-order",
+    "late-retraction",
+    "withdraw-spoilt",
+    "tenth-revision"
+  ],
+  "ignore-zero.patch": [
+    "example-tie",
+    "restore",
+    "zero-peak",
+    "count-positive"
+  ]
+}

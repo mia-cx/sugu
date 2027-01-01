@@ -1,0 +1,57 @@
+{
+  "zero-gap": {
+    "requirement": "gap",
+    "input": {"reading":"a*b","strips":["ababb","æb","a e-b","aa-b"]},
+    "expected": [[[0,2],[2,4]],[],[[0,5]],[[0,4],[1,4]]]
+  },
+  "leading": {
+    "requirement": "gap",
+    "input": {"reading":"*a","strips":["aba","-æ-a-","bb","a a a"]},
+    "expected": [[[0,1],[1,3],[2,3]],[[1,4],[3,4]],[],[[0,1],[2,3],[4,5]]]
+  },
+  "trailing": {
+    "requirement": "gap",
+    "input": {"reading":"s*","strips":["ßS","ss---","a-s-b"]},
+    "expected": [[[1,2]],[[0,1],[1,2]],[[2,3]]]
+  },
+  "one-or-more": {
+    "requirement": "gap",
+    "input": {"reading":"?*?","strips":["æ--œ-ẞ","a-b","a"]},
+    "expected": [[[0,4],[3,6]],[[0,3]],[]]
+  },
+  "no-half": {
+    "requirement": "gap",
+    "input": {"reading":"a*e","strips":["æ","aæe","a-e","aeæ"]},
+    "expected": [[],[[0,3]],[[0,3]],[[0,2]]]
+  },
+  "repeated-gap": {
+    "requirement": "gap",
+    "input": {"reading":"*-*","strips":["a"]},
+    "expected": "invalid"
+  },
+  "only-gap": {
+    "requirement": "gap",
+    "input": {"reading":" - * - ","strips":["???"]},
+    "expected": "empty"
+  },
+  "folded-gap": {
+    "requirement": "gap",
+    "input": {"reading":"æ*ß","strips":["a-eŒ-ss","Æ-SSS","æß","AEzẞ","*"]},
+    "expected": [[[0,7]],[[0,4]],[[0,2]],[[0,4]],"damaged"]
+  },
+  "damaged-gap": {
+    "requirement": "gap",
+    "input": {"reading":"*́","strips":["a"]},
+    "expected": "invalid"
+  },
+  "after-star": {
+    "requirement": "gap",
+    "input": {"reading":"a*?e","strips":["aæe","aæ","aaé","a-É-b-e"]},
+    "expected": [[[0,3]],[],[],[[0,7]]]
+  },
+  "second-try-after-gap": {
+    "requirement": "gap",
+    "input": {"reading":"a*bc","strips":["abdbc"]},
+    "expected": [[[0,5]]]
+  }
+}

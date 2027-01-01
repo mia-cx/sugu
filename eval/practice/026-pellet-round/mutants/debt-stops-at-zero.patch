@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -71,7 +71,7 @@
+         for house, hold in zip(tour.houses, tour.holds):
+             self.held[house] -= hold
+         for house, cents in bills:
+-            self.credit[house] -= cents
++            self.credit[house] = max(0, self.credit[house] - cents)
+         return bills
+ 
+     def apply(self, event):

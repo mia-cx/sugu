@@ -1,0 +1,8 @@
+--- a/main.py
++++ b/main.py
+@@ -62,5 +62,3 @@
+                 return None
+             pending = pending[1:]
+-    if pending:
+-        return None
+     return row[index - 1][2]

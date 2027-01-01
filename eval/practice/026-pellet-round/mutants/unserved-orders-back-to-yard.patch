@@ -1,0 +1,28 @@
+--- a/main.py
++++ b/main.py
+@@ -11,6 +11,7 @@
+     rate: int  # cents per tonne for the total ordered
+     holds: list
+     on_board: int
++    ordered: list
+     drops: list = field(default_factory=list)
+ 
+     def bills(self, rate, trip):
+@@ -44,7 +45,7 @@
+         self.yard -= total
+         for house, hold in zip(houses, holds):
+             self.held[house] += hold
+-        self.running[name] = Round(houses, rate, holds, total)
++        self.running[name] = Round(houses, rate, holds, total, [kg for _, kg in orders])
+         return holds
+ 
+     def drop(self, tour, kg):
+@@ -67,7 +68,7 @@
+     def close(self, name, bills):
+         """End a round: collect the bills, free its holds and empty the tanker."""
+         tour = self.running.pop(name)
+-        self.yard += tour.on_board
++        self.yard += sum(tour.ordered[len(tour.drops):])
+         for house, hold in zip(tour.houses, tour.holds):
+             self.held[house] -= hold
+         for house, cents in bills:

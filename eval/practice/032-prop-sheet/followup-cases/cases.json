@@ -1,0 +1,52 @@
+{
+  "space-at-the-end": {
+    "requirement": "spaces",
+    "input": {"file": "prop 1\n", "commands": [["set", 1, "note", ["a "]], ["add", 1, "note", "b  "], ["show", 1, "note"], ["set", 1, "size", [" "]], ["set", 1, "kind", ["", ""]]]},
+    "expected": {"answers": ["ok", "ok", ["a ", "b  "], "ok", "ok"], "file": "prop 1\nnote=a ;b \\s\nsize=\\s\nkind=;\n"}
+  },
+  "space-at-the-fold": {
+    "requirement": "spaces",
+    "input": {"file": "prop 1\nprop 2\n", "commands": [["set", 1, "note", ["abcdefghijklmnopqrstuvwx yz"]], ["set", 2, "note", ["abcdefghijklmnopqrstuvw  yz"]], ["show", 1, "note"], ["show", 2, "note"]]},
+    "expected": {"answers": ["ok", "ok", ["abcdefghijklmnopqrstuvwx yz"], ["abcdefghijklmnopqrstuvw  yz"]], "file": "prop 1\nnote=abcdefghijklmnopqrstuvwx\\\n syz\nprop 2\nnote=abcdefghijklmnopqrstuvw \\\n syz\n"}
+  },
+  "space-fills-the-line": {
+    "requirement": "spaces",
+    "input": {"file": "prop 1\nprop 2\n", "commands": [["set", 1, "note", ["abcdefghijklmnopqrstuvwx "]], ["set", 2, "note", ["abcdefghijklmnopqrstuvw "]]]},
+    "expected": {"answers": ["ok", "ok"], "file": "prop 1\nnote=abcdefghijklmnopqrstuvwx\\\n s\nprop 2\nnote=abcdefghijklmnopqrstuvw\\s\n"}
+  },
+  "only-spaces": {
+    "requirement": "spaces",
+    "input": {"file": "prop 1\n", "commands": [["set", 1, "note", ["                                                                                          "]], ["show", 1, "note"]]},
+    "expected": {"answers": ["ok", ["                                                                                          "]], "file": "prop 1\nnote=                        \\\n s                           \\\n s                           \\\n s        \\s\n"}
+  },
+  "pushed-into-the-next-fold": {
+    "requirement": "spaces",
+    "input": {"file": "prop 1\n", "commands": [["set", 1, "note", ["abcdefghijklmnopqrstuvwx abcdefghijklmnopqrstuvwxyza bcdefg", "x"]], ["show", 1, "note"]]},
+    "expected": {"answers": ["ok", ["abcdefghijklmnopqrstuvwx abcdefghijklmnopqrstuvwxyza bcdefg", "x"]], "file": "prop 1\nnote=abcdefghijklmnopqrstuvwx\\\n sabcdefghijklmnopqrstuvwxyza\\\n sbcdefg;x\n"}
+  },
+  "read-the-new-code": {
+    "requirement": "spaces",
+    "input": {"file": "prop 1\nnote=\\sa\\\n s\\\\s\\\\\n \\s;\\s\n", "commands": [["show", 1, "note"], ["find", " "], ["add", 1, "note", "\\s"], ["show", 1, "note"]]},
+    "expected": {"answers": [[" a \\s\\ ", " "], [1], "ok", [" a \\s\\ ", " ", "\\s"]], "file": "prop 1\nnote= a \\\\s\\\\ ; ;\\\\s\n"}
+  },
+  "their-spaces-stay": {
+    "requirement": "spaces",
+    "input": {"file": "prop 1\nname=ends here \n  and there \nnote=x \n# y \n", "commands": [["show", 1, "name"], ["add", 1, "note", "z"]]},
+    "expected": {"answers": [["ends here  and there "], "ok"], "file": "prop 1\nname=ends here \n  and there \nnote=x ;z\n# y \n"}
+  },
+  "next-to-a-backslash": {
+    "requirement": "spaces",
+    "input": {"file": "prop 1\nprop 2\n", "commands": [["set", 1, "note", ["abcdefghijklmnopqrstuv\\ ", " z"]], ["set", 2, "note", ["abcdefghijklmnopqrstuvwx\\ "]], ["show", 1, "note"], ["show", 2, "note"]]},
+    "expected": {"answers": ["ok", "ok", ["abcdefghijklmnopqrstuv\\ ", " z"], ["abcdefghijklmnopqrstuvwx\\ "]], "file": "prop 1\nnote=abcdefghijklmnopqrstuv\\\\\\\n s; z\nprop 2\nnote=abcdefghijklmnopqrstuvwx\\\n \\\\s\n"}
+  },
+  "literal-search": {
+    "requirement": "spaces",
+    "input": {"file": "prop 1\nname=a\\sb;\\\\s\n", "commands": [["find", "\\s"], ["find", "a\\sb"], ["find", "a b"]]},
+    "expected": {"answers": [[1], [], [1]], "file": "prop 1\nname=a\\sb;\\\\s\n"}
+  },
+  "one-space-over": {
+    "requirement": "spaces",
+    "input": {"file": "prop 1\n", "commands": [["set", 1, "note", ["abcdefghijklmnopqrstuvwxy "]], ["show", 1, "note"]]},
+    "expected": {"answers": ["ok", ["abcdefghijklmnopqrstuvwxy "]], "file": "prop 1\nnote=abcdefghijklmnopqrstuvwxy\n \\s\n"}
+  }
+}

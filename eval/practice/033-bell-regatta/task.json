@@ -1,0 +1,49 @@
+{
+  "family": "bell-regatta",
+  "kind": "repair",
+  "size": "large",
+  "area": 6,
+  "needs": [],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "wake": {
+      "weight": 3,
+      "outcome": "Calculate every wake from the starting positions and the crews rowing this round."
+    },
+    "current": {
+      "weight": 2,
+      "outcome": "Apply a single current after the stroke and wake, respecting the lower limit."
+    },
+    "purse": {
+      "weight": 3,
+      "outcome": "Award each newly reached bell once, splitting its coins in marker order."
+    },
+    "hands": {
+      "weight": 2,
+      "outcome": "Spend and restore each crew's cards independently."
+    },
+    "trial": {
+      "weight": 2,
+      "outcome": "Report trial outcomes without changing any part of the race."
+    },
+    "errors": {
+      "weight": 1,
+      "outcome": "Reject illegal plays in priority order without changing the table."
+    },
+    "win": {
+      "weight": 2,
+      "outcome": "End on the first finish and rank crews by coins then final position."
+    }
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "chain": {
+        "weight": 3,
+        "outcome": "Award up to three consecutive squares of wake from distinct occupied starting squares."
+      }
+    },
+    "replaces": []
+  }
+}

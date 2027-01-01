@@ -1,0 +1,18 @@
+--- a/main.py
++++ b/main.py
+@@ -17,5 +17,5 @@
+                 continue
+             if size > seats:
+-                if passed[i] == PASS_LIMIT:
++                if passed[i] >= PASS_LIMIT:
+                     break
+                 skipped.append(i)
+@@ -25,6 +25,6 @@
+             seats -= size
+             for earlier in skipped:
+-                passed[earlier] += 1
+-            if not seats or any(passed[j] == PASS_LIMIT for j in skipped):
++                passed[earlier] += size
++            if not seats or any(passed[j] >= PASS_LIMIT for j in skipped):
+                 break
+     return result

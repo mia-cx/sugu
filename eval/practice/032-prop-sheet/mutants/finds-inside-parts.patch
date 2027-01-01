@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -20,7 +20,7 @@
+ 
+     def find(self, text):
+         """Return the props with this exact part, in the order of the sheet."""
+-        found = [entry.prop for entry in self.entries if entry.name is not None and text in entry.parts]
++        found = [entry.prop for entry in self.entries if entry.name is not None and any(text in part for part in entry.parts)]
+         return list(dict.fromkeys(found))
+ 
+     def set(self, prop, name, parts):

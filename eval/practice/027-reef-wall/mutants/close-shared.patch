@@ -1,0 +1,16 @@
+--- a/rack.py
++++ b/rack.py
+@@ -66,5 +66,5 @@
+     def acquire(self, camera):
+         if camera in self.feeds:
+-            self.feeds[camera].users += 1
++            self.feeds[camera].users = 1
+             return None
+         feed, error = self.connect(camera, self.routes[camera])
+@@ -75,4 +75,6 @@
+ 
+     def release(self, camera):
++        if camera not in self.feeds:
++            return
+         feed = self.feeds[camera]
+         feed.users -= 1

@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -9,7 +9,7 @@
+     parties = value["parties"]
+     result = [0 if 1 <= size <= MAX_PARTY else -1 for size in parties]
+-    passed = [0] * len(parties)
+ 
+     for trip, seats in enumerate(value["seats"], 1):
++        passed = [0] * len(parties)
+         skipped = []
+         for i, size in enumerate(parties):

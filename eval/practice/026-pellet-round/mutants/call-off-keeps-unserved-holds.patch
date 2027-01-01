@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -68,7 +68,7 @@
+         """End a round: collect the bills, free its holds and empty the tanker."""
+         tour = self.running.pop(name)
+         self.yard += tour.on_board
+-        for house, hold in zip(tour.houses, tour.holds):
++        for house, hold in list(zip(tour.houses, tour.holds))[:len(tour.drops)]:
+             self.held[house] -= hold
+         for house, cents in bills:
+             self.credit[house] -= cents

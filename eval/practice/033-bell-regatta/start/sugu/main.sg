@@ -1,0 +1,219 @@
+// Score a recorded race, including trial rounds that never took place.
+import course
+import std::input
+import std::json
+
+move struct Crew {
+    position: Int
+    coins: Int
+    spent: Array<Int>
+}
+
+move struct Round {
+    strokes: Array<Int>
+    landings: Array<Int>
+    awards: Array<course::Award>
+}
+
+move struct Race {
+    crews: Array<Crew>
+    course: course::Course
+    finish: Int
+    marker: Int
+    over: Bool
+}
+
+/// Spend a card, or take all of them back with a rest.
+fn play(crew: &mut Crew, stroke: Int, landing: Int) {
+    crew.position = landing
+    if stroke == 0 {
+        crew.spent = []
+    } else {
+        Array#push(&mut crew.spent, stroke)
+    }
+}
+
+fn hand(crew: &Crew) -> Array<Int> {
+    let cards: Array<Int> = []
+    for stroke in 1..5 {
+        if not Array#contains(&crew.spent, stroke) {
+            Array#push(&mut cards, stroke)
+        }
+    }
+    return move cards
+}
+
+/// Check the entire play before any crew spends a card.
+fn problem(race: &Race, strokes: &Array<Int>) -> Option<String> {
+    if race.over {
+        return Some("over")
+    }
+    if Array#len(&strokes) != Array#len(&race.crews) {
+        return Some("crew")
+    }
+    for stroke in &strokes {
+        if stroke < 0 or stroke > 4 {
+            return Some("card")
+        }
+    }
+    for seat in 0..Array#len(&strokes) {
+        if Array#contains(&race.crews[seat].spent, strokes[seat]) {
+            return Some("spent")
+        }
+    }
+    return None
+}
+
+/// Trials and scored rounds get exactly the same calculation.
+fn plan(race: &Race, strokes: &Array<Int>) -> Round {
+    let starts: Array<Int> = []
+    for crew in &race.crews {
+        Array#push(&mut starts, crew.position)
+    }
+    let landings = course#advance(&race.course, &starts, &strokes)
+    let awards = course#awards(&race.course, &landings, race.marker)
+    return Round(strokes: Array#copy(&strokes), landings: move landings, awards: move awards)
+}
+
+/// Only a successful row changes the table.
+fn commit(race: &mut Race, turn: &Round) {
+    for seat in 0..Array#len(&race.crews) {
+        play(&mut race.crews[seat], turn.strokes[seat], turn.landings[seat])
+        for award in &turn.awards {
+            race.crews[seat].coins += award.shares[seat]
+        }
+        if turn.landings[seat] >= race.finish {
+            race.over = true
+        }
+    }
+    course#removeBells(&mut race.course, Array#len(&turn.awards))
+    race.marker = (race.marker + 1) % Array#len(&race.crews)
+}
+
+/// Award joint wins when both coins and final position agree.
+fn winners(race: &Race) -> Array<Int> {
+    let seats: Array<Int> = []
+    if not race.over {
+        return move seats
+    }
+    for seat in 0..Array#len(&race.crews) {
+        if not beaten(&race.crews, seat) {
+            Array#push(&mut seats, seat + 1)
+        }
+    }
+    return move seats
+}
+
+fn beaten(crews: &Array<Crew>, seat: Int) -> Bool {
+    let coins = crews[seat].coins
+    for other in &crews {
+        if other.coins > coins {
+            return true
+        }
+        if other.coins == coins and other.position > crews[seat].position {
+            return true
+        }
+    }
+    return false
+}
+
+fn list(items: &Array<String>) -> String {
+    return "[\(String#join(&items, ","))]"
+}
+
+fn numbers(values: &Array<Int>) -> String {
+    let items: Array<String> = []
+    for value in &values {
+        Array#push(&mut items, String#fromInt(value))
+    }
+    return list(&items)
+}
+
+fn showRound(turn: &Round) -> String {
+    let bells: Array<String> = []
+    for award in &turn.awards {
+        Array#push(&mut bells, "[\(award.square),\(numbers(&award.shares))]")
+    }
+    return "{\"land\":\(numbers(&turn.landings)),\"bells\":\(list(&bells))}"
+}
+
+fn showRace(race: &Race, results: &Array<String>) -> String {
+    let crews: Array<String> = []
+    for crew in &race.crews {
+        Array#push(&mut crews, "[\(crew.position),\(crew.coins),\(numbers(&hand(&crew)))]")
+    }
+    return "{" +
+        String#join(
+            &[
+                "\"results\":\(list(&results))",
+                "\"crews\":\(list(&crews))",
+                "\"marker\":\(race.marker + 1)",
+                "\"winners\":\(numbers(&winners(&race)))",
+            ],
+            ",",
+        ) +
+        "}"
+}
+
+fn readNumbers(doc: &json::Document, value: json::Value) -> Option<Array<Int>> {
+    let values: Array<Int> = []
+    for item in &(try json#items(&doc, value)) {
+        Array#push(&mut values, try json#int(item))
+    }
+    return Some(move values)
+}
+
+fn readRace(doc: &json::Document) -> Option<Race> {
+    let crews: Array<Crew> = []
+    for seat in 0..try json#intField(&doc, doc.root, "crews") {
+        Array#push(&mut crews, Crew(position: 0, coins: 0, spent: []))
+    }
+    let currents: Map<Int, Int> = Map()
+    for current in &(try json#arrayField(&doc, doc.root, "currents")) {
+        let pair = try readNumbers(&doc, current)
+        currents[pair[0]] = pair[1]
+    }
+    let bells: Array<course::Bell> = []
+    let finish = 0
+    for bell in &(try json#arrayField(&doc, doc.root, "bells")) {
+        let pair = try readNumbers(&doc, bell)
+        Array#push(&mut bells, course::Bell(square: pair[0], purse: pair[1]))
+        finish = pair[0]
+    }
+    return Some(
+        Race(
+            crews: move crews,
+            course: course::Course(currents: move currents, bells: move bells),
+            finish: finish,
+            marker: 0,
+            over: false,
+        ),
+    )
+}
+
+/// Replay the event sheet and return the final state of the race as JSON.
+fn solve(doc: &json::Document) -> Option<String> {
+    let race = try readRace(&doc)
+    let results: Array<String> = []
+    for event in &(try json#arrayField(&doc, doc.root, "events")) {
+        let action = try json#string(try json#at(&doc, event, 0))
+        let strokes = try readNumbers(&doc, try json#at(&doc, event, 1))
+        if let Some(reason) = problem(&race, &strokes) {
+            Array#push(&mut results, json#quote(reason))
+            continue
+        }
+        let turn = plan(&race, &strokes)
+        if action == "row" {
+            commit(&mut race, &turn)
+        }
+        Array#push(&mut results, showRound(&turn))
+    }
+    return Some(showRace(&race, &results))
+}
+
+fn main() -> Result<Nothing, String> {
+    let line = try input#line() else Err("no input")
+    let doc = try json#parse(line) else e => Err("invalid JSON at byte \(e.at): \(e.reason)")
+    print(try solve(&doc) else Err("unexpected input"))
+    return Ok()
+}

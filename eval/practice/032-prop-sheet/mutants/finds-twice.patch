@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -21,7 +21,7 @@
+     def find(self, text):
+         """Return the props with this exact part, in the order of the sheet."""
+         found = [entry.prop for entry in self.entries if entry.name is not None and text in entry.parts]
+-        return list(dict.fromkeys(found))
++        return found
+ 
+     def set(self, prop, name, parts):
+         known = [position for position, entry in enumerate(self.entries) if entry.prop == prop]

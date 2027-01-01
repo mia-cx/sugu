@@ -1,0 +1,107 @@
+{
+  "example-lantern": {
+    "requirement": "folds",
+    "input": {"file": "# spring season\nprop 12\nname=Lantern\nparts=glass dome, broken;wick\\\n ; waxed;tin\n\nprop 7\nname=Ladder\n", "commands": [["show", 12, "parts"], ["find", "wick; waxed"]]},
+    "expected": {"answers": [["glass dome, broken", "wick; waxed", "tin"], [12]], "file": "# spring season\nprop 12\nname=Lantern\nparts=glass dome, broken;wick\\\n ; waxed;tin\n\nprop 7\nname=Ladder\n"}
+  },
+  "example-sceptre": {
+    "requirement": "writing",
+    "input": {"file": "prop 3\nname=Sceptre\n# ask Ida\n\nprop 4\n", "commands": [["add", 3, "note", "gold paint; comes off\nkeep it dry"], ["add", 5, "note", "lost"], ["set", 4, "name", ["Crown"]], ["show", 3, "note"]]},
+    "expected": {"answers": ["ok", "no prop", "ok", ["gold paint; comes off\nkeep it dry"]], "file": "prop 3\nname=Sceptre\nnote=gold paint\\; comes off\\nk\n eep it dry\n# ask Ida\n\nprop 4\nname=Crown\n"}
+  },
+  "torn-line-break": {
+    "requirement": "folds",
+    "input": {"file": "prop 1\nnote=first\\\n nsecond\\\n n\\\n n\nprop 2\nnote=plain\n fold\n", "commands": [["show", 1, "note"], ["show", 2, "note"], ["find", "first\nsecond\n\n"]]},
+    "expected": {"answers": [["first\nsecond\n\n"], ["plainfold"], [1]], "file": "prop 1\nnote=first\\\n nsecond\\\n n\\\n n\nprop 2\nnote=plain\n fold\n"}
+  },
+  "torn-backslashes": {
+    "requirement": "folds",
+    "input": {"file": "prop 8\npath=a\\\n \\b\\\\\n \\\\c\\\\\\\n ;d;e\\\\\n ;f\n", "commands": [["show", 8, "path"], ["find", "f"]]},
+    "expected": {"answers": [["a\\b\\\\c\\;d", "e\\", "f"], [8]], "file": "prop 8\npath=a\\\n \\b\\\\\n \\\\c\\\\\\\n ;d;e\\\\\n ;f\n"}
+  },
+  "whole-codes-at-the-fold": {
+    "requirement": "folds",
+    "input": {"file": "prop 8\npath=x\\\\\n ny\\\\\n ;z\\;\n ;\\n\n n\\\\\n \\\n \\\n", "commands": [["show", 8, "path"]]},
+    "expected": {"answers": [["x\\ny\\", "z;", "\nn\\\\"]], "file": "prop 8\npath=x\\\\\n ny\\\\\n ;z\\;\n ;\\n\n n\\\\\n \\\n \\\n"}
+  },
+  "one-letter-lines": {
+    "requirement": "folds",
+    "input": {"file": "prop 20\nnote=\n a\n \\\n ;\n ;\n \\\n \\\n  \n n\n \\\n n\n", "commands": [["show", 20, "note"], ["find", ""], ["find", "a;"]]},
+    "expected": {"answers": [["a;", "\\ n\n"], [], [20]], "file": "prop 20\nnote=\n a\n \\\n ;\n ;\n \\\n \\\n  \n n\n \\\n n\n"}
+  },
+  "ordinary-backslashes": {
+    "requirement": "codes",
+    "input": {"file": "prop 5\nsize=3\\4;\\\nnote=\\x\\\n y\\ \\;\\\n  end\\\n", "commands": [["show", 5, "size"], ["show", 5, "note"]]},
+    "expected": {"answers": [["3\\4", "\\"], ["\\x\\y\\ ;\\ end\\"]], "file": "prop 5\nsize=3\\4;\\\nnote=\\x\\\n y\\ \\;\\\n  end\\\n"}
+  },
+  "empty-parts": {
+    "requirement": "codes",
+    "input": {"file": "prop 6\na=\nb=;\nc=;x;;\nd=k=v;=\n", "commands": [["show", 6, "a"], ["show", 6, "b"], ["show", 6, "c"], ["show", 6, "d"], ["show", 6, "e"], ["show", 7, "a"], ["find", ""], ["find", "v"]]},
+    "expected": {"answers": [[""], ["", ""], ["", "x", "", ""], ["k=v", "="], [], [], [6], []], "file": "prop 6\na=\nb=;\nc=;x;;\nd=k=v;=\n"}
+  },
+  "spaces-stay": {
+    "requirement": "codes",
+    "input": {"file": "prop 1\nname=  two \n  more\n   \n .\n", "commands": [["show", 1, "name"], ["find", "  two   more   ."], ["find", "  two  more  ."]]},
+    "expected": {"answers": [["  two  more  ."], [], [1]], "file": "prop 1\nname=  two \n  more\n   \n .\n"}
+  },
+  "add-to-a-torn-field": {
+    "requirement": "writing",
+    "input": {"file": "prop 31\nparts=red;\\\n ;\\\n n;blue\n# end\n", "commands": [["add", 31, "parts", "\\n"], ["show", 31, "parts"]]},
+    "expected": {"answers": ["ok", ["red", ";\n", "blue", "\\n"]], "file": "prop 31\nparts=red;\\;\\n;blue;\\\\n\n# end\n"}
+  },
+  "same-parts-again": {
+    "requirement": "writing",
+    "input": {"file": "prop 2\nnote=a\\\n \\b\\\n ;\n c\n", "commands": [["set", 2, "note", ["a\\b;c"]], ["show", 2, "note"]]},
+    "expected": {"answers": ["ok", ["a\\b;c"]], "file": "prop 2\nnote=a\\\\b\\;c\n"}
+  },
+  "exactly-full": {
+    "requirement": "writing",
+    "input": {"file": "prop 1\nprop 2\nprop 3\n", "commands": [["set", 1, "note", ["abcdefghijklmnopqrstuvwxy"]], ["set", 2, "note", ["abcdefghijklmnopqrstuvwxyz"]], ["set", 3, "note", ["abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz12"]], ["add", 3, "note", ""]]},
+    "expected": {"answers": ["ok", "ok", "ok", "ok"], "file": "prop 1\nnote=abcdefghijklmnopqrstuvwxy\nprop 2\nnote=abcdefghijklmnopqrstuvwxy\n z\nprop 3\nnote=abcdefghijklmnopqrstuvwxy\n zabcdefghijklmnopqrstuvwxyz12\n ;\n"}
+  },
+  "code-across-our-fold": {
+    "requirement": "writing",
+    "input": {"file": "prop 1\n", "commands": [["set", 1, "note", ["abcdefghijklmnopqrstuvwx;y", "abcdefghijklmnopqrstuvw\\", "end"]], ["show", 1, "note"], ["add", 1, "note", "last\n"], ["show", 1, "note"]]},
+    "expected": {"answers": ["ok", ["abcdefghijklmnopqrstuvwx;y", "abcdefghijklmnopqrstuvw\\", "end"], "ok", ["abcdefghijklmnopqrstuvwx;y", "abcdefghijklmnopqrstuvw\\", "end", "last\n"]], "file": "prop 1\nnote=abcdefghijklmnopqrstuvwx\\\n ;y;abcdefghijklmnopqrstuvw\\\\;\n end;last\\n\n"}
+  },
+  "comments-between-fields": {
+    "requirement": "keeping",
+    "input": {"file": "\n#top=1;2\nprop 4\n# a\nname=Drum\n\nsize=big\n\n# b\n\nprop 2\n#c\n", "commands": [["set", 4, "note", ["loud"]], ["set", 2, "name", ["Flag"]], ["set", 4, "name", []], ["set", 4, "name", []], ["show", 4, "name"], ["find", "2"]]},
+    "expected": {"answers": ["ok", "ok", "ok", "ok", [], []], "file": "\n#top=1;2\nprop 4\n# a\n\nsize=big\nnote=loud\n\n# b\n\nprop 2\nname=Flag\n#c\n"}
+  },
+  "fold-of-theirs-stays": {
+    "requirement": "keeping",
+    "input": {"file": "prop 1\nname=Ve\n ry\n  short\nnote=this line is longer than thirty characters;and stays\nprop 2\nname=x\\\n ;\n", "commands": [["set", 1, "size", ["1"]], ["add", 2, "size", "2"], ["show", 1, "name"], ["find", "x;"]]},
+    "expected": {"answers": ["ok", "ok", ["Very short"], [2]], "file": "prop 1\nname=Ve\n ry\n  short\nnote=this line is longer than thirty characters;and stays\nsize=1\nprop 2\nname=x\\\n ;\nsize=2\n"}
+  },
+  "remove-a-folded-field": {
+    "requirement": "keeping",
+    "input": {"file": "prop 1\nname=a\\\n ;\\\n n\n b\nsize=2\n", "commands": [["set", 1, "name", []], ["show", 1, "name"], ["add", 1, "name", "new"], ["set", 9, "name", []]]},
+    "expected": {"answers": ["ok", [], "ok", "no prop"], "file": "prop 1\nsize=2\nname=new\n"}
+  },
+  "find-in-order": {
+    "requirement": "keeping",
+    "input": {"file": "prop 30\nkind=cup;cup\nnote=cup\nprop 4\nkind=Cup;cup \nprop 9\nnote=tea;cu\n p\nprop 1\nname=cup\\\n", "commands": [["find", "cup"], ["find", "cup\\"], ["find", "cu"], ["add", 4, "note", "cup"], ["find", "cup"]]},
+    "expected": {"answers": [[30, 9], [1], [], "ok", [30, 4, 9]], "file": "prop 30\nkind=cup;cup\nnote=cup\nprop 4\nkind=Cup;cup \nnote=cup\nprop 9\nnote=tea;cu\n p\nprop 1\nname=cup\\\n"}
+  },
+  "empty-sheet": {
+    "requirement": "keeping",
+    "input": {"file": "", "commands": [["show", 1, "name"], ["find", "x"], ["add", 1, "name", "x"]]},
+    "expected": {"answers": [[], [], "no prop"], "file": ""}
+  },
+  "prop-as-a-field": {
+    "requirement": "codes",
+    "input": {"file": "prop 1\nprop=prop 2\nn=\\n\n", "commands": [["show", 1, "prop"], ["show", 2, "prop"], ["add", 1, "n", "n"], ["show", 1, "n"]]},
+    "expected": {"answers": [["prop 2"], [], "ok", ["\n", "n"]], "file": "prop 1\nprop=prop 2\nn=\\n;n\n"}
+  },
+  "carried-hash": {
+    "requirement": "folds",
+    "input": {"file": "prop 1\nname=x\n #y\n z\n", "commands": [["show", 1, "name"], ["add", 1, "name", "b"]]},
+    "expected": {"answers": [["x#yz"], "ok"], "file": "prop 1\nname=x#yz;b\n"}
+  },
+  "set-blank": {
+    "requirement": "writing",
+    "input": {"file": "prop 1\nname=x\n", "commands": [["set", 1, "name", [""]], ["show", 1, "name"], ["find", ""]]},
+    "expected": {"answers": ["ok", [""], [1]], "file": "prop 1\nname=\n"}
+  }
+}

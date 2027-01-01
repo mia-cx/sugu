@@ -1,0 +1,13 @@
+--- a/main.py
++++ b/main.py
+@@ -54,6 +54,10 @@
+             return "tanker"
+         tour.drops.append(kg)
+         tour.on_board -= kg
++        if len(tour.drops) == len(tour.houses):
++            for house, hold in zip(tour.houses, tour.holds):
++                self.held[house] -= hold
++            tour.holds = []
+         return tour.on_board
+ 
+     def finish(self, name, tour):
