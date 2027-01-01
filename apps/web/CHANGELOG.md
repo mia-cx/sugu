@@ -1,5 +1,11 @@
 # @sugu/web
 
+## 0.4.8
+
+### Patch Changes
+
+- 519548a: Use `Array#insert(&mut xs, i, value)` to put an item at any position from zero through the length of the array.
+
 ## 0.4.7
 
 ### Patch Changes
