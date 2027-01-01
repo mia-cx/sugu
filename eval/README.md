@@ -83,6 +83,22 @@ For the paid run, set `LIMIT` to Haiku's count in `results/ledger.json` plus 3,0
 and journal beside the results. Use `python3 compare.py --resume FILE` after an interruption
 and `python3 compare.py --report FILE` on the latest file for the decision.
 
+For the [early draft experiment](../docs/eval-plan.md#does-an-early-working-draft-save-work),
+also install `sugu/sugu-d4dd7f3` built with `cargo build --release --locked` on Linux
+amd64 with Rust 1.97.0. From `eval/` these checks need no model calls.
+
+```sh
+python3 -m unittest test_compare
+python3 calibrate_draft.py
+python3 compare.py --early-draft --show --tasks 003-spine-break
+python3 compare.py --early-draft --self-test
+```
+
+Set `LIMIT` to Haiku's existing request count plus 6,000. Run
+`python3 compare.py --early-draft --max-dollars 6 --max-requests "$LIMIT"`.
+Keep the setup and journal with the results and use the same resume and report
+commands as above.
+
 For [round four](../docs/eval-plan.md#round-four), put the compiler in `sugu/sugu-560dec1`
 under the tools folder, with matching reference files in `docs`. Run these checks offline.
 

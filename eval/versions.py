@@ -21,10 +21,10 @@ def families(practice):
     return ",".join(names)
 
 
-def prepare(folder):
+def prepare(folder, builds=(OLD, NEW)):
     """Give each sandbox only its own compiler, matching references and the same check/run scripts."""
     roots = {}
-    for version in (OLD, NEW):
+    for version in builds:
         root = roots[version] = folder / version
         (root / "sugu").mkdir(parents=True)
         (root / "docs").mkdir()
@@ -40,11 +40,11 @@ def prepare(folder):
     return roots
 
 
-def order(names, trial, seed):
+def order(names, trial, seed, arms=(OLD, NEW)):
     """Alternate within each family, balancing who goes first within and across trials."""
     shuffled = sorted(names)
     random.Random(seed).shuffle(shuffled)
-    return {name: (OLD, NEW) if (index + trial) % 2 else (NEW, OLD) for index, name in enumerate(shuffled)}
+    return {name: arms if (index + trial) % 2 else arms[::-1] for index, name in enumerate(shuffled)}
 
 
 def totals(runs):
@@ -74,20 +74,28 @@ def decision(old, new):
     return "undecided"
 
 
-def report(records, options, charged, seed):
-    """Only the planned 27 pairs can decide. Keep each family's repeats together."""
+def check_pairs(records, options, charged, seed, arms, trials):
+    """Refuse a decision if a pair is missing, interrupted or out of order."""
     names = options["tasks"].split(",")
-    expected = {(name, t) for name in names for t in range(1, TRIALS + 1)}
+    expected = {(name, t) for name in names for t in range(1, trials + 1)}
     print(f"Charged up to ${charged:.4f}, including probes and interrupted pairs.")
     if len(records) != len(expected) or {(r["task"], r["trial"]) for r in records} != expected:
         return print("No decision. Missing or duplicate pairs.")
     for record in records:
         attempts = record["attempts"]
-        if (tuple(attempts) != order(names, record["trial"], seed)[record["task"]]
+        if (tuple(attempts) != order(names, record["trial"], seed, arms)[record["task"]]
                 or record["harness"] != options["harness"] or record["effort"] != "medium"
                 or any(s["lost"] or s["end"].startswith("stopped") or not s["requests"]
                        or any(q["model"] != MODEL for q in s["requests"]) for s in attempts.values())):
             return print("No decision. Interrupted pair or unexpected setup.")
+    return names
+
+
+def report(records, options, charged, seed):
+    """Only the planned 27 pairs can decide. Keep each family's repeats together."""
+    names = check_pairs(records, options, charged, seed, (OLD, NEW), TRIALS)
+    if not names:
+        return
     print("Family  Version  Complete  Spend  Per complete  Before edit  No edit  First draft passed")
     for name in [*names, None]:
         for version in (OLD, NEW):
