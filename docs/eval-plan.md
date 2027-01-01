@@ -4,6 +4,7 @@ The [run of all 24 public tasks](research/build-pilot.md#round-four) for
 [#45](https://github.com/mia-cx/sugu/issues/45) is done. By [the rules](#deciding-whether-to-run-72-families)
 fixed before it, we need more public tasks first, and the blind comparison waits.
 The [early draft experiment](research/early-draft.md) was undecided. The guide stays as it is.
+[Round five](#round-five) compares all four languages on 33 public tasks.
 
 Mia decided on 2026-12-31 that Haiku and other small models run without asking her. Larger
 ones, such as Terra, Sonnet, Opus and Sol, may follow once we trust both the method and the
@@ -284,6 +285,71 @@ With no saving, the 95% spend interval missed 1 in 4.6% of simulations on the fi
 each attempt's completion status with 4% probability. Two passes then gave better
 in 66.6%. This illustrates the rule. We have only one observed pair on each of the
 first 24 tasks, and future attempts could vary more.
+
+## Round five
+
+What does a complete program cost today, and where should we look next? Run
+**all 33 public families twice** in Sugu, Rust, TypeScript and Python. Show the
+original 24 and the added nine separately as well as together. We studied these
+tasks while changing Sugu. A difference from round four can't tell us what
+effect the seven changes had.
+
+Use Haiku 5.5 at medium effort, the [usual limits](#how-agents-work) and the
+ordinary prompts, with Sugu's guide as shipped. Use Sugu `519548a`, built with
+`cargo build --release --locked` on Linux amd64 with Rust 1.97.0. The compiler's
+SHA-256 is `89294d863c2bc85d35449689ae604b4af9fb151b103c8892f122b395909e6d81`.
+Take both reference files from the same commit.
+
+Keep the Sugu starters written for the older compiler. They repeat `&` and often
+read JSON rows by position. We chose some new features after reading that code.
+Older examples might help an agent or give it more to change. Check that each of
+the 22 starters in each language fails exactly the cases its contract lists.
+
+Shuffle tasks in each pass and languages within each block with seed 45. Give
+every first attempt a fresh agent for the later change, even if the first agent
+left nothing. The 66 blocks make 528 sessions. Allow 22,000 requests above Haiku's
+existing count and **$15** at list price including the probe, interrupted blocks
+and outstanding reservations. Use round four's [interruption rules](#budget-and-interruptions).
+Publish whatever happens. A missing, duplicate or interrupted attempt, a changed
+setup or an undefined price gives no decision.
+
+### Where the money goes
+
+The main measure is still Sugu's price per complete first attempt divided by
+Rust's. Include failures. Use [round four's two estimates](#deciding-whether-to-run-72-families),
+giving each kind and size combination equal weight first, then pooling families.
+For each 95% practice interval, resample whole families 10,000 times with seed
+45, keeping both passes and all languages together.
+
+Split first-attempt spending into four parts. Put **all spending on failed
+attempts** in the first part. Split successful attempts into replies **before
+the first edit**, **the editing reply itself** and **all later replies**. An
+edit is a change to the language's source files observed after a shell command.
+Ignore commands that only add exact copies of existing source. Count the entire reply
+that first edits, even when it runs several commands. If nothing changes beyond
+copies, count every reply as before editing.
+
+For each language divide each part by the same number of complete programs,
+weighting costs and completions alike. Subtract Rust's cents per completion
+from Sugu's in each part. The four differences add up to the price gap. This
+counts the cost of lower completion at what the failed attempts spent.
+Separately, show output tokens before, during and after the first edit across
+**all** attempts and count attempts without an edit.
+
+### What to work on next
+
+Use the full 33 families. Both practice intervals must give the same answer,
+and it must hold after leaving out any one family and repeating both estimates.
+
+| Both 95% intervals | Next step |
+| --- | --- |
+| Wholly above 1.15 | Inspect matched examples from the part with the largest extra cost in Sugu under equal cell weights. Keep ties together. |
+| Wholly below 1/1.15, or both wholly inside [1/1.15, 1.15] | Stop working on first-attempt cost on these tasks. Study later changes and the working cases they break. |
+| Anything else, including a change when one family is left out | Unresolved. Get fresh public families before trying another pass or prompt. |
+
+Report [round four's forecast](#deciding-whether-to-run-72-families) separately.
+It says whether 72 families look precise enough. Opening the blind set remains
+a separate decision.
 
 ## Round four
 

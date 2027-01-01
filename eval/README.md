@@ -99,6 +99,25 @@ Set `LIMIT` to Haiku's existing request count plus 6,000. Run
 Keep the setup and journal with the results and use the same resume and report
 commands as above.
 
+For [round five](../docs/eval-plan.md#round-five), install `sugu/sugu-519548a`
+from commit `519548a` with `cargo build --release --locked` on Linux amd64 with
+Rust 1.97.0. The harness checks the compiler's checksum and guide and gets its
+reference files from Git. From `eval/` these checks make no model calls.
+
+```sh
+python3 -m unittest test_compare
+python3 forecast.py --self-test
+python3 compare.py --round-five --show --tasks 003-spine-break
+python3 compare.py --round-five --self-test
+```
+
+Set `LIMIT` to Haiku's request count in `results/ledger.json` plus 22,000.
+Run `python3 compare.py --round-five --max-dollars 15 --max-requests "$LIMIT"`.
+It checks all 88 starters before the first request. Keep the setup and request
+journal beside each file. After an interruption use `python3 compare.py --resume FILE`.
+Give only the newest file to `python3 compare.py --report FILE` for the detailed
+scores and `python3 round_five.py FILE` for the price comparison and forecast.
+
 For [round four](../docs/eval-plan.md#round-four), put the compiler in `sugu/sugu-560dec1`
 under the tools folder, with matching reference files in `docs`. Run these checks offline.
 
