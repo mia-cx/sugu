@@ -11,10 +11,90 @@ from unittest.mock import patch
 
 import compare
 import early_draft
+import round_five
 import versions
 
 
 class Comparison(unittest.TestCase):
+    def test_round_five_uses_the_same_pinned_tools_for_all_languages_and_both_stages(self):
+        def answer(path, body, **kwargs):
+            if path == "messages/count_tokens":
+                return {"input_tokens": 10}
+            prompt = body["system"][0]["text"]
+            main = next(name for name in compare.MAIN.values() if f"`{name}`" in prompt)
+            command = f"ls /opt/sugu >> {main}"
+            return {"model": body["model"], "usage": {"input_tokens": 10, "output_tokens": 4},
+                    "stop_reason": "tool_use", "content": [
+                        {"type": "tool_use", "name": "bash", "id": "1", "input": {"command": command}},
+                        {"type": "tool_use", "name": "submit", "id": "2", "input": {}}]}
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(compare, "RESULTS", Path(folder)), \
+                patch.object(compare.common, "api", answer), patch.object(compare.common, "spend"), \
+                patch.object(early_draft, "families", return_value=["002-seed-tags"]), \
+                patch.object(sys, "argv", ["compare.py", "--round-five"]), contextlib.redirect_stdout(io.StringIO()):
+            compare.main()
+            records = list(compare.lines(next(Path(folder).glob("*5-5.jsonl"))))
+            self.assertCountEqual([(r["lang"], r["trial"]) for r in records], [(l, t) for l in compare.LANGS for t in (1, 2)])
+            for record in records:
+                main = compare.MAIN[record["lang"]]
+                self.assertEqual(record["build"]["files"][main], "sugu-519548a\n")
+                self.assertEqual(record["change"]["files"][main], "sugu-519548a\nsugu-519548a\n")
+                self.assertFalse(record["change"]["commands"][0]["copy_only"])
+
+    def test_round_five_counts_each_charge_once_and_keeps_failures_separate(self):
+        def record(task, costs, complete=True, commands=()):
+            return {"task": task, "build": {"result": {"complete": complete}, "commands": commands,
+                    "requests": [{"output": cents, "cost": cents / 100} for cents in costs]}}
+
+        copy = {"reply": 1, "source_changed": True, "copy_only": True}
+        edit = {"reply": 2, "source_changed": True, "copy_only": False}
+        changed = record("002-seed-tags", [2, 4, 6], commands=[copy, edit])
+        failed = record("019-bell-strips", [8], False, [copy])
+        untouched = record("001-pickup-slate", [5])
+        rows = [changed, failed, untouched]
+        for actual, expected in zip(round_five.contributions(rows, pooled=True), [4, 3.5, 2, 3], strict=True):
+            self.assertAlmostEqual(actual, expected)
+        # 001 is alone in its cell and gets twice the weight of each other task.
+        for actual, expected in zip(round_five.contributions(rows), [8 / 3, 4, 4 / 3, 2], strict=True):
+            self.assertAlmostEqual(actual, expected)
+        self.assertTrue(round_five.split(failed["build"])[1])
+
+    def test_round_five_needs_agreement_even_after_omitting_a_family(self):
+        above, below, within = (1.16, 1.5), (0.7, 0.86), (1 / 1.15, 1.15)
+        for balanced, pooled, omitted, expected in [
+            (above, above, above, "above"), (below, below, below, "below"), (within, within, within, "within"),
+            (above, within, above, "unresolved"), (above, above, (1.15, 1.5), "unresolved"),
+            (below, below, None, "unresolved"),
+        ]:
+            study = {"interval": balanced, "pooled": {"interval": pooled},
+                     "without": {"one": {"interval": balanced, "pooled": {"interval": omitted}}}}
+            self.assertEqual(round_five.outcome(study), expected)
+
+    def test_round_five_reports_a_price_gap_only_for_the_full_plan(self):
+        names = early_draft.families()
+        options = dict(model=versions.MODEL, effort="medium", version="519548a", harness="test", langs=list(compare.LANGS))
+        setup = {"sugu": {"519548a": compare.ROUND_FIVE_SHA256},
+                 "options": options | dict(round_five=True, versions=False, early_draft=False, paired=False,
+                                           tasks=",".join(names), trials=2, max_dollars=15)}
+
+        def session(cost):
+            return {"requests": [{"model": versions.MODEL, "cost": cost, "output": 10}], "lost": [], "end": "submitted",
+                    "commands": [{"reply": 1, "source_changed": True, "copy_only": False}],
+                    "result": {"complete": True, "broke": [], "passed_before": 1}}
+
+        records = [options | dict(task=t, trial=i, lang=lang, build=session(0.02 if lang == "sugu" else 0.01),
+                                  change=session(0.01)) for t in names for i in (1, 2) for lang in compare.LANGS]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "run.jsonl"
+            path.with_suffix(".setup.json").write_text(json.dumps(setup))
+            path.with_suffix(".requests.jsonl").write_text('{"settled":0,"cost":5.95}\n')
+            for rows, expected in [(records, "Inspect matched examples for editing reply"),
+                                   (records[:-1], "No decision"), (records + records[:1], "No decision")]:
+                path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    round_five.report(path, draws=20)
+                self.assertIn(expected, output.getvalue())
+
     def test_early_draft_charges_failures_and_keeps_repeats_together(self):
         def result(ratios, missed=()):
             pairs = [((1, True), (ratio, i not in missed)) for i, ratio in enumerate(ratios)]

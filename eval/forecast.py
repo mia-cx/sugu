@@ -15,6 +15,7 @@ import random
 import statistics
 import sys
 import tempfile
+from functools import cache
 from pathlib import Path
 
 import compare
@@ -29,6 +30,7 @@ SAVING = 0.15
 LONG_REPLY = 10_000
 
 
+@cache
 def cell(name):
     task = compare.rules.read_json(compare.PRACTICE / name / "task.json")
     return task["kind"], task["size"]
@@ -42,18 +44,21 @@ def cost(session):
 
 
 def load(paths):
+    return collect((r for path in paths for r in compare.lines(Path(path))), compare.TASKS, compare.VERSION)
+
+
+def collect(records, tasks, version):
     """{family: [{language: (cost of the first attempt, whether it is complete, cost of both)}]},
     and what is missing or wrong compared with the plan: every task twice, in every language."""
     runs, wrong, pairs = {}, [], {}
-    for path in paths:
-        for record in compare.lines(Path(path)):
-            runs.setdefault((record["task"], record["trial"], record["lang"]), []).append(record)
+    for record in records:
+        runs.setdefault((record["task"], record["trial"], record["lang"]), []).append(record)
     alike = {tuple(r[k] for k in ("model", "effort", "version", "harness")) for found in runs.values() for r in found}
     if len(alike) > 1:
         wrong.append(f"{len(alike)} different setups")
-    elif alike and next(iter(alike))[:3] != ("claude-haiku-5-5", "medium", compare.VERSION):
+    elif alike and next(iter(alike))[:3] != ("claude-haiku-5-5", "medium", version):
         wrong.append("model, effort or compiler differs from the plan")
-    planned = {(task, trial, lang) for task in compare.TASKS for trial in range(1, REPEATS + 1) for lang in LANGS}
+    planned = {(task, trial, lang) for task in tasks for trial in range(1, REPEATS + 1) for lang in LANGS}
     families = {}
     for task, trial, lang in sorted(planned | set(runs)):
         found, name = runs.get((task, trial, lang), []), f"{task} #{trial} {lang}"
@@ -63,7 +68,7 @@ def load(paths):
             wrong.append(f"{name} is there {len(found)} times")
         elif any(s["lost"] for s in compare.stages(found[0])):
             wrong.append(f"{name} has a request whose cost is unknown")
-        elif not compare.whole(found[0]):
+        elif "attempts" in found[0] or not compare.whole(found[0]):
             wrong.append(f"{name} was cut short")
         elif any(q["model"] != found[0]["model"] for s in compare.stages(found[0]) for q in s["requests"]):
             wrong.append(f"{name} got a different model")
@@ -108,7 +113,7 @@ def ratio(blocks):
         if not done:
             return None
         price[lang] = sum(b[lang][0] for b in blocks) / done
-    return price["sugu"] / price["rust"]
+    return price["sugu"] / price["rust"] if price["rust"] else None
 
 
 def middle(values):
@@ -128,7 +133,7 @@ def judge(families, draws=DRAWS, pooled=False):
     rng = random.Random(compare.SEED)
     groups = {}
     for name in sorted(families):
-        groups.setdefault(None if pooled else CELLS[name], []).append(families[name])
+        groups.setdefault(None if pooled else cell(name), []).append(families[name])
     cells = list(groups.values())
     # Give a cell of two families the same total weight as a cell of three.
     weight = math.lcm(*(len(c) for c in cells))
@@ -171,15 +176,17 @@ def both(families, draws):
     return grouped, numbers
 
 
-def decide(families, wrong=(), draws=DRAWS):
+def decide(families, wrong=(), draws=DRAWS, *, leave_out=False):
     """The decision, which needs the whole plan and must not depend on one family alone."""
     if wrong:
         return "more: " + "; ".join(wrong), None
     decision, numbers = both(families, draws)
-    if decision in ("run", "stop"):
-        other = {name: both({n: b for n, b in families.items() if n != name}, draws)[0] for name in families}
-        changed = [f"{name} ({what})" for name, what in other.items() if what != decision]
-        if changed:
+    if leave_out or decision in ("run", "stop"):
+        other = {name: both({n: b for n, b in families.items() if n != name}, draws) for name in families}
+        if leave_out:
+            numbers["without"] = {name: n for name, (_, n) in other.items()}
+        changed = [f"{name} ({what})" for name, (what, _) in other.items() if what != decision]
+        if changed and decision in ("run", "stop"):
             return f"more: `{decision}` depends on " + ", ".join(changed), numbers
     return decision, numbers
 
@@ -247,20 +254,23 @@ def self_test():
     print("ok")
 
 
+def show(decision, n, label="Decision"):
+    if n:
+        span = lambda pair: f"{pair[0]:.5f} to {pair[1]:.5f}" if pair else "undefined"
+        held = len(LANGS) * compare.dearest_request("claude-haiku-5-5", compare.LONGEST_PROMPT, compare.OUTPUT_TOKENS)
+        for method, study in (("Within cells", n), ("Pooled", n["pooled"])):
+            print(f"{method}, complete first attempts: " + ", ".join(f"{lang} {part:.1%}" for lang, part in study["complete"].items()))
+            print(f"Sugu's cost per complete result divided by Rust's: {study['ratio'] and round(study['ratio'], 3)}, middle 95%: {span(study['interval'])}")
+            print(f"With {FAMILIES} families: {span(study['forecast'])}")
+        print(f"Balanced run at list price: ${n['mean']:.2f} on average, ${n['p95']:.2f} or less in 95% of the runs. On top, one block of requests can set aside ${held:.2f} at the very most")
+    print(f"{label}: {decision}")
+
+
 def main():
     if sys.argv[1:] == ["--self-test"]:
         return self_test()
     families, wrong, pairs = load(sys.argv[1:])
-    decision, n = decide(families, wrong)
-    if n:
-        span = lambda pair: f"{pair[0]:.2f} to {pair[1]:.2f}" if pair else "undefined"
-        held = len(LANGS) * compare.dearest_request("claude-haiku-5-5", compare.LONGEST_PROMPT, compare.OUTPUT_TOKENS)
-        for label, study in (("Within cells", n), ("Pooled", n["pooled"])):
-            print(f"{label}, complete first attempts: " + ", ".join(f"{lang} {part:.1%}" for lang, part in study["complete"].items()))
-            print(f"Sugu's cost per complete result divided by Rust's: {study['ratio'] and round(study['ratio'], 3)}, middle 95%: {span(study['interval'])}")
-            print(f"With {FAMILIES} families: {span(study['forecast'])}")
-        print(f"Balanced run at list price: ${n['mean']:.2f} on average, ${n['p95']:.2f} or less in 95% of the runs. On top, one block of requests can set aside ${held:.2f} at the very most")
-    print(f"Decision: {decision}")
+    show(*decide(families, wrong))
     if not wrong:
         outcome, arms = experiment(pairs)
         for arm, result in arms.items():
