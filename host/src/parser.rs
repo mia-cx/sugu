@@ -672,6 +672,12 @@ impl Parser {
                 _ => return Err(self.unexpected("a case name")),
             };
             self.bump();
+            if matches!(self.peek(), Tok::Hash | Tok::ColonColon) {
+                return Err(self.error(
+                    Code::UnexpectedToken,
+                    "in a match arm, omit the module and type before the case name",
+                ));
+            }
             let binding = if self.eat(&Tok::LParen) {
                 Some(self.payload()?)
             } else {
@@ -1230,6 +1236,7 @@ impl Parser {
         let (first, first_span) = self.ident("a function name")?;
         if matches!(self.peek(), Tok::Hash | Tok::ColonColon)
             && *self.peek_at(2) == Tok::ColonColon
+            && !matches!(self.peek_at(4), Tok::Hash | Tok::ColonColon)
             && let (Tok::Ident(ty), Tok::Ident(case)) = (self.peek_at(1), self.peek_at(3))
             && self.imported(&first)
         {
@@ -1666,6 +1673,10 @@ fn helper() {
                 "2:6: error: this alpha reaches other modules only through an import; write `import a::b` at the top of the file, then `b#name(...)`",
             ),
             (
+                "import std::json\nfn f() { json::a::b#go() }",
+                "2:14: error: this alpha reaches other modules only through an import; write `import a::b` at the top of the file, then `b#name(...)`",
+            ),
+            (
                 "import std::json\nfn child(doc: &json#Document) {}",
                 "2:20: error: for an imported type, write `json::Document`",
             ),
@@ -1676,6 +1687,10 @@ fn helper() {
             (
                 "import std::json\nfn f() { return json#Value::Null }",
                 "2:21: error: for an enum case, write `json::Value#Null`",
+            ),
+            (
+                "import std::json\nfn f() { match x { json::Value::Null => return } }",
+                "2:24: error: in a match arm, omit the module and type before the case name",
             ),
             (
                 "fn f() {\n    a#b\n}\n",
