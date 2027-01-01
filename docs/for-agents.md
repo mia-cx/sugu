@@ -54,7 +54,7 @@ test "round down" {
   Repeat `&mut` at every call that can change the value.
   Borrows can't be stored or returned. A mutable borrow is exclusive.
 - Array indices start at zero. `xs[i]` panics outside `0..Array#len(&xs)`.
-  `Array#append(&mut xs, &more)` copies items. `Array#remove(&mut xs, i)` returns the item. `Array#copy(&xs)` needs copyable items.
+  `Array#insert(&mut xs, i, x)` accepts 0 through len. `Array#remove(&mut xs, i)` returns the item. `Array#append(&mut xs, &more)` and `Array#copy(&xs)` need copyable items.
   `for x in &xs` reads, `for x in &mut xs` lets you change each item. Never resize while iterating.
 - `Array#sum(&xs)` returns a number. `Array#min(&xs)` and `Array#max(&xs)` return
   `Option<T>`, `Array#find(&xs, x)` an `Option<Int>` index. `Array#sort(&mut xs)`
