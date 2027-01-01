@@ -58,7 +58,8 @@ know how much they write there.
 | `015-tote-origin`, from nothing | 1 | Handed in. A calculation went past 32 bits in one of 17 cases |
 | `030-hall-floor`, a change | 1 | Out of tokens with a program that gets one case wrong |
 
-**Eight of the ten never edited a file.** They account for about 85% of what failures cost Sugu more than Rust.
+**Eight of the ten never edited a source file.** They account for about 85% of what failures cost Sugu more
+than Rust.
 Other languages have this too. Rust lost one attempt that way, on `016`, and Python four, on `008`, `016`
 and `020`. Rust completed eight of Sugu's ten in the same pass.
 
@@ -73,11 +74,12 @@ explain most of the gap.
 - **Checking one file of a program was refused.** In 5 of the 132 Sugu sessions an agent tried that, and in 8 of 132
   in the [early draft experiment](early-draft.md). [#368](https://github.com/mia-cx/sugu/pull/368)
   makes it work.
-- **Longer code alone doesn't explain the gap.** Complete Sugu programs are 1.36 times as long as the Rust
-  ones, but without the tests inside them only 1.20 times. Counting only what agents added to the starting
-  files, without tests, it's between 0.92 and 1.17 times, depending on how the tasks are averaged. In eight
-  tasks that start from nothing, both Sugu attempts were complete. In only two of those did the longer
-  program also take more tokens to write. So we leave the syntax alone.
+- **Longer code alone doesn't explain the gap.** In 56 first attempts both Sugu and Rust passed. There
+  the finished Sugu source is 1.36 times as long, or 1.20 times without the tests inside it. Counting only what
+  agents added to the starting files, without tests, it's between 0.92 and 1.17 times, depending on how the
+  tasks are averaged. We counted tokens with `o200k_base`, which isn't Haiku's own count. In eight tasks that
+  start from nothing, both Sugu attempts were complete. In only two of those did the longer program also
+  take more output to write. So we leave the syntax alone.
 
 ## What comes next
 
