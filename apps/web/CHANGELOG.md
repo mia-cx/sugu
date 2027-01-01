@@ -1,5 +1,11 @@
 # @sugu/web
 
+## 0.4.9
+
+### Patch Changes
+
+- 1460976: The editor shows how to write an imported type or enum case when you mix up `#` and `::`. In a match arm, it reminds you to leave out the module and type.
+
 ## 0.4.8
 
 ### Patch Changes
