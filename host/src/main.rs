@@ -156,14 +156,15 @@ fn execute(args: &[OsString]) -> ExitCode {
             return ExitCode::from(USAGE_ERROR);
         }
     };
-    if let Cli::Check { source, .. }
-    | Cli::Run { source, .. }
-    | Cli::Test { source, .. }
-    | Cli::Build { source, .. }
-    | Cli::EmitC(source)
-    | Cli::EmitJs(source, _) = &mut cli
-    {
-        *source = package::entry(std::mem::take(source));
+    match &mut cli {
+        Cli::Check { source, .. } | Cli::Test { source, .. } => {
+            *source = package::owner(std::mem::take(source));
+        }
+        Cli::Run { source, .. }
+        | Cli::Build { source, .. }
+        | Cli::EmitC(source)
+        | Cli::EmitJs(source, _) => *source = package::entry(std::mem::take(source)),
+        _ => {}
     }
     match cli {
         Cli::Help => write_stdout(format!("{USAGE}\n").as_bytes()),

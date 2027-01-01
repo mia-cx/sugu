@@ -198,11 +198,62 @@ fn main_on_its_own_ignores_its_neighbours() {
 }
 
 #[test]
-fn checking_one_module_points_to_the_folder_to_check() {
-    let dir = Package::new("check-folder");
+fn checking_or_testing_a_module_covers_its_program() {
+    let dir = Package::new("check-module");
+    dir.write("main.sg", "import net::lib\nfn main() { lib#go(1) }\n");
+    dir.write(
+        "net/lib.sg",
+        "export fn go(n: Int) -> Int { return n }\ntest \"go\" { expect(go(2), 2) }\n",
+    );
+    dir.write("script.sg", "fn main() { print(1) }\n");
+    let lib = dir.0.join("net/lib.sg");
+    assert!(sugu("check", &lib).status.success());
+    assert_eq!(sugu("test", &lib).stdout, b"1 passed, 0 failed\n");
+
+    // A mistake in the caller counts, and messages keep the spelling of the path.
+    dir.write("main.sg", "import net::lib\nfn main() { lib#go(true) }\n");
+    let inside = |folder: &str, file: &str| {
+        let result = Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .args(["check", file])
+            .current_dir(dir.0.join(folder))
+            .output()
+            .unwrap();
+        String::from_utf8(result.stderr).unwrap()
+    };
+    let message = inside("", "net/lib.sg");
+    assert!(message.starts_with("./main.sg:2:20: error:"), "{message}");
+    // The program starts above this folder.
+    let main = dir.0.canonicalize().unwrap().join("main.sg");
+    let message = inside("net", "lib.sg");
+    assert!(
+        message.starts_with(&format!("{}:2:20: error:", main.display())),
+        "{message}"
+    );
+    // Through a link, the folder above may not be that of the program.
+    #[cfg(unix)]
+    {
+        std::fs::create_dir(dir.0.join("links")).unwrap();
+        std::os::unix::fs::symlink(dir.0.join("net"), dir.0.join("links/net")).unwrap();
+        let message = inside("", "links/net/lib.sg");
+        assert!(
+            message.starts_with(&format!("{}:2:20: error:", main.display())),
+            "{message}"
+        );
+    }
+    // A file that works alone stays alone.
+    assert!(sugu("check", &dir.0.join("script.sg")).status.success());
+
+    // In a folder with its own main.sg, that is the program.
+    dir.write("net/main.sg", "import lib\nfn main() { lib#go(1) }\n");
+    assert!(sugu("check", &lib).status.success());
+}
+
+#[test]
+fn running_one_module_points_to_the_folder_to_run() {
+    let dir = Package::new("run-module");
     dir.write("main.sg", "import lib\nfn main() { lib#go() }");
     dir.write("lib.sg", "export fn go() {}");
-    let result = sugu("check", &dir.0.join("lib.sg"));
+    let result = sugu("run", &dir.0.join("lib.sg"));
     let message = String::from_utf8(result.stderr).unwrap();
     assert_eq!(result.status.code(), Some(1));
     let folder = dir.0.canonicalize().unwrap();
