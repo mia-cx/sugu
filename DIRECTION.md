@@ -154,11 +154,12 @@ searched, and scripts can list a folder, take paths apart and read JSON. HTTP be
 package. What comes next is decided by [real scripts](docs/research/real-scripts.md) and
 [agents' programs](https://github.com/mia-cx/sugu/issues/307) that had to work around a gap,
 not by what other languages have.
-In the [practice comparison](docs/research/build-pilot.md#round-four) of all 24 public tasks, a
-complete program cost a small model 1.6 times as much in Sugu as in Rust. Most of the
-extra spending came before the first edit. Removing [what gets in the way](docs/research/build-pilot.md#what-gets-in-the-way)
-comes before a blind run or larger models. The first three changes of that kind were
-[tested on nine new tasks](docs/research/version-run.md), and whether they save anything is undecided.
+In the [latest comparison](docs/research/round-five.md) on 33 public tasks, a complete program
+cost a small model about 1.7 times as much in Sugu as in Rust. Most of the difference is
+spent before the first edit, or on attempts that never get that far. Finding out why comes
+before a blind run or larger models. The syntax stays as it is, because longer code alone
+doesn't explain the gap. [Asking for an early draft](docs/research/early-draft.md) didn't clearly
+help, so the guide doesn't.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.
 
