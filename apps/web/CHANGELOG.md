@@ -1,5 +1,11 @@
 # @sugu/web
 
+## 0.4.7
+
+### Patch Changes
+
+- e894513: The guide for agents says that a subfolder with its own `main.sg` is another program. An old copy of a program no longer breaks the check of the new one.
+
 ## 0.4.6
 
 ### Patch Changes
