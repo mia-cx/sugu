@@ -160,6 +160,8 @@ spent before the first edit, or on attempts that never get that far. Finding out
 before a blind run or larger models. The syntax stays as it is, because longer code alone
 doesn't explain the gap. [Asking for an early draft](docs/research/early-draft.md) didn't clearly
 help, so the guide doesn't.
+Sugu agents more often [write two long replies](docs/research/effort.md#sugu-agents-more-often-write-two-long-replies)
+before the first edit, with a lookup in between. That's the strongest lead so far.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.
 
