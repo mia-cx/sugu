@@ -152,21 +152,24 @@ pub extern "C" fn copy_list(rt: &mut Runtime, handle: usize) -> usize {
     rt.buffer(copy)
 }
 
+/// Where an element starts. A negative quotient arrives with its sign in the upper half,
+/// so only the lower 32 bits count.
+fn first_word(index: usize, width: usize) -> usize {
+    index as u32 as usize * width
+}
+
 pub extern "C" fn element(rt: &Runtime, handle: usize, index: usize) -> *mut usize {
     let array = &rt.arrays[handle - 1];
     let width = rt.layouts[array.layout].words.len();
-    array
-        .items
-        .chunks_exact(width)
-        .nth(index)
-        .map_or(std::ptr::null_mut(), |item| item[0].as_ptr())
+    let item = array.items.get(first_word(index, width));
+    item.map_or(std::ptr::null_mut(), Cell::as_ptr)
 }
 
 /// Check both indices before moving any word, including owned handles.
 pub extern "C" fn swap(rt: &Runtime, handle: usize, a: usize, b: usize) -> usize {
     let array = &rt.arrays[handle - 1];
     let width = rt.layouts[array.layout].words.len();
-    let item = |i| array.items.chunks_exact(width).nth(i);
+    let item = |i| array.items[..].get(first_word(i, width)..)?.get(..width);
     let (Some(left), Some(right)) = (item(a), item(b)) else {
         return 0;
     };

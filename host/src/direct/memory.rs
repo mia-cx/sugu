@@ -68,6 +68,7 @@ pub(super) fn map(code: &[u8]) -> io::Result<Mapping> {
 }
 
 impl Mapping {
+    pub(super) fn address(&self) -> usize { self.0 as usize }
     /// The caller must supply a linked entry in this mapping with the generated ABI,
     /// its own runtime, a frame limit that fits the caller's stack, a zeroed result
     /// slot and one word per parameter. Unused trailing words are ignored.

@@ -14,6 +14,7 @@ mod helper;
 mod layout;
 mod link;
 mod memory;
+mod prof;
 mod runtime;
 mod services;
 mod stack;
@@ -186,6 +187,7 @@ pub fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<Outcome,
         });
     }
     let mut result = 0;
+    prof::start(mapping.address(), image.bytes.len());
     // SAFETY: all calls target complete procedures. Main takes the three hidden arguments
     // and at most one list, which it owns from then on. MAX_CALL_DEPTH allows 10,000 calls of
     // at most 32 KiB, so they use less than 320 MiB of the CLI worker's 512 MiB stack.
@@ -198,6 +200,7 @@ pub fn run<'a>(plan: &'a Plan, world: World<'a>) -> std::result::Result<Outcome,
             [argument, 0, 0, 0],
         )
     };
+    prof::stop(&image.bytes);
     let leaked = !runtime.all_released(memory);
     let result = if let Some(error) = runtime.error {
         Err((entry.module.clone(), Trap::Output(error)))

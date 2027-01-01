@@ -162,6 +162,7 @@ fn assemble(
             .extend(object.layouts.into_iter().skip(fixed));
         code.bytes.extend(object.code.bytes);
         for (name, start) in object.definitions {
+            super::prof::NAMES.lock().unwrap().push((base + start, format!("{module}#{name}")));
             targets.insert((module.clone(), name), base + start);
         }
         for (at, reference) in object.code.references {
