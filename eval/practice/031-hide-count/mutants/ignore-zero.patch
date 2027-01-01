@@ -1,0 +1,9 @@
+--- a/main.py
++++ b/main.py
+@@ -12,5 +12,5 @@
+             latest[key] = (revision, count)
+     for (hide, bird), (_, count) in latest.items():
+-        if count != -1:
++        if count > 0:
+             yield hide, bird, count
+ 

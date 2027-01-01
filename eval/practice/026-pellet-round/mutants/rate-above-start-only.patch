@@ -1,0 +1,11 @@
+--- a/pricing.py
++++ b/pricing.py
+@@ -5,7 +5,7 @@
+ 
+ def rate_for(rates, total):
+     """Return the cents per tonne that a round of this total weight pays."""
+-    return max((start, cents) for start, cents in rates if start <= total)[1]
++    return max((start, cents) for start, cents in rates if start < total or not start)[1]
+ 
+ 
+ def price(kg, rate):

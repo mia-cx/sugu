@@ -1,0 +1,9 @@
+--- a/main.py
++++ b/main.py
+@@ -26,4 +26,6 @@
+         if letter == "?" and pattern:
+             pieces.append((letter, start, pos))
++            continue
++        if letter in ACCENTS:
+             continue
+         if letter not in LETTERS:

@@ -1,0 +1,52 @@
+{
+  "plain-stagger": {
+    "requirement": "shift",
+    "input": {"room": [200, 120], "tile": [50, 30], "start": [0, 0], "doors": [], "fixtures": [], "spare": 10, "box": 6, "bag": 10000, "stick": 250, "shift": 25},
+    "expected": {"pieces": {"whole": 14, "straight": [[25, 30, 4]]}, "order": {"tiles": 20, "boxes": 4, "bags": 3, "sticks": 3}, "skirting": {"north": [200], "east": [120], "south": [200], "west": [120]}, "sketch": ["####", "+###+", "####", "+###+"]}
+  },
+  "wraps-past-the-start": {
+    "requirement": "shift",
+    "input": {"room": [130, 100], "tile": [40, 25], "start": [30, 10], "doors": [["north", 20, 60]], "fixtures": [], "spare": 0, "box": 10, "bag": 10000, "stick": 250, "shift": 15},
+    "expected": {"pieces": {"whole": 8, "straight": [[5, 25, 4], [20, 10, 1], [20, 15, 1], [20, 25, 1], [30, 10, 1], [30, 15, 1], [30, 25, 1], [40, 10, 2], [40, 15, 2]]}, "order": {"tiles": 22, "boxes": 3, "bags": 2, "sticks": 2}, "skirting": {"north": [20, 70], "east": [100], "south": [130], "west": [100]}, "sketch": ["++++", "+###+", "+##+", "+###+", "++++"]}
+  },
+  "back-on-the-line": {
+    "requirement": "shift",
+    "input": {"room": [120, 90], "tile": [40, 30], "start": [10, 0], "doors": [], "fixtures": [], "spare": 0, "box": 10, "bag": 10000, "stick": 250, "shift": 30},
+    "expected": {"pieces": {"whole": 7, "straight": [[10, 30, 2], [30, 30, 2]]}, "order": {"tiles": 11, "boxes": 2, "bags": 2, "sticks": 2}, "skirting": {"north": [120], "east": [90], "south": [120], "west": [90]}, "sketch": ["+##+", "###", "+##+"]}
+  },
+  "stagger-around-a-stove": {
+    "requirement": "shift",
+    "input": {"room": [180, 140], "tile": [60, 40], "start": [20, 20], "doors": [["south", 0, 80]], "fixtures": [["stove", 70, 0, 40, 50], ["post", 130, 95, 10, 10]], "spare": 8, "box": 4, "bag": 6000, "stick": 110, "shift": 20},
+    "expected": {"pieces": {"whole": 2, "straight": [[20, 20, 1], [20, 40, 3], [30, 20, 1], [40, 20, 1], [40, 40, 3], [50, 20, 1]], "shaped": [[2, 2, 1500], [2, 3, 2100], [3, 3, 2350], [4, 3, 2350]]}, "order": {"tiles": 18, "boxes": 5, "bags": 4, "sticks": 7}, "skirting": {"north": [70, 70], "east": [140], "south": [100], "west": [140]}, "sketch": ["++++", "+%%+", "+#%+", "+#%+"], "around": {"stove": [50, 40, 50], "post": [10, 10, 10, 10]}}
+  },
+  "places-in-each-row": {
+    "requirement": "shift",
+    "input": {"room": [150, 120], "tile": [50, 40], "start": [0, 0], "doors": [], "fixtures": [["a", 60, 45, 10, 10], ["b", 0, 50, 25, 10], ["c", 130, 90, 10, 10], ["d", 75, 0, 25, 80]], "spare": 0, "box": 10, "bag": 10000, "stick": 250, "shift": 10},
+    "expected": {"pieces": {"whole": 4, "straight": [[25, 40, 1], [40, 40, 1]], "shaped": [[2, 1, 300], [2, 2, 1850], [2, 3, 900], [3, 3, 1900]]}, "order": {"tiles": 10, "boxes": 1, "bags": 2, "sticks": 4}, "skirting": {"north": [75, 50], "east": [120], "south": [150], "west": [50, 60]}, "sketch": ["#+#", "%%%+", "##%"], "around": {"a": [10, 10, 10, 10], "b": [25, 10, 25], "c": [10, 10, 10, 10], "d": [80, 25, 80]}}
+  },
+  "narrow-hall": {
+    "requirement": "shift",
+    "input": {"room": [50, 80], "tile": [120, 20], "start": [100, 0], "doors": [], "fixtures": [["a", 20, 20, 10, 20]], "spare": 0, "box": 10, "bag": 10000, "stick": 250, "shift": 50},
+    "expected": {"pieces": {"whole": 0, "straight": [[20, 20, 3], [30, 20, 1], [50, 20, 2]], "shaped": []}, "order": {"tiles": 6, "boxes": 1, "bags": 1, "sticks": 2}, "skirting": {"north": [50], "east": [80], "south": [50], "west": [80]}, "sketch": ["+", "++", "+", "++"], "around": {"a": [10, 20, 10, 20]}}
+  },
+  "no-stagger": {
+    "requirement": "shift",
+    "input": {"room": [110, 70], "tile": [30, 30], "start": [20, 0], "doors": [], "fixtures": [["a", 0, 0, 20, 30]], "spare": 0, "box": 10, "bag": 10000, "stick": 250, "shift": 0},
+    "expected": {"pieces": {"whole": 6, "straight": [[20, 10, 1], [20, 30, 1], [30, 10, 3]], "shaped": []}, "order": {"tiles": 11, "boxes": 2, "bags": 1, "sticks": 2}, "skirting": {"north": [90], "east": [70], "south": [110], "west": [40]}, "sketch": [".###", "+###", "++++"], "around": {"a": [30, 20]}}
+  },
+  "stagger-refused": {
+    "requirement": "shift",
+    "input": {"room": [100, 100], "tile": [50, 50], "start": [0, 0], "doors": [["north", 0, 10]], "fixtures": [["a", 0, 0, 20, 20]], "spare": 0, "box": 10, "bag": 10000, "stick": 250, "shift": 49},
+    "expected": {"problems": [["blocks", "a", 1]]}
+  },
+  "under-the-stage": {
+    "requirement": "shift",
+    "input": {"room": [60, 60], "tile": [30, 30], "start": [0, 0], "doors": [], "fixtures": [["stage", 0, 0, 60, 30], ["step", 0, 30, 10, 30], ["post", 20, 40, 5, 5]], "spare": 0, "box": 4, "bag": 1000, "stick": 100, "shift": 10},
+    "expected": {"pieces": {"whole": 0, "straight": [[20, 30, 1]], "shaped": [[2, 2, 875]]}, "order": {"tiles": 2, "boxes": 1, "bags": 2, "sticks": 2}, "skirting": {"north": [], "east": [30], "south": [50], "west": []}, "sketch": ["..", ".%+"], "around": {"stage": [50], "step": [30], "post": [5, 5, 5, 5]}}
+  },
+  "line-beyond-east": {
+    "requirement": "shift",
+    "input": {"room": [50, 60], "tile": [120, 30], "start": [0, 0], "doors": [], "fixtures": [], "spare": 0, "box": 4, "bag": 1000, "stick": 100, "shift": 100},
+    "expected": {"pieces": {"whole": 0, "straight": [[50, 30, 2]]}, "order": {"tiles": 2, "boxes": 1, "bags": 3, "sticks": 3}, "skirting": {"north": [50], "east": [60], "south": [50], "west": [60]}, "sketch": ["+", "+"]}
+  }
+}

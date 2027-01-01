@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -32,7 +32,7 @@
+         "order": {
+             "tiles": tiles,
+             "boxes": divide_up(tiles, value["box"]),
+-            "bags": divide_up(floor.area - sum(box.area for box in boxes), value["bag"]),
++            "bags": divide_up(floor.area, value["bag"]),
+             "sticks": count_sticks(every_run, value["stick"]),
+         },
+         "skirting": skirting,

@@ -1,0 +1,18 @@
+// Draw the floor with one character per tile.
+import room
+
+export fn draw(columns: &Array<Int>, rows: &Array<Int>, tile: room::Size) -> Array<String> {
+    let lines: Array<String> = []
+    for depth in &rows {
+        let line = ""
+        for width in &columns {
+            if width == tile.width and depth == tile.depth {
+                line += "#"
+            } else {
+                line += "+"
+            }
+        }
+        Array#push(&mut lines, line)
+    }
+    return move lines
+}

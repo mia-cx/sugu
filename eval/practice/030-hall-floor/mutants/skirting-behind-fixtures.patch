@@ -1,0 +1,11 @@
+--- a/skirting.py
++++ b/skirting.py
+@@ -37,8 +37,6 @@
+     runs = []
+     for wall in WALLS:
+         place, begin, end = box.side(wall)
+-        if place == floor.side(wall)[0]:
+-            continue
+         gaps = []
+         for other in fixtures:
+             where, first, last = other.side(OPPOSITE[wall])

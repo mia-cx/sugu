@@ -1,0 +1,8 @@
+--- a/sheet.py
++++ b/sheet.py
+@@ -40,4 +40,4 @@
+ 
+ 
+ def write(entries):
+-    return "".join(line + "\n" for entry in entries for line in entry.lines)
++    return "".join(line + "\n" for entry in entries for line in (fold(f"{entry.name}={join_parts(entry.parts)}") if entry.name else entry.lines))

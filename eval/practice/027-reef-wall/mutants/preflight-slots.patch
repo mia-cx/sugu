@@ -1,0 +1,9 @@
+--- a/rack.py
++++ b/rack.py
+@@ -84,4 +84,6 @@
+     def acquire_view(self, cameras):
+         """Keep all of the new view, or undo just this attempt."""
++        if len(set(self.feeds) | set(cameras)) > self.limit:
++            return "full"
+         acquired = []
+         for camera in cameras:

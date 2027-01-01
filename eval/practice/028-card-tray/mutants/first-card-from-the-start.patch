@@ -1,0 +1,19 @@
+--- a/main.py
++++ b/main.py
+@@ -14,6 +14,7 @@
+             self.lower[following] = card
+         self.focus = self.higher[0]
+         self.ticks = len(gone)
++        self.ends = self.higher[0], self.lower[0]
+ 
+     def press(self, key, *target):
+         """Carry out one command that doesn't read anything out."""
+@@ -24,7 +25,7 @@
+         elif key == "up":
+             self.focus = self.lower[self.focus] or self.focus
+         elif key == "first":
+-            self.focus = self.higher[0]
++            self.focus = self.ends[0]
+         elif key == "last":
+             self.focus = self.lower[0]
+         elif key == "click":

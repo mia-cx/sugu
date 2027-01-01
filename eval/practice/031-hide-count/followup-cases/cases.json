@@ -1,0 +1,37 @@
+{
+  "canonical": {
+    "requirement": "gather",
+    "input": {"cards":[["ash","shag",1,9],["ash","cormorant",2,5],["bay","shag",1,5]],"aliases":{"shag":"cormorant"}},
+    "expected": {"hides":[["ash",5,1],["bay",5,1]],"birds":[["cormorant",5,["ash","bay"]]],"bad":[]}
+  },
+  "withdraw-old": {
+    "requirement": "gather",
+    "input": {"cards":[["z","rook",3,4],["z","crow",2,6],["z","crow",4,-1]],"aliases":{"crow":"rook"}},
+    "expected": {"hides":[],"birds":[],"bad":[]}
+  },
+  "withdraw-new": {
+    "requirement": "gather",
+    "input": {"cards":[["z","crow",3,4],["z","rook",4,-1]],"aliases":{"crow":"rook"}},
+    "expected": {"hides":[],"birds":[],"bad":[]}
+  },
+  "same-edition": {
+    "requirement": "gather",
+    "input": {"cards":[["ash","dove",2,4],["ash","dovelet",2,8],["ash","pigeon",2,0]],"aliases":{"dovelet":"dove","pigeon":"dove"}},
+    "expected": {"hides":[["ash",0,0]],"birds":[["dove",0,["ash"]]],"bad":[]}
+  },
+  "rename-before-sort": {
+    "requirement": "gather",
+    "input": {"cards":[["z","wren",1,4],["z","rook",1,8],["a","wren",1,4],["wren","ibis",2,-3]],"aliases":{"wren":"auk","ibis":"tern"}},
+    "expected": {"hides":[["a",4,1],["z",12,2]],"birds":[["auk",4,["a","z"]],["rook",8,["z"]]],"bad":[4]}
+  },
+  "fallback": {
+    "requirement": "gather",
+    "input": {"cards":[["z","bird",4,5],["z","auk",7,-3],["z","hen",9,10]],"aliases":{"bird":"auk","tern":"auk"}},
+    "expected": {"hides":[["z",15,2]],"birds":[["auk",5,["z"]],["hen",10,["z"]]],"bad":[2]}
+  },
+  "hide-named-like-a-bird": {
+    "requirement": "gather",
+    "input": {"cards":[["owl","owl",1,3],["a","gull",1,2]],"aliases":{"owl":"tern"}},
+    "expected": {"hides":[["a",2,1],["owl",3,1]],"birds":[["gull",2,["a"]],["tern",3,["owl"]]],"bad":[]}
+  }
+}

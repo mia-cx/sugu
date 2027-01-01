@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -23,7 +23,7 @@
+     laid = lay(floor, tile, value["start"], boxes)
+     skirting = wall_runs(floor, doors, boxes)
+     around = {name: fixture_runs(floor, box, boxes) for name, box in fixtures.items()}
+-    every_run = [run for runs in (*skirting.values(), *around.values()) for run in runs]
++    every_run = [run for runs in skirting.values() for run in runs]
+ 
+     needed = sum(piece.area > 0 for row in laid for piece in row)
+     tiles = divide_up(needed * (100 + value["spare"]), 100)

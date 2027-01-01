@@ -1,0 +1,132 @@
+// Answer questions about a prop sheet and change it.
+import sheet
+import std::input
+import std::json
+
+/// Return the position of a field, or `None`.
+fn locate(entries: &Array<sheet::Entry>, prop: Int, name: String) -> Option<Int> {
+    for i in 0..Array#len(&entries) {
+        // Prop numbers start at 1 and no field has an empty name.
+        if (entries[i].prop ?? 0) == prop and (entries[i].name ?? "") == name {
+            return Some(i)
+        }
+    }
+    return None
+}
+
+fn show(entries: &Array<sheet::Entry>, prop: Int, name: String) -> Array<String> {
+    let position = try locate(&entries, prop, name) else return []
+    return Array#copy(&entries[position].parts)
+}
+
+/// Return the props with this exact part, in the order of the sheet.
+fn find(entries: &Array<sheet::Entry>, part: String) -> Array<Int> {
+    let found: Array<Int> = []
+    for entry in &entries {
+        let prop = try entry.prop else continue
+        if Array#contains(&entry.parts, part) and not Array#contains(&found, prop) {
+            Array#push(&mut found, prop)
+        }
+    }
+    return move found
+}
+
+/// Replace all parts of a field. Return whether the prop is there.
+fn set(entries: &mut Array<sheet::Entry>, prop: Int, name: String, parts: Array<String>) -> Bool {
+    let last: Option<Int> = None
+    for i in 0..Array#len(&entries) {
+        if (entries[i].prop ?? 0) == prop {
+            last = Some(i)
+        }
+    }
+    let below = try last else return false
+
+    let position = below + 1
+    if let Some(at) = locate(&entries, prop, name) {
+        Array#remove(&mut entries, at)
+        position = at
+    }
+    if Array#len(&parts) > 0 {
+        insert(&mut entries, position, sheet#field(prop, name, move parts))
+    }
+    return true
+}
+
+fn add(entries: &mut Array<sheet::Entry>, prop: Int, name: String, part: String) -> Bool {
+    let parts = show(&entries, prop, name)
+    Array#push(&mut parts, part)
+    return set(&mut entries, prop, name, move parts)
+}
+
+/// Put an entry at a position and move the later ones down.
+fn insert(entries: &mut Array<sheet::Entry>, position: Int, entry: sheet::Entry) {
+    for i in position..Array#len(&entries) {
+        entry = replace(&mut entries[i], move entry)
+    }
+    Array#push(&mut entries, move entry)
+}
+
+/// Carry out one command and return its answer as JSON.
+fn answer(
+    entries: &mut Array<sheet::Entry>,
+    doc: &json::Document,
+    command: json::Value,
+) -> Option<String> {
+    let details = try json#items(&doc, command)
+    let action = try json#string(details[0])
+    if action == "find" {
+        let props: Array<String> = []
+        for prop in &find(&entries, try json#string(details[1])) {
+            Array#push(&mut props, String#fromInt(prop))
+        }
+        return Some(list(&props))
+    }
+
+    let prop = try json#int(details[1])
+    let name = try json#string(details[2])
+    if action == "show" {
+        let parts: Array<String> = []
+        for part in &show(&entries, prop, name) {
+            Array#push(&mut parts, json#quote(part))
+        }
+        return Some(list(&parts))
+    }
+
+    let known = false
+    if action == "set" {
+        let parts: Array<String> = []
+        for part in &(try json#items(&doc, details[3])) {
+            Array#push(&mut parts, try json#string(part))
+        }
+        known = set(&mut entries, prop, name, move parts)
+    } else {
+        known = add(&mut entries, prop, name, try json#string(details[3]))
+    }
+    if known {
+        return Some("\"ok\"")
+    }
+    return Some("\"no prop\"")
+}
+
+fn list(items: &Array<String>) -> String {
+    return "[\(String#join(&items, ","))]"
+}
+
+/// Return the answer to every command and the sheet at the end, as JSON.
+fn solve(doc: &json::Document) -> Result<String, String> {
+    let file = try json#stringField(&doc, doc.root, "file") else Err("no file")
+    let commands = try json#arrayField(&doc, doc.root, "commands") else Err("no commands")
+    let entries = try sheet#read(file)
+    let answers: Array<String> = []
+    for command in &commands {
+        Array#push(&mut answers, try answer(&mut entries, &doc, command) else Err("bad command"))
+    }
+    return Ok("{\"answers\":\(list(&answers)),\"file\":\(json#quote(sheet#write(&entries)))}")
+}
+
+fn main() -> Result<Nothing, String> {
+    let line = try input#line() else Err("no input")
+    let doc = try json#parse(line) else e => Err("invalid JSON at byte \(e.at): \(e.reason)")
+    print(try solve(&doc))
+    return Ok()
+}

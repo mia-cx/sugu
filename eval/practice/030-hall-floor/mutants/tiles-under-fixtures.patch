@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -25,7 +25,7 @@
+     around = {name: fixture_runs(floor, box, boxes) for name, box in fixtures.items()}
+     every_run = [run for runs in (*skirting.values(), *around.values()) for run in runs]
+ 
+-    needed = sum(piece.area > 0 for row in laid for piece in row)
++    needed = sum(len(row) for row in laid)
+     tiles = divide_up(needed * (100 + value["spare"]), 100)
+     plan = {
+         "pieces": sort_pieces(laid, tile),

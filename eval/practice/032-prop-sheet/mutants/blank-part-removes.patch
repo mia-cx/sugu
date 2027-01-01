@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -28,7 +28,7 @@
+         if not known:
+             return "no prop"
+         position = self.locate(prop, name)
+-        new = [field(prop, name, parts)] if parts else []
++        new = [field(prop, name, parts)] if any(parts) else []
+         if position is None:
+             self.entries[known[-1] + 1:known[-1] + 1] = new
+         else:

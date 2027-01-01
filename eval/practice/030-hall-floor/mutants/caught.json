@@ -1,0 +1,19 @@
+{
+  "touched-tiles-are-shaped.patch": ["example-stove-and-pillar", "wall-through-the-middle", "two-share-a-tile", "places-after-a-gap", "corner-stage", "side-by-side", "one-centimetre-away", "wall-to-wall", "odd-packs"],
+  "first-fixture-only.patch": ["two-share-a-tile", "side-by-side", "closed-in", "first-stick"],
+  "touching-is-overlapping.patch": ["example-stove-and-pillar", "on-the-tile-lines", "hole-in-a-tile", "wall-through-the-middle", "two-share-a-tile", "places-after-a-gap", "corner-stage", "side-by-side", "closed-in", "one-centimetre-away", "full-house", "odd-packs", "order-by-fit", "first-stick"],
+  "fixtures-hide-the-wall-from-afar.patch": ["one-centimetre-away"],
+  "skirting-between-fixtures.patch": ["two-share-a-tile", "side-by-side", "closed-in", "full-house"],
+  "skirting-behind-fixtures.patch": ["example-stove-and-pillar", "hole-in-a-tile", "wall-through-the-middle", "two-share-a-tile", "places-after-a-gap", "corner-stage", "one-centimetre-away", "wall-to-wall", "full-house", "odd-packs", "order-by-fit", "first-stick"],
+  "places-count-only-tiles.patch": ["places-after-a-gap"],
+  "glue-under-fixtures.patch": ["on-the-tile-lines", "side-by-side", "full-house", "order-by-fit", "first-stick"],
+  "tiles-under-fixtures.patch": ["on-the-tile-lines", "places-after-a-gap", "full-house", "odd-packs"],
+  "sticks-for-walls-only.patch": ["example-stove-and-pillar", "on-the-tile-lines", "wall-through-the-middle", "two-share-a-tile", "places-after-a-gap", "corner-stage", "side-by-side", "one-centimetre-away", "wall-to-wall", "odd-packs", "order-by-fit", "first-stick"],
+  "all-problems-at-once.patch": ["outside-first", "only-doors-fail"],
+  "blocks-in-door-order.patch": ["example-clashes", "many-clashes"],
+  "door-edge-blocks.patch": ["corner-stage", "wall-to-wall", "just-beside-the-door", "all-to-the-edge"],
+  "empty-room-with-new-fields.patch": ["bare-room", "bare-long-runs"],
+  "only-crossing-edges-overlap.patch": ["nested"],
+  "tightest-stick.patch": ["first-stick"],
+  "closed-in-left-out.patch": ["closed-in", "full-house"]
+}

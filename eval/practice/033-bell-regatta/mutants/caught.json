@@ -1,0 +1,17 @@
+{
+  "wake-from-rest.patch": [
+    "resting-ahead",
+    "individual-rest",
+    "rest-that-never-was"
+  ],
+  "carry-current.patch": [
+    "current-once",
+    "rest-on-current"
+  ],
+  "first-seat.patch": [
+    "split-each",
+    "wrap-prize",
+    "preview-finish",
+    "finish-together"
+  ]
+}

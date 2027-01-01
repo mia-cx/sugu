@@ -1,0 +1,12 @@
+--- a/main.py
++++ b/main.py
+@@ -38,8 +38,5 @@
+         "skirting": skirting,
+         "sketch": draw(laid, tile),
+     }
+-    if fixtures:
+-        plan["around"] = around
+-    else:
+-        del plan["pieces"]["shaped"]  # a plan for an empty room looks as it always did
++    plan["around"] = around
+     return plan

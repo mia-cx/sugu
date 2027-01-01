@@ -1,0 +1,90 @@
+{
+  "example-arrows": {
+    "requirement": "gone",
+    "input": {"cards": 6, "done": [3, 1], "keys": [["read"], ["down"], ["read"], ["tick"], ["read"], ["up"], ["read"]]},
+    "expected": {"read": [2, 4, 5, 2], "done": 3}
+  },
+  "example-end-of-tray": {
+    "requirement": "focus",
+    "input": {"cards": 3, "done": [], "keys": [["last"], ["tick"], ["read"], ["click", 3], ["read"], ["tick"], ["tick"], ["read"]]},
+    "expected": {"read": [2, 2, 0], "done": 3}
+  },
+  "nothing-ticked": {
+    "requirement": "keys",
+    "input": {"cards": 4, "done": [], "keys": [["read"], ["up"], ["read"], ["down"], ["down"], ["read"], ["click", 4], ["down"], ["read"], ["first"], ["read"], ["last"], ["up"], ["read"], ["click", 1], ["read"]]},
+    "expected": {"read": [1, 1, 3, 4, 1, 3, 1], "done": 0}
+  },
+  "one-tick-at-the-start": {
+    "requirement": "focus",
+    "input": {"cards": 5, "done": [], "keys": [["tick"], ["read"]]},
+    "expected": {"read": [2], "done": 1}
+  },
+  "over-a-run": {
+    "requirement": "gone",
+    "input": {"cards": 9, "done": [7, 4, 5, 6], "keys": [["click", 3], ["down"], ["read"], ["up"], ["read"], ["up"], ["up"], ["up"], ["read"], ["last"], ["up"], ["up"], ["read"], ["down"], ["down"], ["read"]]},
+    "expected": {"read": [8, 3, 1, 3, 9], "done": 4}
+  },
+  "links-to-gone-cards": {
+    "requirement": "gone",
+    "input": {"cards": 6, "done": [2, 6], "keys": [["click", 2], ["read"], ["click", 5], ["click", 6], ["read"], ["tick"], ["read"], ["click", 5], ["read"], ["click", 4], ["read"], ["click", 1], ["click", 2], ["read"]]},
+    "expected": {"read": [1, 5, 4, 4, 4, 1], "done": 3}
+  },
+  "both-ends-gone": {
+    "requirement": "gone",
+    "input": {"cards": 7, "done": [1, 7, 2, 6], "keys": [["read"], ["last"], ["read"], ["down"], ["read"], ["first"], ["up"], ["read"]]},
+    "expected": {"read": [3, 5, 5, 3], "done": 4}
+  },
+  "growing-gap": {
+    "requirement": "focus",
+    "input": {"cards": 8, "done": [], "keys": [["click", 4], ["tick"], ["read"], ["up"], ["read"], ["tick"], ["read"], ["up"], ["read"], ["tick"], ["down"], ["read"], ["up"], ["up"], ["read"]]},
+    "expected": {"read": [5, 3, 5, 2, 6, 1], "done": 3}
+  },
+  "back-from-the-end": {
+    "requirement": "focus",
+    "input": {"cards": 6, "done": [5], "keys": [["click", 6], ["tick"], ["read"], ["tick"], ["read"], ["down"], ["read"], ["first"], ["read"]]},
+    "expected": {"read": [4, 3, 3, 1], "done": 3}
+  },
+  "gap-after-tick": {
+    "requirement": "focus",
+    "input": {"cards": 7, "done": [4, 5], "keys": [["click", 3], ["tick"], ["read"], ["up"], ["read"]]},
+    "expected": {"read": [6, 2], "done": 3}
+  },
+  "all-gone-before": {
+    "requirement": "empty",
+    "input": {"cards": 3, "done": [3, 1, 2], "keys": [["read"], ["down"], ["tick"], ["click", 2], ["read"], ["first"], ["last"], ["up"], ["read"]]},
+    "expected": {"read": [0, 0, 0], "done": 3}
+  },
+  "emptied": {
+    "requirement": "empty",
+    "input": {"cards": 2, "done": [], "keys": [["click", 2], ["tick"], ["tick"], ["read"], ["tick"], ["click", 1], ["down"], ["read"], ["up"], ["first"], ["last"], ["read"]]},
+    "expected": {"read": [0, 0, 0], "done": 2}
+  },
+  "single-card": {
+    "requirement": "keys",
+    "input": {"cards": 1, "done": [], "keys": [["up"], ["down"], ["first"], ["last"], ["click", 1], ["read"]]},
+    "expected": {"read": [1], "done": 0}
+  },
+  "double-tick": {
+    "requirement": "focus",
+    "input": {"cards": 5, "done": [1], "keys": [["click", 3], ["tick"], ["tick"], ["read"], ["up"], ["read"]]},
+    "expected": {"read": [5, 2], "done": 3}
+  },
+  "count-only": {
+    "requirement": "gone",
+    "input": {"cards": 5, "done": [4], "keys": [["tick"], ["tick"]]},
+    "expected": {"read": [], "done": 3}
+  },
+  "no-keys": {
+    "requirement": "keys",
+    "input": {"cards": 3, "done": [], "keys": []},
+    "expected": {"read": [], "done": 0}
+  },
+  "new-ends": {
+    "requirement": "gone",
+    "input": {"cards": 5, "done": [2], "keys": [["tick"], ["last"], ["tick"], ["first"], ["read"], ["last"], ["read"]]},
+    "expected": {"read": [3, 4], "done": 3}
+  },
+  "held-arrow-keys": {"requirement": "speed", "generate": true, "expected": {"read": [666666], "done": 999998}},
+  "from-the-front": {"requirement": "speed", "generate": true, "expected": {"read": [500000], "done": 499999}},
+  "from-the-middle": {"requirement": "speed", "generate": true, "expected": {"read": [500001], "done": 249998}}
+}

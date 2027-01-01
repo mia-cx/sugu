@@ -1,0 +1,11 @@
+--- a/room.py
++++ b/room.py
+@@ -21,7 +21,7 @@
+     def overlaps(self, other):
+         """Touching isn't overlapping."""
+         return (
+-            self.left < other.right and other.left < self.right
++            self.left <= other.right and other.left <= self.right
+             and self.top < other.bottom and other.top < self.bottom
+         )
+ 

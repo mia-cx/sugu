@@ -1,0 +1,23 @@
+{
+  "family": "pellet-round",
+  "kind": "new",
+  "size": "medium",
+  "area": 4,
+  "needs": ["cancel-cleanup"],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "price": {"weight": 3, "outcome": "The whole round's weight decides one rate, and each house's price is rounded to the cent."},
+    "trip": {"weight": 2, "outcome": "Only houses that got pellets share the trip, and the shares add up to its cost."},
+    "call-off": {"weight": 3, "outcome": "A round called off at any point bills what was delivered at the promised rate and frees every hold and every kilogram left."},
+    "holds": {"weight": 2, "outcome": "Rounds under way at once share the yard and the houses' free credit."},
+    "refuse": {"weight": 2, "outcome": "An impossible event gets the right answer and changes nothing."}
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "correct": {"weight": 3, "outcome": "A corrected weight bills the finished or called off round again and moves only the differences."}
+    },
+    "replaces": []
+  }
+}

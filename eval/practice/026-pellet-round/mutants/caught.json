@@ -1,0 +1,15 @@
+{
+  "call-off-at-delivered-rate.patch": ["promised-rate", "after-the-last-drop", "others-keep-their-holds"],
+  "call-off-charges-trip.patch": ["example-second-order", "promised-rate", "after-the-last-drop", "others-keep-their-holds", "weightless-bill", "generous-first-stop"],
+  "call-off-keeps-unserved-holds.patch": ["example-second-order", "before-the-first-drop", "promised-rate", "others-keep-their-holds", "weightless-bill", "unknown-rounds"],
+  "finish-at-ordered-rate.patch": ["example-short-delivery", "rate-steps", "promise-beaten", "into-debt"],
+  "trip-over-all-stops.patch": ["odd-cents", "into-debt"],
+  "unserved-orders-back-to-yard.patch": ["example-short-delivery", "example-second-order", "rate-steps", "promise-beaten", "odd-cents", "nobody-home", "promised-rate", "after-the-last-drop", "others-keep-their-holds", "yard-between-rounds", "into-debt", "spare-pellets-no-stop", "largest-numbers"],
+  "half-cents-down.patch": ["half-cents", "promised-rate", "debtor-and-free-order"],
+  "refused-load-keeps-yard.patch": ["example-second-order", "others-keep-their-holds", "to-the-last-cent", "into-debt", "debtor-and-free-order", "yard-first", "unknown-rounds", "largest-numbers", "still-running"],
+  "rate-above-start-only.patch": ["rate-steps", "promise-beaten", "after-the-last-drop", "others-keep-their-holds", "into-debt"],
+  "zero-bills-left-out.patch": ["weightless-bill"],
+  "last-drop-frees-holds.patch": ["still-running"],
+  "no-trip-for-free-pellets.patch": ["trip-only"],
+  "debt-stops-at-zero.patch": ["promise-beaten", "into-debt", "largest-numbers", "trip-only"]
+}

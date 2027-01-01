@@ -1,0 +1,128 @@
+// Plan the tiles and the skirting for the floor of a hall.
+import room
+import sketch
+import skirting
+import std::input
+import std::json
+import tiles
+
+move struct Job {
+    room: room::Size
+    tile: room::Size
+    /// Where the first tile lines are, from the west and the north wall.
+    start: room::Size
+    doors: Array<room::Door>
+    spare: Int
+    box: Int
+    bag: Int
+    stick: Int
+}
+
+/// Return how many packs of this size hold the amount.
+fn divideUp(amount: Int, size: Int) -> Int {
+    return (amount + size - 1) / size
+}
+
+/// Return the plan, or the problems that stand in its way, as JSON.
+fn solve(job: &Job) -> String {
+    let found = room#problems(job.room, &job.doors)
+    if Array#len(&found) > 0 {
+        return "{\"problems\":\(list(&found))}"
+    }
+
+    let columns = tiles#strips(job.room.width, job.tile.width, job.start.width)
+    let rows = tiles#strips(job.room.depth, job.tile.depth, job.start.depth)
+    let pieces = tiles#countPieces(&columns, &rows, job.tile)
+    let straight: Array<String> = []
+    for piece in &pieces.straight {
+        Array#push(&mut straight, "[\(piece.width),\(piece.depth),\(piece.count)]")
+    }
+
+    let walls: Array<String> = []
+    let runs: Array<Int> = []
+    for wall, along in &skirting#wallRuns(job.room, &job.doors) {
+        Array#push(&mut walls, "\(json#quote(wall)):\(numbers(&along))")
+        Array#append(&mut runs, &along)
+    }
+
+    let lines: Array<String> = []
+    for line in &sketch#draw(&columns, &rows, job.tile) {
+        Array#push(&mut lines, json#quote(line))
+    }
+
+    let count = divideUp(Array#len(&columns) * Array#len(&rows) * (100 + job.spare), 100)
+    let order = [
+        "\"tiles\":\(count)",
+        "\"boxes\":\(divideUp(count, job.box))",
+        "\"bags\":\(divideUp(job.room.width * job.room.depth, job.bag))",
+        "\"sticks\":\(skirting#countSticks(&runs, job.stick))",
+    ]
+    return object(
+        &[
+            "\"pieces\":{\"whole\":\(pieces.whole),\"straight\":\(list(&straight))}",
+            "\"order\":\(object(&order))",
+            "\"skirting\":\(object(&walls))",
+            "\"sketch\":\(list(&lines))",
+        ],
+    )
+}
+
+fn list(items: &Array<String>) -> String {
+    return "[\(String#join(&items, ","))]"
+}
+
+fn object(fields: &Array<String>) -> String {
+    return "{\(String#join(&fields, ","))}"
+}
+
+fn numbers(values: &Array<Int>) -> String {
+    let items: Array<String> = []
+    for value in &values {
+        Array#push(&mut items, String#fromInt(value))
+    }
+    return list(&items)
+}
+
+fn readPair(doc: &json::Document, name: String) -> Option<room::Size> {
+    let pair = try json#field(&doc, doc.root, name)
+    return Some(
+        room::Size(
+            width: try json#int(try json#at(&doc, pair, 0)),
+            depth: try json#int(try json#at(&doc, pair, 1)),
+        ),
+    )
+}
+
+fn readJob(doc: &json::Document) -> Option<Job> {
+    let doors: Array<room::Door> = []
+    for door in &(try json#arrayField(&doc, doc.root, "doors")) {
+        Array#push(
+            &mut doors,
+            room::Door(
+                wall: try json#string(try json#at(&doc, door, 0)),
+                from: try json#int(try json#at(&doc, door, 1)),
+                to: try json#int(try json#at(&doc, door, 2)),
+            ),
+        )
+    }
+    return Some(
+        Job(
+            room: try readPair(&doc, "room"),
+            tile: try readPair(&doc, "tile"),
+            start: try readPair(&doc, "start"),
+            doors: move doors,
+            spare: try json#intField(&doc, doc.root, "spare"),
+            box: try json#intField(&doc, doc.root, "box"),
+            bag: try json#intField(&doc, doc.root, "bag"),
+            stick: try json#intField(&doc, doc.root, "stick"),
+        ),
+    )
+}
+
+fn main() -> Result<Nothing, String> {
+    let line = try input#line() else Err("no input")
+    let doc = try json#parse(line) else e => Err("invalid JSON at byte \(e.at): \(e.reason)")
+    let job = try readJob(&doc) else Err("unexpected input")
+    print(solve(&job))
+    return Ok()
+}

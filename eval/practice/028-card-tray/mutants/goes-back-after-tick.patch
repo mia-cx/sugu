@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -38,7 +38,7 @@
+         lower, higher = self.lower[card], self.higher[card]
+         self.higher[lower], self.lower[higher] = higher, lower
+         self.higher[card] = self.lower[card] = None
+-        self.focus = higher or lower
++        self.focus = lower or higher
+         self.ticks += 1
+ 
+ 

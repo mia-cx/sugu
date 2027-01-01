@@ -1,0 +1,43 @@
+{
+  "family": "proof-strip",
+  "kind": "change",
+  "size": "medium",
+  "area": 1,
+  "needs": [
+    "non-ascii-malformed"
+  ],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "fold": {
+      "weight": 3,
+      "outcome": "Find equivalent runs of single and double letters in both directions."
+    },
+    "whole": {
+      "weight": 3,
+      "outcome": "Keep the endpoints and each wildcard on whole pieces of type."
+    },
+    "marks": {
+      "weight": 2,
+      "outcome": "Treat equivalent vowels alike and reject damaged strips independently."
+    },
+    "spans": {
+      "weight": 2,
+      "outcome": "Underline all occurrences at their original positions, including overlaps."
+    },
+    "validate": {
+      "weight": 1,
+      "outcome": "Report an invalid or empty reading before processing the strips."
+    }
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "gap": {
+        "weight": 3,
+        "outcome": "Allow one gap of unknown length and choose the shortest match at each start."
+      }
+    },
+    "replaces": []
+  }
+}

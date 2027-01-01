@@ -1,0 +1,97 @@
+{
+  "example-preview": {
+    "requirement": "show",
+    "input": {"screens":["z"],"routes":{"a":"x","b":"x"},"slots":2,"fail":[],"events":[["cue","z",["a"]],["take","z"],["cue","z",["b"]]]},
+    "expected": {"results":["ok","ok","ok"],"views":{"z":{"live":["a"],"preview":["b"]}},"log":[["open",1,"x",0],["open",2,"a",1],["open",3,"b",1],["close",2],["close",3],["close",1]]}
+  },
+  "example-failure": {
+    "requirement": "failure",
+    "input": {"screens":["z"],"routes":{"a":"x"},"slots":1,"fail":[2],"events":[["cue","z",["a"]],["take","z"]]},
+    "expected": {"results":["camera","empty"],"views":{"z":{"live":[],"preview":[]}},"log":[["open",1,"x",0],["fail",2,"a",1],["close",1]]}
+  },
+  "typo-first": {
+    "requirement": "check",
+    "input": {"screens":["z","a"],"routes":{"a":"x","b":"x","c":"y","d":"m"},"slots":1,"fail":[3],"events":[["cue","z",["a"]],["cue","z",["b","b","n"]],["cue","z",["c","c"]],["cue","z",["a","v"]],["take","z"]]},
+    "expected": {"results":["ok","unknown","duplicate","unknown","ok"],"views":{"z":{"live":["a"],"preview":[]},"a":{"live":[],"preview":[]}},"log":[["open",1,"x",0],["open",2,"a",1],["close",2],["close",1]]}
+  },
+  "no-preview": {
+    "requirement": "show",
+    "input": {"screens":["z","a"],"routes":{"a":"x","b":"x","c":"y","d":"m"},"slots":4,"fail":[],"events":[["take","z"],["cue","z",["a"]],["take","z"],["take","z"],["clear","z","preview"],["clear","z","live"],["clear","z","live"]]},
+    "expected": {"results":["empty","ok","ok","empty","ok","ok","ok"],"views":{"z":{"live":[],"preview":[]},"a":{"live":[],"preview":[]}},"log":[["open",1,"x",0],["open",2,"a",1],["close",2],["close",1]]}
+  },
+  "sharing": {
+    "requirement": "share",
+    "input": {"screens":["z","a"],"routes":{"a":"x","b":"x","c":"y","d":"m"},"slots":2,"fail":[],"events":[["cue","z",["b","a"]],["take","z"],["cue","a",["a","b"]],["cue","z",["a"]],["take","a"],["clear","z","live"],["clear","a","live"],["clear","z","preview"]]},
+    "expected": {"results":["ok","ok","ok","ok","ok","ok","ok","ok"],"views":{"z":{"live":[],"preview":[]},"a":{"live":[],"preview":[]}},"log":[["open",1,"x",0],["open",2,"b",1],["open",3,"a",1],["close",2],["close",3],["close",1]]}
+  },
+  "reverse-shutdown": {
+    "requirement": "cleanup",
+    "input": {"screens":["z","a"],"routes":{"a":"x","b":"x","c":"y","d":"m"},"slots":4,"fail":[],"events":[["cue","z",["a","b"]],["take","z"],["cue","z",["c","d"]],["cue","a",["c","a"]],["take","a"],["cue","a",["d","b"]]]},
+    "expected": {"results":["ok","ok","ok","ok","ok","ok"],"views":{"z":{"live":["a","b"],"preview":["c","d"]},"a":{"live":["c","a"],"preview":["d","b"]}},"log":[["open",1,"x",0],["open",2,"a",1],["open",3,"b",1],["open",4,"y",0],["open",5,"c",4],["open",6,"m",0],["open",7,"d",6],["close",2],["close",5],["close",4],["close",3],["close",1],["close",7],["close",6]]}
+  },
+  "keep-old": {
+    "requirement": "slots",
+    "input": {"screens":["z","a"],"routes":{"a":"x","b":"x","c":"y","d":"m"},"slots":2,"fail":[],"events":[["cue","z",["a"]],["cue","z",["c","b"]],["take","z"],["cue","z",["b","a"]]]},
+    "expected": {"results":["ok","full","ok","ok"],"views":{"z":{"live":["a"],"preview":["b","a"]},"a":{"live":[],"preview":[]}},"log":[["open",1,"x",0],["open",2,"a",1],["open",3,"y",0],["open",4,"c",3],["close",4],["close",3],["open",5,"b",1],["close",2],["close",5],["close",1]]}
+  },
+  "full-reuse": {
+    "requirement": "slots",
+    "input": {"screens":["z","a"],"routes":{"a":"x","b":"x","c":"y","d":"m"},"slots":2,"fail":[4],"events":[["cue","z",["b","a"]],["cue","z",["a","b"]],["cue","a",["a","b"]],["take","z"],["take","a"]]},
+    "expected": {"results":["ok","ok","ok","ok","ok"],"views":{"z":{"live":["a","b"],"preview":[]},"a":{"live":["a","b"],"preview":[]}},"log":[["open",1,"x",0],["open",2,"b",1],["open",3,"a",1],["close",2],["close",3],["close",1]]}
+  },
+  "no-advance": {
+    "requirement": "slots",
+    "input": {"screens":["z","a"],"routes":{"a":"x","b":"x","c":"y","d":"m"},"slots":1,"fail":[3],"events":[["cue","z",["a"]],["cue","z",["c"]],["clear","z","preview"],["cue","z",["c"]],["cue","z",["c"]]]},
+    "expected": {"results":["ok","full","ok","relay","ok"],"views":{"z":{"live":[],"preview":["c"]},"a":{"live":[],"preview":[]}},"log":[["open",1,"x",0],["open",2,"a",1],["close",2],["close",1],["fail",3,"y",0],["open",4,"y",0],["open",5,"c",4],["close",5],["close",4]]}
+  },
+  "failed-share": {
+    "requirement": "failure",
+    "input": {"screens":["z","a"],"routes":{"a":"x","b":"x","c":"y","d":"m"},"slots":4,"fail":[5],"events":[["cue","z",["a"]],["cue","z",["b","c"]],["take","z"],["cue","z",["b"]],["clear","z","preview"],["clear","z","live"]]},
+    "expected": {"results":["ok","camera","ok","ok","ok","ok"],"views":{"z":{"live":[],"preview":[]},"a":{"live":[],"preview":[]}},"log":[["open",1,"x",0],["open",2,"a",1],["open",3,"b",1],["open",4,"y",0],["fail",5,"c",4],["close",4],["close",3],["open",6,"b",1],["close",6],["close",2],["close",1]]}
+  },
+  "retry-relay": {
+    "requirement": "failure",
+    "input": {"screens":["z","a"],"routes":{"a":"x","b":"x","c":"y","d":"m"},"slots":4,"fail":[4],"events":[["cue","z",["a"]],["cue","z",["b","c"]],["cue","z",["b","c"]],["take","z"]]},
+    "expected": {"results":["ok","relay","ok","ok"],"views":{"z":{"live":["b","c"],"preview":[]},"a":{"live":[],"preview":[]}},"log":[["open",1,"x",0],["open",2,"a",1],["open",3,"b",1],["fail",4,"y",0],["close",3],["open",5,"b",1],["open",6,"y",0],["open",7,"c",6],["close",2],["close",7],["close",6],["close",5],["close",1]]}
+  },
+  "rollback-many": {
+    "requirement": "failure",
+    "input": {"screens":["z","a"],"routes":{"a":"x","b":"x","c":"y","d":"m"},"slots":4,"fail":[7],"events":[["cue","z",["a"]],["cue","z",["c","a","b","d"]],["take","z"],["cue","a",["a","b"]]]},
+    "expected": {"results":["ok","camera","ok","ok"],"views":{"z":{"live":["a"],"preview":[]},"a":{"live":[],"preview":["a","b"]}},"log":[["open",1,"x",0],["open",2,"a",1],["open",3,"y",0],["open",4,"c",3],["open",5,"b",1],["open",6,"m",0],["fail",7,"d",6],["close",6],["close",5],["close",4],["close",3],["open",8,"b",1],["close",8],["close",2],["close",1]]}
+  },
+  "first-problem": {
+    "requirement": "failure",
+    "input": {"screens":["z","a"],"routes":{"a":"x","b":"x","c":"y","d":"m"},"slots":2,"fail":[1,3,6],"events":[["cue","z",["a","b","c"]],["cue","z",["a","b","c"]],["cue","z",["a","b","c"]],["cue","z",["a","b","c"]]]},
+    "expected": {"results":["relay","camera","camera","full"],"views":{"z":{"live":[],"preview":[]},"a":{"live":[],"preview":[]}},"log":[["fail",1,"x",0],["open",2,"x",0],["fail",3,"a",2],["close",2],["open",4,"x",0],["open",5,"a",4],["fail",6,"b",4],["close",5],["close",4],["open",7,"x",0],["open",8,"a",7],["open",9,"b",7],["close",9],["close",8],["close",7]]}
+  },
+  "cut-both": {
+    "requirement": "cut",
+    "input": {"screens":["z","a"],"routes":{"a":"x","b":"x","c":"y","d":"m"},"slots":4,"fail":[],"events":[["cue","z",["a","b","c"]],["take","z"],["cue","z",["d","a","b"]],["cue","a",["b","c"]],["take","a"],["cue","a",["b","a"]],["cut","x"],["take","a"],["take","z"],["cue","z",["a"]]]},
+    "expected": {"results":["ok","ok","ok","ok","ok","ok","ok","empty","ok","ok"],"views":{"z":{"live":["d"],"preview":["a"]},"a":{"live":["c"],"preview":[]}},"log":[["open",1,"x",0],["open",2,"a",1],["open",3,"b",1],["open",4,"y",0],["open",5,"c",4],["open",6,"m",0],["open",7,"d",6],["close",2],["close",3],["close",1],["open",8,"x",0],["open",9,"a",8],["close",7],["close",6],["close",9],["close",8],["close",5],["close",4]]}
+  },
+  "cut-empty": {
+    "requirement": "cut",
+    "input": {"screens":["z","a"],"routes":{"a":"x","b":"x","c":"y","d":"m"},"slots":4,"fail":[],"events":[["cue","z",["a"]],["take","z"],["cue","z",["b","a"]],["cut","m"],["cut","x"],["take","z"],["cue","z",["c"]],["cut","x"]]},
+    "expected": {"results":["ok","ok","ok","ok","ok","empty","ok","ok"],"views":{"z":{"live":[],"preview":["c"]},"a":{"live":[],"preview":[]}},"log":[["open",1,"x",0],["open",2,"a",1],["open",3,"b",1],["close",2],["close",3],["close",1],["open",4,"y",0],["open",5,"c",4],["close",5],["close",4]]}
+  },
+  "clear-one": {
+    "requirement": "show",
+    "input": {"screens":["z","a"],"routes":{"a":"x","b":"x","c":"y","d":"m"},"slots":4,"fail":[],"events":[["cue","z",["a","c"]],["take","z"],["cue","z",["c","b"]],["clear","z","live"],["take","z"],["cue","z",["d"]],["clear","z","preview"]]},
+    "expected": {"results":["ok","ok","ok","ok","ok","ok","ok"],"views":{"z":{"live":["c","b"],"preview":[]},"a":{"live":[],"preview":[]}},"log":[["open",1,"x",0],["open",2,"a",1],["open",3,"y",0],["open",4,"c",3],["open",5,"b",1],["close",2],["open",6,"m",0],["open",7,"d",6],["close",7],["close",6],["close",5],["close",1],["close",4],["close",3]]}
+  },
+  "replace-live": {
+    "requirement": "share",
+    "input": {"screens":["z","a"],"routes":{"a":"x","b":"x","c":"y","d":"m"},"slots":4,"fail":[],"events":[["cue","z",["a","b","c"]],["take","z"],["cue","z",["c","a"]],["take","z"],["cue","z",["a","b"]],["take","z"]]},
+    "expected": {"results":["ok","ok","ok","ok","ok","ok"],"views":{"z":{"live":["a","b"],"preview":[]},"a":{"live":[],"preview":[]}},"log":[["open",1,"x",0],["open",2,"a",1],["open",3,"b",1],["open",4,"y",0],["open",5,"c",4],["close",3],["open",6,"b",1],["close",5],["close",4],["close",6],["close",2],["close",1]]}
+  },
+  "quiet": {
+    "requirement": "cleanup",
+    "input": {"screens":["z","a"],"routes":{"a":"x","b":"x","c":"y","d":"m"},"slots":4,"fail":[],"events":[]},
+    "expected": {"results":[],"views":{"z":{"live":[],"preview":[]},"a":{"live":[],"preview":[]}},"log":[]}
+  },
+  "cut-screen-by-screen": {
+    "requirement": "cut",
+    "input": {"screens":["z","a"],"routes":{"a":"x","b":"x","c":"x"},"slots":3,"fail":[],"events":[["cue","z",["a"]],["take","z"],["cue","z",["b"]],["cue","a",["c"]],["take","a"],["cut","x"]]},
+    "expected": {"results":["ok","ok","ok","ok","ok","ok"],"views":{"z":{"live":[],"preview":[]},"a":{"live":[],"preview":[]}},"log":[["open",1,"x",0],["open",2,"a",1],["open",3,"b",1],["open",4,"c",1],["close",2],["close",3],["close",4],["close",1]]}
+  }
+}

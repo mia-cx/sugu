@@ -1,0 +1,22 @@
+{
+  "family": "prop-sheet",
+  "kind": "repair",
+  "size": "medium",
+  "area": 2,
+  "needs": [],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "folds": {"weight": 3, "outcome": "A field reads the same wherever it's folded, also between a backslash and its character."},
+    "codes": {"weight": 2, "outcome": "Codes, ordinary backslashes, empty parts and spaces are read for what they are."},
+    "writing": {"weight": 2, "outcome": "Changed fields are written with the right codes and full lines, and no damage gets into the file."},
+    "keeping": {"weight": 2, "outcome": "Lines that nobody changed stay exactly as they came, and new fields go to the right place."}
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "spaces": {"weight": 3, "outcome": "No written line ends in a space, and the code for a space is read anywhere."}
+    },
+    "replaces": []
+  }
+}

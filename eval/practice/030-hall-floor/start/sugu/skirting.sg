@@ -1,0 +1,73 @@
+// Skirting board: the runs along the walls and the sticks to cut them from.
+import room
+
+struct Gap {
+    from: Int
+    to: Int
+}
+
+/// Return the lengths that are left of a wall between its gaps.
+fn without(length: Int, gaps: Array<Gap>) -> Array<Int> {
+    Array#sortBy(&mut gaps, by: .from)
+    let runs: Array<Int> = []
+    let position = 0
+    for gap in &gaps {
+        if gap.from > position {
+            Array#push(&mut runs, gap.from - position)
+        }
+        if gap.to > position {
+            position = gap.to
+        }
+    }
+    if length > position {
+        Array#push(&mut runs, length - position)
+    }
+    return move runs
+}
+
+/// Return the runs along each wall, which a door interrupts.
+export fn wallRuns(size: room::Size, doors: &Array<room::Door>) -> Map<String, Array<Int>> {
+    let runs: Map<String, Array<Int>> = Map()
+    for wall in &room#walls() {
+        let gaps: Array<Gap> = []
+        for door in &doors {
+            if door.wall == wall {
+                Array#push(&mut gaps, Gap(from: door.from, to: door.to))
+            }
+        }
+        runs[wall] = without(room#wallLength(size, wall), move gaps)
+    }
+    return move runs
+}
+
+/// Cut full sticks first, then fit the rests, longest first, into the first stick with room.
+export fn countSticks(runs: &Array<Int>, stick: Int) -> Int {
+    let full = 0
+    let rests: Array<Int> = []
+    for run in &runs {
+        full += run / stick
+        if run % stick > 0 {
+            Array#push(&mut rests, run % stick)
+        }
+    }
+    Array#sort(&mut rests, descending: true)
+
+    let spare: Array<Int> = []
+    for rest in &rests {
+        if not cutFrom(&mut spare, rest) {
+            Array#push(&mut spare, stick - rest)
+        }
+    }
+    return full + Array#len(&spare)
+}
+
+/// Cut a rest from the first started stick that has enough left. Return whether there is one.
+fn cutFrom(spare: &mut Array<Int>, rest: Int) -> Bool {
+    for left in &mut spare {
+        if left >= rest {
+            left -= rest
+            return true
+        }
+    }
+    return false
+}

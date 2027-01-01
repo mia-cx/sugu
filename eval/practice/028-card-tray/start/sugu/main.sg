@@ -1,0 +1,111 @@
+// Keep a volunteer's place in a tray of index cards.
+import std::input
+import std::json
+import std::math
+
+enum Key {
+    Down
+    Up
+    First
+    Last
+    Click(Int)
+    Tick
+    Read
+}
+
+move struct Tray {
+    cards: Int
+    /// Position 0 is unused.
+    ticked: Array<Bool>
+    focus: Int
+}
+
+fn newTray(cards: Int, done: &Array<Int>) -> Tray {
+    let ticked = [false]
+    for i in 0..cards {
+        Array#push(&mut ticked, false)
+    }
+    for card in &done {
+        ticked[card] = true
+    }
+    return Tray(cards: cards, ticked: move ticked, focus: 1)
+}
+
+/// Carry out the commands in order and return what was read out.
+fn press(tray: &mut Tray, keys: &Array<Key>) -> Array<Int> {
+    let read: Array<Int> = []
+    for key in &keys {
+        match key {
+            Down => tray.focus = math#min(tray.focus + 1, tray.cards)
+            Up => tray.focus = math#max(tray.focus - 1, 1)
+            First => tray.focus = 1
+            Last => tray.focus = tray.cards
+            Click(card) => tray.focus = card
+            Tick => tray.ticked[tray.focus] = not tray.ticked[tray.focus]
+            Read => Array#push(&mut read, tray.focus)
+        }
+    }
+    return move read
+}
+
+fn countTicked(tray: &Tray) -> Int {
+    let count = 0
+    for ticked in &tray.ticked {
+        if ticked {
+            count += 1
+        }
+    }
+    return count
+}
+
+fn readKey(doc: &json::Document, value: json::Value) -> Option<Key> {
+    let name = try json#string(try json#at(&doc, value, 0))
+    if name == "down" {
+        return Some(Key#Down)
+    }
+    if name == "up" {
+        return Some(Key#Up)
+    }
+    if name == "first" {
+        return Some(Key#First)
+    }
+    if name == "last" {
+        return Some(Key#Last)
+    }
+    if name == "click" {
+        return Some(Key#Click(try json#int(try json#at(&doc, value, 1))))
+    }
+    if name == "tick" {
+        return Some(Key#Tick)
+    }
+    if name == "read" {
+        return Some(Key#Read)
+    }
+    return None
+}
+
+/// Return what was read out and how many cards are ticked at the end, as JSON.
+fn solve(doc: &json::Document) -> Option<String> {
+    let done: Array<Int> = []
+    for card in &(try json#arrayField(&doc, doc.root, "done")) {
+        Array#push(&mut done, try json#int(card))
+    }
+    let keys: Array<Key> = []
+    for key in &(try json#arrayField(&doc, doc.root, "keys")) {
+        Array#push(&mut keys, try readKey(&doc, key))
+    }
+
+    let tray = newTray(try json#intField(&doc, doc.root, "cards"), &done)
+    let read: Array<String> = []
+    for card in &press(&mut tray, &keys) {
+        Array#push(&mut read, String#fromInt(card))
+    }
+    return Some("{\"read\":[\(String#join(&read, ","))],\"done\":\(countTicked(&tray))}")
+}
+
+fn main() -> Result<Nothing, String> {
+    let line = try input#line() else Err("no input")
+    let doc = try json#parse(line) else e => Err("invalid JSON at byte \(e.at): \(e.reason)")
+    print(try solve(&doc) else Err("unexpected input"))
+    return Ok()
+}

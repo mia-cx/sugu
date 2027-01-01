@@ -1,0 +1,13 @@
+--- a/fields.py
++++ b/fields.py
+@@ -29,8 +29,8 @@
+ def fold(text):
+     """Break a field into lines. All but the first begin with a space."""
+     lines = [text[:WIDTH]]
+-    for start in range(WIDTH, len(text), WIDTH - 1):
+-        lines.append(" " + text[start:start + WIDTH - 1])
++    for start in range(WIDTH, len(text), WIDTH):
++        lines.append(" " + text[start:start + WIDTH])
+     return lines
+ 
+ 

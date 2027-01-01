@@ -1,0 +1,27 @@
+{
+  "preflight-slots.patch": [
+    "keep-old",
+    "first-problem"
+  ],
+  "forward-close.patch": [
+    "reverse-shutdown",
+    "keep-old",
+    "full-reuse",
+    "retry-relay",
+    "rollback-many",
+    "first-problem",
+    "cut-both",
+    "cut-empty",
+    "clear-one",
+    "replace-live"
+  ],
+  "close-shared.patch": [
+    "sharing",
+    "reverse-shutdown",
+    "full-reuse",
+    "rollback-many",
+    "cut-both",
+    "clear-one",
+    "replace-live"
+  ]
+}

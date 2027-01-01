@@ -1,0 +1,35 @@
+// The walls of a room and what can be wrong with its doors.
+
+export struct Size {
+    width: Int
+    depth: Int
+}
+
+/// An opening in a wall, from west to east or from north to south.
+export struct Door {
+    wall: String
+    from: Int
+    to: Int
+}
+
+export fn walls() -> Array<String> {
+    return ["north", "east", "south", "west"]
+}
+
+export fn wallLength(room: Size, wall: String) -> Int {
+    if wall == "north" or wall == "south" {
+        return room.width
+    }
+    return room.depth
+}
+
+/// List the doors that don't fit their wall, numbered from 1, as JSON.
+export fn problems(room: Size, doors: &Array<Door>) -> Array<String> {
+    let found: Array<String> = []
+    for i in 0..Array#len(&doors) {
+        if doors[i].to > wallLength(room, doors[i].wall) {
+            Array#push(&mut found, "[\"door\",\(i + 1)]")
+        }
+    }
+    return move found
+}

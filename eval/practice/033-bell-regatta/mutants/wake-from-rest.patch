@@ -1,0 +1,8 @@
+--- a/course.py
++++ b/course.py
+@@ -25,5 +25,4 @@
+             position
+             for position, stroke in zip(positions, strokes)
+-            if stroke
+         }
+         landings = []

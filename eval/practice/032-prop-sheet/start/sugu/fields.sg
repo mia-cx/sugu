@@ -1,0 +1,71 @@
+// The text of one field: parts, escapes and folded lines.
+import std::math
+import std::text
+
+/// Split at the bare semicolons and resolve the escapes.
+export fn splitParts(source: String) -> Array<String> {
+    let parts: Array<String> = []
+    let part = ""
+    let position = 0
+    while position < String#len(source) {
+        let char = charAt(source, position)
+        position += 1
+        if char == ";" {
+            Array#push(&mut parts, part)
+            part = ""
+            continue
+        }
+        if char == "\\" {
+            if let Some(meant) = meaning(charAt(source, position)) {
+                char = meant
+                position += 1
+            }
+        }
+        part += char
+    }
+    Array#push(&mut parts, part)
+    return move parts
+}
+
+/// Return one character, or an empty text after the end.
+fn charAt(source: String, position: Int) -> String {
+    if position >= String#len(source) {
+        return ""
+    }
+    return String#slice(source, position, position + 1)
+}
+
+/// What a character stands for when it follows a backslash.
+fn meaning(char: String) -> Option<String> {
+    if char == "\\" or char == ";" {
+        return Some(char)
+    }
+    if char == "n" {
+        return Some("\n")
+    }
+    return None
+}
+
+export fn joinParts(parts: &Array<String>) -> String {
+    let escaped: Array<String> = []
+    for part in &parts {
+        let plain = text#replaceAll(part, "\\", "\\\\")
+        plain = text#replaceAll(plain, ";", "\\;")
+        Array#push(&mut escaped, text#replaceAll(plain, "\n", "\\n"))
+    }
+    return String#join(&escaped, ";")
+}
+
+/// Break a field into lines of 30 characters. All but the first begin with a space.
+export fn fold(source: String) -> Array<String> {
+    let width = 30
+    let length = String#len(source)
+    let start = math#min(width, length)
+    let lines = [String#slice(source, 0, start)]
+    while start < length {
+        let end = math#min(start + width - 1, length)
+        Array#push(&mut lines, " " + String#slice(source, start, end))
+        start = end
+    }
+    return move lines
+}

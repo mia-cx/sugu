@@ -1,0 +1,11 @@
+--- a/skirting.py
++++ b/skirting.py
+@@ -42,7 +42,7 @@
+         gaps = []
+         for other in fixtures:
+             where, first, last = other.side(OPPOSITE[wall])
+-            if where == place and last > begin:
++            if False:
+                 gaps.append((first, last))
+         runs += without(begin, end, gaps)
+     return runs

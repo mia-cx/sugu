@@ -1,0 +1,11 @@
+--- a/main.py
++++ b/main.py
+@@ -59,7 +59,7 @@
+     def finish(self, name, tour):
+         if len(tour.drops) < len(tour.houses):
+             return "unfinished"
+-        return self.close(name, tour.bills(rate_for(self.rates, sum(tour.drops)), self.trip))
++        return self.close(name, tour.bills(tour.rate, self.trip))
+ 
+     def call_off(self, name, tour):
+         return self.close(name, tour.bills(tour.rate, 0))

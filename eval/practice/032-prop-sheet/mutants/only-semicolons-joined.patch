@@ -1,0 +1,22 @@
+--- a/sheet.py
++++ b/sheet.py
+@@ -16,7 +16,18 @@
+     @property
+     def parts(self):
+         """Only the joined lines tell where an escape ends."""
+-        return split_parts(unfold(self.lines).partition("=")[2])
++        text, *more = self.lines
++        text = text.partition("=")[2]
++        parts = [""]
++        for line in [*more, None]:
++            if line is not None and text.endswith("\\") and line[1:2] == ";":
++                text += line[1:]
++                continue
++            first, *others = split_parts(text)
++            parts[-1] += first
++            parts += others
++            text = line[1:] if line is not None else ""
++        return parts
+ 
+ 
+ def field(prop, name, parts):

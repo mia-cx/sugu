@@ -1,0 +1,11 @@
+--- a/pricing.py
++++ b/pricing.py
+@@ -10,7 +10,7 @@
+ 
+ def price(kg, rate):
+     """Round to the nearest cent, half a cent up."""
+-    return (kg * rate + KG_PER_TONNE // 2) // KG_PER_TONNE
++    return (kg * rate + (KG_PER_TONNE - 1) // 2) // KG_PER_TONNE
+ 
+ 
+ def shares(amount, count):

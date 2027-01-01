@@ -1,0 +1,61 @@
+// A prop sheet as a list of entries. Whatever isn't changed keeps its lines.
+import fields
+import std::text
+
+/// A prop line, a field, or a line without meaning, with its lines in the file.
+export move struct Entry {
+    lines: Array<String>
+    prop: Option<Int>
+    name: Option<String>
+    parts: Array<String>
+}
+
+/// A folded line goes on with the last part and may bring more.
+fn carryOn(entry: &mut Entry, line: String) {
+    let more = fields#splitParts(String#slice(line, 1, String#len(line)))
+    Array#push(&mut entry.lines, line)
+    entry.parts[Array#len(&entry.parts) - 1] += Array#remove(&mut more, 0)
+    Array#append(&mut entry.parts, &more)
+}
+
+export fn field(prop: Int, name: String, parts: Array<String>) -> Entry {
+    let lines = fields#fold("\(name)=\(fields#joinParts(&parts))")
+    return Entry(lines: move lines, prop: Some(prop), name: Some(name), parts: move parts)
+}
+
+export fn read(source: String) -> Result<Array<Entry>, String> {
+    let entries: Array<Entry> = []
+    let prop: Option<Int> = None
+    for line in &text#lines(source) {
+        if text#startsWith(line, " ") {
+            carryOn(&mut entries[Array#len(&entries) - 1], line)
+        } else if text#startsWith(line, "prop ") {
+            prop = Some(try text#parseInt(String#slice(line, 5, String#len(line))))
+            Array#push(&mut entries, Entry(lines: [line], prop: prop, name: None, parts: []))
+        } else if line == "" or text#startsWith(line, "#") {
+            Array#push(&mut entries, Entry(lines: [line], prop: None, name: None, parts: []))
+        } else {
+            let halves = try text#splitOnce(line, "=") else Err("no field: \(line)")
+            Array#push(
+                &mut entries,
+                Entry(
+                    lines: [line],
+                    prop: prop,
+                    name: Some(halves.before),
+                    parts: fields#splitParts(halves.after),
+                ),
+            )
+        }
+    }
+    return Ok(move entries)
+}
+
+export fn write(entries: &Array<Entry>) -> String {
+    let lines: Array<String> = []
+    for entry in &entries {
+        for line in &entry.lines {
+            Array#push(&mut lines, line + "\n")
+        }
+    }
+    return String#join(&lines, "")
+}

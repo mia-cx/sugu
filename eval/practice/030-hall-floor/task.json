@@ -1,0 +1,23 @@
+{
+  "family": "hall-floor",
+  "kind": "change",
+  "size": "large",
+  "area": 8,
+  "needs": [],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "empty": {"weight": 2, "outcome": "Rooms without fixtures are planned exactly as before."},
+    "pieces": {"weight": 3, "outcome": "Every tile is whole, straight, shaped or not needed, by the floor that is left of it."},
+    "skirting": {"weight": 3, "outcome": "Skirting goes along every stretch of wall and fixture that borders on open floor, and nowhere else."},
+    "order": {"weight": 2, "outcome": "Tiles, boxes, glue and sticks match the pieces and the runs."},
+    "problems": {"weight": 2, "outcome": "Fixtures that don't fit, overlap or block a door are reported in the stated order instead of a plan."}
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "shift": {"weight": 3, "outcome": "Every second row is staggered, and pieces, places, order and sketch follow."}
+    },
+    "replaces": []
+  }
+}

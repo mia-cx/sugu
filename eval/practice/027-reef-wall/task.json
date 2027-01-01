@@ -1,0 +1,49 @@
+{
+  "family": "reef-wall",
+  "kind": "new",
+  "size": "large",
+  "area": 9,
+  "needs": [],
+  "input": "json",
+  "output": "json",
+  "requirements": {
+    "show": {
+      "weight": 2,
+      "outcome": "Keep live and preview separate and transfer the preview intact on take."
+    },
+    "check": {
+      "weight": 1,
+      "outcome": "Reject an invalid cue before opening anything and report the first applicable reason."
+    },
+    "share": {
+      "weight": 3,
+      "outcome": "Share each camera and relay until its last user leaves."
+    },
+    "slots": {
+      "weight": 2,
+      "outcome": "Count new feeds against capacity while the old row is still in use."
+    },
+    "failure": {
+      "weight": 3,
+      "outcome": "Stop at the first failed acquisition and unwind only that attempt."
+    },
+    "cut": {
+      "weight": 2,
+      "outcome": "Remove affected tiles on both sides of every screen in service order."
+    },
+    "cleanup": {
+      "weight": 2,
+      "outcome": "Record the final views before releasing every connection in order."
+    }
+  },
+  "limits": {},
+  "followup": {
+    "requirements": {
+      "route": {
+        "weight": 3,
+        "outcome": "Move all users together and preserve the old route on failure."
+      }
+    },
+    "replaces": []
+  }
+}

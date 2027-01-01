@@ -1,0 +1,11 @@
+--- a/tiles.py
++++ b/tiles.py
+@@ -67,7 +67,7 @@
+         "shaped": [
+             [number, place, piece.area]
+             for number, row in enumerate(laid, 1)
+-            for place, piece in enumerate(row, 1)
++            for place, piece in enumerate([p for p in row if p.area], 1)
+             if piece.kind(tile) == "shaped"
+         ],
+     }

@@ -1,0 +1,92 @@
+{
+  "example-pull": {
+    "requirement": "withdraw",
+    "input": {"cards":[["bay","gull",1,4],["bay","tern",1,2],["bay","gull",2,-1],["fen","gull",1,1]]},
+    "expected": {"hides":[["bay",2,1],["fen",1,1]],"birds":[["gull",1,["fen"]],["tern",2,["bay"]]],"bad":[]}
+  },
+  "example-tie": {
+    "requirement": "peak",
+    "input": {"cards":[["oak","rook",2,3],["ash","rook",1,3],["elm","wren",1,0],["oak","rook",1,9]]},
+    "expected": {"hides":[["ash",3,1],["elm",0,0],["oak",3,1]],"birds":[["rook",3,["ash","oak"]],["wren",0,["elm"]]],"bad":[]}
+  },
+  "last-hide": {
+    "requirement": "withdraw",
+    "input": {"cards":[["oak","tern",1,5],["bay","tern",2,2],["oak","tern",3,-1]]},
+    "expected": {"hides":[["bay",2,1]],"birds":[["tern",2,["bay"]]],"bad":[]}
+  },
+  "last-bird": {
+    "requirement": "withdraw",
+    "input": {"cards":[["ash","owl",2,2],["ash","owl",2,-1]]},
+    "expected": {"hides":[],"birds":[],"bad":[]}
+  },
+  "out-of-order": {
+    "requirement": "withdraw",
+    "input": {"cards":[["bay","wren",8,-1],["bay","wren",2,7]]},
+    "expected": {"hides":[],"birds":[],"bad":[]}
+  },
+  "restore": {
+    "requirement": "revision",
+    "input": {"cards":[["ash","owl",5,-1],["ash","owl",5,0],["ash","owl",2,6]]},
+    "expected": {"hides":[["ash",0,0]],"birds":[["owl",0,["ash"]]],"bad":[]}
+  },
+  "late-retraction": {
+    "requirement": "revision",
+    "input": {"cards":[["ash","owl",7,3],["ash","owl",3,-1],["ash","owl",6,9]]},
+    "expected": {"hides":[["ash",3,1]],"birds":[["owl",3,["ash"]]],"bad":[]}
+  },
+  "equal-revision": {
+    "requirement": "revision",
+    "input": {"cards":[["bay","auk",4,9],["bay","auk",4,2],["bay","auk",4,5],["bay","auk",1,20]]},
+    "expected": {"hides":[["bay",5,1]],"birds":[["auk",5,["bay"]]],"bad":[]}
+  },
+  "spoilt": {
+    "requirement": "bad",
+    "input": {"cards":[["bay","swan",2,7],["bay","swan",3,-2],["ash","owl",1,-10],["bay","swan",8,-3]]},
+    "expected": {"hides":[["bay",7,1]],"birds":[["swan",7,["bay"]]],"bad":[2,3,4]}
+  },
+  "withdraw-spoilt": {
+    "requirement": "bad",
+    "input": {"cards":[["oak","tern",1,3],["oak","tern",2,-1],["oak","tern",3,-5],["ash","gull",1,-2],["oak","tern",1,9]]},
+    "expected": {"hides":[],"birds":[],"bad":[3,4]}
+  },
+  "zero-peak": {
+    "requirement": "peak",
+    "input": {"cards":[["z","wren",1,0],["a","wren",1,0],["aa","wren",1,0],["z","rook",2,5]]},
+    "expected": {"hides":[["a",0,0],["aa",0,0],["z",5,1]],"birds":[["rook",5,["z"]],["wren",0,["a","aa","z"]]],"bad":[]}
+  },
+  "one-of-ties": {
+    "requirement": "peak",
+    "input": {"cards":[["z","owl",1,4],["a","owl",1,4],["b","owl",1,4],["a","owl",2,-1]]},
+    "expected": {"hides":[["b",4,1],["z",4,1]],"birds":[["owl",4,["b","z"]]],"bad":[]}
+  },
+  "count-positive": {
+    "requirement": "totals",
+    "input": {"cards":[["bay","swan",1,11],["bay","tern",2,0],["bay","roe",1,7],["bay","swan",2,5],["ash","tern",1,0]]},
+    "expected": {"hides":[["ash",0,0],["bay",12,2]],"birds":[["roe",7,["bay"]],["swan",5,["bay"]],["tern",0,["ash","bay"]]],"bad":[]}
+  },
+  "two-keys": {
+    "requirement": "totals",
+    "input": {"cards":[["b","finch",7,8],["b","owl",3,2],["a","owl",5,9],["a","finch",7,10],["b","finch",7,0]]},
+    "expected": {"hides":[["a",19,2],["b",2,1]],"birds":[["finch",10,["a"]],["owl",9,["a"]]],"bad":[]}
+  },
+  "only-pull": {
+    "requirement": "withdraw",
+    "input": {"cards":[["ash","owl",1,-1]]},
+    "expected": {"hides":[],"birds":[],"bad":[]}
+  },
+  "empty": {
+    "requirement": "totals",
+    "input": {"cards":[]},
+    "expected": {"hides":[],"birds":[],"bad":[]}
+  },
+  "tenth-revision": {
+    "requirement": "revision",
+    "input": {"cards":[["bay","gull",10,-1],["bay","gull",9,5]]},
+    "expected": {"hides":[],"birds":[],"bad":[]}
+  },
+  "names-run-together": {
+    "requirement": "withdraw",
+    "input": {"cards":[["ab","c",1,4],["a","bc",2,-1]]},
+    "expected": {"hides":[["ab",4,1]],"birds":[["c",4,["ab"]]],"bad":[]}
+  }
+}
