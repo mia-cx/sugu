@@ -1,0 +1,21 @@
+task,kind,size,trial,version,end,score,complete,failed_cases,replies,written,cents
+030-hall-floor,change,large,1,560dec1,out of tokens,0.00,no,25,11,60000,4.202
+030-hall-floor,change,large,1,1c09b89,out of tokens,1.00,yes,0,10,60000,4.288
+030-hall-floor,change,large,2,1c09b89,out of tokens,0.00,no,25,9,60000,4.152
+030-hall-floor,change,large,2,560dec1,out of tokens,1.00,yes,0,12,60000,4.323
+030-hall-floor,change,large,3,560dec1,out of tokens,0.17,no,21,8,60000,4.053
+030-hall-floor,change,large,3,1c09b89,out of tokens,0.17,no,21,7,60000,4.139
+030-hall-floor,change,large,4,1c09b89,out of tokens,1.00,yes,0,13,60000,4.332
+030-hall-floor,change,large,4,560dec1,out of tokens,1.00,yes,0,16,60000,4.733
+030-hall-floor,change,large,5,560dec1,out of tokens,0.00,no,25,13,60000,4.429
+030-hall-floor,change,large,5,1c09b89,out of tokens,1.00,yes,0,10,60000,4.178
+030-hall-floor,change,large,6,1c09b89,out of tokens,1.00,yes,0,12,60000,4.428
+030-hall-floor,change,large,6,560dec1,out of tokens,1.00,yes,0,14,60000,4.388
+030-hall-floor,change,large,7,560dec1,out of tokens,0.17,no,21,8,60000,4.111
+030-hall-floor,change,large,7,1c09b89,out of tokens,1.00,yes,0,10,60000,4.246
+030-hall-floor,change,large,8,1c09b89,out of tokens,0.00,no,25,13,60000,4.384
+030-hall-floor,change,large,8,560dec1,out of tokens,1.00,yes,0,12,60000,4.244
+030-hall-floor,change,large,9,560dec1,out of tokens,0.00,no,25,6,60000,3.914
+030-hall-floor,change,large,9,1c09b89,out of tokens,1.00,yes,0,13,60000,4.561
+030-hall-floor,change,large,10,1c09b89,out of tokens,0.00,no,25,10,60000,4.260
+030-hall-floor,change,large,10,560dec1,out of tokens,1.00,yes,0,15,60000,4.616

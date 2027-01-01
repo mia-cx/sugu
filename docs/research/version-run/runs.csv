@@ -1,0 +1,55 @@
+task,kind,size,trial,version,end,score,complete,failed_cases,replies,written,cents
+029-proof-strip,change,medium,1,560dec1,submitted,1.00,yes,0,8,23776,1.784
+029-proof-strip,change,medium,1,1c09b89,submitted,1.00,yes,0,5,18559,1.253
+031-hide-count,repair,small,1,1c09b89,submitted,1.00,yes,0,5,10523,0.815
+031-hide-count,repair,small,1,560dec1,submitted,1.00,yes,0,5,5160,0.427
+028-card-tray,change,small,1,560dec1,submitted,1.00,yes,0,18,29335,2.442
+028-card-tray,change,small,1,1c09b89,submitted,1.00,yes,0,11,11728,0.991
+027-reef-wall,new,large,1,1c09b89,submitted,1.00,yes,0,13,41004,3.257
+027-reef-wall,new,large,1,560dec1,submitted,1.00,yes,0,13,49196,3.780
+025-island-launch,new,small,1,560dec1,submitted,1.00,yes,0,4,12218,0.889
+025-island-launch,new,small,1,1c09b89,submitted,1.00,yes,0,8,11737,0.920
+030-hall-floor,change,large,1,1c09b89,out of tokens,0.83,no,1,10,60000,4.366
+030-hall-floor,change,large,1,560dec1,out of tokens,1.00,yes,0,21,60000,4.907
+026-pellet-round,new,medium,1,560dec1,submitted,1.00,yes,0,12,27679,2.267
+026-pellet-round,new,medium,1,1c09b89,submitted,1.00,yes,0,6,33960,2.306
+033-bell-regatta,repair,large,1,1c09b89,submitted,1.00,yes,0,5,10720,0.814
+033-bell-regatta,repair,large,1,560dec1,submitted,1.00,yes,0,11,13473,1.151
+032-prop-sheet,repair,medium,1,560dec1,submitted,1.00,yes,0,14,31280,2.547
+032-prop-sheet,repair,medium,1,1c09b89,submitted,1.00,yes,0,11,28353,2.273
+029-proof-strip,change,medium,2,1c09b89,submitted,1.00,yes,0,6,20703,1.411
+029-proof-strip,change,medium,2,560dec1,submitted,1.00,yes,0,4,18841,1.253
+027-reef-wall,new,large,2,560dec1,submitted,1.00,yes,0,11,43922,3.265
+027-reef-wall,new,large,2,1c09b89,submitted,1.00,yes,0,16,46288,3.730
+026-pellet-round,new,medium,2,1c09b89,submitted,1.00,yes,0,12,38653,3.028
+026-pellet-round,new,medium,2,560dec1,submitted,1.00,yes,0,12,35934,2.841
+030-hall-floor,change,large,2,560dec1,out of tokens,1.00,yes,0,15,60000,4.671
+030-hall-floor,change,large,2,1c09b89,out of tokens,0.17,no,21,5,60000,3.871
+028-card-tray,change,small,2,1c09b89,submitted,1.00,yes,0,8,15067,1.096
+028-card-tray,change,small,2,560dec1,submitted,1.00,yes,0,13,13770,1.186
+025-island-launch,new,small,2,1c09b89,submitted,1.00,yes,0,8,8565,0.653
+025-island-launch,new,small,2,560dec1,submitted,1.00,yes,0,10,8598,0.679
+032-prop-sheet,repair,medium,2,1c09b89,submitted,1.00,yes,0,14,29192,2.333
+032-prop-sheet,repair,medium,2,560dec1,submitted,1.00,yes,0,21,36294,3.104
+031-hide-count,repair,small,2,560dec1,submitted,1.00,yes,0,6,8724,0.732
+031-hide-count,repair,small,2,1c09b89,submitted,1.00,yes,0,5,9244,0.708
+033-bell-regatta,repair,large,2,560dec1,submitted,1.00,yes,0,11,20916,1.794
+033-bell-regatta,repair,large,2,1c09b89,submitted,1.00,yes,0,6,10929,0.816
+026-pellet-round,new,medium,3,560dec1,submitted,1.00,yes,0,13,32157,2.467
+026-pellet-round,new,medium,3,1c09b89,submitted,1.00,yes,0,18,31689,2.828
+025-island-launch,new,small,3,560dec1,submitted,1.00,yes,0,10,12871,1.110
+025-island-launch,new,small,3,1c09b89,submitted,1.00,yes,0,6,9398,0.665
+031-hide-count,repair,small,3,1c09b89,submitted,1.00,yes,0,6,6007,0.560
+031-hide-count,repair,small,3,560dec1,submitted,1.00,yes,0,5,5391,0.447
+027-reef-wall,new,large,3,1c09b89,submitted,1.00,yes,0,15,45463,3.595
+027-reef-wall,new,large,3,560dec1,submitted,1.00,yes,0,20,46189,3.955
+030-hall-floor,change,large,3,1c09b89,out of tokens,0.00,no,25,9,60000,4.185
+030-hall-floor,change,large,3,560dec1,out of tokens,1.00,yes,0,17,60000,4.548
+028-card-tray,change,small,3,560dec1,submitted,1.00,yes,0,9,11029,0.895
+028-card-tray,change,small,3,1c09b89,submitted,1.00,yes,0,8,10808,0.820
+029-proof-strip,change,medium,3,560dec1,submitted,1.00,yes,0,7,20395,1.521
+029-proof-strip,change,medium,3,1c09b89,submitted,1.00,yes,0,12,28612,2.189
+033-bell-regatta,repair,large,3,1c09b89,submitted,1.00,yes,0,9,11853,1.052
+033-bell-regatta,repair,large,3,560dec1,submitted,1.00,yes,0,9,13934,1.093
+032-prop-sheet,repair,medium,3,560dec1,submitted,1.00,yes,0,14,32562,2.590
+032-prop-sheet,repair,medium,3,1c09b89,submitted,1.00,yes,0,14,29099,2.331

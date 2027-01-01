@@ -295,6 +295,7 @@ the four tasks. Behind it is the median of seven runs, or five for building, aft
 
 1. **Pass a borrowed parameter on without repeating `&`.** [#346](https://github.com/mia-cx/sugu/pull/346) does that
    for reading. Anything that can change a value keeps its `&mut`.
+   On nine new tasks, [that and two other changes](version-run.md) left the price about the same.
 2. **Look for what else makes agents think longer in Sugu.** A fix counts once it helps in programs outside
    these 24 tasks, because we have studied these.
 3. **More public tasks,** written before anyone runs them.
