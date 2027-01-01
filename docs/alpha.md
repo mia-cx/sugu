@@ -1420,6 +1420,9 @@ For example, [`examples/pixel/main.sg`](../examples/pixel/main.sg) imports
   folder without a `main.sg`, such as `examples`, `fmt` formats everything below.
 - `check`, `run`, `test`, `build` and `emit` treat a `main.sg` with local imports or
   exports like its folder, so `check main.sg` also checks every source beside it.
+- `check` and `test` on another file with local imports or exports look at the whole
+  program it belongs to, so `check net/http.sg` shows what its callers need, too. That's the
+  one with the nearest `main.sg`. `run` and `build` need the folder or `main.sg`.
 - Any other file is standalone. It can import the [standard library](#standard-library).
   An embedded script can also import [host modules](embedding.md#host-modules).
   Neither can export declarations.

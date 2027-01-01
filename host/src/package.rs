@@ -508,6 +508,31 @@ pub fn entry(path: PathBuf) -> PathBuf {
     }
 }
 
+/// Like `entry`, for commands that look at a whole program without running it. There, a file
+/// that only works as part of a program stands for that program.
+pub fn owner(path: PathBuf) -> PathBuf {
+    let entry = entry(path);
+    let regular = entry.symlink_metadata().is_ok_and(|about| about.is_file());
+    if !regular || !read(&entry).is_ok_and(|source| crate::needs_package(&source)) {
+        return entry;
+    }
+    let Some((root, name)) = enclosing_module(&entry) else {
+        return entry;
+    };
+    // Keep the spelling of the path in messages if it leads to the same folder. It doesn't
+    // through a link, or when the program starts further up.
+    let folder = match entry.ancestors().nth(name.split("::").count()) {
+        Some(folder) if folder == Path::new("") => Path::new("."),
+        Some(folder) => folder,
+        None => return root,
+    };
+    if folder.canonicalize().is_ok_and(|actual| actual == root) {
+        folder.to_owned()
+    } else {
+        root
+    }
+}
+
 /// Compiles a standalone file, which may import from the standard library.
 pub fn compile_file(path: &Path) -> Result<Program, Error> {
     crate::compile(&read(path)?, &[], true).map_err(|error| in_file(path, error))
