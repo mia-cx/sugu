@@ -960,13 +960,12 @@ impl Function {
             {
                 Some(span.at(self.origin))
             }
-            // Appending makes the array grow. Sorting a map makes a list of its entries. Both
-            // give nothing back.
+            // Growing an array and sorting a map can allocate without returning a value.
             Stmt::Call {
                 callee: Callee::Fn(id),
                 span,
                 ..
-            } if ["0append", "0sortKeys", "0sortValues"]
+            } if ["0append", "0insert", "0sortKeys", "0sortValues"]
                 .iter()
                 .any(|name| self.callees[*id].name.starts_with(name)) =>
             {

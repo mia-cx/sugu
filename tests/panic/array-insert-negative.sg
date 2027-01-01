@@ -1,0 +1,4 @@
+fn main() {
+    let xs: Array<Int> = []
+    Array#insert(&mut xs, -1, 8)
+}

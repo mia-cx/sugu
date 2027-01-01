@@ -53,6 +53,7 @@ fn array_owners_cannot_be_copied_or_left_with_a_hole() {
         ("let row = xs[0]", InvalidMove),
         ("let row = move xs[0]", InvalidMove),
         ("Array#push(&mut [1], 2)", InvalidBorrow),
+        ("let row = [2]\nArray#insert(&mut xs, 0, row)", MoveRequired),
         (
             "replace(&mut xs[0], Array#remove(&mut xs, 0))",
             BorrowConflict,

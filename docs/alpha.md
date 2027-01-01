@@ -982,6 +982,9 @@ test "keep the last two" {
 - The built-in functions need no import. An import named `Array` needs
   another name, as in `import Array as lists`. `Array#len(&xs)` gives the number
   of elements as an `Int`. `Array#push(&mut xs, value)` adds one at the end.
+  `Array#insert(&mut xs, i, value)` puts the value at `i` and shifts the rest
+  up one position. At the length it works like `push`. A negative index or
+  one greater than the length panics with `index out of range`.
   `Array#remove(&mut xs, i)` returns the element at `i` and shifts the rest
   down one position, keeping them in order.
 - Later arguments may read the array before the operation runs.

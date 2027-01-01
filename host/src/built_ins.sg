@@ -1,10 +1,23 @@
 // The functions of `Array`, `Map` and `String` that need no code of their own in the compiler. A
 // module that calls one gets it as a hidden function, made for the types of that call. T, K
-// and V stand for those types, KEY for a field and ZERO for 0 or 0.0.
+// and V stand for those types, KEY for a field, ZERO for 0 or 0.0 and VALUE for value or move value.
 
 fn append(array: &mut Array<T>, more: &Array<T>) {
     for i in 0..Array#len(&more) {
         Array#push(&mut array, more[i])
+    }
+}
+
+fn insert(array: &mut Array<T>, index: Int, value: T) {
+    let i = Array#len(&array)
+    if index < 0 or index > i {
+        // Raise the usual index panic before growing the array.
+        Array#swap(&mut array, index, index)
+    }
+    Array#push(&mut array, VALUE)
+    while i > index {
+        Array#swap(&mut array, i, i - 1)
+        i -= 1
     }
 }
 
@@ -164,7 +177,7 @@ fn sortBy(array: &mut Array<T>) {
         if count - from > size {
             end = from + size
         }
-        insert(&mut array, from, end)
+        sortRun(&mut array, from, end)
         from = end
     }
     while size < count {
@@ -185,7 +198,7 @@ fn sortBy(array: &mut Array<T>) {
     }
 }
 
-fn insert(array: &mut Array<T>, from: Int, end: Int) {
+fn sortRun(array: &mut Array<T>, from: Int, end: Int) {
     for next in from..end {
         let i = next
         while i > from and array[i].KEY < array[i - 1].KEY {
