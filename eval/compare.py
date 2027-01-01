@@ -15,6 +15,7 @@ No later changes in either mode. The same interruption and budget rules apply.
     python3 eval/compare.py --self-test      # graders and toolchains; no API calls
     python3 eval/compare.py --show           # the prompts; no API calls
     python3 eval/compare.py --versions --self-test    # both Sugu builds and their starters
+    python3 eval/compare.py --round-five --self-test # all four languages, no API calls
     python3 eval/compare.py --trials 2 --paired --max-dollars 10 --max-requests LIMIT
     python3 eval/compare.py --resume FILE
     python3 eval/compare.py --report FILE
@@ -69,6 +70,9 @@ ROUND_THREE = {3, 7, 8, 11, 13, 15, 16, 17, 18}
 PAIRS = [name for name in TASKS if int(name[:3]) not in ROUND_THREE]
 LOOKUP = "Check unfamiliar syntax and library calls before planning your solution."
 VERSION = versions.OLD
+ROUND_FIVE = "519548a"
+ROUND_FIVE_BUDGET = 15
+ROUND_FIVE_SHA256 = "89294d863c2bc85d35449689ae604b4af9fb151b103c8892f122b395909e6d81"
 LANGS = ("sugu", "rust", "typescript", "python")
 
 # The same for every language, and again for the later change.
@@ -386,7 +390,7 @@ def session(task, lang, args, purse, files, request, exists, *, tools=None, earl
                         draft = now
                     commands.append({"reply": len(requests), "command": command, "status": status,
                                      "seconds": round(elapsed, 3), "source_changed": now != source})
-                    if args.early_draft and now != source:
+                    if now != source:
                         commands[-1]["copy_only"] = source.items() <= now.items() and set(now.values()) <= set(source.values())
                     source = now
                     text = out + err
@@ -456,7 +460,7 @@ def attempt(task, lang, trial, args, purse, tools):
     record = {"task": task.name, "kind": task.meta["kind"], "size": task.meta["size"], "lang": lang, "trial": trial, "model": args.model,
               "effort": args.effort, "version": args.version, "harness": args.harness, "langs": args.langs}
     files = starter(task, lang)
-    if tools:
+    if args.versions or args.early_draft:
         record["attempts"] = {}
         builds = arm_versions(args, tools)
         for arm in versions.order(args.tasks.split(","), trial, SEED, tuple(builds))[task.name]:
@@ -474,11 +478,11 @@ def attempt(task, lang, trial, args, purse, tools):
         arms = [record["first"], "lookup" if record["first"] == "build" else "build"]
     for arm in arms:
         request = task.brief if arm == "build" else f"{LOOKUP}\n\n{task.brief}"
-        record[arm] = session(task, lang, args, purse, files, request, task.meta["kind"] != "new")
+        record[arm] = session(task, lang, args, purse, files, request, task.meta["kind"] != "new", tools=tools.get(args.version))
         if record[arm]["end"].startswith("stopped"):
             return record
     request = f"The original request was:\n\n<request>\n{task.brief}\n</request>\n\nApply the following change. All other requirements still apply.\n\n<change>\n{task.followup}\n</change>"
-    record["change"] = session(task, lang, args, purse, record["build"]["files"], request, True)
+    record["change"] = session(task, lang, args, purse, record["build"]["files"], request, True, tools=tools.get(args.version))
     return record
 
 
@@ -561,17 +565,18 @@ def judge(record, tools=None):
     if "build" not in record:
         return record
     build = record["build"]
-    result = build["result"] = grade(task, lang, version, build["files"])
+    root = (tools or {}).get(version)
+    result = build["result"] = grade(task, lang, version, build["files"], tools=root)
     if record["kind"] != "new":
         before = starter(task, lang)
-        old = grade(task, lang, version, before)["failed"]
+        old = grade(task, lang, version, before, tools=root)["failed"]
         wanted = unmet(task.cases, old, task.meta["requirements"])
         result |= touched(lang, before, build["files"]) | {
             "wanted": len(wanted), "gained": len(wanted - unmet(task.cases, result["failed"], wanted)),
             "passed_before": len(task.cases) - len(old), "broke": sorted(set(result["failed"]) - set(old))}
     if "change" in record:
         change, wanted = record["change"], set(task.meta["followup"]["requirements"])
-        after = change["result"] = grade(task, lang, version, change["files"], later=True)
+        after = change["result"] = grade(task, lang, version, change["files"], later=True, tools=root)
         kept = {n for n in task.cases if n in task.later and n not in result["failed"]}
         after |= touched(lang, build["files"], change["files"]) | {
             "wanted": len(wanted), "gained": len(wanted - unmet(task.later, after["failed"], wanted)),
@@ -652,7 +657,7 @@ def whole(record):
     if "attempts" in record:
         if set(record["attempts"]) not in ({versions.OLD, versions.NEW}, set(early_draft.ARMS)):
             return False
-    elif "change" not in record:
+    elif "build" not in record or "change" not in record:
         return False
     return not any(s["lost"] or s["end"].startswith("stopped") for s in stages(record))
 
@@ -679,7 +684,9 @@ def report(path):
             return early_draft.report(list(lines(path)), info, charged(path), SEED)
         if info["options"].get("versions"):
             return versions.report(list(lines(path)), info["options"], charged(path), SEED)
-    records = [json.loads(line) for line in open(path)]
+    records = list(lines(path))
+    if not records:
+        return print("No finished records.")
     mean = statistics.mean
     cost = lambda s: sum(q["cost"] for q in s["requests"])
     asked = {tuple(r["langs"]) for r in records}
@@ -763,6 +770,7 @@ def main():
     experiment = parser.add_mutually_exclusive_group()
     experiment.add_argument("--versions", action="store_true", help="compare two Sugu versions on first attempts only")
     experiment.add_argument("--early-draft", action="store_true", help="test one sentence in the guide on 33 tasks")
+    experiment.add_argument("--round-five", action="store_true", help="compare four languages twice on all 33 public tasks")
     parser.add_argument("--paired", action="store_true", help="also try the extra sentence on the new families in trial one")
     parser.add_argument("--resume", type=pathlib.Path, metavar="FILE", help="continue using the original options and remaining budget")
     parser.add_argument("--max-dollars", type=float, default=1.0)
@@ -779,17 +787,17 @@ def main():
         if len(sys.argv) != 3:
             parser.error("--resume FILE takes all options from the original setup")
         previous = json.loads(path.with_suffix(".setup.json").read_text())
-        args = argparse.Namespace(**({"versions": False, "early_draft": False} | previous["options"]))
-    elif args.versions or args.early_draft:
+        args = argparse.Namespace(**({"versions": False, "early_draft": False, "round_five": False} | previous["options"]))
+    elif args.versions or args.early_draft or args.round_five:
         if args.paired or args.langs or args.trials is not None or args.version != VERSION:
             parser.error("this experiment fixes the compilers, language, prompt and number of trials")
         if args.model != versions.MODEL or args.effort != "medium":
             parser.error("this experiment uses Claude Haiku 5.5 at medium effort")
-        args.langs = ["sugu"]
-        if args.early_draft:
+        args.langs = list(LANGS) if args.round_five else ["sugu"]
+        if args.early_draft or args.round_five:
             if args.tasks and not (args.show or args.self_test):
-                parser.error("--early-draft runs all 33 families")
-            args.version, args.trials = early_draft.VERSION, early_draft.TRIALS
+                parser.error("this experiment runs all 33 families")
+            args.version, args.trials = (ROUND_FIVE, 2) if args.round_five else (early_draft.VERSION, early_draft.TRIALS)
             args.tasks = args.tasks or ",".join(early_draft.families())
         else:
             args.trials = versions.TRIALS
@@ -798,27 +806,39 @@ def main():
         args.langs = args.langs.split(",") if args.langs else list(LANGS)
         args.tasks = args.tasks or ",".join(TASKS)
         args.trials = 1 if args.trials is None else args.trials
-    if args.self_test and not (args.versions or args.early_draft):
+    if args.round_five and not 0 < args.max_dollars <= ROUND_FIVE_BUDGET:
+        parser.error(f"round five allows at most ${ROUND_FIVE_BUDGET}")
+    if args.self_test and not (args.versions or args.early_draft or args.round_five):
         raise SystemExit(0 if self_test(args.version, args.tasks.split(",")) else 1)
     with tempfile.TemporaryDirectory(prefix="sugu-tools-") as folder:
-        builds = (args.version,) if args.early_draft else (versions.OLD, versions.NEW)
-        tools = versions.prepare(pathlib.Path(folder), builds) if args.versions or args.early_draft else {}
-        if args.early_draft:
-            early_draft.check_build(tools[args.version])
+        tools = {}
+        if args.versions:
+            tools = versions.prepare(pathlib.Path(folder))
+        if args.early_draft or args.round_five:
+            checksum = ROUND_FIVE_SHA256 if args.round_five else early_draft.SHA256
+            tools = versions.prepare(pathlib.Path(folder), (args.version,))
+            root = tools[args.version]
+            if hashlib.sha256((root / "sugu" / f"sugu-{args.version}").read_bytes()).hexdigest() != checksum:
+                raise SystemExit(f"Wrong release build for {args.version}.")
+            if args.round_five:
+                for name in ("crates", "node", "rust", "types", "typescript"):
+                    (root / name).symlink_to((common.TOOLS / name).resolve(strict=True))
         run(args, path, previous, tools)
 
 
-def check_starters(tasks, tools):
-    """Check each port against its contract with every compiler before paying for a pair."""
+def check_starters(tasks, tools, langs):
+    """Check each port against its contract before paying for any attempts."""
     for task in tasks:
         if task.meta["kind"] == "new":
             continue
-        wanted, files = contract(task), starter(task, "sugu")
-        for version, root in tools.items():
-            result = grade(task, "sugu", version, files, tools=root)
-            if "error" in result or sorted(result["failed"]) != sorted(wanted):
-                raise SystemExit(f"{task.name} {version}: starter differs from contract: {result}")
-            print(f"{task.name} {version}: starter matches contract")
+        wanted = contract(task)
+        for lang in langs:
+            files = starter(task, lang)
+            for version, root in tools.items():
+                result = grade(task, lang, version, files, tools=root)
+                if "error" in result or sorted(result["failed"]) != sorted(wanted):
+                    raise SystemExit(f"{task.name} {lang} {version}: starter differs from contract: {result}")
+                print(f"{task.name} {lang} {version}: starter matches contract")
 
 
 def run(args, path, previous, tools):
@@ -831,13 +851,13 @@ def run(args, path, previous, tools):
                     label = f"{lang} {arm}" if tools else lang
                     print(f"######## {task.name} {label}\n{prompt}\n---- user\n{task.brief}\n")
         return
-    if tools:
-        check_starters(tasks, tools)
-        if args.self_test:
-            return
     for task in tasks:
         for lang in langs:
             assert task.meta["kind"] == "new" or MAIN[lang] in starter(task, lang), f"{task.name} has no start in {lang}"
+    if tools and not path:
+        check_starters(tasks, tools, langs)
+        if args.self_test:
+            return
     scripts = [pathlib.Path(__file__), EVAL / "common.py", PRACTICE / "check.py", EVAL / "sandbox.sh",
                *sorted((common.TOOLS / "compare").rglob("*"))]
     if tools:

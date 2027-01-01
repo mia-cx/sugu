@@ -1,6 +1,5 @@
 """The early draft comparison in docs/eval-plan.md. No model calls."""
 
-import hashlib
 import math
 import statistics
 
@@ -22,12 +21,6 @@ def families():
     if [int(name[:3]) for name in names] != list(range(1, FAMILIES + 1)):
         raise SystemExit("Expected one public task each for 001–033.")
     return names
-
-
-def check_build(root):
-    """A matching guide alone doesn't identify the compiler."""
-    if hashlib.sha256((root / "sugu" / f"sugu-{VERSION}").read_bytes()).hexdigest() != SHA256:
-        raise SystemExit(f"Wrong release build for {VERSION}.")
 
 
 def family(pairs):
