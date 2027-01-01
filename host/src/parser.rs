@@ -546,7 +546,7 @@ impl Parser {
         self.expect(Tok::In, "`in`")?;
         let mode = self.mode();
         let value = self.expr()?;
-        // The checker knows whether a name on its own is a borrowed parameter.
+        // The checker knows whether a name on its own is already borrowed.
         let bare = mode == Mode::Value
             && matches!(value.kind, ExprKind::Var(..))
             && *self.peek() == Tok::LBrace;

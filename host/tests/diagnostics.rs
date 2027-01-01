@@ -509,7 +509,27 @@ fn every_code_names_the_mistake_it_describes() {
         ),
         (
             Code::ArgumentMode,
-            "fn f(xs: &Array<Array<Int>>) { for x in xs { print(Array#len(x)) } }\nfn main() {}",
+            "fn main() { let rows = [[1]]\nfor row in &mut rows { Array#push(row, 2) } }",
+        ),
+        (
+            Code::ArgumentMode,
+            "fn read(n: &Int) {}\nfn main() { for i in 0..3 { read(i) } }",
+        ),
+        (
+            Code::ArgumentMode,
+            "fn read(n: &Int) {}\nfn main() { let m: Map<Int, Int> = Map()\nfor k in &m { read(k) } }",
+        ),
+        (
+            Code::ArgumentMode,
+            "fn read(n: &Int) {}\nfn f(v: &Option<Int>) { match v { Some(n) => read(n)\nNone => {} } }\nfn main() {}",
+        ),
+        (
+            Code::ArgumentMode,
+            "fn main() { let v: Option<Array<Int>> = Some([1])\nmatch move v { Some(xs) => print(Array#len(xs))\nNone => {} } }",
+        ),
+        (
+            Code::BorrowConflict,
+            "fn main() { let rows = [[1]]\nfor row in &mut rows { Array#append(&mut row, row) } }",
         ),
         (
             Code::ReadOnly,

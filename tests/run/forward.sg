@@ -20,4 +20,22 @@ fn main() {
     counts[2] = 4
     update(&mut xs, &counts)
     print(xs[2])
+
+    let rows = [[2, 3], [4]]
+    for row in &mut rows {
+        Array#push(&mut row, Array#len(row))
+    }
+    let groups: Map<String, Array<Array<Int>>> = Map()
+    groups["a"] = move rows
+    let data: Option<Map<String, Array<Array<Int>>>> = Some(move groups)
+    match &data {
+        Some(table) => {
+            for key, batch in table {
+                for row in batch {
+                    print(key, total(row, &counts), Array#sum(&row))
+                }
+            }
+        }
+        None => print("empty")
+    }
 }

@@ -1175,7 +1175,7 @@ and reinserting a key puts it last. [`Map#sortBy`](#sorting-a-map) changes the o
 - The names belong to the body and are read-only. They must be distinct.
   Like an [array element](#loops-over-arrays) in a loop with `&`, `value`
   names the entry itself. A copyable value gives a copy when read. Even a
-  move-only value can be borrowed, as in `Array#len(&value)`.
+  move-only value can go straight to a reader, as in `Array#len(value)`.
 - Only a map takes two names. Arrays and ranges take one.
 - With `n` entries, a lookup, insertion, replacement or removal compares at
   most `2 × ceil(log2(n + 1))` keys, even when the input chooses every key.
@@ -2121,8 +2121,9 @@ use it at your keyboard.
   [loops over arrays](#loops-over-arrays).
 - `for key in &m` visits keys in the [map's current order](#order-and-cost).
   `for key, value in &m` visits each key with its value.
-- For a [borrowed parameter](#calls), `for x in xs` and `for key, value in m`
-  read the collection. Always write `&mut` to change array elements.
+- A [borrowed name](#calls) needs no second `&` in a read loop. For example,
+  inside `for row in &rows`, use `for n in row` to read each number.
+  Always write `&mut` to change array elements.
 - `break` leaves the innermost loop, and `continue` goes on with its next round. In a
   `for` loop the counter, element or key still moves on. Both release what the blocks they
   leave own. A variable that was moved on the way to a `break` counts as moved after the
@@ -2177,12 +2178,17 @@ in `String#join(&["a", "b"], "-")` or `Array#len(&text#split(line, ","))`, or a 
 `Array#len(&load().rows)`. It is evaluated in its
 turn, and released when the statement ends, also if a later argument fails with `try`.
 For a function of `Array` or `Map`, such an array or map stands first.
-A borrow lasts for one call. A function can pass a borrowed parameter straight
-to another reader. For `xs: &Array<Int>` or `xs: &mut Array<Int>`, both
-`Array#len(xs)` and `Array#len(&xs)` read the same array. Only the parameter
-itself can omit `&`. A field or element still needs it, as in `Array#len(&row.cells)`.
-Always write `&mut` to allow changes. Reading a borrowed parameter of copyable
-type as a value makes a copy. A borrow itself cannot be stored or returned.
+A borrow at a call lasts for that call. A name already borrowed can go straight
+to a reader. For `xs: &Array<Int>` or `xs: &mut Array<Int>`, both
+`Array#len(xs)` and `Array#len(&xs)` read the same array. The same rule applies
+to array elements and map values named by a loop, and to payloads borrowed
+with `match &v` or `if let Some(xs) = &v`.
+
+Only the name itself can omit `&`. Write `Array#len(&row.cells)` or
+`Array#len(&rows[i])` even when `row` or `rows` is borrowed. Map keys and
+range counters are copies. Always write `&mut` to allow changes. Reading
+a borrowed name of copyable type as a value makes a copy. A borrow itself
+cannot be stored or returned.
 
 Each value argument keeps the value it had when evaluated. In
 `print(x, bump(&mut x), x)`, the first argument keeps the old value and the

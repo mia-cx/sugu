@@ -49,9 +49,10 @@ test "round down" {
   Move whole variables with `move xs` or `return move xs`. Reassign before
   reuse. Fresh values need no `move`. Take a field or element with `replace(&mut slot, next)`.
 - `x: &T` lets a function read `x`. `x: &mut T` also lets it change `x`.
-  Pass either parameter straight to a reader. With `xs: &mut Array<Int>`, read with
-  `Array#len(xs)`. Pass it to a writer as `Array#push(&mut xs, 1)`.
-  Repeat `&mut` at every call that can change the value.
+  Lend with `&x`. Readers can skip `&` on either parameter, array items and map
+  values named by loops, and payloads from `match &v` or `if let Some(x) = &v`.
+  Inside `for row in &rows`, use `Array#len(row)` or `for n in row`.
+  Always write `&mut` for changes, as in `Array#push(&mut xs, 1)`.
   Borrows can't be stored or returned. A mutable borrow is exclusive.
 - Array indices start at zero. `xs[i]` panics outside `0..Array#len(&xs)`.
   `Array#insert(&mut xs, i, x)` accepts 0 through len. `Array#remove(&mut xs, i)` returns the item. `Array#append(&mut xs, &more)` and `Array#copy(&xs)` need copyable items.
