@@ -286,6 +286,67 @@ each attempt's completion status with 4% probability. Two passes then gave bette
 in 66.6%. This illustrates the rule. We have only one observed pair on each of the
 first 24 tasks, and future attempts could vary more.
 
+## Does lower effort help Sugu more than Rust?
+
+In round five, eight of Sugu's ten failed first attempts used all 60,000
+output tokens without changing a source file. Rust had one such attempt.
+Does Haiku finish more programs or spend less if we turn its effort down?
+Measure the effect of this setting in **both languages**. A change in the
+agent's behaviour can't tell us what it was thinking or how much the
+language itself has improved.
+
+### One pass, four attempts per task
+
+Use the [round-five compiler, tools, starters and prompts](#round-five)
+and [session limits](#how-agents-work). Check the contracts of all 44
+starters. Run Haiku 5.5 on each of the 33 public families once at medium
+effort and once at low effort in each language. All 132 attempts start
+fresh. Leave out later changes and all results from earlier experiments.
+
+Shuffle the tasks with seed 45. On each task run Sugu and Rust in parallel,
+and the two efforts back to back in each language. Both languages start
+with the same effort. Separately shuffle the sorted task names with seed
+45 and alternate which effort goes first, starting with medium (17 tasks).
+Keep the same cache policy for both. Report completion by position.
+Save each command's output with the same cutoff the agent gets, so we
+can see which diagnostics came up while testing.
+
+Allow **$4** at list price and 6,000 requests above Haiku's existing count,
+including the setup probe, interruptions and outstanding reservations. Use
+the [usual interruption rules](#budget-and-interruptions), repeating all
+four attempts on the interrupted task. Publish whatever happens. Only a
+complete run with the planned setup and defined prices gives a decision.
+
+### Comparing the two effects
+
+In each language apply the [early draft rule](#decision-about-the-sentence)
+with low effort in place of the extra sentence and medium as the control.
+There is one pair per task. Count the full cost of failures. Report total
+spend, completions, price per complete program and attempts that ran out of
+output tokens. Count replies and output tokens strictly before the first
+[edit beyond copying](#where-the-money-goes). Count the whole attempt if
+there is no edit and show how often this happens.
+
+The main question is how much more or less the setting helps in Sugu.
+For each task subtract Rust's log spend ratio (low divided by medium)
+from Sugu's. Use the same Student intervals across the 33 differences.
+Exponentiate the mean and its 95% and 90% limits. A ratio below 1 means
+that turning effort down reduced Sugu's spend relative to Rust's. Also
+report a 90% interval for the difference between the two changes in
+completion, in percentage points.
+
+| Result | Next step |
+| --- | --- |
+| Low is better in Sugu, the ratio is at most 0.95, its 95% upper limit is below 1 and Sugu's price per complete program divided by Rust's falls | Inspect matched attempts for what takes extra work in Sugu. |
+| The same holds with the languages reversed | Inspect the Rust gains before attributing the difference to Sugu. |
+| Low is better in both languages and the 90% interval lies wholly inside [0.95, 1/0.95] | Report both settings in later comparisons. |
+| Low is worse in both languages | Keep medium. |
+| Anything else | Unresolved. Keep medium. |
+
+If low is better in neither language, look next at missing library support.
+An uncertain result leaves open whether the agent spends too long before
+editing. No outcome starts a second pass or a blind run.
+
 ## Round five
 
 What does a complete program cost today, and where should we look next? Run
