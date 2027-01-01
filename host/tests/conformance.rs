@@ -301,6 +301,8 @@ fn every_program_gives_its_expected_result_in_every_lane() {
 /// drops out is a mistake.
 const JAVASCRIPT: &[&str] = &[
     "panic/add-overflow.sg",
+    "panic/array-insert-negative.sg",
+    "panic/array-insert-past-end.sg",
     "panic/array-negative-quotient.sg",
     "panic/array-remove.sg",
     "panic/array-store.sg",
@@ -340,6 +342,7 @@ const JAVASCRIPT: &[&str] = &[
     "run/arithmetic.sg",
     "run/array-cleanup.sg",
     "run/array-copy.sg",
+    "run/array-insert.sg",
     "run/array.sg",
     "run/bare-return.sg",
     "run/bayer.sg",

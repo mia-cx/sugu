@@ -1,0 +1,14 @@
+fn main() {
+    let names: Array<String> = []
+    Array#insert(&mut names, 0, "b")
+    Array#insert(&mut names, 0, "a")
+    Array#insert(&mut names, Array#len(&names), names[0])
+    print(String#join(&names, ","))
+
+    let rows = [[1], [3], [4]]
+    let row = [2]
+    Array#insert(&mut rows, value: move row, index: 1)
+    for r in &rows {
+        print(r[0])
+    }
+}
