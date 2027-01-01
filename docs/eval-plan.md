@@ -293,6 +293,51 @@ each attempt's completion status with 4% probability. Two passes then gave bette
 in 66.6%. This illustrates the rule. We have only one observed pair on each of the
 first 24 tasks, and future attempts could vary more.
 
+## Does a worked example save work?
+
+Across round five and the effort comparison, 54 of 99 medium-effort Sugu
+attempts had at least two replies of 4,000 output tokens or more through
+the first edit. Rust had 21. In 52 of those 54 Sugu attempts the agent
+consulted reference material between the first and last long replies.
+In eight exploratory sessions on four tasks, we saw Sugu agents work
+out how to read mixed JSON, change nested arrays and pass borrowed state
+between functions. Would showing all three together save more than the
+extra input costs?
+
+Use the [round-five compiler](#round-five) `519548a` and its references,
+with [temporary files kept for one attempt](#how-agents-work). In the
+prompt only, compare the shipped guide with the same guide plus
+[one example](../eval/guide-example.md) after the paragraph on `json#decode`,
+before the cookbook link. The guide with the example has SHA-256
+`0bb1f40f722cf007a4541c4e51286baf1bf907ae2bec1bc12eb55ee018eb4f9e`.
+Both agents get the original guide from `sugu guide`.
+
+Run Haiku 5.5 at medium effort in Sugu only, with the [same two passes](#two-passes)
+and [decision rule](#decision-about-the-sentence) as for the early draft
+experiment. Substitute the example for the sentence. Check all 22 starters
+first. Allow $6 and 6,000 requests above the existing count, including setup
+and interruptions. All 66 pairs must finish. Include the price of the example
+and failed attempts. Ship the example only if the result is **better**.
+Otherwise leave it out and don't try variants on these tasks.
+
+Report two additional observations for each guide. Neither decides the result.
+
+- Count output **through** the first reply that changes source, including that
+  reply. Ignore commands that only add exact copies. If nothing else changes,
+  count the whole attempt. Report mean output tokens per attempt, how many
+  attempts have at least two long replies, and mean tokens in the second and
+  later long replies per attempt, counting zeroes. We chose the 4,000-token
+  threshold after seeing the exploratory sessions and fix it before this
+  comparison. A long reply can include a whole program. Its length can't tell
+  us whether the agent planned twice.
+- Show spend, completions and price per completion by input format. The
+  example uses JSON, as do 30 tasks. Only three read plain text.
+
+This tests the whole example on a familiar mix. It cannot say which part
+helped. Confirm any saving on fresh tasks before claiming it elsewhere.
+
+Claude Opus 5.6 and GPT-6.3 Astra agreed on the example and plan.
+
 ## Does lower effort help Sugu more than Rust?
 
 In round five, eight of Sugu's ten failed first attempts used all 60,000
