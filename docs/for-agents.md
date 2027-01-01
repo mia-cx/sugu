@@ -47,8 +47,10 @@ test "round down" {
   with `move struct` or `move enum`.
   Move whole variables with `move xs` or `return move xs`. Reassign before
   reuse. Fresh values need no `move`. Take a field or element with `replace(&mut slot, next)`.
-- `x: &T` reads, `x: &mut T` can change the caller's value. Pass either parameter
-  straight to a reader, as in `Array#len(prices)`. Always write `&mut` for changes.
+- `x: &T` lets a function read `x`. `x: &mut T` also lets it change `x`.
+  Pass either parameter straight to a reader. With `xs: &mut Array<Int>`, read with
+  `Array#len(xs)`. Pass it to a writer as `Array#push(&mut xs, 1)`.
+  Repeat `&mut` at every call that can change the value.
   Borrows can't be stored or returned. A mutable borrow is exclusive.
 - Array indices start at zero. `xs[i]` panics outside `0..Array#len(&xs)`.
   `Array#append(&mut xs, &more)` copies items. `Array#remove(&mut xs, i)` returns the item. `Array#copy(&xs)` needs copyable items.
