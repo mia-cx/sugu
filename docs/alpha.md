@@ -1411,6 +1411,10 @@ For example, [`examples/pixel/main.sg`](../examples/pixel/main.sg) imports
 - `check` checks every source in the directory tree, including new modules
   that nothing imports yet. `run` checks and runs the program reachable
   from `main.sg` through imports.
+- A folder inside the package that has a `main.sg` of its own is another package. `check`,
+  `test`, `fmt` and `interface` leave it out, and no import leads into it. Name it to check
+  it, as in `check examples/bayer`. So an old copy of a program can stay in `old/`. In a
+  folder without a `main.sg`, such as `examples`, `fmt` formats everything below.
 - `check`, `run`, `test`, `build` and `emit` treat a `main.sg` with local imports or
   exports like its folder, so `check main.sg` also checks every source beside it.
 - Any other file is standalone. It can import the [standard library](#standard-library).

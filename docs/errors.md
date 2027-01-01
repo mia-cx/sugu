@@ -29,7 +29,7 @@ meaning between versions; messages can change.
 | `unterminated-string` | A string ends with `"` on the line where it starts. |
 | `invalid-string` | The string has an unknown escape or a NUL character. |
 | `late-import` | Imports go above every declaration. |
-| `unknown-module` | No file in the package matches the import. `net::http` is `net/http.sg`, with the same capitals. |
+| `unknown-module` | No file in the package matches the import. `net::http` is `net/http.sg`, with the same capitals. A folder with a `main.sg` of its own is another package. |
 | `unimported-module` | Import the module at the top of the file, then call it by its last name, such as `http#get()`. |
 | `not-exported` | The module has no exported declaration of this kind with this name. |
 | `wrong-export-kind` | The module exports a different kind of declaration. Use `#` for functions and `::` for types. Construct an imported enum case with `module::Type#Case`. |

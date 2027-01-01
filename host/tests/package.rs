@@ -66,6 +66,125 @@ fn main_with_local_imports_stands_for_its_folder() {
 }
 
 #[test]
+fn a_folder_with_its_own_main_is_another_program() {
+    let dir = Package::new("nested");
+    dir.write("main.sg", "import lib\nfn main() { print(lib#name()) }\n");
+    dir.write("lib.sg", "export fn name() -> String { return \"new\" }\n");
+    // A copy from before `lib` got its name. Its own import means its own file.
+    dir.write(
+        "old/main.sg",
+        "import lib\nfn main() { print(lib#title()) }\n",
+    );
+    dir.write(
+        "old/lib.sg",
+        "export fn title() -> String { return \"old\" }\n",
+    );
+    dir.write("old/part/unfinished.sg", "fn broken( {");
+    dir.write("part/unused.sg", "fn unused() -> Int { return 1 }\n");
+    for command in ["check", "test"] {
+        let result = sugu(command, &dir.0);
+        assert!(result.status.success(), "{command}: {result:?}");
+    }
+    assert_eq!(sugu("run", &dir.0).stdout, b"new\n");
+    let listed = sugu("interface", &dir.0).stdout;
+    assert!(!String::from_utf8(listed).unwrap().contains("title"));
+    // Modules below the program itself still count, imported or not.
+    dir.write("part/unused.sg", "fn unused() -> Int { return true }\n");
+    assert!(!sugu("check", &dir.0).status.success());
+    dir.write("part/unused.sg", "fn unused() -> Int { return 1 }\n");
+
+    // The inner one is a program like any other.
+    let old = dir.0.join("old");
+    assert!(!sugu("check", &old).status.success());
+    fs::remove_dir_all(old.join("part")).unwrap();
+    assert!(sugu("check", &old).status.success());
+    assert_eq!(sugu("run", &old).stdout, b"old\n");
+}
+
+#[test]
+fn no_import_leads_into_another_program() {
+    let dir = Package::new("crossing");
+    dir.write(
+        "main.sg",
+        "import old::lib\nfn main() { print(lib#name()) }\n",
+    );
+    dir.write(
+        "old/lib.sg",
+        "export fn name() -> String { return \"lib\" }\n",
+    );
+    // While it's only a folder, it's part of the program. The cache has seen it that way.
+    for command in ["check", "run"] {
+        assert!(sugu(command, &dir.0).status.success());
+    }
+    dir.write("old/main.sg", "fn main() {}\n");
+    dir.write(
+        "other.sg",
+        "import old::lib\nexport fn name() -> String { return lib#name() }\n",
+    );
+    let old = dir.0.join("old");
+    let expected = format!(
+        "main.sg:1:8: error: no module named `old::lib` here, because `{0}` has a `main.sg` and is a program of its own. Check that one with `sugu check {0}`\n",
+        old.display()
+    );
+    for command in ["check", "run", "test"] {
+        let result = sugu(command, &dir.0);
+        let message = String::from_utf8(result.stderr).unwrap();
+        assert_eq!(result.status.code(), Some(1), "{command}");
+        assert!(message.contains(&expected), "{command}: {message}");
+        // `run` doesn't reach the other file that imports it.
+        let files = if command == "run" { 1 } else { 2 };
+        assert_eq!(message.lines().count(), files, "{command}: {message}");
+    }
+    fs::remove_file(old.join("main.sg")).unwrap();
+    assert!(sugu("run", &dir.0).status.success());
+}
+
+#[test]
+fn interface_looks_only_at_what_public_declarations_import() {
+    let dir = Package::new("nested-interface");
+    dir.write("main.sg", "fn main() {}\n");
+    dir.write("old/main.sg", "fn main() {}\n");
+    dir.write("old/lib.sg", "export struct Card {\n    n: Int\n}\n");
+    let body = "fn inner(card: &lib::Card) -> Int { return card.n }\n";
+    dir.write(
+        "private.sg",
+        &format!("import old::lib\nexport fn f() -> Int {{ return 1 }}\n{body}"),
+    );
+    for path in [dir.0.join("private.sg"), dir.0.clone()] {
+        let result = sugu("interface", &path);
+        assert!(result.status.success(), "{result:?}");
+        let text = String::from_utf8(result.stdout).unwrap();
+        assert!(text.ends_with("fn f() -> Int\n"), "{text}");
+    }
+    assert!(!sugu("check", &dir.0).status.success());
+
+    dir.write("private.sg", &format!("import old::lib\nexport {body}"));
+    for path in [dir.0.join("private.sg"), dir.0.clone()] {
+        let result = sugu("interface", &path);
+        let message = String::from_utf8(result.stderr).unwrap();
+        assert!(message.contains("is a program of its own"), "{message}");
+        assert_eq!(message.lines().count(), 1, "{message}");
+    }
+}
+
+#[test]
+fn fmt_formats_a_folder_of_programs_but_not_a_program_in_another() {
+    let dir = Package::new("fmt-nested");
+    let (ugly, neat) = ("fn main(){}\n", "fn main() {}\n");
+    dir.write("one/main.sg", ugly);
+    dir.write("two/main.sg", ugly);
+    assert!(sugu("fmt", &dir.0).status.success());
+    for name in ["one/main.sg", "two/main.sg"] {
+        assert_eq!(fs::read_to_string(dir.0.join(name)).unwrap(), neat);
+    }
+    dir.write("main.sg", ugly);
+    dir.write("one/main.sg", ugly);
+    assert!(sugu("fmt", &dir.0).status.success());
+    assert_eq!(fs::read_to_string(dir.0.join("main.sg")).unwrap(), neat);
+    assert_eq!(fs::read_to_string(dir.0.join("one/main.sg")).unwrap(), ugly);
+}
+
+#[test]
 fn main_on_its_own_ignores_its_neighbours() {
     let dir = Package::new("alone");
     dir.write(
