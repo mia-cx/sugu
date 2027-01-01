@@ -35,15 +35,17 @@ This run was the first to save what each command printed.
   looked for something they had saved there. [#373](https://github.com/mia-cx/sugu/pull/373) fixes
   it, so prices from later runs can't be compared with these.
 
-## Agents often plan twice in Sugu
+## Sugu agents more often write two long replies
 
 Afterwards we ran four tasks once more in both languages, with summaries of the model's thinking turned on.
-GPT-6.3 Astra and Claude Opus 5.6 read them separately. On the three tasks where Sugu agents had written much more,
-they wrote a long plan, looked something up, and wrote another long plan. Each time they checked how to
-read JSON and how to change an array inside another one. Rust's agents planned once.
+GPT-6.3 Astra and Claude Opus 5.6 read them separately. On `005`, `014` and `027`, where Sugu agents had
+written much more, they worked out a design, checked JSON and array operations, and then went back to the
+code. Each Rust agent had one long reply. On `011`, where Sugu agents hadn't written more, neither language had
+two. That suggested something we could count in the larger runs.
 
-Then we counted that in all attempts at medium effort, from round five and this run. A reply counts as long from
-4,000 tokens, and we looked only as far as the first edit.
+So we took all attempts at medium effort, from round five and this run. We counted output tokens through the
+first reply that edits source, that reply included. Exact copies don't count as an edit, and without an edit
+the whole attempt counts. A reply is long from 4,000 tokens.
 
 | | Sugu | Rust | TypeScript | Python |
 | --- | ---: | ---: | ---: | ---: |
@@ -55,7 +57,7 @@ Then we counted that in all attempts at medium effort, from round five and this 
 
 **The later ones differ by more than the whole gap.** In 52 of Sugu's 54 the agent opened Sugu's guide, reference or
 library in between, and in 42 that was about JSON. That doesn't prove the lookup caused the second
-plan. We also chose the 4,000 after seeing the pattern.
+long reply, and the count doesn't say what a reply contains. We also chose the 4,000 after seeing the pattern.
 
 ## What comes next
 

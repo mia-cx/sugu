@@ -105,7 +105,7 @@ task,kind,language,effort,position,end,score,complete,failed_cases,replies,repli
 026-pellet-round,new,sugu,low,2,submitted,1.00,yes,0,11,5,31673,26774,2,18037,2,2.413
 027-reef-wall,new,rust,low,1,submitted,1.00,yes,0,5,1,19240,18312,1,0,1,1.284
 027-reef-wall,new,rust,medium,2,submitted,1.00,yes,0,6,1,18865,14449,1,0,1,1.250
-027-reef-wall,new,sugu,low,1,submitted,1.00,yes,0,17,1,34171,26069,2,16331,8,2.773
+027-reef-wall,new,sugu,low,1,submitted,1.00,yes,0,17,1,34171,26069,2,16331,9,2.773
 027-reef-wall,new,sugu,medium,2,submitted,1.00,yes,0,15,4,49918,39767,1,0,4,3.953
 028-card-tray,change,rust,medium,1,submitted,1.00,yes,0,8,2,8840,6924,1,0,0,0.655
 028-card-tray,change,rust,low,2,submitted,1.00,yes,0,4,1,7387,6004,0,0,0,0.498
