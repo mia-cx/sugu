@@ -297,11 +297,15 @@ impl Parser {
         })
     }
 
+    fn imported(&self, name: &str) -> bool {
+        self.imports.iter().any(|import| import.name == name)
+    }
+
     /// Reads the name of a function or struct, which no import may have. A variable may,
     /// because `name#` and `name::` never mean a variable.
     fn new_name(&mut self, expected: &str) -> PResult<(String, Span)> {
         let (name, span) = self.ident(expected)?;
-        if self.imports.iter().any(|import| import.name == name) {
+        if self.imported(&name) {
             let message =
                 format!("`{name}` is an imported module; rename this, or the import with `as`");
             return Err(error_at(Code::DuplicateName, span, message));
@@ -442,6 +446,15 @@ impl Parser {
             self.expect(Tok::TypeClose, "`>`")?;
             self.depth -= 1;
             return Ok(ty);
+        }
+        if *self.peek() == Tok::Hash
+            && let Tok::Ident(ty) = self.peek_at(1)
+            && self.imported(&name)
+        {
+            return Err(self.error(
+                Code::UnexpectedToken,
+                format!("for an imported type, write `{name}::{ty}`"),
+            ));
         }
         let mut qualifier = None;
         if self.eat(&Tok::ColonColon) {
@@ -1116,10 +1129,7 @@ impl Parser {
         };
         match self.peek_at(1) {
             Tok::Hash => self.enums.contains(first),
-            Tok::ColonColon => {
-                self.peek_at(3) == &Tok::Hash
-                    && self.imports.iter().any(|import| import.name == *first)
-            }
+            Tok::ColonColon => self.peek_at(3) == &Tok::Hash && self.imported(first),
             _ => false,
         }
     }
@@ -1218,6 +1228,18 @@ impl Parser {
 
     fn callee(&mut self) -> PResult<Callee> {
         let (first, first_span) = self.ident("a function name")?;
+        if matches!(self.peek(), Tok::Hash | Tok::ColonColon)
+            && *self.peek_at(2) == Tok::ColonColon
+            && let (Tok::Ident(ty), Tok::Ident(case)) = (self.peek_at(1), self.peek_at(3))
+            && self.imported(&first)
+        {
+            let separator = if *self.peek() == Tok::Hash { 0 } else { 2 };
+            return Err(error_at(
+                Code::UnexpectedToken,
+                self.tokens[self.pos + separator].span,
+                format!("for an enum case, write `{first}::{ty}#{case}`"),
+            ));
+        }
         if *self.peek() == Tok::ColonColon && self.peek_at(2) == &Tok::LParen {
             self.bump();
             let (name, span) = self.ident("a type name after `::`")?;
@@ -1642,6 +1664,18 @@ fn helper() {
             (
                 "fn f() {\n    a::b#c()\n}\n",
                 "2:6: error: this alpha reaches other modules only through an import; write `import a::b` at the top of the file, then `b#name(...)`",
+            ),
+            (
+                "import std::json\nfn child(doc: &json#Document) {}",
+                "2:20: error: for an imported type, write `json::Document`",
+            ),
+            (
+                "import std::json as j\nfn f() { return j::Value::Null }",
+                "2:25: error: for an enum case, write `j::Value#Null`",
+            ),
+            (
+                "import std::json\nfn f() { return json#Value::Null }",
+                "2:21: error: for an enum case, write `json::Value#Null`",
             ),
             (
                 "fn f() {\n    a#b\n}\n",
