@@ -68,8 +68,8 @@ GPT-6.3 Astra and Claude Opus 5.6 each made a list of causes before reading the 
 
 - **Something is missing for `008`.** Its programs need a queue ordered by priority and numbers beyond 32 bits.
   Agents have to work around both.
-- **Checking one file of a program was refused.** 14 of the 264 Sugu sessions tried that and were told to pass the
-  folder. [#368](https://github.com/mia-cx/sugu/pull/368) makes it work.
+- **Checking one file of a program was refused.** 6 of the 132 Sugu sessions tried that and were told to pass the
+  folder, and so did 8 of 132 in the [early draft experiment](early-draft.md). [#368](https://github.com/mia-cx/sugu/pull/368) makes it work.
 - **Longer code isn't it.** Complete Sugu programs are 1.36 times as long as the Rust ones, but without the
   tests inside them only 1.20 times. Counting only what agents added to the starting files, without tests,
   it's between 0.92 and 1.17 times, depending on how the tasks are averaged. And in only two of the eight
@@ -99,7 +99,7 @@ a separate decision, and we haven't made it.
 
 The round ran at commit [`7b0cfeb`](https://github.com/mia-cx/sugu/blob/7b0cfeb/eval/compare.py) with Sugu
 `519548a`. A session had 40 replies, 60,000 tokens and 20 minutes. Nothing was interrupted, and the
-total includes the probe of the setup. GPT-6.3 Astra built the harness. Afterwards Astra graded all 528
-programs again without knowing the scores, got the same result for each of 15,896 cases, and matched every
-request with the journal of costs. Claude Opus 5.6 wrote this report.
+total includes the probe of the setup. GPT-6.3 Astra built the harness. Afterwards Astra ran the grader again on
+all 528 programs, got the same result for each of 15,896 cases, and matched every request with the journal
+of costs. Claude Opus 5.6 wrote this report.
 [One row for each session](round-five/runs.csv).
