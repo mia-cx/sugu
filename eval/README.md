@@ -118,6 +118,20 @@ journal beside each file. After an interruption use `python3 compare.py --resume
 Give only the newest file to `python3 compare.py --report FILE` for the detailed
 scores and `python3 round_five.py FILE` for the price comparison and forecast.
 
+The [effort comparison](../docs/eval-plan.md#does-lower-effort-help-sugu-more-than-rust)
+uses the same tools and compiler as round five. From `eval/`, run these offline.
+
+```sh
+python3 -m unittest test_compare
+python3 compare.py --compare-effort --show --tasks 003-spine-break
+python3 compare.py --compare-effort --self-test
+```
+
+For the paid run, set `LIMIT` to Haiku's count in `results/ledger.json` plus 6,000.
+Run `python3 compare.py --compare-effort --max-dollars 4 --max-requests "$LIMIT"`.
+Keep the setup and request journal with the results. Use `python3 compare.py --resume FILE`
+after an interruption and `python3 compare.py --report FILE` on the latest file.
+
 For [round four](../docs/eval-plan.md#round-four), put the compiler in `sugu/sugu-560dec1`
 under the tools folder, with matching reference files in `docs`. Run these checks offline.
 

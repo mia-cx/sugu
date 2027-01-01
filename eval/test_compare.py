@@ -11,11 +11,77 @@ from unittest.mock import patch
 
 import compare
 import early_draft
+import effort
 import round_five
 import versions
 
 
 class Comparison(unittest.TestCase):
+    def test_effort_restarts_all_four_attempts_with_the_same_prompt_and_order(self):
+        requests = []
+
+        def answer(path, body, **kwargs):
+            if path == "messages/count_tokens":
+                return {"input_tokens": 10}
+            probe = body["max_tokens"] == 2000
+            prompt = body["system"][0]["text"]
+            main = "main.rs" if "`main.rs`" in prompt else "main.sg"
+            if not probe:
+                requests.append((main, body["output_config"]["effort"], prompt, body["messages"][0]["content"]))
+                if main == "main.sg" and len([m for m, *_ in requests if m == main]) == 2:
+                    raise TimeoutError
+            command = f"ls /opt/sugu >> {main}; printf '%08001d' 0; echo error >&2"
+            return {"model": body["model"], "usage": {"input_tokens": 10, "output_tokens": 4},
+                    "stop_reason": "tool_use", "content": [
+                        {"type": "tool_use", "name": "bash", "id": "1", "input": {"command": command}},
+                        {"type": "tool_use", "name": "submit", "id": "2", "input": {}}]}
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(compare, "RESULTS", Path(folder)), \
+                patch.object(compare.common, "api", answer), patch.object(compare.common, "spend"), \
+                patch.object(early_draft, "families", return_value=["002-seed-tags"]), \
+                contextlib.redirect_stdout(io.StringIO()) as output:
+            with patch.object(sys, "argv", ["compare.py", "--compare-effort"]):
+                with self.assertRaisesRegex(SystemExit, "Interrupted"):
+                    compare.main()
+            first = next(Path(folder).glob("*5-5.jsonl"))
+            compare.report(first)
+            self.assertIn("No decision", output.getvalue())
+            with patch.object(sys, "argv", ["compare.py", "--resume", str(first)]):
+                compare.main()
+            records = list(compare.lines(max(Path(folder).glob("*5-5.jsonl"))))
+            self.assertCountEqual([r["lang"] for r in records], ["sugu", "rust"])
+            for record in records:
+                main = compare.MAIN[record["lang"]]
+                calls = [(level, prompt, brief) for m, level, prompt, brief in requests if m == main]
+                self.assertEqual([level for level, *_ in calls], ["medium", "low"] * 2)
+                self.assertEqual(len({(p, b) for _, p, b in calls}), 1)
+                for arm, run in record["attempts"].items():
+                    self.assertEqual(run["effort"], arm)
+                    self.assertEqual(run["files"][main], "sugu-519548a\n")
+                    self.assertEqual(run["commands"][0]["output"], "0" * 4000 + "\n[left out]\n" + "0" * 3994 + "error\n")
+                self.assertNotIn("change", record)
+
+    def test_effort_compares_savings_within_tasks_and_requires_completion(self):
+        def rows(ratio, misses=0):
+            return [early_draft.family([((1, True), (ratio, i >= misses))]) for i in range(33)]
+
+        for sugu, rust, expected in [
+            (rows(0.7), rows(0.9), "low effort helps Sugu more"),
+            (rows(0.9), rows(0.7), "low effort helps Rust more"),
+            (rows(0.7), rows(0.7), "similar benefit"),
+            (rows(1.3), rows(1.3), "worse for both"),
+            (rows(0.7, 2), rows(0.9), "unresolved"),
+            (rows(1), rows(1), "unresolved"),
+            (rows(0.7, 33), rows(0.9), "no decision: undefined price"),
+        ]:
+            self.assertEqual(effort.assess(sugu, rust)[0], expected)
+        # A large task effect cancels only when the languages stay paired.
+        varied = [early_draft.family([((1, True), (x, True))]) for x in [0.2, 1.8, 1] * 11]
+        self.assertEqual(effort.assess(varied, varied)[1], (1, 1, 1))
+        low, high = effort.assess(varied, varied[::-1])[1][1:]
+        self.assertLess(low, 1)
+        self.assertGreater(high, 1)
+
     def test_round_five_uses_the_same_pinned_tools_for_all_languages_and_both_stages(self):
         def answer(path, body, **kwargs):
             if path == "messages/count_tokens":
