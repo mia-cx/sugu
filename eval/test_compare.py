@@ -197,7 +197,12 @@ class Comparison(unittest.TestCase):
         self.assertAlmostEqual(together[1][0], apart[1][0])
         self.assertEqual((together[0], apart[0]), ("better", "undecided"))
 
-    def test_early_draft_changes_only_the_prompt_and_counts_backups_separately(self):
+    def test_guide_trials_change_only_the_prompt_and_count_backups_separately(self):
+        for flag, variant, version in [("--early-draft", "early", "d4dd7f3"), ("--guide-example", "example", "519548a")]:
+            with self.subTest(flag=flag):
+                self.check_guide_pair(flag, variant, version)
+
+    def check_guide_pair(self, flag, variant, version):
         prompts = []
 
         def answer(path, body, **kwargs):
@@ -217,20 +222,75 @@ class Comparison(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.object(compare, "RESULTS", Path(folder)), \
                 patch.object(compare.common, "api", answer), patch.object(compare.common, "spend"), \
                 patch.object(early_draft, "families", return_value=[name]), \
-                patch.object(sys, "argv", ["compare.py", "--early-draft"]), contextlib.redirect_stdout(io.StringIO()):
+                patch.object(sys, "argv", ["compare.py", flag]), contextlib.redirect_stdout(io.StringIO()):
             compare.main()
             path = next(Path(folder).glob("*5-5.jsonl"))
             first, second = compare.lines(path)
             setup = json.loads(path.with_suffix(".setup.json").read_text())
-            control, early = [setup["prompts"][arm][name + " sugu"] for arm in early_draft.ARMS]
-            self.assertEqual(prompts[1:], [control, early, early, control])
-            self.assertEqual(early, control.replace("# Writing Sugu\n", "# Writing Sugu\n\n" + early_draft.SENTENCE + "\n"))
-            self.assertNotIn(early_draft.SENTENCE, control)
+            control, changed = [setup["prompts"][arm][name + " sugu"] for arm in ("control", variant)]
+            self.assertEqual(prompts[1:], [control, changed, changed, control])
+            if variant == "early":
+                addition = "\n" + early_draft.SENTENCE + "\n"
+                anchor = "# Writing Sugu\n"
+            else:
+                addition = (compare.EVAL / "guide-example.md").read_text()
+                anchor = "by the order of its fields.\n"
+            self.assertNotIn(addition, control)
+            self.assertEqual(changed, control.replace(anchor, anchor + addition))
+            self.assertNotEqual(control, changed)
             for record in (first, second):
                 for run in record["attempts"].values():
-                    self.assertEqual(run["files"]["main.sg"], "sugu-d4dd7f3\n")
+                    self.assertEqual(run["files"]["main.sg"], f"sugu-{version}\n")
                     self.assertEqual(early_draft.before_edit(run, False), (0, 0, False))
                     self.assertEqual(early_draft.before_edit(run, True), (1, 4, False))
+
+    def test_long_replies_include_the_edit_and_ignore_a_backup(self):
+        run = {"requests": [{"output": n} for n in (4000, 3999, 5000, 6000, 7000)],
+               "commands": [{"reply": 1, "source_changed": True, "copy_only": True},
+                            {"reply": 4, "source_changed": True, "copy_only": False}]}
+        self.assertEqual(early_draft.long_replies(run), (18999, 11000))
+        self.assertEqual(early_draft.long_replies(run | {"commands": []}), (25999, 18000))
+        short = {"requests": run["requests"][:2], "commands": []}
+        self.assertEqual(early_draft.long_replies(short), (7999, 0))
+
+    def test_example_requires_every_pair_and_the_planned_prompts(self):
+        names = early_draft.families()
+        options = dict(model=versions.MODEL, effort="medium", version="519548a", harness="test", langs=["sugu"])
+        control = compare.system(compare.Task(names[0]), "sugu", "519548a", True)
+        addition = early_draft.EXAMPLE_FILE.read_text()
+        example = control.replace("\n[Cookbook]", addition + "\n[Cookbook]")
+        prompts = {arm: {name + " sugu": prompt for name in names}
+                   for arm, prompt in [("control", control), ("example", example)]}
+        setup = {"sugu": {"519548a": compare.ROUND_FIVE_SHA256}, "prompts": prompts,
+                 "options": options | dict(guide_example=True, tasks=",".join(names), trials=2, max_dollars=6)}
+
+        def pair(name, trial):
+            attempts = {}
+            for arm in versions.order(names, trial, compare.SEED, ("control", "example"))[name]:
+                cost = 0.02 if arm == "control" else 0.01
+                attempts[arm] = {"requests": [{"model": versions.MODEL, "cost": cost, "output": 4000}],
+                                 "commands": [], "lost": [], "end": "submitted", "result": {"complete": True}}
+            return options | dict(task=name, trial=trial, lang="sugu", input=compare.Task(name).meta["input"], attempts=attempts)
+
+        records = [pair(name, trial) for name in names for trial in (1, 2)]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "run.jsonl"
+            path.with_suffix(".requests.jsonl").write_text('{"settled":0,"cost":2}\n')
+
+            def report(rows):
+                path.with_suffix(".setup.json").write_text(json.dumps(setup))
+                path.write_text("".join(json.dumps(r) + "\n" for r in rows))
+                with contextlib.redirect_stdout(io.StringIO()) as output:
+                    compare.report(path)
+                return output.getvalue()
+
+            summary = report(records)
+            self.assertIn("Decision: better", summary)
+            self.assertIn("json input: $1.20000, 60/60 complete", summary)
+            self.assertIn("text input: $0.12000, 6/6 complete", summary)
+            self.assertIn("No decision", report(records[:-1]))
+            prompts["example"][names[0] + " sugu"] = control
+            self.assertIn("No decision", report(records))
 
     def test_savings_include_failures_and_allow_one_fewer_completion(self):
         edited = {"requests": [{"cost": 1}, {"cost": 9}], "commands": [{"reply": 2, "source_changed": True}],

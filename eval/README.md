@@ -99,6 +99,21 @@ Set `LIMIT` to Haiku's existing request count plus 6,000. Run
 Keep the setup and journal with the results and use the same resume and report
 commands as above.
 
+For the [worked example](../docs/eval-plan.md#does-a-worked-example-save-work),
+use the round-five build below. From `eval/`, check the prompts and starting
+programs without making model calls.
+
+```sh
+python3 -m unittest test_compare
+python3 compare.py --guide-example --show --tasks 003-spine-break
+python3 compare.py --guide-example --self-test
+```
+
+Set `LIMIT` to Haiku's existing request count plus 6,000. Run
+`python3 compare.py --guide-example --max-dollars 6 --max-requests "$LIMIT"`.
+Keep the setup and journal with the results. Use the same resume and report
+commands as above.
+
 For [round five](../docs/eval-plan.md#round-five), install `sugu/sugu-519548a`
 from commit `519548a` with `cargo build --release --locked` on Linux amd64 with
 Rust 1.97.0. The harness checks the compiler's checksum and guide and gets its

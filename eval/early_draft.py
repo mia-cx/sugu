@@ -1,5 +1,6 @@
-"""The early draft comparison in docs/eval-plan.md. No model calls."""
+"""The two guide comparisons in docs/eval-plan.md. No model calls."""
 
+import hashlib
 import math
 import statistics
 
@@ -10,10 +11,25 @@ VERSION = "d4dd7f3"
 SHA256 = "0df189fc8ed92a979ba77856a2ef9dc34635b2b6c11bceba4a0c2aaa575fc90b"
 SENTENCE = "For a large change, write and check one working part before planning the rest."
 CONTROL, EARLY = ARMS = ("control", "early")
+EXAMPLE = "example"
+EXAMPLE_ARMS = (CONTROL, EXAMPLE)
+EXAMPLE_BUDGET = 6
+LONG_REPLY = 4000
+EXAMPLE_FILE = common.EVAL / "guide-example.md"
+GUIDE_SHA256 = "0bb1f40f722cf007a4541c4e51286baf1bf907ae2bec1bc12eb55ee018eb4f9e"
 TRIALS = 2
 FAMILIES = 33
 # Two-sided Student intervals across the 33 families (32 degrees of freedom).
 T95, T90 = 2.037, 1.694
+
+
+def with_example(guide):
+    """Insert the example before the links and check the whole guide before spending anything."""
+    links = "\n[Cookbook]"
+    changed = guide.replace(links, EXAMPLE_FILE.read_text() + links)
+    if hashlib.sha256(changed.encode()).hexdigest() != GUIDE_SHA256:
+        raise SystemExit("The guide with the example differs from the plan.")
+    return changed
 
 
 def families():
@@ -74,6 +90,14 @@ def before_edit(run, ignore_copies):
     return len(requests), sum(q["output"] for q in requests), first is None
 
 
+def long_replies(run):
+    """Total output through the first non-copy edit, and the part in later long replies."""
+    before, _, _ = before_edit(run, ignore_copies=True)
+    tokens = [q["output"] for q in run["requests"][:before + 1]]
+    long = [n for n in tokens if n >= LONG_REPLY]
+    return sum(tokens), sum(long[1:])
+
+
 def summarize(pairs, arm, label):
     """Spend, completions and the effect of going first in a pair."""
     runs = [pair[arm] for pair in pairs]
@@ -86,22 +110,59 @@ def summarize(pairs, arm, label):
     return runs
 
 
-def report(records, info, charged, seed):
+def planned_examples(prompts, names):
+    """Every pair must differ only by the frozen example, in the planned position."""
+    control, changed = (prompts.get(arm, {}) for arm in EXAMPLE_ARMS)
+    if set(control) != set(changed) or set(control) != {name + " sugu" for name in names}:
+        return False
+    addition = EXAMPLE_FILE.read_text()
+    for key, prompt in changed.items():
+        guide = prompt[prompt.find("# Writing Sugu\n"):]
+        if (hashlib.sha256(guide.encode()).hexdigest() != GUIDE_SHA256
+                or addition not in guide or prompt.replace(addition, "", 1) != control[key]):
+            return False
+    return True
+
+
+def describe_example(records, arm, runs):
+    """Describe long replies and the mix of inputs without changing the decision."""
+    total, later = zip(*(long_replies(run) for run in runs))
+    print(f"  Through first non-copy edit: {statistics.mean(total):.1f} output tokens per attempt, "
+          f"{sum(x > 0 for x in later)}/{len(runs)} with two or more replies of at least {LONG_REPLY} tokens, "
+          f"{statistics.mean(later):.1f} tokens per attempt in second and later long replies")
+    for kind in ("json", "text"):
+        pairs = [r["attempts"] for r in records if r["input"] == kind]
+        summarize(pairs, arm, f"  {kind} input")
+
+
+def report(records, info, charged, seed, version=VERSION, checksum=SHA256):
     """Only matched attempts on the planned build and all 33 families can decide."""
     options = info["options"]
-    names = versions.check_pairs(records, options, charged, seed, ARMS, TRIALS)
+    example = options.get("guide_example")
+    arms = EXAMPLE_ARMS if example else ARMS
+    names = versions.check_pairs(records, options, charged, seed, arms, TRIALS)
     if not names:
         return
-    if (names != families() or info["sugu"] != {VERSION: SHA256}
-            or any(r["version"] != VERSION or r["lang"] != "sugu" for r in records)):
+    if (names != families() or info["sugu"] != {version: checksum}
+            or any(r["version"] != version or r["lang"] != "sugu" for r in records)):
         return print("No decision. These aren't the planned tasks or compiler.")
+    if example and (options["langs"] != ["sugu"] or options["trials"] != TRIALS
+                    or options["model"] != versions.MODEL or options["effort"] != "medium"
+                    or options["version"] != version or not 0 <= charged <= options["max_dollars"] <= EXAMPLE_BUDGET
+                    or not planned_examples(info.get("prompts", {}), names)
+                    or any(r["model"] != versions.MODEL for r in records)
+                    or any(not any(q["cost"] for q in run["requests"])
+                           for r in records for run in r["attempts"].values())):
+        return print("No decision. The setup or charges differ from the plan.")
     paired = {name: [] for name in names}
     for record in records:
-        pair = [record["attempts"][arm] for arm in ARMS]
+        pair = [record["attempts"][arm] for arm in arms]
         paired[record["task"]].append([(math.fsum(q["cost"] for q in run["requests"]), run["result"]["complete"])
                                        for run in pair])
-    for arm in ARMS:
+    for arm in arms:
         runs = summarize([r["attempts"] for r in records], arm, arm)
+        if example:
+            describe_example(records, arm, runs)
         for ignore, label in ((False, "any edit"), (True, "excluding copies")):
             replies, tokens, untouched = zip(*(before_edit(run, ignore) for run in runs))
             print(f"  Before edit ({label}): {sum(replies)} replies, {sum(tokens)} output tokens, {sum(untouched)} no edit")
