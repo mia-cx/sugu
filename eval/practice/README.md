@@ -22,7 +22,7 @@ Every [area](../AUTHORING.md#the-mix) has two or three tasks, and each need belo
 
 That is the first set, 001 to 024. Tasks 025 to 033 came later, one for every combination of kind and
 size, to [compare two versions of Sugu](../../docs/eval-plan.md#did-the-three-changes-make-sugu-cheaper).
-Their starters exist in Python and Sugu so far.
+Their starters exist in all four languages, like those of the first set.
 
 ## The tasks
 
