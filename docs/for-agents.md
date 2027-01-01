@@ -48,10 +48,11 @@ test "round down" {
   with `move struct` or `move enum`.
   Move whole variables with `move xs` or `return move xs`. Reassign before
   reuse. Fresh values need no `move`. Take a field or element with `replace(&mut slot, next)`.
-- `x: &T` lets a function read `x`. `x: &mut T` also lets it change `x`.
-  Lend with `&x`. Readers can skip `&` on either parameter, array items and map
-  values named by loops, and payloads from `match &v` or `if let Some(x) = &v`.
-  Inside `for row in &rows`, use `Array#len(row)` or `for n in row`.
+- `x: &T` lets a function read `x`. `x: &mut T` also lets it change `x`. Lend with `&x`.
+  A borrowed name can go straight to a reader without another `&`. This includes
+  both kinds of parameter, array items and map values in loops, and payloads from
+  `match &v` or `if let Some(x) = &v`.
+  Inside `for row in &rows`, write `Array#len(row)` or `for n in row`.
   Always write `&mut` for changes, as in `Array#push(&mut xs, 1)`.
   Borrows can't be stored or returned. A mutable borrow is exclusive.
 - Array indices start at zero. `xs[i]` panics outside `0..Array#len(&xs)`.
