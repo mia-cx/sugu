@@ -723,6 +723,14 @@ fn lower_built_in(
         _ => "0",
     };
     let mut source = LISTS.replace("ZERO", zero);
+    if function.name == "insert" {
+        let value = if function.types[0].1.move_only() {
+            "move value"
+        } else {
+            "value"
+        };
+        source = source.replace("VALUE", value);
+    }
     // The text is only complete with a field, but the others don't look at one.
     if !function.key.is_empty() {
         source = source.replace("KEY", &function.key);
@@ -3537,7 +3545,7 @@ impl<'a> FnLower<'a> {
         };
         let mode = match function {
             Len | Copy | Sum | Min | Max | Contains | Find => Mode::Read,
-            Push | Append | Remove | Sort | SortBy | Reverse | Swap => Mode::Mut,
+            Push | Append | Insert | Remove | Sort | SortBy | Reverse | Swap => Mode::Mut,
         };
         let Some((_, arg)) = args.iter().enumerate().find(|(i, a)| match &a.name {
             Some((name, _)) => name == "array",
@@ -3567,7 +3575,7 @@ impl<'a> FnLower<'a> {
         }
         if matches!(
             function,
-            Append | Sum | Min | Max | Contains | Find | Sort | SortBy | Reverse
+            Append | Insert | Sum | Min | Max | Contains | Find | Sort | SortBy | Reverse
         ) {
             return self.list_call(callee, item, mode, args, span, out);
         }
@@ -3653,7 +3661,10 @@ impl<'a> FnLower<'a> {
             (args.iter().collect(), String::new())
         };
         let mut params = vec![("array".to_string(), Ty::Array(item.clone().into()))];
-        if matches!(name, "contains" | "find") {
+        if name == "insert" {
+            params.push(("index".into(), Ty::Int));
+        }
+        if matches!(name, "contains" | "find" | "insert") {
             params.push(("value".into(), item.clone()));
         }
         if name == "append" {
@@ -3686,7 +3697,7 @@ impl<'a> FnLower<'a> {
         } else {
             Mode::Value
         };
-        let modes = &[mode, second][..params.len()];
+        let modes = &[mode, second, Mode::Value][..params.len()];
         self.call_built_in(callee, function, (&params, modes, ret), &args, span, out)
     }
 
