@@ -822,7 +822,7 @@ def compare(sugu, folder, seed):
     path = folder / f"{seed}.sg"
     path.write_text(source)
     ends = []
-    for command in ("run", "direct"):
+    for command in ("--interpret", "direct"):
         try:
             ran = subprocess.run([sugu, command, path.name, *arguments], cwd=folder, input=given,
                                  capture_output=True, timeout=20)
