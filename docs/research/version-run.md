@@ -24,6 +24,23 @@ tokens and 20 minutes.
 "Better" needed a price at least 15% lower, with at most one program fewer. Leaving out any one task doesn't
 change the answer.
 
+| Task | Complete of 3, before | After | Cents per complete, before | After | Cents before the first edit, before | After | Price ratio without this task |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [`025-island-launch`](../../eval/practice/025-island-launch/brief.md) | 3 | 3 | 0.89 | 0.75 | 0.28 | 0.29 | 1.039 |
+| [`026-pellet-round`](../../eval/practice/026-pellet-round/brief.md) | 3 | 3 | 2.53 | 2.72 | 0.94 | 1.00 | 1.006 |
+| [`027-reef-wall`](../../eval/practice/027-reef-wall/brief.md) | 3 | 3 | 3.67 | 3.53 | 1.10 | 1.04 | 1.021 |
+| [`028-card-tray`](../../eval/practice/028-card-tray/brief.md) | 3 | 3 | 1.51 | 0.97 | 0.23 | 0.27 | 1.061 |
+| [`029-proof-strip`](../../eval/practice/029-proof-strip/brief.md) | 3 | 3 | 1.52 | 1.62 | 0.73 | 0.67 | 1.020 |
+| [`030-hall-floor`](../../eval/practice/030-hall-floor/brief.md) | 3 | 0 | 4.71 | — | 2.55 | 2.41 | 0.915 |
+| [`031-hide-count`](../../eval/practice/031-hide-count/brief.md) | 3 | 3 | 0.54 | 0.69 | 0.29 | 0.22 | 1.023 |
+| [`032-prop-sheet`](../../eval/practice/032-prop-sheet/brief.md) | 3 | 3 | 2.75 | 2.31 | 0.90 | 0.65 | 1.048 |
+| [`033-bell-regatta`](../../eval/practice/033-bell-regatta/brief.md) | 3 | 3 | 1.35 | 0.89 | 0.52 | 0.22 | 1.056 |
+| All | 27 | 24 | 2.16 | 2.20 | 0.84 | 0.75 | 1.019 |
+
+The ratio is the newer version's price divided by the older one's. "Before the first edit" is for one attempt,
+up to the last reply before a source file changes. A backup copy counts as a change too, so it's rough. One
+attempt with the newer version never changed a file, and none with the older one.
+
 **All three incomplete programs belong to `030-hall-floor`,** a large change. All six attempts at it used up
 their 60,000 tokens. With the older version the program was complete by then, with the newer one it wasn't.
 
@@ -54,8 +71,9 @@ completes at least 4 fewer of 10, look for the cause before shipping anything el
 **Another pattern turned up that we can't explain.** Whoever went second in a pair completed 9 of 10, and whoever
 went first 2 of 10. Each version went first five times, so this doesn't favour one of them. We looked for a way
 in which the second agent could see something of the first, and found none: every command gets a new file system,
-and every attempt a folder of its own. In the 27 pairs of the main run the order made no difference, with 25
-complete programs for the first and 26 for the second. We noticed this only afterwards, so it may be chance.
+and every attempt a folder of its own. We saw no comparable gap elsewhere: in the 27 pairs of the main run, 25
+programs of those who went first and 26 of those who went second were complete. We noticed this only afterwards,
+so it may be chance.
 Taking turns stays part of every comparison.
 
 ## What did change
@@ -68,8 +86,9 @@ errors that agents saw.
 | "pass the folder", for a program of several files | 19 errors in 10 attempts | 1 in 1 |
 | A missing `&` or `&mut` | 41 in 10 | 47 in 8 |
 
-- **The newer version spent less in 18 of 27 pairs.** An attempt cost 0.91 times as much on average. Drawing
-  the nine tasks again and again gives 0.80 to 1.04, so that could be chance.
+- **The newer version spent less in 18 of 27 pairs.** The geometric mean of the 27 ratios, new divided
+  by old, is 0.91. Drawing the nine tasks again 10,000 times puts the middle 95% of that mean between 0.80 and
+  1.04, so it could be chance.
 - **Agents use the shorter form.** 15 of the 27 final programs pass a borrowed parameter on without `&`, 77
   times in all.
 - **The missing marks that remain are of another kind.** About 38 of the 47 are a `&mut` parameter that goes
@@ -82,8 +101,8 @@ errors that agents saw.
 The plan said that nine more tasks would follow after "undecided". We decided against that, in public and
 [before the next run](https://github.com/mia-cx/sugu/issues/45#issuecomment-8271405963).
 
-Nine other tasks can't tell whether the split on `030` repeats. They would also most likely leave the question
-open. We drew nine tasks from these nine, with whole pairs, 10,000 times:
+Nine other tasks can't tell whether the split on `030` repeats. In the resampling below, most draws also left
+the question open. We drew nine tasks from these nine, with whole pairs, 10,000 times:
 
 | If the newer version's spend were | Better | Worse | Undecided |
 | --- | ---: | ---: | ---: |
@@ -101,8 +120,8 @@ The next comparison gets a rule that doesn't hang on two or three programs, and 
 ## How the tasks were made
 
 Two fresh authors, Claude Opus 5.6 and GPT-6.3 Astra, wrote them from a
-[table drawn in advance](../eval-plan.md#public-tasks). They knew that one language had changed, not which one
-or how. A fresh session of the other model solved each task from its request alone, and each author tried to
+[table drawn in advance](../eval-plan.md#public-tasks). They were told that one language had changed, but not
+which one or how. Their sessions did open in a checkout of Sugu, from before the changes. A fresh session of the other model solved each task from its request alone, and each author tried to
 break the other's. 45 plausible wrong programs got past the first cases, and 31 more cases catch them all.
 A third fresh session wrote the starting programs in Sugu.
 
@@ -119,8 +138,8 @@ A third fresh session wrote the starting programs in Sugu.
 The run used commit [`71df4b9`](https://github.com/mia-cx/sugu/blob/71df4b9/eval/versions.py). Both compilers were
 built twice from clean checkouts, with the same bytes. Each agent saw only its own compiler, guide and
 reference. The versions took turns at going first. After 20 minutes the connection dropped once. That pair
-was charged and repeated. It cost at most $1.18 at list price.
+was charged and repeated. This run cost at most $1.18 at list price, and the ten extra pairs $0.86.
 
 GPT-6.3 Astra wrote the harness, and Claude Opus 5.6 ran it. Astra then graded all 54 programs and 53 drafts
-again with the same results, and matched every charge with the journal. It wrote down its reading of the failures
+again with the same results, and the 20 programs of the extra pairs, and matched every charge with the journal. It wrote down its reading of the failures
 before it saw Claude's. [One row for each attempt](version-run/runs.csv).
