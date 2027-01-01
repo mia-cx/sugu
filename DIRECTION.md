@@ -157,8 +157,8 @@ not by what other languages have.
 In the [latest comparison](docs/research/round-five.md) on 33 public tasks, a complete program
 cost a small model about 1.7 times as much in Sugu as in Rust. Most of the difference is
 spent before the first edit, or on attempts that never get that far. Finding out why comes
-before a blind run or larger models. The syntax stays as it is, because longer code doesn't
-explain the cost. [Asking for an early draft](docs/research/early-draft.md) didn't clearly
+before a blind run or larger models. The syntax stays as it is, because longer code alone
+doesn't explain the gap. [Asking for an early draft](docs/research/early-draft.md) didn't clearly
 help, so the guide doesn't.
 
 Refuse a program where a rule isn't settled yet. Allowing it later breaks nothing.

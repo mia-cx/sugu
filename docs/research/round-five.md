@@ -55,7 +55,7 @@ know how much they write there.
 | `016-chord-wrap`, a change | 2 | Out of tokens, the old program unchanged |
 | `022-seating-merge`, a change | 2 | Out of tokens, the old program unchanged |
 | `018-tag-field`, a repair | 1 | Out of tokens, the old program unchanged |
-| `015-tote-origin`, from nothing | 1 | Handed in. A calculation went past 32 bits in one of four cases |
+| `015-tote-origin`, from nothing | 1 | Handed in. A calculation went past 32 bits in one of 17 cases |
 | `030-hall-floor`, a change | 1 | Out of tokens with a program that gets one case wrong |
 
 **Eight of the ten never edited a file.** They account for about 85% of what failures cost Sugu more than Rust.
@@ -64,19 +64,20 @@ and `020`. Rust completed eight of Sugu's ten in the same pass.
 
 ## What might cause it
 
-GPT-6.3 Astra and Claude Opus 5.6 each made a list of causes before reading the other's.
+GPT-6.3 Astra and Claude Opus 5.6 each made a list of causes before reading the other's. We can't yet
+explain most of the gap.
 
-- **Something is missing for `008`.** Its programs need a queue ordered by priority and numbers beyond 32 bits.
-  Agents have to work around both.
-- **Checking one file of a program was refused.** 6 of the 132 Sugu sessions tried that and were told to pass the
-  folder, and so did 8 of 132 in the [early draft experiment](early-draft.md). [#368](https://github.com/mia-cx/sugu/pull/368) makes it work.
-- **Longer code isn't it.** Complete Sugu programs are 1.36 times as long as the Rust ones, but without the
-  tests inside them only 1.20 times. Counting only what agents added to the starting files, without tests,
-  it's between 0.92 and 1.17 times, depending on how the tasks are averaged. And in only two of the eight
-  cases we could compare did the longer of two Sugu programs for the same task take more tokens to write. So
-  we leave the syntax alone.
-
-None of these explains most of the gap.
+- **`008` may need something Sugu doesn't have.** Both Rust programs used ordered sets, a heap and 128-bit
+  integers. One Sugu attempt searched the reference for heaps and wider integers. Neither Sugu attempt
+  produced a program, so we can't tell what stopped them.
+- **Checking one file of a program was refused.** In 5 of the 132 Sugu sessions an agent tried that, and in 8 of 132
+  in the [early draft experiment](early-draft.md). [#368](https://github.com/mia-cx/sugu/pull/368)
+  makes it work.
+- **Longer code alone doesn't explain the gap.** Complete Sugu programs are 1.36 times as long as the Rust
+  ones, but without the tests inside them only 1.20 times. Counting only what agents added to the starting
+  files, without tests, it's between 0.92 and 1.17 times, depending on how the tasks are averaged. In eight
+  tasks that start from nothing, both Sugu attempts were complete. In only two of those did the longer
+  program also take more tokens to write. So we leave the syntax alone.
 
 ## What comes next
 
@@ -84,8 +85,8 @@ None of these explains most of the gap.
 in both languages. That helps to tell whether the spending before the first edit has to do with Sugu or
 with how this model works.
 
-Two forecasts agree that 72 tasks would be enough for a precise answer. Whether to open the blind set is
-a separate decision, and we haven't made it.
+Two forecasts agree that 72 tasks would be enough for a precise answer, if they resemble the public ones.
+Whether to open the blind set is a separate decision, and we haven't made it.
 
 ## What this can't show
 
