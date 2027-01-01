@@ -62,7 +62,7 @@ owns an array or a map still requires a `move struct`.
 | `Float` | Any number that rounds to a finite Sugu `Float`, with the same rounding and zero as `json#float` |
 | `Array<T>` | An array, decoding every element as `T` in order |
 | `Map<String, T>` | An object, decoding every value as `T` and keeping keys in order of first appearance |
-| A struct | An object, decoding the fields by their exact, case-sensitive names and ignoring extra keys |
+| A struct | An object, decoding the fields by their exact, case-sensitive names and ignoring extra keys, or [a list with the fields in order](#a-list-for-a-struct) |
 | `Option<T>` | `None` for `null` or an absent struct field. Otherwise `Some` of the value decoded as `T` |
 
 For `Int`, `-0` gives 0, as with `json#int`. A GitHub issue can have `"body": null`, so
@@ -71,6 +71,20 @@ declare its field as `body: Option<String>`.
 These rules compose. A wrong kind inside an option is an error. For `Option<Option<Int>>`,
 `null` gives the outer `None` and `7` gives `Some(Some(7))`. In a map, a present key with a
 `null` value still has an entry when its value type is optional.
+
+### A list for a struct
+
+Some formats send a row as a list, such as `["bay","gull",1,4]`. Every struct takes either
+shape, also inside another one. The first item is the first declared field, and so on.
+
+- Items can only be left out at the end, and only for options. In the middle, an option
+  needs an explicit `null`, so that the later items keep their place.
+- More items than fields are an error. Otherwise a forgotten field in the middle could
+  shift the rest without anyone noticing.
+- Swapping two fields of the same type changes what a row means. An object doesn't care.
+
+Where the type of an item depends on another one, as in `["add", 1]` and `["rename", "x"]`,
+use `json#parse`.
 
 Every other target fails at compile time, including an enum, a `Result` inside the target
 and a map with integer keys. The diagnostic at the call names the unsupported type and
@@ -89,6 +103,7 @@ first position. With an `Int` field `n`, `{"n":false,"\u006e":2}` gives 2. A syn
 in the replaced value still fails.
 
 After applying those rules, check the outer kind first, then descend one child at a time.
+For a list that stands for a struct, its length counts as part of the kind.
 Visit struct fields in declaration order, array elements by increasing index and map
 entries in first-key order. Report the first failure in that traversal. A missing required
 field fails when its turn comes. A failure returns no partial value.
@@ -97,14 +112,15 @@ field fails when its turn comes. A failure returns no partial value.
 
 Use the existing `json::Error`. Its `at` is a zero-based UTF-8 byte offset into the original
 source. Point at the first byte of the offending value after whitespace, or at the closing
-`}` of the containing object for a missing field. For a repeated key use its final value.
+`}` or `]` around a missing field. For a repeated key use its final value. If a list has
+more items than its struct has fields, point at the first one too many.
 
 A shape error has the reason `PATH: expected EXPECTED, got ACTUAL`.
 
 - Start at `$`. Append `.field` for a struct, `[0]` for the first array element and
   `["key"]` for a map entry, quoting the decoded key with `json#quote`.
-- Use `String`, `Bool`, `Int` or `Float` for a scalar expectation, `array` for an array
-  and `object` for a struct or map. For a present, non-null option use its inner expectation.
+- Use `String`, `Bool`, `Int` or `Float` for a scalar expectation, `array` for an array,
+  `object` for a map and `object or array` for a struct. For a present, non-null option use its inner expectation.
 - Use `string`, `boolean`, `number`, `null`, `array`, `object` or `missing` for the actual kind.
 - For an `Int`, first reject a decimal point or exponent with
   `got number with a fraction or exponent`. For a `Float` that would overflow, use
@@ -116,6 +132,8 @@ A shape error has the reason `PATH: expected EXPECTED, got ACTUAL`.
 | `Int` | `  1e3` | 2 | `$: expected Int, got number with a fraction or exponent` |
 | `Label` | `{"x":"é"}` | 9 | `$.name: expected String, got missing` |
 | `Array<Label>` | `[{"name":7}]` | 9 | `$[0].name: expected String, got number` |
+| `Array<Label>` | `[[7]]` | 2 | `$[0].name: expected String, got number` |
+| `Array<Label>` | `[["a",  7]]` | 8 | `$[0]: expected 1 items, got more` |
 | `Map<String, Bool>` | `{"a.b":true,"a.b":0}` | 18 | `$["a.b"]: expected Bool, got number` |
 
 Scripts that need only some fields, or deliberately skip values of the wrong kind,

@@ -29,6 +29,32 @@ fn report(source: String) -> Result<Nothing, j::Error> {
     return Ok()
 }
 
+/// One reading, as an object or as a row. The note can be left out.
+struct Reading {
+    place: String
+    wind: Option<Int>
+    birds: Int
+    note: Option<String>
+}
+
+move struct Day {
+    readings: Array<Reading>
+    best: Reading
+}
+
+fn rows(text: String) {
+    let result: Result<Day, j::Error> = j#decode(text)
+    match &result {
+        Ok(day) => {
+            for r in &day.readings {
+                print(r.place, r.wind ?? -1, r.birds, r.note ?? "none")
+            }
+            print(day.best.place)
+        }
+        Err(e) => print(e.at, e.reason)
+    }
+}
+
 fn main() {
     let source = "[{\"name\":false,\"\\u006eame\":\"ok\"},{\"weight\":5e1,\"name\":\"next\"}]"
     match report(source) {
@@ -59,4 +85,24 @@ fn main() {
             Err(e) => print(e.reason)
         }
     }
+    // Objects and rows, a null in the middle and a note left out.
+    rows(
+        "{\"readings\":[[\"bay\",3,4],{\"place\":\"fen\",\"birds\":1},[\"oak\",null,2,\"late\"]],\"best\":[\"bay\",3,4]}",
+    )
+    // The day itself is a row as well.
+    rows("[[[\"bay\",3,4]],[\"elm\",null,0,null]]")
+    for reading in &[
+        "[\"bay\",3]",
+        "[\"bay\",3,4,\"x\",   7]",
+        "[\"bay\",3,4,\"x\",   7,]",
+        "[false,3,4,\"x\",7]",
+        "[\"bay\",3,\"4\"]",
+        "[]",
+        "false",
+    ] {
+        rows("{\"readings\":[\(reading)],\"best\":[\"bay\",3,4]}")
+    }
+    // The last value of a key counts, and nothing of an earlier row stays.
+    rows("{\"readings\":[],\"best\":[7,1,2,\"old\",5],\"best\":[\"new\",null,4]}")
+    rows("{\"readings\":[]}")
 }

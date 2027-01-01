@@ -11,3 +11,18 @@ y 1 1
 2147483647
 $: expected Int, got number out of range. A Float is exact up to 2^53, and json#number keeps the text
 $: expected Int, got number with a fraction or exponent
+bay 3 4 none
+fen -1 1 none
+oak -1 2 late
+bay
+bay 3 4 none
+elm
+21 $.readings[0].birds: expected Int, got missing
+31 $.readings[0]: expected 4 items, got more
+33 expected a value
+28 $.readings[0]: expected 4 items, got more
+22 $.readings[0].birds: expected Int, got string
+14 $.readings[0].place: expected String, got missing
+13 $.readings[0]: expected object or array, got boolean
+new
+14 $.best: expected object or array, got missing

@@ -64,7 +64,8 @@ fn take(ty: &Ty) -> &'static str {
 
 fn expected(ty: &Ty) -> &str {
     match ty {
-        Ty::Named(_) | Ty::Map(_) => "object",
+        Ty::Named(_) => "object or array",
+        Ty::Map(_) => "object",
         Ty::Array(_) => "array",
         Ty::Variant(v) if v.error.is_none() => expected(v.value.as_ref().unwrap()),
         _ => ty.name(),
@@ -296,12 +297,53 @@ fn check{part}(c: &Cursor, ok: &Flags{id}, errors: &Map<Int, Error>) -> Result<N
             writeln!(check, "try check{part}(&c, &ok, &errors)").unwrap();
         }
         dispatch.push_str("try skip(&mut c, depth + 1)");
+        let mut names = String::new();
+        for (i, (field, _)) in fields.iter().enumerate() {
+            writeln!(names, "if i == {i} {{\nreturn \"{field}\"\n}}").unwrap();
+        }
+        writeln!(
+            self.source,
+            "fn field{id}(i: Int) -> String {{\n{names}return \"\"\n}}"
+        )
+        .unwrap();
         let body = format!(
             "let errors: Map<Int, Error> = Map()\n{init}\n{}\n{check}",
-            object(&dispatch)
+            object_or_row(&dispatch, id, fields.len())
         );
         Ok((name, format!("blank{id}()"), body))
     }
+}
+
+/// A struct also takes a list, whose items are its fields in order.
+fn object_or_row(dispatch: &str, id: usize, fields: usize) -> String {
+    format!(
+        r#"
+let close = 125
+if skipSpace(&mut c) == 91 {{
+    close = 93
+}} else if skipSpace(&mut c) != 123 {{
+    return Err(mismatch(&mut c, depth, "object or array"))
+}}
+c.at += 1
+if skipSpace(&mut c) == close {{
+    c.at += 1
+}} else {{
+    let next = 0
+    while next == 0 or (try more(&mut c, close)) {{
+        let k = ""
+        if close == 125 {{
+            k = try key(&mut c)
+        }} else if next == {fields} {{
+            return Err(tooLong(&mut c, depth, {fields}))
+        }} else {{
+            k = field{id}(next)
+        }}
+        next += 1
+        {dispatch}
+    }}
+}}
+"#
+    )
 }
 
 fn object(dispatch: &str) -> String {
