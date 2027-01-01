@@ -13,7 +13,9 @@ fi
 shift
 work=$(realpath "$1") tools=$(realpath "$2")
 shift 2
-root=$(/usr/bin/mktemp -d)
+# Every Linux has this folder and nothing here needs it. Only this process sees the mount, so
+# nothing is left behind, even after a kill.
+root=/sys
 mount -t tmpfs -o size=1g tmpfs "$root"
 mkdir -p "$root"/{usr,work,proc,dev,tmp,etc,opt}
 ln -s usr/bin "$root/bin"
