@@ -85,8 +85,9 @@ class Invalid(Exception):
 
 
 class Reader:
-    """Gives values as (kind, start, content). An object is a list of (key, value) in the
-    order of first appearance, with the last value of each key, and the place of its `}`."""
+    """Gives values as (kind, start, content). An array is its items and the place of its `]`.
+    An object is a list of (key, value) in the order of first appearance, with the last value
+    of each key, and the place of its `}`."""
 
     def __init__(self, text):
         self.text, self.at = text.encode(), 0
@@ -135,13 +136,13 @@ class Reader:
         self.space()
         if self.peek() == b"]":
             self.at += 1
-            return "array", start, items
+            return "array", start, (items, self.at - 1)
         while True:
             items.append(self.value(depth))
             self.space()
             if self.peek() == b"]":
                 self.at += 1
-                return "array", start, items
+                return "array", start, (items, self.at - 1)
             self.take(b",")
 
     def object(self, start, depth):
@@ -215,7 +216,7 @@ def quoted(key):
     return '"' + "".join(simple.get(c) or (f"\\u{ord(c):04x}" if c < " " else c) for c in key) + '"'
 
 
-EXPECTED = {"Array": "array", "Map": "object", "Struct": "object"}
+EXPECTED = {"Array": "array", "Map": "object", "Struct": "object or array"}
 KIND = {"String": "string", "Bool": "boolean", "Int": "number", "Float": "number", "Array": "array", "Map": "object", "Struct": "object"}
 
 
@@ -231,7 +232,8 @@ def fit(ty, value, path):
     if ty[0] == "Option":
         return ["None"] if kind == "null" else ["Some", *fit(ty[1], value, path)]
     wrong = lambda got: Wrong(start, f"{path}: expected {expectation(ty)}, got {got}")
-    if kind != KIND[ty if isinstance(ty, str) else ty[0]]:
+    row = ty[0] == "Struct" and kind == "array"
+    if not row and kind != KIND[ty if isinstance(ty, str) else ty[0]]:
         raise wrong(kind)
     match ty:
         case "String":
@@ -250,8 +252,9 @@ def fit(ty, value, path):
             # Compared as a number, since both sides may spell it in their own way.
             return [("float", float(content) + 0.0)]
         case "Array", inner:
-            lines = [f"array {len(content)}"]
-            for at, item in enumerate(content):
+            items, _ = content
+            lines = [f"array {len(items)}"]
+            for at, item in enumerate(items):
                 lines += fit(inner, item, f"{path}[{at}]")
             return lines
         case "Map", inner:
@@ -262,6 +265,11 @@ def fit(ty, value, path):
             return lines
         case "Struct", name, fields:
             members, end = content
+            if row:
+                # The items are the fields in order.
+                if len(members) > len(fields):
+                    raise Wrong(members[len(fields)][1], f"{path}: expected {len(fields)} item{'s' * (len(fields) != 1)}, got more")
+                members = {field: item for (field, _), item in zip(fields, members)}
             lines = [name]
             for field, inner in fields:
                 if field in members:
@@ -336,6 +344,12 @@ class Documents:
                 return self.list([again(inner) for _ in range(random.choice([0, 1, 2, 3]))])
             case "Map", inner:
                 return self.members([(random.choice(KEYS), again(inner)) for _ in range(random.randint(0, 4))])
+            case "Struct", _, fields if random.random() < 0.35:
+                # As a row, sometimes one item too short or too long.
+                items = [again(inner) for _, inner in fields]
+                while items and random.random() < (0.5 if fields[len(items) - 1][1][0] == "Option" else wrong):
+                    items.pop()
+                return self.list(items + [self.anything()] * (random.random() < wrong))
             case "Struct", _, fields:
                 pairs = [(field, again(inner)) for field, inner in fields
                          if random.random() > (0.4 if inner[0] == "Option" else wrong)]
