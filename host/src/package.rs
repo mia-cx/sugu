@@ -559,6 +559,7 @@ fn enclosing_module(path: &Path) -> Option<(PathBuf, String)> {
 
 fn package_interfaces(root: &Path, scope: Scope) -> Result<lower::Interfaces, Error> {
     let mut loaded = load(root, scope, &[], None)?;
+    other_programs(root, &mut loaded, true)?;
     // The full checker diagnoses missing imports when checking each body.
     // Here only the imports used in public declarations matter.
     for (name, file) in &loaded.files {
@@ -824,25 +825,27 @@ fn load(
     loaded
         .interfaces
         .extend(hidden.into_iter().map(|name| (name, None)));
-    other_programs(root, &mut loaded, &mut directories)?;
     Ok(loaded)
 }
 
-/// An import can't lead into a folder that is a program of its own.
-fn other_programs(
-    root: &Path,
-    loaded: &mut Loaded,
-    dirs: &mut BTreeMap<PathBuf, Directory>,
-) -> Result<(), Error> {
+/// An import can't lead into a folder that is a program of its own. With `public`, looks
+/// only at what public declarations import, and opens no other folder.
+fn other_programs(root: &Path, loaded: &mut Loaded, public: bool) -> Result<(), Error> {
+    let mut dirs = BTreeMap::new();
     let mut found = Vec::new();
     for (name, file) in &loaded.files {
-        for import in &file.imports {
+        let imports: Vec<_> = if public {
+            public_imports(file).collect()
+        } else {
+            file.imports.iter().collect()
+        };
+        for import in imports {
             let target = import.path.join("::");
             // What an earlier error names is known by now, as `None`.
             if loaded.interfaces.contains_key(target.as_str()) {
                 continue;
             }
-            if let Lookup::Elsewhere(other) = find_module(root, &target, dirs)? {
+            if let Lookup::Elsewhere(other) = find_module(root, &target, &mut dirs)? {
                 let message = format!(
                     "no module named `{target}` here, because `{0}` has a `main.sg` and is a program of its own. Check that one with `sugu check {0}`",
                     other.display()
@@ -1017,6 +1020,8 @@ fn package(
         Purpose::Run => Scope::Run,
         Purpose::Build => Scope::Main,
     };
+    let mut loaded = load(root, scope, library.unwrap_or_default(), checks)?;
+    other_programs(root, &mut loaded, false)?;
     let Loaded {
         cached_text,
         files,
@@ -1027,7 +1032,7 @@ fn package(
         unchanged,
         mut units,
         mut problems,
-    } = load(root, scope, library.unwrap_or_default(), checks)?;
+    } = loaded;
     if purpose != Purpose::Test && !interfaces.contains_key("main") {
         problems.push(Problem::File {
             code: Code::MissingMainFile,

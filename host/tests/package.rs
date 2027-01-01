@@ -140,6 +140,34 @@ fn no_import_leads_into_another_program() {
 }
 
 #[test]
+fn interface_looks_only_at_what_public_declarations_import() {
+    let dir = Package::new("nested-interface");
+    dir.write("main.sg", "fn main() {}\n");
+    dir.write("old/main.sg", "fn main() {}\n");
+    dir.write("old/lib.sg", "export struct Card {\n    n: Int\n}\n");
+    let body = "fn inner(card: &lib::Card) -> Int { return card.n }\n";
+    dir.write(
+        "private.sg",
+        &format!("import old::lib\nexport fn f() -> Int {{ return 1 }}\n{body}"),
+    );
+    for path in [dir.0.join("private.sg"), dir.0.clone()] {
+        let result = sugu("interface", &path);
+        assert!(result.status.success(), "{result:?}");
+        let text = String::from_utf8(result.stdout).unwrap();
+        assert!(text.ends_with("fn f() -> Int\n"), "{text}");
+    }
+    assert!(!sugu("check", &dir.0).status.success());
+
+    dir.write("private.sg", &format!("import old::lib\nexport {body}"));
+    for path in [dir.0.join("private.sg"), dir.0.clone()] {
+        let result = sugu("interface", &path);
+        let message = String::from_utf8(result.stderr).unwrap();
+        assert!(message.contains("is a program of its own"), "{message}");
+        assert_eq!(message.lines().count(), 1, "{message}");
+    }
+}
+
+#[test]
 fn fmt_formats_a_folder_of_programs_but_not_a_program_in_another() {
     let dir = Package::new("fmt-nested");
     let (ugly, neat) = ("fn main(){}\n", "fn main() {}\n");
