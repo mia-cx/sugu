@@ -1521,6 +1521,8 @@ return type or parameter supplies `T`, including through `try`. The reader
 accepts strings, booleans, integers, floats, arrays, maps with string keys,
 structs and options. A struct needs every declared field except options and
 ignores extra keys. An absent field or `null` gives `None` for an option.
+A struct also reads a list, such as `["bay", 4]`, whose items are
+[its fields in order](research/json-decode.md#a-list-for-a-struct).
 The last occurrence of a key wins. A syntax error anywhere takes precedence.
 
 For `[{"title":7}]`, `e.reason` is `$[0].title: expected String, got number`

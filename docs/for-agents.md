@@ -95,6 +95,7 @@ test "round down" {
 - `let out = try process#run("git", ["status"]) else Err("failed")` gives
   `.stdout`, `.stderr` and `.status`. Check the status even on success.
 - Give JSON a target type, e.g. `let rows: Array<Row> = try json#decode(s) else e => Err(e.reason)`.
+  A struct reads an object by its keys, or a list such as `["Ada", 30]` by the order of its fields.
 
 [Cookbook](https://github.com/mia-cx/sugu/blob/main/docs/cookbook.md) ·
 [Full reference](https://github.com/mia-cx/sugu/blob/main/docs/alpha.md)

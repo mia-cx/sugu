@@ -138,6 +138,19 @@ fn mismatch(c: &mut Cursor, depth: Int, expected: String) -> Error {
     }
 }
 
+// A row has more items than its struct has fields. Syntax errors still come first.
+fn tooLong(c: &mut Cursor, depth: Int, expected: String) -> Error {
+    skipSpace(&mut c)
+    let start = c.at
+    while true {
+        try skip(&mut c, depth + 1) else e => return e
+        if not (try more(&mut c, 93) else e => return e) {
+            return wrong(start, expected, "more")
+        }
+    }
+    return wrong(start, "", "")
+}
+
 fn readBool(c: &mut Cursor, depth: Int) -> Result<Bool, Error> {
     let b = skipSpace(&mut c)
     if b == 116 {
