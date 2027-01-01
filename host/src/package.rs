@@ -824,7 +824,41 @@ fn load(
     loaded
         .interfaces
         .extend(hidden.into_iter().map(|name| (name, None)));
+    other_programs(root, &mut loaded, &mut directories)?;
     Ok(loaded)
+}
+
+/// An import can't lead into a folder that is a program of its own.
+fn other_programs(
+    root: &Path,
+    loaded: &mut Loaded,
+    dirs: &mut BTreeMap<PathBuf, Directory>,
+) -> Result<(), Error> {
+    let mut found = Vec::new();
+    for (name, file) in &loaded.files {
+        for import in &file.imports {
+            let target = import.path.join("::");
+            // What an earlier error names is known by now, as `None`.
+            if loaded.interfaces.contains_key(target.as_str()) {
+                continue;
+            }
+            if let Lookup::Elsewhere(other) = find_module(root, &target, dirs)? {
+                let message = format!(
+                    "no module named `{target}` here, because `{0}` has a `main.sg` and is a program of its own. Check that one with `sugu check {0}`",
+                    other.display()
+                );
+                let error = Diagnostic::new(Code::UnknownModule, import.span, message);
+                let path = source_path(root, name);
+                loaded.problems.push(Problem::Source(path, vec![error]));
+                found.push(target);
+            }
+        }
+    }
+    // Calls into them add nothing to these errors.
+    for name in found {
+        loaded.interfaces.insert(name.into(), None);
+    }
+    Ok(())
 }
 
 /// A cached signature can refer to a type whose layout changed in another
@@ -1110,13 +1144,34 @@ fn entries(dir: &Path) -> Result<Directory, Problem> {
     Ok(entries)
 }
 
-/// Look up each segment by exact spelling even on case-insensitive disks.
-/// Only list directories on an import path, and list each at most once.
+enum Lookup {
+    Found,
+    Missing,
+    /// This folder on the way has a `main.sg`, so what's in it belongs to another program.
+    Elsewhere(PathBuf),
+}
+
+/// A folder with a `main.sg` is a program. A link isn't the entry module.
+fn is_program(children: &Directory) -> bool {
+    let main = children.get(std::ffi::OsStr::new("main.sg"));
+    main.is_some_and(fs::FileType::is_file)
+}
+
 fn has_module(
     root: &Path,
     name: &str,
     dirs: &mut BTreeMap<PathBuf, Directory>,
 ) -> Result<bool, Error> {
+    Ok(matches!(find_module(root, name, dirs)?, Lookup::Found))
+}
+
+/// Look up each segment by exact spelling even on case-insensitive disks.
+/// Only list directories on an import path, and list each at most once.
+fn find_module(
+    root: &Path,
+    name: &str,
+    dirs: &mut BTreeMap<PathBuf, Directory>,
+) -> Result<Lookup, Error> {
     let mut dir = root.to_owned();
     let mut parts = name.split("::").peekable();
     while let Some(part) = parts.next() {
@@ -1124,16 +1179,22 @@ fn has_module(
             dirs.insert(dir.clone(), entries(&dir)?);
         }
         let children = &dirs[&dir];
+        if dir != root && is_program(children) {
+            return Ok(Lookup::Elsewhere(dir));
+        }
         if parts.peek().is_none() {
-            return Ok(children
-                .get(&OsString::from(format!("{part}.sg")))
-                .is_some_and(fs::FileType::is_file));
+            let file = children.get(&OsString::from(format!("{part}.sg")));
+            return Ok(if file.is_some_and(fs::FileType::is_file) {
+                Lookup::Found
+            } else {
+                Lookup::Missing
+            });
         }
         if !children
             .get(std::ffi::OsStr::new(part))
             .is_some_and(fs::FileType::is_dir)
         {
-            return Ok(false);
+            return Ok(Lookup::Missing);
         }
         dir.push(part);
     }
@@ -1141,10 +1202,13 @@ fn has_module(
 }
 
 /// All source files, imported or not. Names that start with a dot belong to
-/// tools, not to the package. Fails only when `root` itself can't be listed.
+/// tools, not to the package. Inside a program, a folder with a `main.sg` is another
+/// one. Fails only when `root` itself can't be listed.
 fn sources(root: &Path, problems: &mut Vec<Problem>) -> Result<Vec<PathBuf>, Problem> {
     let mut files = Vec::new();
-    let mut dirs = vec![(root.to_owned(), entries(root)?)];
+    let top = entries(root)?;
+    let within = is_program(&top);
+    let mut dirs = vec![(root.to_owned(), top)];
     while let Some((dir, children)) = dirs.pop() {
         for (name, kind) in children {
             if name.as_encoded_bytes().starts_with(b".") {
@@ -1154,6 +1218,7 @@ fn sources(root: &Path, problems: &mut Vec<Problem>) -> Result<Vec<PathBuf>, Pro
             // Only regular files belong to a package. Never follow directory links.
             if kind.is_dir() {
                 match entries(&path) {
+                    Ok(children) if within && is_program(&children) => {}
                     Ok(children) => dirs.push((path, children)),
                     Err(problem) => problems.push(problem),
                 }

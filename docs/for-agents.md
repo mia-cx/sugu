@@ -2,6 +2,7 @@
 
 Save this example as `main.sg`. Run `sugu check main.sg`, `sugu test main.sg`, then `sugu main.sg`.
 In `main.sg`, `import cards` loads `cards.sg` beside it, and `cards#deal()` calls its `export fn deal()`.
+A subfolder with its own `main.sg` is another program.
 
 ```sugu
 fn halfPrice(prices: &Array<Int>) -> Array<Int> {
