@@ -75,11 +75,11 @@ explain most of the gap.
   in the [early draft experiment](early-draft.md). [#368](https://github.com/mia-cx/sugu/pull/368)
   makes it work.
 - **Longer code alone doesn't explain the gap.** In 56 first attempts both Sugu and Rust passed. There
-  the finished Sugu source is 1.36 times as long, or 1.20 times without the tests inside it. Counting only what
-  agents added to the starting files, without tests, it's between 0.92 and 1.17 times, depending on how the
-  tasks are averaged. We counted tokens with `o200k_base`, which isn't Haiku's own count. In eight tasks that
-  start from nothing, both Sugu attempts were complete. In only two of those did the longer program also
-  take more output to write. So we leave the syntax alone.
+  the finished Sugu source is 1.36 times as long, or 1.20 times without the tests inside it. What agents
+  added to the starting files, without tests, is 0.92 times as long. These are geometric means of the pairs.
+  Counting all added tokens together gives 1.17. We counted with `o200k_base`, which isn't Haiku's own count.
+  In eight tasks that start from nothing, both Sugu attempts were complete. In only two of those did the
+  longer program also take more output to write. So we leave the syntax alone.
 
 ## What comes next
 
