@@ -48,9 +48,15 @@ completes at least 4 fewer of 10, look for the cause before shipping anything el
 | Cents for each attempt | 4.30 | 4.30 |
 | Attempts that used up their tokens | 10 | 10 |
 
-**The split didn't repeat.** The task needs about as many tokens as an agent has, so whether the program is done
-in time is close to a coin toss. The first comparison stays undecided, and these ten pairs aren't part of it.
+**The split didn't repeat.** The first comparison stays undecided, and these ten pairs aren't part of it.
 [One row for each attempt](version-run/hall-floor.csv).
+
+**Another pattern turned up that we can't explain.** Whoever went second in a pair completed 9 of 10, and whoever
+went first 2 of 10. Each version went first five times, so this doesn't favour one of them. We looked for a way
+in which the second agent could see something of the first, and found none: every command gets a new file system,
+and every attempt a folder of its own. In the 27 pairs of the main run the order made no difference, with 25
+complete programs for the first and 26 for the second. We noticed this only afterwards, so it may be chance.
+Taking turns stays part of every comparison.
 
 ## What did change
 
