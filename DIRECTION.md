@@ -146,7 +146,9 @@ plugins from stage 3 already run.
 
 ## Immediate priority
 
-Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29.
+Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29, with
+a fresh measurement of its limits. Stage 3 then starts with a photo job that can be cancelled
+without losing the last good picture.
 The language has what it needs for that, and an edited program of 50,000 lines runs within
 25 ms, as planned. The standard library comes next. Lists can be sorted, added up and
 searched, and scripts can list a folder, take paths apart and read JSON. HTTP belongs into a
@@ -158,7 +160,11 @@ cost a small model about 1.7 times as much in Sugu as in Rust. The same gap show
 [78 pairs where both programs passed](docs/research/cost-gap.md), and there more than half of
 it is spent before the first edit. Lookups and compile errors explain little of it directly,
 so we stop changing the guide, the reference or the syntax to save cost. They still change to make Sugu better.
-Finding out why comes before a blind run or larger models.
+We don't need the whole explanation before going on. These 33 tasks get no more paid
+variations. The blind set stays closed until the method and the compiler are frozen, and
+larger models wait for a decision that depends on them. Before stage 4 we
+[measure again](docs/build-plan.md#does-sugu-save-tokens). On today's numbers the token goal
+would fail then.
 [Asking for an early draft](docs/research/early-draft.md) and
 [a worked example](docs/research/guide-example.md) didn't clearly help, so the guide has neither.
 Sugu agents more often [write two long replies](docs/research/effort.md#sugu-agents-more-often-write-two-long-replies)
@@ -229,8 +235,9 @@ These decisions guide the design. The [alpha reference](docs/alpha.md) records w
 - **Licence.** Sugu has no licence, so all rights are reserved until Mia decides.
   MIT and the Unlicense are the likely choices.
 - **Reading other modules.** Files import a module and then call
-  `files#read(...)`. Writing the full path in a call, as in
-  `std::files#read(...)`, is tested with agents before Sugu commits to both.
+  `files#read(...)`. That stays the only way. In 396 saved attempts no agent wrote the full
+  path in a call, as in `std::files#read(...)`. The guide teaches imports, so this only shows
+  that nobody missed it. A real program that needs it would reopen this.
 - **Marks at a call.** `move x` and `&mut x` are always written, so every place that can
   change or give away a value shows it. Lending a value you own to a reader takes `&x`. A
   name that is already borrowed goes on to a reader as plain `x`: a parameter, an
