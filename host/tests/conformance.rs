@@ -356,6 +356,7 @@ const JAVASCRIPT: &[&str] = &[
     "run/comparisons.sg",
     "run/decode.sg",
     "run/deepest-recursion.sg",
+    "run/discard.sg",
     "run/enum-names.sg",
     "run/enums.sg",
     "run/fallback.sg",

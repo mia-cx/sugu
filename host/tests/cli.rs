@@ -342,15 +342,20 @@ fn joining_many_parts_allocates_just_the_result() {
 #[test]
 #[cfg(target_os = "linux")]
 fn enum_payloads_are_freed_on_early_return_break_and_fallback() {
-    let fixture = Fixture::new(include_str!("../../tests/run/enums.sg"));
-    let program = track_storage(
-        &fixture,
-        &["-O1", "-fsanitize=address,undefined", "-no-pie"],
-    );
-    let output = Command::new(program).output().unwrap();
-    success(&output);
-    let [peak_buffers, ..] = storage(&output);
-    assert!(peak_buffers > 0);
+    for source in [
+        include_str!("../../tests/run/enums.sg"),
+        include_str!("../../tests/run/discard.sg"),
+    ] {
+        let fixture = Fixture::new(source);
+        let program = track_storage(
+            &fixture,
+            &["-O1", "-fsanitize=address,undefined", "-no-pie"],
+        );
+        let output = Command::new(program).output().unwrap();
+        success(&output);
+        let [peak_buffers, ..] = storage(&output);
+        assert!(peak_buffers > 0);
+    }
 }
 
 #[test]

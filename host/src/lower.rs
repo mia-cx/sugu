@@ -1751,7 +1751,13 @@ impl<'a> FnLower<'a> {
             self.scopes.push(Vec::new());
             let mut binding = None;
             if let Some((name, at)) = &arm.binding {
-                self.unused(name, *at)?;
+                // The scope still owns what `_` discards, under a name no program can write.
+                let name = if name == "_" {
+                    ""
+                } else {
+                    self.unused(name, *at)?;
+                    name
+                };
                 let index = tag.unwrap();
                 let payload = ty.case(index).1.unwrap().clone();
                 if mode == MatchMode::Borrow {
@@ -1763,7 +1769,7 @@ impl<'a> FnLower<'a> {
                         writes: false,
                         lent: lent.clone(),
                     };
-                    self.scopes.last_mut().unwrap().push((name.clone(), named));
+                    self.scopes.last_mut().unwrap().push((name.into(), named));
                 } else {
                     binding = Some(self.declare(name, payload));
                 }
@@ -4665,7 +4671,9 @@ fn match_tags(ty: &Ty, arms: &[ast::Arm], span: Span) -> LResult<Vec<Option<usiz
             let how = if arm.binding.is_some() {
                 format!("`{name}` has no payload. Write `{name} => …`")
             } else {
-                format!("name the payload, as in `{name}(value)`")
+                format!(
+                    "name the payload, as in `{name}(value)`, or write `{name}(_)` to ignore it"
+                )
             };
             return Err(error(Code::UnexpectedToken, arm.span, how));
         }
