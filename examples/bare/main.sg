@@ -1,0 +1,18 @@
+// The only program on its machine. See README.md.
+
+fn sum(n: Int) -> Int {
+    if n == 0 {
+        return 0
+    }
+    return n + sum(n - 1)
+}
+
+fn main() {
+    print("Sugu runs here without an operating system.")
+    print("1 to 100 add up to", sum(100))
+    let left = 3
+    while true {
+        left -= 1
+        print("10 shared by", left, "is", 10 / left)
+    }
+}

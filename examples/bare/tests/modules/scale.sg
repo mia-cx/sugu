@@ -1,0 +1,12 @@
+export struct Reading {
+    raw: Int
+    offset: Int
+}
+
+/// A reading in tenths of a degree.
+export fn tenths(reading: Reading) -> Int {
+    if reading.raw < 0 {
+        print("the sensor is not connected")
+    }
+    return (reading.raw - reading.offset) * 10 / (reading.raw + 1)
+}

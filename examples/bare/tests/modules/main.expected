@@ -1,0 +1,4 @@
+tenths: 6
+the sensor is not connected
+machine stopped: division by zero at tests/modules/scale.sg:11:48
+status 101

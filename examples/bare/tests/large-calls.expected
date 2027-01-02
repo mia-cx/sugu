@@ -1,0 +1,3 @@
+going down
+machine stopped: out of stack space at tests/large-calls.sg:29:16
+status 101

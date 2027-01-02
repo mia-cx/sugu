@@ -10,6 +10,7 @@ on:
       - '!.github/workflows/codeql.yml'
       - '!.github/workflows/web*.yml'
       - '!.github/workflows/photo.yml'
+      - '!.github/workflows/bare.yml'
       - '!.node-version'
       - '!apps/**'
       - '!bench/**'
@@ -18,6 +19,8 @@ on:
       - '!eval/**'
       # `photo.yml` tests it and checks the layout of its Sugu files.
       - '!examples/photo/**'
+      # So does `bare.yml`.
+      - '!examples/bare/**'
       - '!package.json'
       - '!pnpm-*.yaml'
       - '!**.md'
