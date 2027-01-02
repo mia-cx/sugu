@@ -351,7 +351,8 @@ fn main() {
 - `match` is a statement. It evaluates its result once and runs just the
   matching arm. Write `Ok(name)` and `Err(name)` once each, in either order,
   on separate lines. Each arm binds its payload to a fresh local and runs
-  one statement or a block. There are no wildcard or nested patterns.
+  one statement or a block. To ignore a payload, write `_` for its name, as in
+  `Err(_)`. There are no nested patterns.
 - A result is move-only if either payload type is move-only. For a stored
   owner write `try move r` or `match move r`. The chosen payload becomes
   yours. To inspect it in place, use [`match &r`](#copying-moving-and-borrowing).
@@ -564,7 +565,7 @@ test "names who it is for" {
 
 - `if let Some(found) = name { ... } else { ... }` is a `match` on `name` with a
   `Some(found)` arm and a `None` arm. Without `else`, the `None` arm is empty. `found` is
-  visible only in the first block.
+  visible only in the first block. `if let Some(_) = name` only asks if there is a value.
 - Everything else follows `match`: it evaluates the option once, `move name` consumes it, and
   `&name` lends it, as in `if let Some(found) = &row.label`.
 - `else if let` and `else if` can follow, as after any `if`.
@@ -675,13 +676,14 @@ For a file that isn't there, this gives `cannot read notes.md: Missing`.
 
 `match` is a statement. It evaluates its input once and runs one arm. The
 input type determines the case names, so arms always use `Word(text)` and
-`End`, even for an imported type. A payload needs a fresh local name, even
-when unused. The checker rejects both `Word` and `Word(_)` here. The name is visible only
-in that arm. Its body is one statement or a block.
+`End`, even for an imported type. A payload needs a fresh local name, or `_`
+to ignore it. The checker rejects a plain `Word` here. The name is visible only
+in that arm. `_` names nothing, and the payload is still moved, copied or borrowed
+as with a name. The body is one statement or a block.
 
 List each case once in any order. If a case is added later, the checker names
 the missing cases in each incomplete match. To handle all remaining cases
-the same way, write a final `else` arm. It needs at least one named arm
+the same way, write a final `else` arm, not `_`. It needs at least one named arm
 before it and at least one case left to handle. It binds nothing and covers
 future cases too. A result or option still needs both named arms.
 

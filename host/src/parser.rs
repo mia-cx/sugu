@@ -642,18 +642,11 @@ impl Parser {
         })
     }
 
-    /// The name for what is in a case, up to the closing parenthesis.
+    /// The name for what is in a case, or `_`, up to the closing parenthesis.
     fn payload(&mut self) -> PResult<(String, Span)> {
-        let (name, span) = self.ident("a payload name")?;
-        if name == "_" {
-            return Err(error_at(
-                Code::UnexpectedToken,
-                span,
-                "give the payload a name instead of `_`",
-            ));
-        }
+        let named = self.ident("a payload name or `_`")?;
         self.expect(Tok::RParen, "`)`")?;
-        Ok((name, span))
+        Ok(named)
     }
 
     fn match_stmt(&mut self) -> PResult<Stmt> {

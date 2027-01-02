@@ -1,0 +1,86 @@
+// `_` ignores what a case holds. It names nothing, and the value is released as usual.
+
+enum Token {
+    End
+    Word(String)
+    Number(Int)
+}
+
+move enum Batch {
+    Items(Array<String>)
+    Done
+}
+
+fn kind(token: Token) -> String {
+    match token {
+        End => return "end"
+        Word(_) => return "word"
+        Number(_) => return "number"
+    }
+}
+
+fn parse(text: String) -> Result<Int, String> {
+    if text == "" {
+        return Err("empty " + String#fromInt(String#len(text)))
+    }
+    return Ok(String#len(text))
+}
+
+fn works(text: String) -> Bool {
+    match parse(text) {
+        Ok(_) => return true
+        Err(_) => return false
+    }
+}
+
+fn load(n: Int) -> Batch {
+    print("loading", n)
+    if n == 0 {
+        return Batch#Done
+    }
+    return Batch#Items([String#fromInt(n), String#fromInt(n + 1)])
+}
+
+fn main() {
+    print(kind(Token#End), kind(Token#Word(String#fromInt(7))), kind(Token#Number(1)))
+    print(works(""), works("abc"))
+
+    // One level inside another, and next to a variable that is really called `_`.
+    let _ = 5
+    let outer: Option<Option<String>> = Some(Some("x" + String#fromInt(_)))
+    if let Some(_) = outer {
+        if let Some(inner) = outer {
+            if let Some(_) = inner {
+                print("both", _)
+            }
+        }
+    }
+
+    // The input still runs once, and its owner goes at the end of each round.
+    for i in 0..4 {
+        match load(i) {
+            Items(_) => {
+                if i == 2 {
+                    break
+                }
+                print("items")
+            }
+            Done => continue
+        }
+    }
+
+    // Lent, so it stays. Then moved, so it is gone and can be filled again.
+    let batch = load(8)
+    match &batch {
+        Items(_) => print("some")
+        Done => print("none")
+    }
+    match move batch {
+        Items(_) => batch = Batch#Done
+        Done => batch = load(9)
+    }
+    match &batch {
+        Items(_) => print("some")
+        Done => print("none")
+    }
+}

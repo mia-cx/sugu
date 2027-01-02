@@ -92,6 +92,45 @@ fn enum_cases_require_the_declared_payload_and_complete_coverage() {
 }
 
 #[test]
+fn ignoring_a_payload_keeps_the_rules_for_the_value_around_it() {
+    use Code::*;
+    for (body, code) in [
+        ("match b { Items(_) => {}\nDone => {} }", MoveRequired),
+        (
+            "match &b { Items(_) => b = Batch#Done\nDone => {} }",
+            BorrowConflict,
+        ),
+        (
+            "match move b { Items(_) => {}\nDone => {} }\nmatch &b { Items(_) => {}\nDone => {} }",
+            MovedValue,
+        ),
+        ("match &b { Items(_) => {} }", MissingCase),
+        (
+            "match &b { Items(_) => {}\nItems(_) => {} }",
+            UnexpectedToken,
+        ),
+        (
+            "match &b { Items(_) => {}\nDone(_) => {} }",
+            UnexpectedToken,
+        ),
+        ("match &b { Items(_) => {}\n_ => {} }", TypeMismatch),
+        (
+            "match &b { Items(_) => print(Array#len(&_))\nDone => {} }",
+            UnknownVariable,
+        ),
+    ] {
+        let source = format!(
+            "move enum Batch {{\n    Items(Array<Int>)\n    Done\n}}\nfn main() {{ let b = Batch#Items([1])\n{body} }}"
+        );
+        assert_eq!(
+            errors(&source).first().map(|d| d.code),
+            Some(code),
+            "{body}"
+        );
+    }
+}
+
+#[test]
 fn results_require_a_known_type_and_exhaustive_handling() {
     use Code::*;
     for (body, code) in [
@@ -105,9 +144,10 @@ fn results_require_a_known_type_and_exhaustive_handling() {
             UnexpectedToken,
         ),
         (
-            "match read() { Ok(_) => {}\nErr(e) => {} }",
-            UnexpectedToken,
+            "match read() { Ok(_) => print(_)\nErr(e) => {} }",
+            UnknownVariable,
         ),
+        ("match read() { Ok(_) => {}\n_ => {} }", TypeMismatch),
         ("match 1 { Ok(n) => {}\nErr(e) => {} }", TypeMismatch),
         (
             "let r: Result<Int, Array<Int>> = Ok(1)\nmatch r { Ok(n) => {}\nErr(e) => {} }",
