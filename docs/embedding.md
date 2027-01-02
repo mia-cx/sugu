@@ -385,7 +385,15 @@ the default heap limit. This colour operation expects a row of the same width, w
 every channel in 0 to 255. If the plugin fails or gives an invalid row, the
 host discards the picture.
 
-Press Ctrl-C to cancel. The app then prints `cancelled` and exits with 130. It checks
+Add `--watch` at the end, and the picture follows each time you save a plugin. A newer save
+cancels the run before it. If the plugin has a mistake, the app shows it and your last good
+picture stays. The photo itself is read once, at the start.
+
+```sh
+target/release/photo photo.jpg bayer.png --plugin bayer.sg 700 --watch
+```
+
+Press Ctrl-C to cancel, or to stop watching. The app then prints `cancelled` and exits with 130. It checks
 before every row and while the engine matches colours, so a row, opening the photo and
 writing the PNG still finish first. Scripts like `poster.sg` run to their end before
 the app notices.

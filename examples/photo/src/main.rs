@@ -94,7 +94,7 @@ fn run(args: &[String], stop: &Stop) -> Result<(), Box<dyn Error>> {
     let first = read()?;
     let photo = opened(Picture::open(input), input)?;
     let work = |sources: &Vec<String>, stop: &Stop| {
-        changed(&photo, sources, strength, run, stop)?.save(output, stop)
+        changed(&photo, &files, sources, strength, run, stop)?.save(output, stop)
     };
     if !follow {
         return work(&first, stop);
@@ -123,23 +123,26 @@ fn without<'a>(options: &'a [String], flag: &str) -> (&'a [String], bool) {
 /// What the plugins make of the photo. The last one changes the colours, and those before it halve the size.
 fn changed(
     photo: &Picture,
+    files: &[&String],
     sources: &[String],
     strength: i32,
     run: Run,
     stop: &Stop,
 ) -> Result<Picture, Box<dyn Error>> {
-    let (colours, halves) = sources.split_last().expect("there's always a plugin");
+    let plugin = |at: usize, entry| {
+        let made = Plugin::new(&sources[at], entry, run);
+        made.map_err(|error| format!("{}:{error}", files[at]))
+    };
+    let last = sources.len() - 1;
     let go_on = || Ok(stop.check()?);
     let mut smaller = None;
-    for half in halves {
+    for half in 0..last {
         let Picture { width, pixels, .. } = smaller.as_ref().unwrap_or(photo);
-        let (width, height, pixels) =
-            Plugin::new(half, "shrink", run)?.shrink(pixels, *width, go_on)?;
+        let (width, height, pixels) = plugin(half, "shrink")?.shrink(pixels, *width, go_on)?;
         smaller = Some(Picture::new(width, height, pixels));
     }
     let from = smaller.as_ref().unwrap_or(photo);
-    let pixels =
-        Plugin::new(colours, "apply", run)?.apply(&from.pixels, from.width, strength, go_on)?;
+    let pixels = plugin(last, "apply")?.apply(&from.pixels, from.width, strength, go_on)?;
     let mut picture = Picture::new(from.width, from.height, pixels);
     picture.match_palette(stop)?;
     Ok(picture)

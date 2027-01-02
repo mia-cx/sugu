@@ -152,7 +152,7 @@ fn watching_follows_each_save_until_control_c() {
     assert_eq!(pixels(), [0, 0, 0, 255].repeat(2));
     save("[0, 0, 0");
     let error = next();
-    assert!(error.contains("expected"), "{error}");
+    assert!(error.starts_with("effect.sg:1:"), "{error}");
     assert_eq!(next(), "out.png stays as it was");
     assert_eq!(pixels(), [0, 0, 0, 255].repeat(2));
     save("[255, 0, 0, 255]");
