@@ -1,5 +1,11 @@
 # @sugu/web
 
+## 0.4.11
+
+### Patch Changes
+
+- 1d189fe: To ignore what a case holds, write `_` instead of a name, as in `Err(_) => return false` or `if let Some(_) = found`.
+
 ## 0.4.10
 
 ### Patch Changes
