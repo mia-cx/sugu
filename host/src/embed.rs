@@ -5,7 +5,8 @@ use std::any::TypeId;
 use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::diag::{Diagnostic, Span};
 use crate::interp::{
@@ -125,6 +126,7 @@ pub struct Runtime {
     writer: Option<Box<interp::WriteFile<'static>>>,
     programs: Option<Box<interp::RunProgram<'static>>>,
     fuel: u64,
+    stop: Option<Arc<AtomicBool>>,
     heap_limit: usize,
 }
 
@@ -167,6 +169,7 @@ impl Default for Runtime {
             writer: None,
             programs: None,
             fuel: DEFAULT_FUEL,
+            stop: None,
             heap_limit: interp::DEFAULT_HEAP_LIMIT,
         }
     }
@@ -191,6 +194,16 @@ impl Runtime {
     /// one per key compared, plus the text cost for equal-length strings.
     pub fn set_fuel(&mut self, fuel: u64) {
         self.fuel = fuel;
+    }
+
+    /// Stop later calls with [`CallError::Cancelled`] when the host sets the flag.
+    /// The runtime only reads it. Give each job its own flag, or pass `None` to
+    /// stop checking. A callback already running returns before the script stops.
+    ///
+    /// Set the flag on the runtime before [`Self::compile_entry`] for machine code
+    /// that can stop during a loop.
+    pub fn set_stop(&mut self, stop: Option<Arc<AtomicBool>>) {
+        self.stop = stop;
     }
 
     /// Offers `input` to later calls through `input#line()` and `input#all()`. Without it, a
@@ -330,14 +343,20 @@ impl Runtime {
         let program = crate::compile_embedded(source, &hosts, &self.modules)?;
         Ok(Script {
             runtime: self.id,
-            generated: entry.and_then(|name| crate::direct::Entry::prepare(&program, name)),
+            generated: entry.and_then(|name| {
+                crate::direct::Entry::prepare(&program, name, self.stop.is_some())
+            }),
             program: interp::Executable::link(program),
         })
     }
 
     /// Like [`Runtime::compile`], and also prepares machine code for calls of the function
     /// `entry`, where this build and system can. Results, limits and errors are the same
-    /// either way, and [`Script::generated`] says which way it is.
+    /// either way. [`Script::generated`] says whether the code was generated.
+    ///
+    /// To cancel a running entry, call [`Self::set_stop`] with a flag before compiling.
+    /// Each call reads the current flag. If the first flag arrives after compilation,
+    /// calls with a flag use the slower interpreter until you recompile.
     ///
     /// Use it for scripts that you trust not to be hostile. A mistake in the interpreter is
     /// a wrong result, and one in generated code can damage the memory of your app.
@@ -439,9 +458,16 @@ impl Runtime {
         #[cfg(generator)]
         if let Some(entry) = &script.generated
             && entry.name.as_ref() == name
+            && (entry.cancellable || self.stop.is_none())
         {
             return entry
-                .call(&func.code, args, self.fuel, self.heap_limit)
+                .call(
+                    &func.code,
+                    args,
+                    self.fuel,
+                    self.heap_limit,
+                    self.stop.as_deref(),
+                )
                 .map(R::integers);
         }
         let result = self.run(script, func, name, args)?;
@@ -455,6 +481,13 @@ impl Runtime {
     ) -> Result<&'s interp::LinkedFunction, CallError> {
         if script.runtime != self.id {
             return Err(CallError::ForeignScript);
+        }
+        if self
+            .stop
+            .as_ref()
+            .is_some_and(|s| s.load(Ordering::Relaxed))
+        {
+            return Err(CallError::Cancelled);
         }
         // The compiler's own functions begin with a digit, which no source can write.
         let hidden = name.starts_with(|c: char| c.is_ascii_digit());
@@ -575,6 +608,7 @@ impl Runtime {
             programs: self.programs.as_deref_mut().map(|programs| programs as _),
             host: &mut host,
             fuel: Some(self.fuel),
+            stop: self.stop.as_deref(),
             heap_limit: self.heap_limit,
         };
         let (module, trap) = match interp::call(program, func, args, env) {
@@ -588,6 +622,7 @@ impl Runtime {
                 module: module.to_string(),
             },
             Trap::OutOfFuel => CallError::OutOfFuel,
+            Trap::Cancelled => CallError::Cancelled,
             Trap::Host {
                 host,
                 message,
@@ -791,6 +826,8 @@ pub enum CallError {
     },
     /// The call used up its fuel.
     OutOfFuel,
+    /// The host asked the call to stop through [`Runtime::set_stop`].
+    Cancelled,
     /// The host function called at `span` returned an error.
     Host {
         function: String,
@@ -851,6 +888,7 @@ impl fmt::Display for CallError {
                 write!(f, "panic: {message} at {module}{place}{line}:{col}")
             }
             CallError::OutOfFuel => f.write_str("the call ran out of fuel"),
+            CallError::Cancelled => f.write_str("the call was cancelled"),
             CallError::Host {
                 function,
                 message,

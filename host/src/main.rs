@@ -929,8 +929,8 @@ fn finish_run(
             status
         }
         (Err((_, Trap::Output(error))), _) | (Ok(_), Err(error)) => program_output_error(error),
-        (Err((_, Trap::OutOfFuel | Trap::Host { .. })), _) => {
-            unreachable!("the CLI runs with unlimited fuel and no host functions")
+        (Err((_, Trap::OutOfFuel | Trap::Cancelled | Trap::Host { .. })), _) => {
+            unreachable!("the CLI runs without fuel limits, stop flags or host functions")
         }
         (Ok(status), Ok(())) => ExitCode::from(status),
     }

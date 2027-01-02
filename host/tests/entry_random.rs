@@ -367,6 +367,10 @@ fn both_ways_agree_for_every_budget() {
     for seed in first..first + seeds {
         let source = script(seed);
         let mut rt = Runtime::new();
+        // Adding stop checks must preserve the exact fuel and heap limits.
+        if seed.is_multiple_of(2) {
+            rt.set_stop(Some(Default::default()));
+        }
         let slow = rt
             .compile(&source)
             .unwrap_or_else(|e| panic!("seed {seed}: {e}\n{source}"));

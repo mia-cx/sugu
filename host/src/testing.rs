@@ -169,6 +169,7 @@ fn run_one(
         programs: None,
         host: &mut expect,
         fuel: Some(limit),
+        stop: None,
         heap_limit: interp::DEFAULT_HEAP_LIMIT,
     };
     let entry = program.function(module, function).expect("listed above");
@@ -186,6 +187,7 @@ fn run_one(
             Ok((limit - left, run.ran))
         }
         Err((_, Trap::OutOfFuel)) => Err(whole(format!("stopped after {limit} steps"))),
+        Err((_, Trap::Cancelled)) => unreachable!("tests have no stop flag"),
         Err((_, Trap::Output(_))) => unreachable!("output is kept in memory"),
         Err((module, Trap::Panic { message, span })) => Err(Problem {
             module: Some(module),

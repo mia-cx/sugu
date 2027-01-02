@@ -732,3 +732,34 @@ fn a_function_that_only_succeeds_or_fails_gives_nothing() {
     let error = runtime.call_as::<Result<i32, OpenError>>(&script, "wipe", ());
     assert!(matches!(error, Err(CallError::Arguments(_))));
 }
+
+#[test]
+fn cancelling_during_a_callback_drops_the_job_once() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let mut app = App::new();
+    let stop = Arc::new(AtomicBool::new(false));
+    app.runtime.set_stop(Some(stop.clone()));
+    app.runtime
+        .module("host::job", "fn stop()")
+        .bind("stop", move || stop.store(true, Ordering::Relaxed))
+        .register()
+        .unwrap();
+    let script = app.compile(
+        "import host::job
+        fn go(photo: image::Image) -> image::Image {
+            print(1)
+            job#stop()
+            print(2)
+            return move photo
+        }",
+    );
+    for name in ["active", "never started"] {
+        let photo = app.photo(name, 1);
+        let got = app.runtime.call_as::<Photo>(&script, "go", (photo,));
+        assert!(matches!(got, Err(CallError::Cancelled)));
+    }
+    assert_eq!(app.dropped(), ["active", "never started"]);
+    assert_eq!(app.runtime.take_output(), "1\n");
+}

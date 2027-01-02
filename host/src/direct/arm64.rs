@@ -112,6 +112,11 @@ impl Code {
         self.emit(0x2b090000); // adds w0,w0,w9
     }
 
+    pub fn branch_if_stopped(&mut self) -> usize {
+        self.emit(0x39400000); // ldrb w0,[x0]
+        self.branch(Branch::Nonzero)
+    }
+
     pub fn charge(&mut self) -> usize {
         self.emit(0xf1000673); // subs x19,x19,#1
         self.branch(Branch::Borrow)

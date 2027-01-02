@@ -67,7 +67,7 @@ impl Object {
         names: &BTreeMap<Rc<str>, usize>,
         check_stack: bool,
         remaining: usize,
-        entry: Option<&str>,
+        entry: Option<(&str, bool)>,
     ) -> Result<Self> {
         let mut object = Self {
             check_stack,
@@ -76,12 +76,12 @@ impl Object {
         };
         let mut layouts = Layouts::new();
         for name in names.keys() {
-            let fuel = match entry {
-                None => Fuel::Unmetered,
-                Some(root) if root == name.as_ref() => Fuel::Entry,
-                Some(_) => Fuel::Shared,
+            let (fuel, cancellable) = match entry {
+                None => (Fuel::Unmetered, false),
+                Some((root, stop)) if root == name.as_ref() => (Fuel::Entry, stop),
+                Some((_, stop)) => (Fuel::Shared, stop),
             };
-            let start = object.function(&file.functions[name], &mut layouts, fuel)?;
+            let start = object.function(&file.functions[name], &mut layouts, fuel, cancellable)?;
             if object.code.bytes.len() > remaining {
                 return Err("direct generator code limit exceeded");
             }
@@ -128,13 +128,22 @@ pub(super) fn embedded(
     entry: &Symbol,
     file: &Module,
     names: BTreeMap<Rc<str>, usize>,
+    cancellable: bool,
 ) -> Result<Image> {
     let functions = BTreeMap::from([(entry.module.clone(), names)]);
     assemble(
         entry,
         &mut Runtime::new(None, 0),
         &functions,
-        |_, names, remaining| Object::generate(file, names, false, remaining, Some(&entry.name)),
+        |_, names, remaining| {
+            Object::generate(
+                file,
+                names,
+                false,
+                remaining,
+                Some((&entry.name, cancellable)),
+            )
+        },
     )
 }
 
