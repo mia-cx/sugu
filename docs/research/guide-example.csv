@@ -1,0 +1,133 @@
+task,kind,size,format,trial,position,guide,end,complete,failed_cases,replies,input,cache_write,cache_read,output,cents,replies_before_edit,output_before_edit,output_through_edit,long_replies_through_edit,output_in_later_long_replies
+018-tag-field,repair,large,json,1,1,control,out of tokens,yes,0,14,27,83406,682005,60000,4.7248500,8,55038,57200,2,8481
+018-tag-field,repair,large,json,1,2,example,out of tokens,yes,0,16,31,80211,813114,59887,4.8104115,8,38955,48565,3,16059
+027-reef-wall,new,large,json,1,1,example,submitted,yes,0,8,15,55016,165485,39509,2.8287850,5,8964,36686,2,27722
+027-reef-wall,new,large,json,1,2,control,submitted,yes,0,21,41,59132,850008,45092,3.8441680,19,44681,45051,2,21407
+016-chord-wrap,change,medium,text,1,1,control,out of tokens,no,28,3,5,12310,13514,60000,3.1674390,3,60000,60000,1,0
+016-chord-wrap,change,medium,text,1,2,example,out of tokens,yes,0,7,13,68881,207313,60000,4.0684555,3,46930,49977,1,0
+009-crate-cards,repair,large,json,1,1,example,submitted,yes,0,13,25,47310,371516,30680,2.4971410,4,13214,14744,2,5955
+009-crate-cards,repair,large,json,1,2,control,submitted,yes,0,11,21,31936,204827,21457,1.6770870,4,7034,13843,1,0
+003-spine-break,repair,small,json,1,1,control,submitted,yes,0,5,9,15812,39838,8133,0.6442280,2,4419,6147,0,0
+003-spine-break,repair,small,json,1,2,example,submitted,yes,0,5,9,17635,50125,9294,0.7353525,2,6017,8433,1,0
+010-meter-swap,change,small,json,1,1,example,submitted,yes,0,7,13,26131,102573,18418,1.3502405,2,6100,14787,2,8687
+010-meter-swap,change,small,json,1,2,control,submitted,yes,0,21,41,50090,718672,32234,2.9569070,6,11585,19371,2,7786
+011-rain-stamps,change,small,json,1,1,control,submitted,yes,0,5,9,10572,41536,7701,0.5588260,2,3967,6493,0,0
+011-rain-stamps,change,small,json,1,2,example,submitted,yes,0,5,9,11891,37724,5796,0.4762515,2,3129,4935,0,0
+001-pickup-slate,change,medium,json,1,1,example,submitted,yes,0,7,13,34713,86067,25486,1.7944095,4,4236,22864,1,0
+001-pickup-slate,change,medium,json,1,2,control,submitted,yes,0,8,15,32640,145061,22449,1.6756610,3,6060,19013,1,0
+029-proof-strip,change,medium,json,1,1,control,submitted,yes,0,9,17,38580,213082,29996,2.1953020,3,22714,25328,2,9227
+029-proof-strip,change,medium,json,1,2,example,submitted,yes,0,13,25,52471,378556,38048,2.9370935,6,14960,32892,2,17932
+031-hide-count,repair,small,json,1,1,example,submitted,yes,0,6,11,15327,51373,6533,0.5697205,2,3241,4378,0,0
+031-hide-count,repair,small,json,1,2,control,submitted,yes,0,5,9,10825,34864,5499,0.4452165,2,3066,4831,0,0
+026-pellet-round,new,medium,json,1,1,control,submitted,yes,0,14,27,53331,457763,33947,2.8220205,5,23194,27911,3,16933
+026-pellet-round,new,medium,json,1,2,example,submitted,yes,0,11,21,46367,295286,33575,2.5538335,4,13938,26456,2,12518
+004-kiln-gas,change,large,json,1,1,example,submitted,yes,0,17,33,63944,599739,45815,3.6901190,7,25693,35051,2,9358
+004-kiln-gas,change,large,json,1,2,control,submitted,yes,0,13,25,64960,503942,52884,3.9603920,4,26260,42074,2,15814
+028-card-tray,change,small,json,1,1,control,submitted,yes,0,13,25,33323,246810,23567,1.8419475,1,2276,8361,1,0
+028-card-tray,change,small,json,1,2,example,submitted,yes,0,8,15,22137,117693,11890,0.9890555,2,2040,8877,1,0
+022-seating-merge,change,large,json,1,1,example,out of tokens,no,40,7,13,55890,137307,60000,3.8360620,7,60000,60000,2,26786
+022-seating-merge,change,large,json,1,2,control,out of tokens,no,48,6,11,72644,131982,60000,4.0401420,4,43647,59296,3,36154
+021-dark-hours,change,medium,json,1,1,control,submitted,yes,0,8,15,33654,124513,23592,1.7249380,5,14293,22082,3,12717
+021-dark-hours,change,medium,json,1,2,example,submitted,yes,0,8,15,29851,134145,20731,1.5439825,4,10566,16950,2,6384
+002-seed-tags,new,small,text,1,1,example,submitted,yes,0,14,27,65603,547249,44857,3.6104065,5,30989,33954,2,7513
+002-seed-tags,new,small,text,1,2,control,submitted,yes,0,10,19,46586,271368,34988,2.6032830,3,16681,28620,2,11939
+025-island-launch,new,small,json,1,1,control,submitted,yes,0,6,11,14395,53747,8227,0.6451445,1,3414,7145,0,0
+025-island-launch,new,small,json,1,2,example,submitted,yes,0,3,5,15616,16954,10039,0.7141540,1,3591,9453,1,0
+005-listening-booth,new,large,json,1,1,example,submitted,yes,0,15,29,60237,593683,44181,3.5559855,4,16498,36626,3,28661
+005-listening-booth,new,large,json,1,2,control,submitted,yes,0,13,25,64432,482639,47752,3.6758890,5,16578,37341,2,20763
+024-honesty-box,repair,small,json,1,1,control,submitted,yes,0,7,13,24430,82397,14111,1.0934520,3,5138,12253,1,0
+024-honesty-box,repair,small,json,1,2,example,submitted,yes,0,7,13,21535,87349,14564,1.0848665,2,2346,11092,1,0
+013-errata-slips,repair,medium,json,1,1,example,submitted,yes,0,4,7,23618,29354,13639,1.0065990,2,3510,12356,1,0
+013-errata-slips,repair,medium,json,1,2,control,submitted,yes,0,5,9,16354,43695,9251,0.7107600,2,3955,7019,0,0
+012-stencil-turn,repair,small,json,1,1,control,submitted,yes,0,6,11,13456,46722,6889,0.5594820,2,4402,5178,1,0
+012-stencil-turn,repair,small,json,1,2,example,submitted,yes,0,5,9,10461,32857,6902,0.5088095,2,2261,3043,0,0
+017-foil-dies,change,large,json,1,1,example,out of tokens,no,25,8,15,79214,228877,60000,4.2192020,5,25253,55926,3,38915
+017-foil-dies,change,large,json,1,2,control,out of tokens,no,12,7,13,45644,122144,60000,3.6928240,7,60000,60000,3,37123
+020-scarf-window,new,medium,json,1,1,control,out of tokens,no,30,7,13,45229,178283,60000,3.7437755,7,60000,60000,2,30810
+020-scarf-window,new,medium,json,1,2,example,out of tokens,yes,0,4,7,68758,89498,59852,3.9416430,2,43942,59683,3,42524
+007-bolt-credit,new,small,json,1,1,example,submitted,yes,0,6,11,17271,54970,9176,0.7297675,3,4291,8549,2,4258
+007-bolt-credit,new,small,json,1,2,control,submitted,yes,0,4,7,12299,26462,8409,0.6007195,1,3432,7428,0,0
+033-bell-regatta,repair,large,json,1,1,control,submitted,yes,0,11,21,32764,207882,18544,1.5448420,3,8480,9283,1,0
+033-bell-regatta,repair,large,json,1,2,example,submitted,yes,0,11,21,27215,195578,15809,1.3264255,3,7911,9844,1,0
+019-bell-strips,new,small,text,1,1,example,submitted,yes,0,7,13,31859,106413,19903,1.4999305,3,5078,16025,2,10947
+019-bell-strips,new,small,text,1,2,control,submitted,yes,0,10,19,28669,178436,17906,1.4322885,2,4356,9764,2,5408
+030-hall-floor,change,large,json,1,1,control,out of tokens,no,25,9,17,81766,251067,60000,4.2733120,7,42561,59165,4,43911
+030-hall-floor,change,large,json,1,2,example,out of tokens,yes,0,14,27,78091,596315,60000,4.5727225,8,38450,51106,3,34115
+006-hive-ledger,repair,medium,json,1,1,example,submitted,yes,0,6,11,26535,75637,13816,1.0982345,2,432,10259,1,0
+006-hive-ledger,repair,medium,json,1,2,control,submitted,yes,0,7,13,20951,80448,11565,0.9207155,4,7821,9147,1,0
+023-wash-bays,repair,large,json,1,1,control,submitted,yes,0,13,25,41069,288794,24160,2.0104065,5,10608,14364,1,0
+023-wash-bays,repair,large,json,1,2,example,submitted,yes,0,14,27,42017,365389,22567,2.0192215,5,10231,12048,1,0
+015-tote-origin,new,medium,json,1,1,example,submitted,yes,0,18,35,43552,550162,31012,2.6455120,3,17956,21310,2,9979
+015-tote-origin,new,medium,json,1,2,control,submitted,yes,0,15,29,40623,421541,25999,2.2295685,4,15772,18622,2,8626
+032-prop-sheet,repair,medium,json,1,1,control,submitted,yes,0,14,27,36155,312766,24069,1.9684235,3,8586,15005,2,6419
+032-prop-sheet,repair,medium,json,1,2,example,submitted,yes,0,12,23,44278,301246,27326,2.2212510,5,9614,12938,1,0
+008-print-room,new,large,json,1,1,example,out of tokens,no,46,5,9,45374,125778,60000,3.6930430,5,60000,60000,2,29574
+008-print-room,new,large,json,1,2,control,out of tokens,no,46,7,13,46102,69258,60000,3.6456630,7,60000,60000,2,28794
+014-night-market,new,medium,json,1,1,control,submitted,yes,0,12,23,55900,388450,38148,2.9948300,4,20973,33116,2,12143
+014-night-market,new,medium,json,1,2,example,submitted,yes,0,14,27,64825,510255,47961,3.7188875,12,47706,47920,2,24342
+020-scarf-window,new,medium,json,2,1,example,out of tokens,yes,0,10,19,73919,403738,60000,4.3279155,6,51394,57461,4,42709
+020-scarf-window,new,medium,json,2,2,control,out of tokens,yes,0,10,19,73313,428804,60000,4.3454065,3,16361,54857,2,38496
+011-rain-stamps,change,small,json,2,1,example,submitted,yes,0,4,7,13347,27011,6173,0.5025685,2,4341,5554,0,0
+011-rain-stamps,change,small,json,2,2,control,submitted,yes,0,4,7,12005,26561,6079,0.4806435,2,3742,5453,0,0
+006-hive-ledger,repair,medium,json,2,1,control,submitted,yes,0,6,11,17701,71939,10892,0.8379115,3,8073,8981,1,0
+006-hive-ledger,repair,medium,json,2,2,example,submitted,yes,0,7,13,22209,99740,12491,1.0020325,4,9109,11055,1,0
+001-pickup-slate,change,medium,json,2,1,control,submitted,yes,0,7,13,25652,88448,19043,1.3613780,3,6160,16050,1,0
+001-pickup-slate,change,medium,json,2,2,example,submitted,yes,0,10,19,29001,164191,19676,1.5106935,4,4041,14755,1,0
+033-bell-regatta,repair,large,json,2,1,example,submitted,yes,0,9,17,26693,180275,17018,1.3650075,3,9536,11328,1,0
+033-bell-regatta,repair,large,json,2,2,control,submitted,yes,0,8,15,24615,116358,14439,1.1461455,3,6576,10308,1,0
+009-crate-cards,repair,large,json,2,1,control,submitted,yes,0,16,31,47131,441032,32485,2.6547295,4,16101,16718,2,10379
+009-crate-cards,repair,large,json,2,2,example,submitted,yes,0,16,31,48630,464384,29786,2.5618690,5,5852,13623,2,7771
+002-seed-tags,new,small,text,2,1,control,submitted,yes,0,15,29,50063,484791,32557,2.7387185,5,23362,26152,2,7927
+002-seed-tags,new,small,text,2,2,example,submitted,yes,0,12,23,50645,285012,36313,2.7339545,6,23791,31136,2,7345
+013-errata-slips,repair,medium,json,2,1,control,submitted,yes,0,8,15,21892,97595,10888,0.9157950,4,4823,6333,0,0
+013-errata-slips,repair,medium,json,2,2,example,submitted,yes,0,9,17,15254,100505,8099,0.6963000,3,3923,5539,0,0
+004-kiln-gas,change,large,json,2,1,control,submitted,yes,0,15,29,68872,617800,49830,3.9704900,5,26179,38942,2,12763
+004-kiln-gas,change,large,json,2,2,example,submitted,yes,0,16,31,62320,619570,47812,3.7894800,5,31972,34232,2,16772
+030-hall-floor,change,large,json,2,1,example,out of tokens,yes,0,14,27,81919,561501,60000,4.5857585,8,22159,51865,2,29706
+030-hall-floor,change,large,json,2,2,control,out of tokens,no,25,9,17,74444,310458,60000,4.2411780,5,53038,55128,2,34909
+029-proof-strip,change,medium,json,2,1,example,submitted,yes,0,5,9,32182,74049,23910,1.6719140,2,11666,21917,2,10251
+029-proof-strip,change,medium,json,2,2,control,submitted,yes,0,9,17,38718,232536,31252,2.2792810,3,18718,28068,2,9350
+019-bell-strips,new,small,text,2,1,control,submitted,yes,0,10,19,36897,188422,22253,1.7624745,6,12948,20631,3,14465
+019-bell-strips,new,small,text,2,2,example,submitted,yes,0,8,15,29004,140574,19123,1.4594240,2,3710,15395,1,0
+012-stencil-turn,repair,small,json,2,1,example,submitted,yes,0,5,9,11716,33308,5013,0.4304980,2,3176,3789,0,0
+012-stencil-turn,repair,small,json,2,2,control,submitted,yes,0,5,9,11052,37426,4857,0.4185160,1,1297,3077,0,0
+023-wash-bays,repair,large,json,2,1,example,submitted,yes,0,11,21,41120,249841,22796,1.9038510,5,15649,16963,1,0
+023-wash-bays,repair,large,json,2,2,control,submitted,yes,0,9,17,34182,198472,23432,1.7975170,4,18217,20404,3,11815
+028-card-tray,change,small,json,2,1,example,submitted,yes,0,22,43,56320,679683,40590,3.4136130,2,1847,11466,1,0
+028-card-tray,change,small,json,2,2,control,submitted,yes,0,15,29,28280,299707,17941,1.5505470,1,1333,9082,1,0
+015-tote-origin,new,medium,json,2,1,control,submitted,yes,0,12,23,42342,324734,27382,2.2233390,4,16985,20296,2,5815
+015-tote-origin,new,medium,json,2,2,example,submitted,no,1,13,25,41912,361648,26715,2.2215480,4,7486,21293,2,13807
+018-tag-field,repair,large,json,2,1,example,submitted,yes,0,15,29,70981,623314,51734,4.0975665,7,40649,42190,2,5269
+018-tag-field,repair,large,json,2,2,control,out of tokens,no,22,7,13,69329,191139,60000,4.0578815,7,60000,60000,2,10206
+007-bolt-credit,new,small,json,2,1,control,submitted,yes,0,6,11,14618,48682,8736,0.6683170,2,2804,6800,0,0
+007-bolt-credit,new,small,json,2,2,example,submitted,yes,0,6,11,20858,71001,13236,0.9936360,2,4208,10715,2,6507
+031-hide-count,repair,small,json,2,1,control,submitted,yes,0,5,9,15051,41280,5989,0.5289575,2,3049,4245,0,0
+031-hide-count,repair,small,json,2,2,example,submitted,yes,0,5,9,12681,39539,5432,0.4697415,2,2468,4702,0,0
+005-listening-booth,new,large,json,2,1,control,submitted,yes,0,15,29,78962,683856,50226,4.1824710,6,20500,41570,3,32664
+005-listening-booth,new,large,json,2,2,example,submitted,yes,0,13,25,58023,463425,44129,3.3954125,3,849,30668,1,0
+025-island-launch,new,small,json,2,1,example,submitted,yes,0,7,13,15740,72770,8013,0.6703000,2,5147,6233,1,0
+025-island-launch,new,small,json,2,2,control,submitted,yes,0,7,13,17824,72398,9017,0.7461780,3,3183,8130,1,0
+032-prop-sheet,repair,medium,json,2,1,example,submitted,yes,0,12,23,47873,355744,32024,2.5555865,3,13477,21114,2,7637
+032-prop-sheet,repair,medium,json,2,2,control,submitted,yes,0,15,29,40185,385427,28248,2.3004295,4,12611,15803,1,0
+021-dark-hours,change,medium,json,2,1,example,submitted,yes,0,8,15,34814,138823,21604,1.6543480,5,11822,20842,3,13127
+021-dark-hours,change,medium,json,2,2,control,submitted,yes,0,6,11,25730,86318,19553,1.3857030,2,7052,18697,2,11645
+022-seating-merge,change,large,json,2,1,control,out of tokens,no,40,5,9,69281,93672,60000,3.9597745,5,60000,60000,2,12877
+022-seating-merge,change,large,json,2,2,example,out of tokens,no,40,4,7,35573,31706,60000,3.4764385,4,60000,60000,2,36250
+026-pellet-round,new,medium,json,2,1,example,submitted,yes,0,9,17,56263,218836,35624,2.7034935,5,10275,30816,2,20541
+026-pellet-round,new,medium,json,2,2,control,submitted,yes,0,10,19,44454,250610,35417,2.5773250,4,10369,27913,2,17544
+008-print-room,new,large,json,2,1,control,out of tokens,no,46,4,7,34598,52668,60000,3.4852130,4,60000,60000,2,43544
+008-print-room,new,large,json,2,2,example,out of tokens,no,46,4,7,62673,81337,60000,3.8648195,4,60000,60000,3,35585
+024-honesty-box,repair,small,json,2,1,example,submitted,yes,0,5,9,30575,63058,17566,1.3236355,2,5219,16819,2,11600
+024-honesty-box,repair,small,json,2,2,control,submitted,yes,0,6,11,18394,52233,11326,0.8485680,3,2557,9850,1,0
+027-reef-wall,new,large,json,2,1,control,submitted,yes,0,11,21,51972,313817,35879,2.7576270,4,13777,31677,2,17900
+027-reef-wall,new,large,json,2,2,example,submitted,yes,0,13,25,58184,383435,36484,2.9351850,7,7284,31338,2,24054
+016-chord-wrap,change,medium,text,2,1,example,out of tokens,yes,0,11,21,69873,468159,60000,4.3417815,7,51972,54284,2,5949
+016-chord-wrap,change,medium,text,2,2,control,out of tokens,no,28,4,7,69171,26121,60000,3.8908285,4,60000,60000,1,0
+003-spine-break,repair,small,json,2,1,example,submitted,yes,0,5,9,17336,43387,6982,0.6092770,2,3839,6110,0,0
+003-spine-break,repair,small,json,2,2,control,submitted,yes,0,6,11,15982,56130,8610,0.6865150,3,4786,6997,0,0
+017-foil-dies,change,large,json,2,1,control,out of tokens,yes,0,9,17,77399,276548,60000,4.2442055,5,26748,52983,2,26235
+017-foil-dies,change,large,json,2,2,example,out of tokens,yes,0,11,21,74950,449633,59865,4.3799680,5,26976,49904,2,22928
+014-night-market,new,medium,json,2,1,example,submitted,yes,0,15,29,52234,474869,36102,2.9331840,4,9106,27855,2,18749
+014-night-market,new,medium,json,2,2,control,submitted,yes,0,12,23,62709,357542,43974,3.3403345,6,8009,38093,2,30084
+010-meter-swap,change,small,json,2,1,control,submitted,yes,0,17,33,47475,493000,31160,2.6447675,5,18212,20278,3,11417
+010-meter-swap,change,small,json,2,2,example,submitted,yes,0,15,29,45904,439310,33549,2.6908500,4,18343,20721,2,11331
