@@ -4,6 +4,7 @@
 //!     cargo run --release -- photo.jpg poster.png other.sg
 //!     cargo run --release -- photo.jpg poster.png --plugin bayer.sg 700
 //!     cargo run --release -- photo.jpg poster.png --half half.sg --plugin bayer.sg 700
+//!     cargo run --release -- photo.jpg poster.png --plugin bayer.sg 700 --watch
 //!
 //! A poster script directs the engine. A colour plugin gets one row of pixels at a time.
 //! Ctrl-C cancels. The output changes only when everything went well.
@@ -17,9 +18,11 @@ use sugu::Runtime;
 mod picture;
 mod plugin;
 mod stop;
+mod watch;
 use picture::{OpenError, Picture};
 use plugin::{Plugin, Run};
 use stop::{Cancelled, Stop};
+use watch::watch;
 
 fn runtime() -> Result<Runtime, sugu::RegisterError> {
     let mut runtime = Runtime::new();
@@ -55,49 +58,91 @@ fn main() -> ExitCode {
     }
 }
 
+const USAGE: &str = "usage: photo INPUT OUTPUT [SCRIPT | [--half FILE]... --plugin FILE STRENGTH [--interpret] [--watch]]";
+
 fn run(args: &[String], stop: &Stop) -> Result<(), Box<dyn Error>> {
-    const USAGE: &str = "usage: photo INPUT OUTPUT [SCRIPT | [--half FILE]... --plugin FILE STRENGTH [--interpret]]";
     let [input, output, options @ ..] = args else {
         return Err(USAGE.into());
     };
+    let (options, follow) = without(options, "--watch");
     // To compare, or for a plugin from somebody you don't know.
-    let (options, run) = match options {
-        [options @ .., last] if last == "--interpret" => (options, Run::Interpreted),
-        _ => (options, Run::Generated),
+    let (options, interpret) = without(options, "--interpret");
+    let run = match interpret {
+        true => Run::Interpreted,
+        false => Run::Generated,
     };
-    let picture = match options {
-        [] => poster(input, include_str!("../poster.sg"))?,
-        [path] if !path.starts_with("--") => poster(input, &std::fs::read_to_string(path)?)?,
+    let (halves, plugin, strength) = match options {
+        [] if !follow => {
+            return poster(input, include_str!("../poster.sg"))?.save(output, stop);
+        }
+        [path] if !follow && !path.starts_with("--") => {
+            return poster(input, &std::fs::read_to_string(path)?)?.save(output, stop);
+        }
         [halves @ .., flag, path, strength]
             if flag == "--plugin"
                 && halves.len() % 2 == 0
                 && halves.chunks(2).all(|half| half[0] == "--half") =>
         {
-            let strength = strength.parse()?;
-            let go_on = || Ok(stop.check()?);
-            let source = std::fs::read_to_string(path)?;
-            let mut picture = opened(Picture::open(input), input)?;
-            for half in halves.chunks(2) {
-                let half = std::fs::read_to_string(&half[1])?;
-                let (width, height, pixels) = Plugin::new(&half, "shrink", run)?.shrink(
-                    &picture.pixels,
-                    picture.width,
-                    go_on,
-                )?;
-                picture = Picture::new(width, height, pixels);
-            }
-            picture.pixels = Plugin::new(&source, "apply", run)?.apply(
-                &picture.pixels,
-                picture.width,
-                strength,
-                go_on,
-            )?;
-            picture.match_palette(stop)?;
-            picture
+            (halves, path, strength.parse()?)
         }
         _ => return Err(USAGE.into()),
     };
-    picture.save(output, stop)
+    // The plugin that changes the colours comes last.
+    let files: Vec<&String> = halves.iter().skip(1).step_by(2).chain([plugin]).collect();
+    let read =
+        || -> std::io::Result<Vec<String>> { files.iter().map(std::fs::read_to_string).collect() };
+    let first = read()?;
+    let photo = opened(Picture::open(input), input)?;
+    let work = |sources: &Vec<String>, stop: &Stop| {
+        changed(&photo, sources, strength, run, stop)?.save(output, stop)
+    };
+    if !follow {
+        return work(&first, stop);
+    }
+    eprintln!("watching {files:?}, Ctrl-C ends it");
+    let job = |sources: &_, stop: &_| work(sources, stop).map_err(|error| error.to_string());
+    watch(
+        stop,
+        || read().ok(),
+        job,
+        |ended| match ended {
+            Ok(()) => eprintln!("made {output}"),
+            Err(error) => eprintln!("{error}\n{output} stays as it was"),
+        },
+    )?;
+    Ok(())
+}
+/// The options without this one, which may only come last, and whether it was there.
+fn without<'a>(options: &'a [String], flag: &str) -> (&'a [String], bool) {
+    match options {
+        [options @ .., last] if last == flag => (options, true),
+        _ => (options, false),
+    }
+}
+
+/// What the plugins make of the photo. The last one changes the colours, and those before it halve the size.
+fn changed(
+    photo: &Picture,
+    sources: &[String],
+    strength: i32,
+    run: Run,
+    stop: &Stop,
+) -> Result<Picture, Box<dyn Error>> {
+    let (colours, halves) = sources.split_last().expect("there's always a plugin");
+    let go_on = || Ok(stop.check()?);
+    let mut smaller = None;
+    for half in halves {
+        let Picture { width, pixels, .. } = smaller.as_ref().unwrap_or(photo);
+        let (width, height, pixels) =
+            Plugin::new(half, "shrink", run)?.shrink(pixels, *width, go_on)?;
+        smaller = Some(Picture::new(width, height, pixels));
+    }
+    let from = smaller.as_ref().unwrap_or(photo);
+    let pixels =
+        Plugin::new(colours, "apply", run)?.apply(&from.pixels, from.width, strength, go_on)?;
+    let mut picture = Picture::new(from.width, from.height, pixels);
+    picture.match_palette(stop)?;
+    Ok(picture)
 }
 
 fn poster(input: &str, source: &str) -> Result<Picture, Box<dyn Error>> {
