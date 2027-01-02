@@ -13,6 +13,9 @@ Prints every limit in [DIRECTION.md](../DIRECTION.md#speed-and-memory-limits) wi
 Sugu's result, Blood's, and pass, miss or unavailable. It takes about a minute and
 a half on Linux amd64, and needs Python, Cargo, GCC and curl.
 
+- The benchmark builds and runs the compiler in `CARGO_TARGET_DIR` when set,
+  otherwise in the repository's `target` folder. Relative paths start where
+  you launch the benchmark.
 - The first run downloads Blood 0.0.26 to `~/.cache/sugu-bench` and checks its
   hash. Without Clang on the machine, it also unpacks Debian's Clang there. Both
   take about 510 MB. Delete the folder to remove them.
@@ -36,8 +39,8 @@ a half on Linux amd64, and needs Python, Cargo, GCC and curl.
   Blood's development times end when the build finishes.
 - It doesn't run in CI, where timings vary too much.
 
-See the [stage 2 measurements](../docs/research/stage-2-direct.md) for the
-results and a breakdown of the compiler's size.
+See the [stage 2 measurements on brontes](../docs/research/stage-2-brontes.md)
+and the [earlier breakdown of the compiler's size](../docs/research/stage-2-direct.md#what-fits-beside-the-generator).
 
 ## Maps
 

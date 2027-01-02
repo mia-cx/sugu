@@ -15,7 +15,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 RESEARCH = REPO / "docs/research"
 PROGRAMS = REPO / "bench/programs"
-SUGU = REPO / "target/release/sugu"
+TARGET = Path(os.environ.get("CARGO_TARGET_DIR", REPO / "target")).resolve()
+SUGU = TARGET / "release/sugu"
 TOOLS = Path.home() / ".cache/sugu-bench"
 CLANG_LIBRARIES = f"{TOOLS}/clang/usr/lib/x86_64-linux-gnu"
 KB, MB = 1024, 1024 * 1024
@@ -334,8 +335,7 @@ def main():
     only_sugu = parser.parse_args().sugu
     if sys.platform != "linux":
         sys.exit("the limits are for Linux amd64")
-    # Names the folder, so CARGO_TARGET_DIR can't leave an old compiler at SUGU.
-    subprocess.run(["cargo", "build", "--release", "--quiet", "--target-dir", REPO / "target"], cwd=REPO, check=True)
+    subprocess.run(["cargo", "build", "--release", "--quiet", "--target-dir", TARGET], cwd=REPO, check=True)
     has_blood = not only_sugu and subprocess.run(["sh", REPO / "bench/tools.sh", TOOLS]).returncode == 0
     TOOLS.mkdir(parents=True, exist_ok=True)
     started, load = time.perf_counter(), os.getloadavg()[0]
