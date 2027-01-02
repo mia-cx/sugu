@@ -441,8 +441,13 @@ fn edit(photo: image::Image) -> image::Image {
         folder.run("whole.png", &[], &whole).unwrap();
         let expected = std::fs::read(folder.path("whole.png")).unwrap();
         let places = whole.asked.into_inner();
+        let engine = Stop::default();
+        let mut half = Picture::new(5, 3, vec![0; 5 * 3 * 4]);
+        half.match_palette(&engine).unwrap();
+        let engine = engine.asked.into_inner();
+        assert!(engine > 0);
         // Three pairs, three rows, the engine, and both ends of saving.
-        assert!(places > 3 + 3 + 2, "{places} places");
+        assert_eq!(places, 3 + 3 + engine + 2);
 
         std::fs::write(folder.path("earlier.png"), "earlier").unwrap();
         let names = folder.names();
