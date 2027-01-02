@@ -89,10 +89,8 @@ pub fn interfaces(name: &str) -> Vec<(&'static str, Interface)> {
     modules
         .filter(|module| *module == name || module.starts_with(&inside))
         .map(|module| {
-            (
-                module,
-                published.remove(module).flatten().expect("published above"),
-            )
+            let interface = published.get_mut(module).and_then(Option::take);
+            (module, interface.expect("published above"))
         })
         .gather()
 }

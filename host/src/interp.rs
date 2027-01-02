@@ -388,16 +388,19 @@ impl Executable {
     /// with the same signature. The text literals of the new code are its own, and so are the
     /// functions that the compiler made for its calls, which stand behind all others. `None`
     /// if the module has no such function.
-    pub fn replace(
-        &mut self,
-        path: &str,
-        name: &str,
-        mut module: Module,
-    ) -> Option<LinkedFunction> {
-        let code = module.functions.remove(name)?;
-        let made = module.functions.into_iter();
-        let made = made.filter(|(name, _)| crate::lower::built_in(name));
-        let (names, made): (Vec<_>, Vec<_>) = made.unzip();
+    pub fn replace(&mut self, path: &str, name: &str, module: Module) -> Option<LinkedFunction> {
+        let mut code = None;
+        let mut names = Vec::new();
+        let mut made = Vec::new();
+        for (key, function) in module.functions {
+            if key.as_ref() == name {
+                code = Some(function);
+            } else if crate::lower::built_in(&key) {
+                names.push(key);
+                made.push(function);
+            }
+        }
+        let code = code?;
         let first = self.functions.len();
         let strings: Rc<[Rc<str>]> = module.strings.into();
         let mut link = |mut code: Function| {

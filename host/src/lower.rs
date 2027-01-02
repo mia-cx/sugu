@@ -565,7 +565,8 @@ impl<'a> Types<'a> {
         interfaces: &Interfaces,
     ) -> Result<Self, Vec<Diagnostic>> {
         let local = crate::structs::resolve([(&path, file)], interfaces, public_only, hosts)
-            .remove(&path)
+            .into_values()
+            .next()
             .unwrap()?;
         Ok(Self::from_local(file, public_only, local))
     }
