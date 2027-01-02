@@ -1,5 +1,5 @@
 //! Colour passes and a resize, written in Sugu. Only the host opens the photo or publishes the
-//! result. A plugin has no host services and gets a fresh budget for every row, which grows with
+//! result. It is asked before every row whether to go on. A plugin has no host services and gets a fresh budget for every row, which grows with
 //! its width. If any row fails, the whole output is discarded.
 use std::error::Error;
 
@@ -38,6 +38,7 @@ impl Plugin {
         pixels: &[u8],
         width: u32,
         strength: i32,
+        go_on: impl Fn() -> Result<(), Box<dyn Error>>,
     ) -> Result<Vec<u8>, Box<dyn Error>> {
         if !(0..=1000).contains(&strength) {
             return Err("give a strength from 0 to 1000".into());
@@ -47,6 +48,7 @@ impl Plugin {
         let stride = width as usize * 4;
         let mut output = Vec::with_capacity(pixels.len());
         for (y, row) in pixels.chunks_exact(stride).enumerate() {
+            go_on()?;
             let made = runtime.call_as(script, "apply", (integers(row), y as i32, strength));
             take(runtime, made?, y, stride, &mut output)?;
         }
@@ -59,6 +61,7 @@ impl Plugin {
         &mut self,
         pixels: &[u8],
         width: u32,
+        go_on: impl Fn() -> Result<(), Box<dyn Error>>,
     ) -> Result<(u32, u32, Vec<u8>), Box<dyn Error>> {
         let Self { runtime, script } = self;
         runtime.set_fuel(FUEL_PER_PIXEL * u64::from(width.max(100)));
@@ -66,6 +69,7 @@ impl Plugin {
         let (mut stride, mut height) = (0, 0);
         let rows: Vec<&[u8]> = pixels.chunks_exact(width as usize * 4).collect();
         for (y, pair) in rows.chunks(2).enumerate() {
+            go_on()?;
             let (top, bottom) = (pair[0], pair[pair.len() - 1]);
             let made: Vec<i32> =
                 runtime.call_as(script, "shrink", (integers(top), integers(bottom)))?;
