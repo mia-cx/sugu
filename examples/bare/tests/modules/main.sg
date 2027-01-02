@@ -1,0 +1,8 @@
+// Every module is compiled on its own. A panic names the file it came from.
+
+import scale
+
+fn main() {
+    print("tenths:", scale#tenths(scale::Reading(raw: 4, offset: 1)))
+    print(scale#tenths(scale::Reading(raw: -1, offset: 1)))
+}

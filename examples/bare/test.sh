@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")"
 failed=0
-for program in main.sg tests/*.sg; do
+for program in main.sg tests/*.sg tests/*/main.sg; do
     expected=${program%.sg}.expected
     # A machine that hangs says nothing.
     status=0
