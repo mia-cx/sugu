@@ -283,10 +283,10 @@ pub(crate) fn checked(
     if let Some(index) = repeats {
         // Generated helpers have a source position in their name. Compare what
         // was requested instead, including the field selected for sorting.
-        let helpers: BTreeMap<_, _> = built_ins
+        let helpers: Vec<_> = built_ins
             .iter()
             .map(|b| (built_in_name(b), (&b.name, &b.key, &b.types)))
-            .gather();
+            .collect();
         index.record(path, file, &functions, &helpers);
     }
     decode::lower(

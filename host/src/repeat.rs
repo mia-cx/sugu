@@ -2,7 +2,7 @@
 //! They never decide which code to run or whether a module needs checking.
 use crate::{Span, ast, ir, package::source_path};
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::BTreeMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 use std::rc::Rc;
@@ -33,9 +33,10 @@ impl Hash for ir::Operand {
 }
 
 #[derive(Default)]
-pub(crate) struct Index(BTreeMap<Rc<str>, File>);
+pub(crate) struct Index(Vec<File>);
 
 struct File {
+    module: Rc<str>,
     imports: Vec<String>,
     functions: Vec<Summary>,
 }
@@ -54,7 +55,7 @@ impl Index {
         path: &Rc<str>,
         file: &ast::File,
         functions: &BTreeMap<Rc<str>, ir::Function>,
-        helpers: &BTreeMap<Rc<str>, impl Hash>,
+        helpers: &[(Rc<str>, impl Hash)],
     ) {
         let mut summaries = Vec::new();
         for decl in file.functions.iter().filter(|d| d.tokens >= 20) {
@@ -67,7 +68,7 @@ impl Index {
                 local.ty.hash(&mut body);
             }
             for callee in &f.callees {
-                if let Some(helper) = helpers.get(&callee.name) {
+                if let Some((_, helper)) = helpers.iter().find(|(name, _)| *name == callee.name) {
                     helper.hash(&mut body);
                 } else {
                     callee.hash(&mut body);
@@ -95,11 +96,15 @@ impl Index {
     }
 
     pub fn cached(&mut self, path: Rc<str>, imports: Vec<String>, functions: Vec<Summary>) {
-        self.0.insert(path, File { imports, functions });
+        self.0.push(File {
+            module: path,
+            imports,
+            functions,
+        });
     }
 
     pub fn function(&self, path: &str, name: &str, at: Span) -> Option<&Summary> {
-        let functions = &self.0.get(path)?.functions;
+        let functions = self.summaries(path);
         let i = functions
             .binary_search_by_key(&(at.line, at.col), |f| (f.at.line, f.at.col))
             .ok()?;
@@ -109,21 +114,29 @@ impl Index {
 
     pub fn summaries(&self, path: &str) -> &[Summary] {
         self.0
-            .get(path)
+            .iter()
+            .find(|file| file.module.as_ref() == path)
             .map_or(&[], |file| file.functions.as_slice())
     }
 
-    fn reaches(&self, from: &str, target: &str) -> bool {
+    fn reaches(&self, from: usize, target: usize) -> bool {
         let mut open = vec![from];
-        let mut seen = BTreeSet::new();
-        while let Some(path) = open.pop() {
-            if path == target {
+        let mut seen = vec![false; self.0.len()];
+        while let Some(i) = open.pop() {
+            if i == target {
                 return true;
             }
-            if seen.insert(path)
-                && let Some(file) = self.0.get(path)
-            {
-                open.extend(file.imports.iter().map(String::as_str));
+            if !seen[i] {
+                seen[i] = true;
+                for import in &self.0[i].imports {
+                    if let Some(j) = self
+                        .0
+                        .iter()
+                        .position(|file| file.module.as_ref() == import)
+                    {
+                        open.push(j);
+                    }
+                }
             }
         }
         false
@@ -131,53 +144,70 @@ impl Index {
 
     pub fn warnings(&self, root: &Path) -> Vec<String> {
         let mut warnings = Vec::new();
-        let mut files: Vec<_> = self
+        let paths: Vec<_> = self
             .0
             .iter()
-            .map(|(name, file)| (source_path(root, name), name, file))
+            .map(|file| source_path(root, &file.module))
             .collect();
-        crate::gather::sort_by(&mut files, &|a, b| a.0.as_os_str().cmp(b.0.as_os_str()));
-        let mut seen = HashMap::new();
-        for (path, module, file) in &files {
+        let mut all = Vec::new();
+        for (i, file) in self.0.iter().enumerate() {
             for f in &file.functions {
-                // A private function matches any labels. For each public set
-                // of labels remember the first match, including a private one.
-                let body = f.body.get();
-                let here = (module.as_ref(), f);
-                let any = *seen.entry((body, None)).or_insert(here);
-                let private = seen.get(&(body, Some(0))).copied();
-                let same = *seen
-                    .entry((body, Some(f.labels)))
-                    .or_insert(private.unwrap_or(here));
-                let (other, earlier) = if f.labels == 0 { any } else { same };
-                if std::ptr::eq(earlier, f) {
-                    continue;
-                }
-                let advice = if other == module.as_ref() {
-                    " Call that one instead."
-                } else if self.reaches(other, module) {
-                    ""
-                } else {
-                    let imported = file.imports.iter().any(|i| i == other);
-                    match (earlier.labels == 0, imported) {
-                        (true, false) => " Export that one and import it here.",
-                        (true, true) => " Export that one and call it here.",
-                        (false, false) => " Import that one here.",
-                        (false, true) => " Call that one instead.",
-                    }
-                };
-                warnings.push(format!(
-                    "{}:{}:{}: warning: `{}` does the same as `{}` at {}:{}.{}",
-                    path.display(),
-                    f.at.line,
-                    f.at.col,
-                    f.name,
-                    earlier.name,
-                    source_path(root, other).display(),
-                    earlier.at.line,
-                    advice
-                ));
+                all.push((i, f));
             }
+        }
+        let mut order: Vec<_> = (0..all.len()).collect();
+        let key = |i: usize| {
+            let (module, f) = all[i];
+            (f.body.get(), paths[module].as_os_str(), f.at.line)
+        };
+        crate::gather::positions(&mut order, &|a, b| key(a).cmp(&key(b)));
+        let mut matches = Vec::new();
+        for group in order.chunk_by(|&a, &b| all[a].1.body == all[b].1.body) {
+            for (i, &at) in group.iter().enumerate().skip(1) {
+                let f = all[at].1;
+                // Two public functions must agree on parameter labels.
+                if let Some(&first) = group[..i].iter().find(|&&j| {
+                    let labels = all[j].1.labels;
+                    f.labels == 0 || labels == 0 || labels == f.labels
+                }) {
+                    matches.push((at, first));
+                }
+            }
+        }
+        let place = |i: usize| (paths[all[i].0].as_os_str(), all[i].1.at.line);
+        crate::gather::sort_by(&mut matches, &|a, b| place(a.0).cmp(&place(b.0)));
+        for (at, first) in matches {
+            let (module, f) = all[at];
+            let (other, earlier) = all[first];
+            let path = &paths[module];
+            let file = &self.0[module];
+            let advice = if other == module {
+                " Call that one instead."
+            } else if self.reaches(other, module) {
+                ""
+            } else {
+                let imported = file
+                    .imports
+                    .iter()
+                    .any(|i| i == self.0[other].module.as_ref());
+                match (earlier.labels == 0, imported) {
+                    (true, false) => " Export that one and import it here.",
+                    (true, true) => " Export that one and call it here.",
+                    (false, false) => " Import that one here.",
+                    (false, true) => " Call that one instead.",
+                }
+            };
+            warnings.push(format!(
+                "{}:{}:{}: warning: `{}` does the same as `{}` at {}:{}.{}",
+                path.display(),
+                f.at.line,
+                f.at.col,
+                f.name,
+                earlier.name,
+                paths[other].display(),
+                earlier.at.line,
+                advice
+            ));
         }
         warnings
     }

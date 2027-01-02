@@ -21,7 +21,7 @@ pub(crate) fn sort_by<T>(items: &mut Vec<T>, compare: &dyn Fn(&T, &T) -> Orderin
     items.extend(order.into_iter().filter_map(|at| old[at].take()));
 }
 
-fn positions(order: &mut [usize], compare: &dyn Fn(usize, usize) -> Ordering) {
+pub(crate) fn positions(order: &mut [usize], compare: &dyn Fn(usize, usize) -> Ordering) {
     order.sort_by(|a, b| compare(*a, *b));
 }
 
