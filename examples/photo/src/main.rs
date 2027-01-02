@@ -503,6 +503,16 @@ fn edit(photo: image::Image) -> image::Image {
         let permissions = std::fs::metadata(&real).unwrap().permissions();
         assert_eq!(permissions.mode() & 0o777, 0o640);
 
+        // A private picture has a private draft, before anything is in it.
+        for wanted in [0o600, 0o666] {
+            let target = folder.path("private.png");
+            let permissions = Some(PermissionsExt::from_mode(wanted));
+            let (draft, file) = picture::Draft::beside(target.as_ref(), permissions).unwrap();
+            let got = std::fs::metadata(&draft.0).unwrap();
+            assert_eq!((got.permissions().mode() & 0o777, got.len()), (wanted, 0));
+            drop(file);
+        }
+
         // Somebody protected it, which holds for everyone but root.
         mode(0o440).unwrap();
         if std::fs::File::options().write(true).open(&real).is_err() {

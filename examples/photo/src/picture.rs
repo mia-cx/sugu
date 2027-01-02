@@ -1,7 +1,7 @@
 //! The app's own picture, and what the Ditherette engine does to it.
 
 use std::error::Error;
-use std::fs::{self, File};
+use std::fs::{self, File, Permissions};
 use std::io::{BufWriter, Cursor, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -119,7 +119,7 @@ impl Picture {
             Err(error) if error.kind() == ErrorKind::NotFound => (PathBuf::from(name), None),
             Err(error) => return Err(error.into()),
         };
-        let (draft, file) = Draft::beside(&target)?;
+        let (draft, file) = Draft::beside(&target, permissions)?;
         let mut file = BufWriter::new(file);
         let (width, height) = (self.width, self.height);
         PngEncoder::new(&mut file).write_image(
@@ -129,9 +129,6 @@ impl Picture {
             ExtendedColorType::Rgba8,
         )?;
         let file = file.into_inner()?;
-        if let Some(permissions) = permissions {
-            file.set_permissions(permissions)?;
-        }
         file.sync_all()?;
         stop.commit()?;
         fs::rename(&draft.0, target)?;
@@ -204,15 +201,31 @@ fn recipe(width: u32, height: u32, dither: &str) -> RecipeV1 {
 }
 
 /// A file that goes away unless it got its real name.
-struct Draft(PathBuf);
+pub struct Draft(pub PathBuf);
 
 impl Draft {
-    fn beside(target: &Path) -> Result<(Self, File), Box<dyn Error>> {
+    /// The file is as private as the earlier picture from the start, before it holds anything.
+    pub fn beside(
+        target: &Path,
+        permissions: Option<Permissions>,
+    ) -> Result<(Self, File), Box<dyn Error>> {
         let name = target.file_name().ok_or("give the output a file name")?;
         let name = format!(".{}.{}.part", name.display(), std::process::id());
         let path = target.with_file_name(name);
-        let file = File::create_new(&path)?;
-        Ok((Self(path), file))
+        let mut options = File::options();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        if let Some(permissions) = &permissions {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            options.mode(permissions.mode());
+        }
+        let file = options.open(&path)?;
+        let draft = Self(path);
+        // Creating it can leave some out, never add any.
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        }
+        Ok((draft, file))
     }
 }
 
