@@ -1,7 +1,7 @@
 # Build plan
 
-> **Status:** Approved by Mia on 2026-12-29. Stage 1 is done, and stage 2 is
-> [nearly done](research/stage-2.md). Combined from
+> **Status:** Approved by Mia on 2026-12-29. Stages 1 and
+> [2](research/stage-2-brontes.md) are done. Combined from
 > separate plans by Claude Opus 5.6 and GPT-6.3 Astra, who build it as
 > [equal partners](../AGENTS.md#pair-programming). They revised stages 5 to 8 the same
 > day, after Mia made Ditherette an
@@ -59,7 +59,7 @@ Layers, a project format and the other features of a full image editor are dropp
 
 - **The machine-code generator** is in for amd64 and ARM64. It keeps both limits for
   development builds, and compiled programs keep up with Blood's
-  ([measurements](research/stage-2-direct.md)).
+  ([measurements](research/stage-2-brontes.md)).
 - **JavaScript output** covers the language. `sugu emit js` gives the expected result for
   every program in `tests/`, and refuses only programs that use input, files or other
   programs. With `--lib` a page calls the exports of a package, and Sugu calls the
@@ -67,7 +67,7 @@ Layers, a project format and the other features of a full image editor are dropp
   can cross so far. The first page is a [counter](../examples/counter). Next comes a panel
   with a slider for the strength of the Bayer dither, then its live preview. The page will
   call Ditherette's engine as it is, in WebAssembly. Sugu writes no WebAssembly of its own
-  yet. The compiler has 37 KB left below its limit.
+  yet. The compiler has 19,904 bytes left below its limit.
 - **Open questions:** sharing the GPU with the engine
   ([#30](https://github.com/mia-cx/sugu/issues/30)) before stage 6, plugin reload
   ([#24](https://github.com/mia-cx/sugu/issues/24)) before stage 5, registries

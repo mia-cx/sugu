@@ -39,8 +39,8 @@ a half on Linux amd64, and needs Python, Cargo, GCC and curl.
   Blood's development times end when the build finishes.
 - It doesn't run in CI, where timings vary too much.
 
-See the [stage 2 measurements](../docs/research/stage-2-direct.md) for the
-results and a breakdown of the compiler's size.
+See the [stage 2 measurements on brontes](../docs/research/stage-2-brontes.md)
+and the [earlier breakdown of the compiler's size](../docs/research/stage-2-direct.md#what-fits-beside-the-generator).
 
 ## Maps
 
