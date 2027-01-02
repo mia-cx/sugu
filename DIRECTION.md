@@ -149,8 +149,11 @@ Stage 3 has started. Its first scripts and image plugins run.
 Stage 3 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29. It started
 with a [photo app](docs/embedding.md#a-plugin-that-changes-the-pixels) whose picture follows each
 save of a plugin, and can be cancelled without losing the last good one. Stage 2 is done and
-[meets its limits](docs/research/stage-2-brontes.md) on 16 CPUs. The compiler has 19,904 bytes
-left under its size limit, so that's the first limit we'll reach. The standard library comes next. Lists can be sorted, added up and
+[meets its limits](docs/research/stage-2-brontes.md) on 16 CPUs. The compiler has 98,976 bytes
+left under its size limit, measured on January 2, 2027. A Sugu program also
+[runs without an operating system](examples/bare). Next, a host can stop a running Sugu loop, and
+then a plugin can start one background job that the host owns. The standard library grows
+alongside. Lists can be sorted, added up and
 searched, and scripts can list a folder, take paths apart and read JSON. HTTP belongs into a
 package. What comes next is decided by [real scripts](docs/research/real-scripts.md) and
 [agents' programs](https://github.com/mia-cx/sugu/issues/307) that had to work around a gap,
