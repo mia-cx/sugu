@@ -188,3 +188,48 @@ fn a_long_chain_of_calls_uses_the_interpreter_on_an_app_thread() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn the_host_can_stop_a_loop_and_reuse_its_script() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::{thread, time::Duration};
+
+    let source = "
+fn inner(xs: Array<Int>, n: Int) -> Array<Int> {
+    while n == 1 {}
+    while n == 2 { continue }
+    return move xs
+}
+fn outer(xs: Array<Int>, n: Int) -> Array<Int> {
+    return inner(move xs, n)
+}";
+    let mut rt = Runtime::new();
+    // Leave time for the other thread to run even in a tight generated loop.
+    rt.set_fuel(1_000_000_000);
+    let plain = rt.compile_entry(source, "outer").unwrap();
+    rt.set_stop(Some(Arc::new(AtomicBool::new(false))));
+    let checked = rt.compile_entry(source, "outer").unwrap();
+    assert_eq!(checked.generated(), cfg!(generator));
+    let interpreted = rt.compile(source).unwrap();
+    // A flag supplied after compilation must also stop an unchecked entry.
+    for script in [&checked, &plain, &interpreted] {
+        let run = |rt: &mut Runtime, n| rt.call_as::<Vec<i32>>(script, "outer", (vec![5], n));
+        for n in [1, 2] {
+            let stop = Arc::new(AtomicBool::new(false));
+            rt.set_stop(Some(stop.clone()));
+            let cancel = thread::spawn(move || {
+                thread::sleep(Duration::from_millis(5));
+                stop.store(true, Ordering::Relaxed);
+            });
+            let result = run(&mut rt, n);
+            cancel.join().unwrap();
+            assert!(matches!(result, Err(CallError::Cancelled)), "{result:?}");
+            assert!(matches!(run(&mut rt, 0), Err(CallError::Cancelled)));
+            rt.set_stop(Some(Arc::new(AtomicBool::new(false))));
+            assert_eq!(run(&mut rt, 0).unwrap(), [5]);
+        }
+        rt.set_stop(None);
+        assert_eq!(run(&mut rt, 0).unwrap(), [5]);
+    }
+}

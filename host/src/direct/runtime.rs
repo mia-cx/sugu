@@ -14,10 +14,15 @@ pub(super) use services::*;
 use std::cell::Cell;
 use std::io;
 use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
+
+// An entry compiled with checks can run again after the host removes its flag.
+static RUNNING: AtomicBool = AtomicBool::new(false);
 
 pub(super) struct Runtime<'a> {
     world: Option<World<'a>>,
     pub fuel: u64,
+    pub stop: &'a AtomicBool,
     /// What the last program wrote to both its outputs, until the library takes it.
     wrote: [String; 2],
     pub error: Option<io::Error>,
@@ -66,6 +71,7 @@ impl<'a> Runtime<'a> {
         Self {
             world,
             fuel: 0,
+            stop: &RUNNING,
             wrote: Default::default(),
             error: None,
             message: None,

@@ -110,6 +110,7 @@ counter.view(count); // prints 1
 | `runtime.call_as::<R>(&script, name, args)` | The same with Rust types, including `Vec<i32>` for `Array<Int>`. Pass up to four arguments as a tuple. `R` gives the result type. `()` stands for no result. |
 | `runtime.module(path, interface)` | Starts a [module of the host](#host-modules). `bind` adds a function, and `register` checks everything and adds the module. |
 | `runtime.set_fuel(n)` | Sets the fuel each later call starts with. |
+| `runtime.set_stop(Some(flag))` | Lets the host [cancel a running call](#cancelling-a-call). Pass `None` to remove the flag. |
 | `runtime.set_heap_limit(bytes)` | Sets the budget for collections, computed text and host-owned values per call. |
 | `runtime.set_files(read)` | Offers files to later calls. `read` gets a name that follows the [rules](alpha.md#reading-a-file) and gives the text or a `FileError`. `sugu::Folder` reads in one folder on disk. |
 | `runtime.set_lister(list)` | Adds folder listings to `set_files` for `files#list` and `files#walk`. `list` gets `"."` or a name and gives each `Entry` with its name and kind, or a `ListError`. `Folder::list` does it for a real folder. Without it, `files#list` gives `Failed`. |
@@ -152,10 +153,38 @@ belong to the host and use its memory. This works only for whole arguments and
 results of `call_as`. Host callbacks and values inside an `Option` or `Result`
 still use the types described below.
 
+### Cancelling a call
+
+Give each job its own flag. Keep a copy with the button or thread that can stop it.
+Only the flag needs to cross threads.
+
+```rust
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+let stop = Arc::new(AtomicBool::new(false));
+runtime.set_stop(Some(stop.clone()));
+let script = runtime.compile("fn work() { while true {} }")?;
+
+// The host can also do this while work is running.
+stop.store(true, Ordering::Relaxed);
+let result = runtime.call(&script, "work", &[]);
+assert!(matches!(result, Err(sugu::CallError::Cancelled)));
+runtime.set_stop(None);
+```
+
+The runtime reads the flag before starting, on entry to each function, at the
+start of each loop iteration and before and after calling the host. A callback,
+a blocking read or a single built-in operation such as sorting a large array
+must finish before execution can stop. The script cannot
+catch cancellation. Its values are released, but earlier changes to the outside
+world remain. The runtime never clears the flag. A result already returned
+stands, and the host decides whether to publish it.
+
 ### Machine code
 
 For a trusted script, `compile_entry` can generate machine code once, before the
-first call. Check `script.generated()` to see whether `call_as` will use it.
+first call. Check `script.generated()` to see whether it did.
 
 ```rust
 let script = runtime.compile_entry("fn half(row: Array<Int>) -> Array<Int> {
@@ -165,6 +194,18 @@ let script = runtime.compile_entry("fn half(row: Array<Int>) -> Array<Int> {
 let row: Vec<i32> = runtime.call_as(&script, "half", (vec![8, 6],))?;
 assert_eq!(row, [4, 3]);
 ```
+
+For cancellable machine code, give the runtime a flag **before** `compile_entry`.
+Each call uses the current flag, so you can change jobs without recompiling.
+If you compiled without a flag, calls with one use the slower interpreter.
+Calls without one still use the original machine code.
+
+Compiling without a flag leaves out the checks. On Linux amd64, adding them
+took about 1–2% more time to halve image rows 1,000 pixels wide and about 40%
+more for an empty `for` loop with two million iterations. The Bayer dither
+changed by about 1% either way. Two counting loops ran faster with the checks.
+These are whole-call times, including any effect of where the instructions
+land in memory.
 
 Machine code requires the default `direct` feature, Linux x86-64 or macOS on
 Apple silicon, and permission to allocate executable memory.
@@ -233,6 +274,7 @@ when there is one certain edit. `CompileError::Internal` reports a compiler bug.
 | `MissingService` | The host hasn't supplied a [required service](alpha.md#what-a-function-needs) for input, reading, writing or starting programs. | No |
 | `Panic { message, span, module }` | A [Sugu panic](alpha.md#runtime-behavior). `module` is empty for the script itself. | Yes |
 | `OutOfFuel` | The call used up its fuel. | Yes |
+| `Cancelled` | The host asked the call to stop. | Only if the flag was still clear at the start |
 | `Host { function, message, span }` | A host function returned `Err`. | Yes |
 
 A failed call leaves earlier effects in place, including output, input

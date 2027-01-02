@@ -6,9 +6,11 @@ use crate::interp::{self, Incoming, Value};
 use crate::ir::{Callee, Mode, Module, PANIC_MEMORY, Program, Rvalue, Stmt, Symbol, Ty};
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
 
 // Trap numbers start at one and there are fewer traps than bytes of code.
 pub(super) const OUT_OF_FUEL: u32 = u32::MAX;
+pub(super) const CANCELLED: u32 = u32::MAX - 1;
 
 // Even the largest generated frame, including the saved FP and return
 // address, takes at most 4 KiB. Reserve at most 64 KiB of the caller's stack.
@@ -17,6 +19,7 @@ const MAX_ARGS: usize = 4;
 
 pub(crate) struct Entry {
     pub name: Rc<str>,
+    pub cancellable: bool,
     code: memory::Mapping,
     start: usize,
     traps: Vec<Site>,
@@ -99,7 +102,7 @@ fn depth(
 
 impl Entry {
     /// Decline before the interpreter links the same checked functions.
-    pub fn prepare(program: &Program, name: &str) -> Option<Self> {
+    pub fn prepare(program: &Program, name: &str, cancellable: bool) -> Option<Self> {
         let file = &program.modules[""];
         let (name, f) = file.functions.get_key_value(name)?;
         let mut params = f.locals.iter().take(f.param_modes.len());
@@ -115,10 +118,11 @@ impl Entry {
             module: "".into(),
             name: name.clone(),
         };
-        let image = link::embedded(&symbol, file, names).ok()?;
+        let image = link::embedded(&symbol, file, names, cancellable).ok()?;
         let code = memory::map(&image.bytes).ok()?;
         Some(Self {
             name: name.clone(),
+            cancellable,
             code,
             start: image.start,
             traps: image.traps,
@@ -132,10 +136,14 @@ impl Entry {
         args: Vec<Incoming>,
         fuel: u64,
         heap_limit: usize,
+        stop: Option<&AtomicBool>,
     ) -> Result<Vec<i32>, CallError> {
         let mut rt = Runtime::new(None, heap_limit);
         rt.layouts = Layouts::new().entries;
         rt.fuel = fuel;
+        if let Some(flag) = stop {
+            rt.stop = flag;
+        }
         let mut words = [0; MAX_ARGS];
         assert_eq!(args.len(), f.param_modes.len());
         for ((slot, arg), param) in words.iter_mut().zip(args).zip(&f.locals) {
@@ -159,12 +167,16 @@ impl Entry {
         // SAFETY: prepare only accepts a bounded chain of linked functions.
         // Each parameter gets one checked word or a fresh owned list handle.
         // The entry takes the handles and returns one owned list on success.
+        // The current flag stays alive for the entire call, including cleanup.
         let status = unsafe {
             self.code
                 .call(self.start, &mut rt, MAX_FRAMES, &mut result, words)
         };
         if status != 0 {
             debug_assert!(rt.all_released(heap_limit));
+            if status == CANCELLED as usize {
+                return Err(CallError::Cancelled);
+            }
             if status == OUT_OF_FUEL as usize {
                 return Err(CallError::OutOfFuel);
             }

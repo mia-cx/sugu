@@ -57,6 +57,7 @@ const CONTEXT: usize = RESULT + 1;
 const DEPTH: usize = CONTEXT + 1;
 const STATUS: usize = DEPTH + 1;
 const FIRST_LOCAL: usize = STATUS + 1;
+const RUNTIME_STOP: usize = std::mem::offset_of!(Runtime<'static>, stop) / WORD;
 const RUNTIME_FUEL: usize = std::mem::offset_of!(Runtime<'static>, fuel) / WORD;
 // Transfers use two scratch words. Removing an element and replacing a
 // field keep their operands across a transfer in separate outgoing slots.
@@ -233,7 +234,13 @@ enum Fuel {
 }
 
 impl Object {
-    fn function(&mut self, f: &Function, layouts: &mut Layouts, fuel: Fuel) -> Result<usize> {
+    fn function(
+        &mut self,
+        f: &Function,
+        layouts: &mut Layouts,
+        fuel: Fuel,
+        cancellable: bool,
+    ) -> Result<usize> {
         if let Some(ty) = &f.ret {
             layouts.check(ty)?;
         }
@@ -350,6 +357,7 @@ impl Object {
         let mut body = Body {
             metered: fuel != Fuel::Unmetered,
             exhausted: Vec::new(),
+            cancelled: cancellable.then(Vec::new),
             layouts,
             check_stack: self.check_stack,
             start,
@@ -367,14 +375,20 @@ impl Object {
             body.code.argument(1);
             body.code.helper(Helper::Site);
         }
+        body.check_stop();
         body.statements(&f.body, None)?;
         body.code.constant(0);
-        if !body.exhausted.is_empty() {
-            body.exits.push(body.code.branch(Branch::Always));
-            for at in body.exhausted {
-                body.code.patch(at);
+        for (branches, status) in [
+            (body.exhausted, entry::OUT_OF_FUEL),
+            (body.cancelled.unwrap_or_default(), entry::CANCELLED),
+        ] {
+            if !branches.is_empty() {
+                body.exits.push(body.code.branch(Branch::Always));
+                for at in branches {
+                    body.code.patch(at);
+                }
+                body.code.constant(status);
             }
-            body.code.constant(entry::OUT_OF_FUEL);
         }
         for at in body.exits {
             body.code.patch(at);
@@ -408,6 +422,7 @@ struct Loop {
 struct Body<'a, 'p> {
     metered: bool,
     exhausted: Vec<usize>,
+    cancelled: Option<Vec<usize>>,
     layouts: &'a Layouts,
     check_stack: bool,
     start: usize,
@@ -888,6 +903,16 @@ impl<'p> Body<'_, 'p> {
         }
     }
 
+    // After the arguments have owners, and at every loop head. A relaxed
+    // byte load suffices: the flag carries no other data into this call.
+    fn check_stop(&mut self) {
+        if let Some(branches) = &mut self.cancelled {
+            self.code.load(A, SP, CONTEXT);
+            self.code.load(A, A, RUNTIME_STOP);
+            branches.push(self.code.branch_if_stopped());
+        }
+    }
+
     // Each debit precedes its operation, even if the operation itself would panic.
     fn charge(&mut self) {
         if self.metered {
@@ -1053,7 +1078,8 @@ impl<'p> Body<'_, 'p> {
                         start: self.code.bytes.len(),
                         breaks: Vec::new(),
                     };
-                    // Both a fallthrough and a continue target this debit.
+                    // Both a fallthrough and a continue target this check.
+                    self.check_stop();
                     self.charge();
                     self.statements(body, Some(&mut current))?;
                     let back = self.code.branch(Branch::Always);

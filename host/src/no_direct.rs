@@ -10,7 +10,7 @@ pub fn run(_: &Plan, _: World<'_>) -> Result<Outcome, Refused> {
 pub(crate) enum Entry {}
 
 impl Entry {
-    pub fn prepare(_: &crate::ir::Program, _: &str) -> Option<Self> {
+    pub fn prepare(_: &crate::ir::Program, _: &str, _: bool) -> Option<Self> {
         None
     }
 }

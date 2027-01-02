@@ -126,6 +126,11 @@ impl Code {
         self.bytes.extend([0x44, 0x01, 0xd0]); // add eax,r10d
     }
 
+    pub fn branch_if_stopped(&mut self) -> usize {
+        self.bytes.extend([0x80, 0x38, 0x00]); // cmp byte ptr [rax],0
+        self.branch(Branch::NotEqual)
+    }
+
     pub fn charge(&mut self) -> usize {
         self.bytes.extend([0x49, 0x83, 0xef, 0x01]); // sub r15,1
         self.branch(Branch::Borrow)

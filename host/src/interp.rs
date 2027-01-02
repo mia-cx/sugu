@@ -18,6 +18,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(unix)]
 pub use disk::Folder;
@@ -56,6 +57,8 @@ pub enum Trap {
     },
     /// The run used up its fuel before finishing.
     OutOfFuel,
+    /// The embedding host asked the call to stop.
+    Cancelled,
     /// A host function returned an error from the call at `span`.
     Host {
         host: HostId,
@@ -232,6 +235,7 @@ pub struct Env<'e> {
     /// Work budget for statements, loops, text, array copies and shifts
     /// during removal. `None` is unlimited.
     pub fuel: Option<u64>,
+    pub stop: Option<&'e AtomicBool>,
     pub heap_limit: usize,
 }
 
@@ -239,12 +243,22 @@ pub struct Env<'e> {
 pub const NOT_FINITE: &str = "gave a number that isn't finite";
 
 impl Env<'_> {
+    fn check_stop(&self) -> Result<(), Trap> {
+        if self.stop.is_some_and(|s| s.load(Ordering::Relaxed)) {
+            return Err(Trap::Cancelled);
+        }
+        Ok(())
+    }
+
     /// Test assertions and embedded calls both send values to the host.
     fn send(&mut self, host: HostId, args: Vec<Value>, span: Span) -> Result<Option<Value>, Trap> {
         for arg in &args {
             text::charge(&mut self.fuel, longest_text(arg))?;
         }
-        let result = (self.host)(host, args).and_then(|value| {
+        self.check_stop()?;
+        let result = (self.host)(host, args);
+        self.check_stop()?;
+        let result = result.and_then(|value| {
             let fine = value.as_ref().is_none_or(Value::finite);
             fine.then_some(value).ok_or_else(|| NOT_FINITE.into())
         });
@@ -448,6 +462,7 @@ pub fn run(mut program: Program, world: World) -> Result<u8, (Rc<str>, Trap)> {
         programs: world.programs.map(|programs| programs as _),
         host: &mut no_hosts,
         fuel: None,
+        stop: None,
         heap_limit: world.memory,
     };
     let origin = entry.code.origin;
@@ -693,6 +708,8 @@ impl<'a> Interp<'a, '_> {
     }
 
     fn execute(&mut self) -> Result<Option<Value>, Trap> {
+        // The host may have cancelled while we imported the arguments.
+        self.env.check_stop()?;
         loop {
             let call = self.calls.last().expect("an active call");
             let base = call.locals_base;
@@ -702,6 +719,7 @@ impl<'a> Interp<'a, '_> {
                 if block.repeat {
                     // Reuse the loop cursor: iterations do not grow the stack.
                     // Charging the iteration bounds even a loop with no body.
+                    self.env.check_stop()?;
                     spend(&mut self.env.fuel, 1)?;
                     block.next = 0;
                 } else {
@@ -1158,6 +1176,7 @@ impl<'a> Interp<'a, '_> {
                 }
                 Stmt::Loop(stmts) => {
                     // The first iteration costs fuel like every later one.
+                    self.env.check_stop()?;
                     spend(&mut self.env.fuel, 1)?;
                     self.control.push(Block {
                         stmts,
@@ -1223,10 +1242,12 @@ impl<'a> Interp<'a, '_> {
         let line = if let Some(provided) = provided.find_map(|p| p.input.as_mut()) {
             provided.read(all)
         } else {
+            self.env.check_stop()?;
             let input = self.env.input.as_mut();
             let input = input.expect("the caller checked what the function needs");
             let most = text::longest(&self.remaining);
             let line = input.read(all, most, || self.env.out.flush());
+            self.env.check_stop()?;
             line.map_err(|error| match error {
                 ReadError::Unwritten(error) => Trap::Output(error),
                 ReadError::Failed => panic(PANIC_INPUT, span),
@@ -1263,9 +1284,12 @@ impl<'a> Interp<'a, '_> {
                 false => Ok(text.clone()),
             });
         }
+        self.env.check_stop()?;
         let files = self.env.files.as_mut();
         let files = files.expect("the caller checked what the function needs");
-        match files(name) {
+        let result = files(name);
+        self.env.check_stop()?;
+        match result {
             Ok(text) if too_large(name, &text) => Ok(Err(FileError::TooLarge)),
             Ok(text) => text::received(text, span, &mut self.env.fuel, &self.remaining).map(Ok),
             Err(error) => Ok(Err(error)),
@@ -1315,9 +1339,12 @@ impl<'a> Interp<'a, '_> {
             err.flush().map_err(Trap::Output)?;
         }
         let args: Vec<&str> = args.iter().map(|arg| &**arg).collect();
+        self.env.check_stop()?;
         let programs = self.env.programs.as_mut();
         let programs = programs.expect("the caller checked what the function needs");
-        Ok(programs(name, &args))
+        let result = programs(name, &args);
+        self.env.check_stop()?;
+        Ok(result)
     }
 
     fn write_file(
@@ -1344,9 +1371,12 @@ impl<'a> Interp<'a, '_> {
             map.insert(key, Value::Str(text), &mut self.env.fuel, span)?;
             return Ok(Ok(()));
         }
+        self.env.check_stop()?;
         let writer = self.env.writer.as_mut();
         let writer = writer.expect("the caller checked what the function needs");
-        Ok(writer(&name, &text, mode))
+        let result = writer(&name, &text, mode);
+        self.env.check_stop()?;
+        Ok(result)
     }
 
     fn invoke(
@@ -1367,6 +1397,7 @@ impl<'a> Interp<'a, '_> {
         let dst = dst.map(|dst| caller_base + dst);
         match callee {
             Callee::Fn(index) => {
+                self.env.check_stop()?;
                 let target = caller.function.targets[*index];
                 let function = &self.program.functions[target];
                 // A reborrow keeps the full path back to the original owner.

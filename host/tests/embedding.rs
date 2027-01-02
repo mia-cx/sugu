@@ -1358,3 +1358,66 @@ fn a_host_lists_folders_with_a_function_of_its_own() {
     assert_eq!(go(&mut runtime, "wrong"), Err("bad name".into()));
     assert_eq!(go(&mut runtime, "../a"), Err("other".into()));
 }
+
+#[test]
+fn recursion_without_a_loop_can_be_cancelled() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::{thread, time::Duration};
+
+    let mut rt = Runtime::new();
+    let script = rt
+        .compile(
+            "
+fn fib(n: Int) -> Int {
+    if n < 2 { return n }
+    return fib(n - 1) + fib(n - 2)
+}",
+        )
+        .unwrap();
+    rt.set_fuel(10_000_000);
+    let stop = Arc::new(AtomicBool::new(false));
+    rt.set_stop(Some(stop.clone()));
+    let cancel = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(5));
+        stop.store(true, Ordering::Relaxed);
+    });
+    let result = rt.call(&script, "fib", &[40.into()]);
+    cancel.join().unwrap();
+    assert!(matches!(result, Err(CallError::Cancelled)), "{result:?}");
+    rt.set_stop(None);
+    assert_eq!(
+        rt.call(&script, "fib", &[5.into()]).unwrap(),
+        Some(5.into())
+    );
+}
+
+#[test]
+fn a_cancelled_read_does_not_resume_the_script() {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let mut rt = Runtime::new();
+    let stop = Arc::new(AtomicBool::new(false));
+    rt.set_stop(Some(stop.clone()));
+    rt.set_files(move |_| {
+        stop.store(true, Ordering::Relaxed);
+        Ok("late".into())
+    });
+    let script = rt
+        .compile(
+            r#"
+import std::files
+fn read() -> String {
+    match files#read("a") {
+        Ok(text) => return text
+        Err(reason) => return "missing"
+    }
+}"#,
+        )
+        .unwrap();
+    assert!(matches!(
+        rt.call(&script, "read", &[]),
+        Err(CallError::Cancelled)
+    ));
+}
