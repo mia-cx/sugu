@@ -441,8 +441,8 @@ fn edit(photo: image::Image) -> image::Image {
         folder.run("whole.png", &[], &whole).unwrap();
         let expected = std::fs::read(folder.path("whole.png")).unwrap();
         let places = whole.asked.into_inner();
-        // Three pairs, three rows, the engine and the end.
-        assert!(places > 3 + 3 + 1, "{places} places");
+        // Three pairs, three rows, the engine, and both ends of saving.
+        assert!(places > 3 + 3 + 2, "{places} places");
 
         std::fs::write(folder.path("earlier.png"), "earlier").unwrap();
         let names = folder.names();
@@ -484,6 +484,25 @@ fn edit(photo: image::Image) -> image::Image {
             let error = folder.run(output, &[], &Stop::default()).unwrap_err();
             assert!(!error.is::<Cancelled>(), "{output}: {error}");
             assert_eq!(folder.names(), names, "{output}");
+
+            // An earlier cancel counts first, without a look at the output.
+            let (picture, stop) = (Picture::new(1, 1, vec![0; 4]), Stop::default());
+            stop.cancel();
+            let error = picture.save(&folder.path(output), &stop).unwrap_err();
+            assert!(error.is::<Cancelled>(), "{output}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_name_as_long_as_the_system_allows_works() {
+        let folder = Folder::new("photo-names");
+        let long = format!("{}.png", "n".repeat(251));
+        folder.run(&long, &[], &Stop::default()).unwrap();
+        // Also the one name that the draft has.
+        let same = format!(".photo-{}.part", std::process::id());
+        folder.run(&same, &[], &Stop::default()).unwrap();
+        for name in [long, same] {
+            assert!(!std::fs::read(folder.path(&name)).unwrap().is_empty());
         }
     }
 
@@ -512,6 +531,14 @@ fn edit(photo: image::Image) -> image::Image {
             assert_eq!((got.permissions().mode() & 0o777, got.len()), (wanted, 0));
             drop(file);
         }
+
+        // A link to nothing stays one.
+        let lost = folder.path("lost.png");
+        symlink("absent.png", &lost).unwrap();
+        let names = folder.names();
+        assert!(folder.run("lost.png", &[], &Stop::default()).is_err());
+        assert!(std::fs::symlink_metadata(&lost).unwrap().is_symlink());
+        assert_eq!(folder.names(), names);
 
         // Somebody protected it, which holds for everyone but root.
         mode(0o440).unwrap();

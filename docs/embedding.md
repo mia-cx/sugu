@@ -392,7 +392,9 @@ the app notices.
 
 The output changes in one step, at the very end. The app writes a hidden file beside it
 and renames that. So after a cancel or a failure, an earlier picture is still there, and
-there's no new file if there was none.
+there's no new file if there was none. A symbolic link stays and its file gets the new
+picture, with the permissions it had. A hard link keeps the earlier picture under its other
+name.
 
 A second plugin makes the picture [half its size](../examples/photo/half.sg) first. It shows that
 a plugin may return a row of another length.

@@ -107,7 +107,8 @@ impl Picture {
     /// Writes a draft beside the file and puts it in place at the end. Until then, whatever goes
     /// wrong leaves an earlier picture alone.
     pub fn save(&self, name: &str, stop: &Stop) -> Result<(), Box<dyn Error>> {
-        // A link stays, and so do the permissions of an earlier picture.
+        stop.check()?;
+        // A symbolic link stays, and so do the permissions of an earlier picture.
         let (target, permissions) = match fs::metadata(name) {
             Ok(earlier) if !earlier.is_file() => {
                 return Err(format!("`{name}` isn't a file").into());
@@ -115,6 +116,9 @@ impl Picture {
             Ok(earlier) => {
                 File::options().write(true).open(name)?;
                 (fs::canonicalize(name)?, Some(earlier.permissions()))
+            }
+            Err(_) if fs::symlink_metadata(name).is_ok() => {
+                return Err(format!("`{name}` is a link that leads nowhere").into());
             }
             Err(error) if error.kind() == ErrorKind::NotFound => (PathBuf::from(name), None),
             Err(error) => return Err(error.into()),
@@ -132,6 +136,8 @@ impl Picture {
         file.sync_all()?;
         stop.commit()?;
         fs::rename(&draft.0, target)?;
+        // Nothing to clean up under that name anymore.
+        std::mem::forget(draft);
         Ok(())
     }
 
@@ -209,9 +215,8 @@ impl Draft {
         target: &Path,
         permissions: Option<Permissions>,
     ) -> Result<(Self, File), Box<dyn Error>> {
-        let name = target.file_name().ok_or("give the output a file name")?;
-        let name = format!(".{}.{}.part", name.display(), std::process::id());
-        let path = target.with_file_name(name);
+        target.file_name().ok_or("give the output a file name")?;
+        let path = target.with_file_name(format!(".photo-{}.part", std::process::id()));
         let mut options = File::options();
         options.write(true).create_new(true);
         #[cfg(unix)]
