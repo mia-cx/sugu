@@ -1452,7 +1452,7 @@ fn main() {
   [`list`](#listing-a-folder), [`walk`](#everything-below-a-folder), and [`create` and `overwrite`](#writing-a-file).
 - `std::process` has [`run`](#starting-programs).
 - `std::path` has [`join`, `normalize`, `name`, `parent` and `extension`](#working-with-paths).
-- `std::json` [reads JSON and quotes strings](#reading-json).
+- `std::json` [reads JSON](#reading-json) and [quotes strings for writing JSON](#writing-json).
 - `std::text` has `startsWith`, `endsWith`, `contains`, `find`, `findFrom`, `split`,
   [`codePoints`](#strings), `splitOnce`, `lines`, `trim`, `replaceAll`, `parseInt` and
   `parseFloat`. Searches compare exact bytes, like `==`.
@@ -1541,8 +1541,9 @@ For `[{"title":7}]`, `e.reason` is `$[0].title: expected String, got number`
 and `e.at` is 10, the byte offset of the 7. A missing field points at its
 object's closing brace. See the [complete rules](research/json-decode.md).
 
-Use `json#parse` to check fields as you go. Here a missing title and invalid
-JSON give different messages.
+Use `json#parse` to check fields as you go or to read a key such as `"move"`
+that Sugu reserves as a keyword. Here a missing title and invalid JSON give
+different messages.
 
 ```sugu
 import std::json
@@ -1627,8 +1628,37 @@ test "a job" {
 ```
 
 Empty arrays and objects give `Some([])` for `items` and `keys` respectively.
-To write a JSON string, use `json#quote(text)`. It includes the surrounding quotes
-and escapes double quotes, backslashes and control characters.
+
+#### Writing JSON
+
+Sugu has no general `json#encode`. Use `json#quote(text)` for string values and
+object keys that come from data. It adds the surrounding quotes and escapes
+double quotes, backslashes and control characters. Write numbers without quotes.
+
+This program prints `{"Fiction":{"count":2,"titles":["Dune","Emma"]}}`.
+`String#join` puts commas between the quoted titles. With no books, the
+`titles` field is `[]`.
+
+```sugu
+import std::json
+
+fn shelf(name: String, titles: &Array<String>) -> String {
+    let quoted: Array<String> = []
+    for title in titles {
+        Array#push(&mut quoted, json#quote(title))
+    }
+    let items = String#join(&quoted, ",")
+    let count = Array#len(titles)
+    return "{\(json#quote(name)):{\"count\":\(count),\"titles\":[\(items)]}}"
+}
+
+fn main() {
+    print(shelf("Fiction", &["Dune", "Emma"]))
+}
+```
+
+To write a mixed array such as `["shelf","Fiction",2]`, change the return
+line to `return "[\"shelf\",\(json#quote(name)),\(count)]"`.
 
 ### Arguments and input
 
