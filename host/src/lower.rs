@@ -103,6 +103,18 @@ pub fn module(
     require_main: bool,
     tests: bool,
 ) -> Result<Module, Vec<Diagnostic>> {
+    checked(path, file, interfaces, hosts, require_main, tests, None)
+}
+
+pub(crate) fn checked(
+    path: &Rc<str>,
+    file: &ast::File,
+    interfaces: &Interfaces,
+    hosts: &[HostSig],
+    require_main: bool,
+    tests: bool,
+    repeats: Option<&mut crate::repeat::Index>,
+) -> Result<Module, Vec<Diagnostic>> {
     let decls = &file.functions;
     let mut errors = Vec::new();
     let mut imports = BTreeMap::new();
@@ -267,6 +279,15 @@ pub fn module(
     }
     if !complete || !errors.is_empty() {
         return Err(errors);
+    }
+    if let Some(index) = repeats {
+        // Generated helpers have a source position in their name. Compare what
+        // was requested instead, including the field selected for sorting.
+        let helpers: BTreeMap<_, _> = built_ins
+            .iter()
+            .map(|b| (built_in_name(b), (&b.name, &b.key, &b.types)))
+            .gather();
+        index.record(path, file, &functions, &helpers);
     }
     decode::lower(
         &scope,

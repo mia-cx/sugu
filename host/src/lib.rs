@@ -19,6 +19,7 @@ mod lexer;
 mod library;
 mod lower;
 mod parser;
+mod repeat;
 mod structs;
 mod validate;
 mod world;
@@ -66,7 +67,7 @@ pub fn compile(
     hosts: &[ir::HostSig],
     require_main: bool,
 ) -> Result<ir::Program, CompileError> {
-    lowered(source, hosts, None, require_main, false).map(|(program, _)| program)
+    lowered(source, hosts, None, require_main, false, None).map(|(program, _)| program)
 }
 
 /// Like `compile`, for a script that may import `modules` of the app that runs it.
@@ -75,7 +76,7 @@ pub(crate) fn compile_embedded(
     hosts: &[ir::HostSig],
     modules: &lower::Interfaces,
 ) -> Result<ir::Program, CompileError> {
-    lowered(source, hosts, Some(modules), false, false).map(|(program, _)| program)
+    lowered(source, hosts, Some(modules), false, false, None).map(|(program, _)| program)
 }
 
 /// Like `compile`, with the tests in the source and what `expect` calls. Also
@@ -83,8 +84,16 @@ pub(crate) fn compile_embedded(
 pub(crate) fn compile_tests(
     source: &str,
     require_main: bool,
+    repeats: Option<&mut repeat::Index>,
 ) -> Result<(ir::Program, lower::Interfaces), CompileError> {
-    lowered(source, &lower::expectations(), None, require_main, true)
+    lowered(
+        source,
+        &lower::expectations(),
+        None,
+        require_main,
+        true,
+        repeats,
+    )
 }
 
 fn lowered(
@@ -93,6 +102,7 @@ fn lowered(
     host_modules: Option<&lower::Interfaces>,
     require_main: bool,
     tests: bool,
+    mut repeats: Option<&mut repeat::Index>,
 ) -> Result<(ir::Program, lower::Interfaces), CompileError> {
     let file =
         parser::parse(lexer::lex(source)).map_err(|error| CompileError::Source(vec![*error]))?;
@@ -124,8 +134,16 @@ fn lowered(
             hosts.extend(lower::jobs::signatures());
         }
     }
-    let module = lower::module(&path, &file, &interfaces, &hosts, require_main, tests)
-        .map_err(CompileError::Source)?;
+    let module = lower::checked(
+        &path,
+        &file,
+        &interfaces,
+        &hosts,
+        require_main,
+        tests,
+        repeats.as_deref_mut(),
+    )
+    .map_err(CompileError::Source)?;
     let mut modules = std::collections::BTreeMap::from([(path.clone(), module)]);
     for (name, file) in files {
         let module = lower::module(&name, &file, &interfaces, &[], false, false);
@@ -141,7 +159,7 @@ fn lowered(
         modules,
         hosts,
     };
-    validate::validate(&program)
+    validate::partial(&program, &Default::default(), repeats.as_deref())
         .map_err(|error| CompileError::Internal(format!("invalid IR {error}")))?;
     Ok((program, interfaces))
 }

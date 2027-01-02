@@ -16,6 +16,7 @@ use crate::incremental::{self, Checks, Entry, Kind};
 use crate::interface::{Interface, public_imports};
 use crate::ir::{HostSig, Module, Program, Services, Symbol};
 use crate::native::{Inputs, Unit};
+use crate::repeat::Index;
 use crate::{
     Code, CompileError, Diagnostic, Span, ast, fmt, lexer, library, lower, parser, validate,
 };
@@ -141,22 +142,24 @@ pub fn check(
     library: Option<&Hosts>,
     reuse: bool,
     no_alloc: bool,
-) -> Result<(), Error> {
-    let program = if path.is_dir() || library.is_some() {
+) -> Result<Vec<String>, Error> {
+    let (program, repeats) = if path.is_dir() || library.is_some() {
         // The cache doesn't know what the caller supplies.
         let checks = (reuse && !no_alloc && library.is_none()).then(Checks::open);
-        let program = package(path, Purpose::Check, library, checks.flatten().as_ref())?.program;
+        let compiled = package(path, Purpose::Check, library, checks.flatten().as_ref())?;
         if library.is_some() {
             javascript(path, library)?;
         }
-        program
+        (compiled.program, compiled.repeats)
     } else {
-        file_with_tests(path, true)?.program
+        let mut repeats = Index::default();
+        let file = file_with_tests(path, true, Some(&mut repeats))?;
+        (file.program, repeats)
     };
     if no_alloc {
         require_no_alloc(path, &program)?;
     }
-    Ok(())
+    Ok(repeats.warnings(path))
 }
 
 /// Compiles a file or a whole package, with its tests. Neither needs a `main`.
@@ -182,7 +185,7 @@ pub fn parts(path: &Path, library: Option<&Hosts>) -> Result<Parts, Error> {
             interfaces,
         });
     }
-    file_with_tests(path, false)
+    file_with_tests(path, false, None)
 }
 
 /// The text of one module of the program at `root`.
@@ -190,8 +193,12 @@ pub fn source(root: &Path, module: &str) -> Result<String, Error> {
     Ok(read(&source_path(root, module))?)
 }
 
-fn file_with_tests(path: &Path, require_main: bool) -> Result<Parts, Error> {
-    let compiled = crate::compile_tests(&read(path)?, require_main);
+fn file_with_tests(
+    path: &Path,
+    require_main: bool,
+    repeats: Option<&mut Index>,
+) -> Result<Parts, Error> {
+    let compiled = crate::compile_tests(&read(path)?, require_main, repeats);
     let (program, interfaces) = compiled.map_err(|error| in_file(path, error))?;
     Ok(Parts {
         program,
@@ -406,7 +413,7 @@ impl Plan {
             modules: BTreeMap::from([(name.clone(), module)]),
             hosts: Vec::new(),
         };
-        validate::partial(&program, &interfaces)
+        validate::partial(&program, &interfaces, None)
             .map_err(|error| Error::Internal(format!("invalid IR {error}")))?;
         Ok(program.modules.remove(name).expect("just inserted"))
     }
@@ -665,6 +672,7 @@ fn in_file(path: &Path, error: CompileError) -> Error {
 /// exports prevents publication.
 #[derive(Default)]
 struct Loaded {
+    repeats: Index,
     cached_text: bool,
     hosts: Vec<HostSig>,
     files: BTreeMap<Rc<str>, ast::File>,
@@ -1032,14 +1040,19 @@ fn reuse(loaded: &mut Loaded, cached: Vec<Hit>, scope: Scope) -> Option<()> {
             let interface = Interface::parse(&hit.name, &hit.record.interface).ok()?;
             loaded.interfaces.insert(hit.name.clone(), Some(interface));
         }
-        if matches!(scope, Scope::Run) && !stale {
+        if !stale && matches!(scope, Scope::Run) {
             loaded.unchanged.push(hit);
+        } else if !stale && matches!(scope, Scope::All) && !library::owns(&hit.name) {
+            loaded
+                .repeats
+                .cached(hit.name, hit.record.imports, hit.record.summaries);
         }
     }
     Some(())
 }
 
 struct Compiled {
+    repeats: Index,
     counted: bool,
     program: Program,
     interfaces: lower::Interfaces,
@@ -1092,6 +1105,7 @@ fn package(
     let mut loaded = load(root, scope, target, checks)?;
     other_programs(root, &mut loaded, false)?;
     let Loaded {
+        mut repeats,
         cached_text,
         files,
         interfaces,
@@ -1128,7 +1142,8 @@ fn package(
         let main = require_main && name.as_ref() == "main";
         // The library is tested with the compiler.
         let tests = tests && !library::owns(&name);
-        match lower::module(&name, &file, &interfaces, &hosts, main, tests) {
+        let index = (purpose == Purpose::Check && tests).then_some(&mut repeats);
+        match lower::checked(&name, &file, &interfaces, &hosts, main, tests, index) {
             Ok(module) => {
                 // Drop each syntax tree as its IR takes its place.
                 if let Some(key) = keys.get(&name) {
@@ -1151,8 +1166,12 @@ fn package(
         modules,
         hosts,
     };
-    validate::partial(&program, &interfaces)
-        .map_err(|error| Error::Internal(format!("invalid IR {error}")))?;
+    validate::partial(
+        &program,
+        &interfaces,
+        (purpose == Purpose::Check).then_some(&repeats),
+    )
+    .map_err(|error| Error::Internal(format!("invalid IR {error}")))?;
     let mut counted = cached_text;
     if purpose == Purpose::Build && problems.is_empty() {
         for (name, module) in &program.modules {
@@ -1180,7 +1199,7 @@ fn package(
             checks.store(
                 key,
                 &name,
-                &imports,
+                (&imports, repeats.summaries(&name)),
                 &program.modules[&name],
                 &interfaces,
                 digest,
@@ -1194,6 +1213,7 @@ fn package(
         return Err(Error::Program(problems));
     }
     Ok(Compiled {
+        repeats,
         counted,
         program,
         interfaces,

@@ -44,6 +44,8 @@ pub struct Member {
 }
 
 pub struct FnDecl {
+    /// Tokens from fn through the closing brace, excluding layout.
+    pub tokens: usize,
     /// Where the function is marked as public to other modules, if it is.
     pub export: Option<Span>,
     /// The `///` lines above it, joined by newlines.

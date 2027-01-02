@@ -180,8 +180,13 @@ fn execute(args: &[OsString]) -> ExitCode {
             package::check(&source, library.as_deref(), reuse, no_alloc),
             json,
         ) {
-            (Ok(()), false) => ExitCode::SUCCESS,
-            (Ok(()), true) => write_stdout(b"[]\n"),
+            (Ok(warnings), false) => {
+                for warning in warnings {
+                    eprintln!("{warning}");
+                }
+                ExitCode::SUCCESS
+            }
+            (Ok(_), true) => write_stdout(b"[]\n"),
             (Err(error), false) => report(error),
             (Err(error), true) => report_json(error, "", ""),
         },

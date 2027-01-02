@@ -10,7 +10,7 @@ use crate::diag::Span;
 use crate::interface::Interface;
 use crate::ir::{Module, Services};
 use crate::lower::{self, Interfaces};
-use crate::{ast, native};
+use crate::{ast, native, repeat::Summary};
 
 pub struct Checks {
     cache: Cache,
@@ -54,6 +54,7 @@ impl Entry {
 
 pub struct Record {
     pub imports: Vec<String>,
+    pub summaries: Vec<Summary>,
     pub interface: String,
     pub exports: Vec<Digest>,
     pub c_digest: Option<Digest>,
@@ -71,7 +72,7 @@ impl Checks {
     pub fn new(cache: Cache) -> Option<Self> {
         Some(Self {
             cache,
-            compiler: compiler("check-v8")?,
+            compiler: compiler("check-v9")?,
         })
     }
 
@@ -125,11 +126,15 @@ impl Checks {
             }
             _ => return None,
         };
+        let (length, data) = data.split_first_chunk::<4>()?;
+        let (summaries, data) = data.split_at_checked(u32::from_le_bytes(*length) as usize)?;
+        let summaries = Summary::load(summaries)?;
         let (count, data) = data.split_first_chunk::<4>()?;
         let (hashes, rest) = data.as_chunks::<32>();
         let (exports, used) = hashes.split_at_checked(u32::from_le_bytes(*count) as usize)?;
         rest.is_empty().then(|| Record {
             imports,
+            summaries,
             c_digest,
             computes_text,
             entry,
@@ -143,11 +148,12 @@ impl Checks {
         &self,
         key: &Digest,
         name: &str,
-        imports: &[ast::Import],
+        source: (&[ast::Import], &[Summary]),
         module: &Module,
         interfaces: &Interfaces,
         c_digest: Option<Digest>,
     ) {
+        let (imports, summaries) = source;
         let mut bytes = Vec::new();
         for import in imports {
             bytes.extend_from_slice(import.path.join("::").as_bytes());
@@ -176,6 +182,13 @@ impl Checks {
             }
             false => bytes.push(0),
         }
+        let start = bytes.len();
+        bytes.extend([0; 4]);
+        for summary in summaries {
+            summary.store(&mut bytes);
+        }
+        let length = (bytes.len() - start - 4) as u32;
+        bytes[start..start + 4].copy_from_slice(&length.to_le_bytes());
         // Check for changed declarations without parsing every interface.
         let count = interface.exports.len() + interface.types.len();
         bytes.extend_from_slice(&(count as u32).to_le_bytes());

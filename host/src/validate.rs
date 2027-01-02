@@ -9,6 +9,7 @@ use crate::ir::{
     Rvalue, Step, Stmt, Symbol, TextOp, Ty, Variants,
 };
 use crate::lower::Interfaces;
+use crate::repeat;
 
 fn resolve<'a>(program: &'a Program, symbol: &Symbol) -> Result<&'a Function, String> {
     program
@@ -18,12 +19,12 @@ fn resolve<'a>(program: &'a Program, symbol: &Symbol) -> Result<&'a Function, St
         .ok_or_else(|| format!("unknown function `{}#{}`", symbol.module, symbol.name))
 }
 
-pub fn validate(program: &Program) -> Result<(), String> {
-    partial(program, &Interfaces::new())
-}
-
 /// A cached module contributes its public signatures in place of its IR.
-pub fn partial(program: &Program, interfaces: &Interfaces) -> Result<(), String> {
+pub fn partial(
+    program: &Program,
+    interfaces: &Interfaces,
+    repeats: Option<&repeat::Index>,
+) -> Result<(), String> {
     if let Some(main) = &program.main {
         let main = resolve(program, main)?;
         let arguments = Ty::Array(Ty::String.into());
@@ -40,6 +41,7 @@ pub fn partial(program: &Program, interfaces: &Interfaces) -> Result<(), String>
     for (path, module) in &program.modules {
         for (name, function) in &module.functions {
             let check = Checker {
+                summary: repeats.and_then(|index| index.function(path, name, function.origin)),
                 program,
                 interfaces,
                 path,
@@ -55,6 +57,7 @@ pub fn partial(program: &Program, interfaces: &Interfaces) -> Result<(), String>
 }
 
 struct Checker<'a> {
+    summary: Option<&'a repeat::Summary>,
     program: &'a Program,
     interfaces: &'a Interfaces,
     path: &'a str,
@@ -623,7 +626,12 @@ impl Checker<'_> {
             Operand::Float(bits) if f64::from_bits(bits).is_finite() => Ok(Ty::Float),
             Operand::Float(_) => Err("a number that isn't finite".into()),
             Operand::Bool(_) => Ok(Ty::Bool),
-            Operand::Str(id) if id < self.module.strings.len() => Ok(Ty::String),
+            Operand::Str(id) if id < self.module.strings.len() => {
+                if let Some(summary) = self.summary {
+                    summary.literal(&self.module.strings[id]);
+                }
+                Ok(Ty::String)
+            }
             Operand::Str(id) => Err(format!("string {id} is out of range")),
         }
     }
@@ -693,7 +701,7 @@ mod tests {
         };
         args[1] = args[0].clone();
         assert!(
-            validate(&program)
+            partial(&program, &Interfaces::new(), None)
                 .unwrap_err()
                 .contains("overlapping borrows")
         );

@@ -102,10 +102,15 @@ impl Parser {
                     self.end_of("type declaration")?;
                 }
                 Tok::Fn => {
+                    let start = self.pos;
                     let mut decl = self.fn_header(docs)?;
                     decl.export = export;
                     if !interface {
                         decl.body = self.block()?;
+                        decl.tokens = self.tokens[start..self.pos]
+                            .iter()
+                            .filter(|t| t.tok != Tok::Newline)
+                            .count();
                     }
                     functions.push(decl);
                     self.end_of("function")?;
@@ -150,6 +155,7 @@ impl Parser {
         };
         self.bump();
         Ok(FnDecl {
+            tokens: 0,
             export: None,
             docs: None,
             name,
@@ -352,6 +358,7 @@ impl Parser {
             None
         };
         Ok(FnDecl {
+            tokens: 0,
             export: None,
             docs,
             name,

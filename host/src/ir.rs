@@ -158,7 +158,7 @@ impl Members {
 }
 
 /// Result has a payload for the error and mostly one for the success. Option's second alternative, None, has no payload.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 pub struct Variants {
     /// `None` for `Nothing`, which only a result can have.
     pub value: Option<Ty>,
@@ -208,13 +208,13 @@ impl Variants {
 }
 
 /// Keys are always Int or String. The value may itself own collections.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 pub struct MapTypes {
     pub key: Ty,
     pub value: Ty,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Ty {
     Int,
     /// A finite binary64 number.
@@ -449,7 +449,7 @@ pub struct Module {
 }
 
 /// A function's canonical identity, independent of aliases and declaration order.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Symbol {
     pub module: Rc<str>,
     pub name: Rc<str>,
@@ -465,7 +465,7 @@ pub struct HostSig {
 }
 
 /// What a function uses outside the program, itself or through what it calls.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Services(u8);
 
 impl Services {
@@ -556,7 +556,7 @@ pub struct Local {
 
 /// The function a call runs: one defined in the program, or one the host
 /// registered.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 pub enum Callee {
     /// Index into the calling function's `callees`.
     Fn(usize),
@@ -575,7 +575,7 @@ pub enum Operand {
     Str(StrId),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode {
     Value,
     Read,
@@ -592,7 +592,7 @@ impl Mode {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Step {
     Field(usize),
     /// An alias in the matching arm of a borrowed value.
@@ -602,7 +602,7 @@ pub enum Step {
 }
 
 /// A local followed by selectors, from the owner to the selected value.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Place {
     pub root: LocalId,
     pub path: Vec<Step>,
@@ -629,7 +629,7 @@ impl Place {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Argument {
     Value(Operand),
     Borrow { place: Place, mutable: bool },
@@ -646,7 +646,7 @@ impl Argument {
 
 /// Text operations read their inputs in place. Only those returning a string
 /// create storage, even when the input itself was computed.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 pub enum TextOp {
     Len(Operand),
     ByteAt(Operand, Operand),
@@ -683,7 +683,7 @@ impl TextOp {
 
 /// A lookup resolves a key once. Borrows and iteration use the resulting
 /// slot while the map is reserved, so they never need to search again.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MapOp {
     Has(Operand),
     Get(Operand),
@@ -698,7 +698,7 @@ pub enum MapOp {
 }
 
 /// What takes one number and gives a Float, or takes a Float and gives a whole number.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FloatOp {
     FromInt,
     Round,
@@ -718,7 +718,7 @@ impl FloatOp {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 pub enum Rvalue {
     Use(Operand),
     Variant {
@@ -800,7 +800,7 @@ pub enum Rvalue {
 }
 
 /// How the selected arm gets its payload before the body runs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MatchMode {
     /// Alias the payload in place, keeping the source read-only.
     Borrow,
@@ -810,7 +810,7 @@ pub enum MatchMode {
     Take,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 pub struct MatchArm {
     /// None is the last, fallback arm.
     pub tag: Option<usize>,
@@ -819,7 +819,7 @@ pub struct MatchArm {
     pub body: Vec<Stmt>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Hash)]
 pub enum Stmt {
     Match {
         source: Place,
@@ -921,7 +921,7 @@ pub enum Stmt {
 
 /// Operations on `Int` (arithmetic, ordering) and on `Int` or `Bool`
 /// (equality). `and` and `or` lower to `If`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BinOp {
     Add,
     Sub,
