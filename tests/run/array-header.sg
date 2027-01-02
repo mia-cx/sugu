@@ -1,0 +1,43 @@
+struct Cell {
+    value: Int
+}
+
+move struct Row {
+    cells: Array<Cell>
+}
+
+// Both loops read the same borrowed array. Zero ends the row.
+fn repeated(row: &Row) -> Int {
+    for cell in &row.cells {
+        if cell.value == 0 {
+            break
+        }
+        if cell.value < 0 {
+            continue
+        }
+        let count = 0
+        for other in &row.cells {
+            if other.value == 0 {
+                break
+            }
+            if other.value == cell.value {
+                count += 1
+            }
+        }
+        if count > 1 {
+            return cell.value
+        }
+    }
+    return -1
+}
+
+fn main() {
+    let row = Row(cells: [])
+    print(repeated(&row))
+    for value in &[-2, -2, 3, 5, 0, 3] {
+        Array#push(&mut row.cells, Cell(value: value))
+    }
+    print(repeated(&row))
+    row.cells[4].value = 5
+    print(repeated(&row))
+}

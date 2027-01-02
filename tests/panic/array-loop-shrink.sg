@@ -1,0 +1,16 @@
+// A range keeps its end, but an explicit index needs the current length.
+fn visit(xs: &mut Array<Int>) -> Int {
+    let total = 0
+    for i in 0..Array#len(xs) {
+        total += xs[i]
+        if i == 0 {
+            Array#remove(&mut xs, 1)
+        }
+    }
+    return total
+}
+
+fn main() {
+    let xs = [4, 8]
+    print(visit(&mut xs))
+}
