@@ -6,7 +6,7 @@ run `sugu guide` or read the [guide for agents](for-agents.md).
 ## Commands
 
 ```text
-sugu check [--json] PATH        check a program; print nothing on success
+sugu check [--json] PATH        check a program and flag repeated functions
                                 (--no-cache checks every module again)
 sugu run PATH [ARGUMENT]...     check, then run the program
 sugu PATH [ARGUMENT]...         the same, when PATH ends in .sg or has a slash
@@ -186,6 +186,17 @@ Executables from `sugu build` have no Sugu heap budget. The [file size
 limit](#reading-a-file) applies in all cases.
 
 ### Diagnostics
+
+On a successful check, `sugu check` warns on stderr when a whole function
+repeats an earlier one. It gives both locations, in file path and then
+line order. The exit status stays 0. Only the text form of `check` gives
+these warnings.
+
+Both functions must have at least 20 tokens from `fn` through the closing
+brace. The checker compares types, operations, constants and the functions
+called. It ignores layout and local names. Two exported functions must also
+have the same parameter names. Tests and compiler-generated functions are
+left out.
 
 Compile errors go to stderr, one per line:
 
