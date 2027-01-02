@@ -957,7 +957,7 @@ fn publish(root: &Path, loaded: &mut Loaded, cached: &[Hit]) -> Option<()> {
     }
     // Function signatures may cycle. Only the graph of fields has to be acyclic.
     let files = loaded.files.iter().chain(&external);
-    let mut definitions = crate::structs::resolve(files.clone(), &loaded.interfaces, true, &[]);
+    let definitions = crate::structs::resolve(files.clone(), &loaded.interfaces, true, &[]);
     let mut declarations: lower::Interfaces = needed
         .into_iter()
         .map(|name| {
@@ -965,7 +965,7 @@ fn publish(root: &Path, loaded: &mut Loaded, cached: &[Hit]) -> Option<()> {
             (name.into(), host)
         })
         .gather();
-    for (name, file) in files.clone() {
+    for (name, file) in files {
         let local = definitions[name].as_ref().ok();
         if declarations.contains_key(name) {
             declarations.insert(
@@ -974,20 +974,20 @@ fn publish(root: &Path, loaded: &mut Loaded, cached: &[Hit]) -> Option<()> {
             );
         }
     }
-    for (name, file) in files {
-        let local = definitions.remove(name).unwrap();
+    for (name, local) in definitions {
+        let file = loaded.files.get(&name).unwrap_or_else(|| &external[&name]);
         let interface =
-            local.and_then(|local| Interface::signatures(name, file, &declarations, local));
+            local.and_then(|local| Interface::signatures(&name, file, &declarations, local));
         match interface {
             Ok(interface) => {
-                loaded.interfaces.insert(name.clone(), Some(interface));
+                loaded.interfaces.insert(name, Some(interface));
             }
             // A stale interface is a cache miss. Check its source for real errors.
-            Err(_) if external.contains_key(name) => return None,
+            Err(_) if external.contains_key(&name) => return None,
             Err(errors) if errors.is_empty() => {}
             Err(errors) => loaded
                 .problems
-                .push(Problem::Source(source_path(root, name), errors)),
+                .push(Problem::Source(source_path(root, &name), errors)),
         }
     }
     Some(())
