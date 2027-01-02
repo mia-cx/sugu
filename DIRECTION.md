@@ -158,8 +158,8 @@ In the [latest comparison](docs/research/round-five.md) on 33 public tasks, a co
 cost a small model about 1.7 times as much in Sugu as in Rust. Most of the difference is
 spent before the first edit, or on attempts that never get that far. Finding out why comes
 before a blind run or larger models. The syntax stays as it is, because longer code alone
-doesn't explain the gap. [Asking for an early draft](docs/research/early-draft.md) didn't clearly
-help, so the guide doesn't.
+doesn't explain the gap. [Asking for an early draft](docs/research/early-draft.md) and
+[a worked example](docs/research/guide-example.md) didn't clearly help, so the guide has neither.
 Sugu agents more often [write two long replies](docs/research/effort.md#sugu-agents-more-often-write-two-long-replies)
 before the first edit, with a lookup in between. That's the strongest lead so far.
 

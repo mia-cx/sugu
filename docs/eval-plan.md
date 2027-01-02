@@ -3,7 +3,8 @@
 The [fifth round](research/round-five.md) for [#45](https://github.com/mia-cx/sugu/issues/45)
 is done. It compared all four languages on 33 public tasks. By [its rules](#what-to-work-on-next)
 we now look for what Sugu's failed attempts have in common. The blind comparison waits.
-The [early draft experiment](research/early-draft.md) was undecided. The guide stays as it is.
+The [early draft experiment](research/early-draft.md) and the
+[worked example](research/guide-example.md) were undecided. The guide stays as it is.
 So was the [effort comparison](research/effort.md). It did show that Sugu agents more often
 write two long replies before the first edit, with a lookup in between.
 
@@ -294,6 +295,8 @@ in 66.6%. This illustrates the rule. We have only one observed pair on each of t
 first 24 tasks, and future attempts could vary more.
 
 ## Does a worked example save work?
+
+[Results and data](research/guide-example.md) from January 2, 2027. The plan below was fixed before the run.
 
 Across round five and the effort comparison, 54 of 99 medium-effort Sugu
 attempts had at least two replies of 4,000 output tokens or more through
