@@ -16,7 +16,7 @@ never ends, press Ctrl-A and then X.
 
 ## What the machine gives Sugu
 
-[`machine.c`](machine.c) has all of it, in about 110 lines.
+[`machine.c`](machine.c) has all of it, in about 120 lines.
 
 - **A start.** It switches on the registers for decimal numbers, sets the stack and calls `main`.
 - **A serial port** and the few functions of a C library behind `print`.
@@ -26,7 +26,8 @@ never ends, press Ctrl-A and then X.
   deeply still stops with a panic.
 
 The machine has no heap, so arrays, maps and text put together while running don't work.
-`sugu check --no-alloc` names the line. Printing a decimal number needs more of a C library
-than there is here. Calculating with them works.
+`sugu check --no-alloc` names the line. Calculating with decimal numbers works, also square roots. Printing one
+and the remainder `a % b` of two need more of a C library than there is here, so they fail when
+the image is linked.
 
 `sh test.sh` runs the program and those in [`tests`](tests), and compares everything they say.

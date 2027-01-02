@@ -1,0 +1,25 @@
+// Ends by itself, with a status of its own.
+
+fn later(a: String, b: String) -> Bool {
+    return a > b
+}
+
+fn longest(a: String, b: String) -> String {
+    if String#len(a) > String#len(b) {
+        return a
+    }
+    return b
+}
+
+fn diagonal(side: Float) -> Int {
+    return Float#round(Float#sqrt(side * side * 2.0) * 1000.0)
+}
+
+fn main() -> Int {
+    let word = "zebra"
+    let other = "zèbre"
+    print(later(word, other), later(other, word), longest(word, other))
+    print("diagonal", diagonal(1.0), diagonal(2.5))
+    printError("leaving")
+    return 7
+}

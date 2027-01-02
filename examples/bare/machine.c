@@ -99,7 +99,19 @@ void *memcpy(void *to, const void *from, size_t n) {
     return to;
 }
 
+void *memmove(void *to, const void *from, size_t n) {
+    if ((uintptr_t)to < (uintptr_t)from) return memcpy(to, from, n);
+    while (n--) ((volatile char *)to)[n] = ((const char *)from)[n];
+    return to;
+}
+
 void *memset(void *to, int byte, size_t n) {
     for (size_t i = 0; i < n; i++) ((volatile char *)to)[i] = (char)byte;
     return to;
+}
+
+int memcmp(const void *a, const void *b, size_t n) {
+    const unsigned char *x = a, *y = b;
+    for (size_t i = 0; i < n; i++) if (x[i] != y[i]) return x[i] - y[i];
+    return 0;
 }
