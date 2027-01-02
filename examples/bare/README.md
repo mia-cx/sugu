@@ -27,7 +27,7 @@ never ends, press Ctrl-A and then X.
 
 The machine has no heap, so arrays, maps and text put together while running don't work.
 `sugu check --no-alloc` names the line. Calculating with decimal numbers works, also square roots. Printing one
-and the remainder `a % b` of two need more of a C library than there is here, so they fail when
-the image is linked.
+and the remainder `a % b` of two need more of a C library than there is here, so the image may
+fail to build.
 
 `sh test.sh` runs the program and those in [`tests`](tests), and compares everything they say.
