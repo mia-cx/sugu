@@ -137,7 +137,8 @@ impl Entry {
         fuel: u64,
         heap_limit: usize,
         stop: Option<&AtomicBool>,
-    ) -> Result<Vec<i32>, CallError> {
+        transfer: bool,
+    ) -> Result<(Vec<i32>, u64), CallError> {
         let mut rt = Runtime::new(None, heap_limit);
         rt.layouts = Layouts::new().entries;
         rt.fuel = fuel;
@@ -187,11 +188,19 @@ impl Entry {
                 module: module.to_string(),
             });
         }
-        if rt.fuel < runtime::length(&rt, result) as u64 {
-            return Err(CallError::OutOfFuel);
-        }
-        let items = rt.export(result);
+        // A job still has to call its completion with the fuel left after export.
+        let left = rt
+            .fuel
+            .checked_sub(runtime::length(&rt, result) as u64)
+            .ok_or(CallError::OutOfFuel)?;
+        let items = rt
+            .export(result, transfer)
+            .ok_or_else(|| CallError::Panic {
+                message: PANIC_MEMORY,
+                span: f.origin,
+                module: String::new(),
+            })?;
         debug_assert!(rt.all_released(heap_limit));
-        Ok(items)
+        Ok((items, left))
     }
 }
