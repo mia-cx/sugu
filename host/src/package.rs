@@ -401,14 +401,14 @@ impl Plan {
         let main = *name == self.main.module;
         let module =
             lower::module(name, &file, &interfaces, &[], main, false).map_err(|_| wrong())?;
-        let mut program = Program {
+        let program = Program {
             main: None,
-            modules: BTreeMap::from([(name.clone(), module)]),
+            modules: [(name.clone(), module)].into_iter().gather(),
             hosts: Vec::new(),
         };
         validate::partial(&program, &interfaces)
             .map_err(|error| Error::Internal(format!("invalid IR {error}")))?;
-        Ok(program.modules.remove(name).expect("just inserted"))
+        Ok(program.modules.into_values().next().expect("one module"))
     }
 
     /// All of it, for the interpreter.
