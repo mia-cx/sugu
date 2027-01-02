@@ -100,6 +100,41 @@ fn require_no_alloc(root: &Path, program: &Program) -> Result<(), Error> {
 /// Without any, a library still has the exports of main.sg as its entry points.
 pub type Hosts = [(String, PathBuf)];
 
+#[derive(Clone, Copy)]
+pub(crate) enum Target<'a> {
+    Program,
+    Library(&'a Hosts),
+    Interfaces,
+}
+
+impl Target<'_> {
+    /// Without the app, errors about the entry point and services would be misleading.
+    pub(crate) fn missing_app(self, file: &ast::File) -> Option<Diagnostic> {
+        if matches!(self, Self::Interfaces) {
+            return None;
+        }
+        for import in &file.imports {
+            let [root, name] = import.path.as_slice() else {
+                continue;
+            };
+            let message = match (root.as_str(), name.as_str(), self) {
+                ("host", _, Self::Library(hosts)) => {
+                    if hosts.iter().any(|(given, _)| given == name) {
+                        continue;
+                    }
+                    format!("for `host::{name}`, give its interface with `--host {name}=FILE`")
+                }
+                ("host", _, _) | ("std", "jobs", _) => format!(
+                    "only an app offers `{root}::{name}`, so this command can't check a plugin that uses it"
+                ),
+                _ => continue,
+            };
+            return Some(Diagnostic::new(Code::UnknownModule, import.span, message));
+        }
+        None
+    }
+}
+
 /// Checks even files the entry point doesn't use yet. A library must also fit JavaScript.
 pub fn check(
     path: &Path,
@@ -583,7 +618,7 @@ fn enclosing_module(path: &Path) -> Option<(PathBuf, String)> {
 }
 
 fn package_interfaces(root: &Path, scope: Scope) -> Result<lower::Interfaces, Error> {
-    let mut loaded = load(root, scope, &[], None)?;
+    let mut loaded = load(root, scope, Target::Interfaces, None)?;
     other_programs(root, &mut loaded, true)?;
     // The full checker diagnoses missing imports when checking each body.
     // Here only the imports used in public declarations matter.
@@ -708,7 +743,7 @@ enum Scope<'a> {
 fn load(
     root: &Path,
     scope: Scope,
-    hosts: &Hosts,
+    target: Target<'_>,
     checks: Option<&Checks>,
 ) -> Result<Loaded, Error> {
     let all = matches!(scope, Scope::All);
@@ -814,6 +849,12 @@ fn load(
                 }
             };
             loaded.interfaces.insert(name.clone(), None);
+            if let Some(error) = target.missing_app(&file) {
+                loaded
+                    .problems
+                    .push(Problem::Source(input.path, vec![error]));
+                continue;
+            }
             if matches!(scope, Scope::Interface(_)) {
                 pending.extend(public_imports(&file).map(|import| import.path.join("::")));
             } else {
@@ -827,12 +868,14 @@ fn load(
     }
     // A public signature can name a host type. Resolve it before deciding whether
     // JavaScript can pass it.
-    loaded.hosts = js_hosts(hosts, &mut loaded.interfaces)?;
+    if let Target::Library(hosts) = target {
+        loaded.hosts = js_hosts(hosts, &mut loaded.interfaces)?;
+    }
     if publish(root, &mut loaded, &cached).is_none()
         || (!cached.is_empty() && reuse(&mut loaded, cached, scope).is_none())
     {
         // An unreadable cached interface is a miss, never a source error.
-        return load(root, scope, hosts, None);
+        return load(root, scope, target, None);
     }
     // A folder that can't be listed may well hold what is imported from it.
     let imports = loaded.files.values().flat_map(|file| &file.imports);
@@ -1045,7 +1088,8 @@ fn package(
         Purpose::Run => Scope::Run,
         Purpose::Build => Scope::Main,
     };
-    let mut loaded = load(root, scope, library.unwrap_or_default(), checks)?;
+    let target = library.map_or(Target::Program, Target::Library);
+    let mut loaded = load(root, scope, target, checks)?;
     other_programs(root, &mut loaded, false)?;
     let Loaded {
         cached_text,
@@ -1480,7 +1524,7 @@ mod tests {
             package(&root, Purpose::Check, None, Some(&checks)),
             Err(Error::Program(_))
         ));
-        let loaded = load(&root, Scope::All, &[], Some(&checks)).unwrap();
+        let loaded = load(&root, Scope::All, Target::Program, Some(&checks)).unwrap();
         assert_eq!(
             loaded
                 .files

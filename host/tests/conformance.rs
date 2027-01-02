@@ -667,6 +667,9 @@ export fn view(count: Int) {
     };
 
     write("\ntest \"adds\" {\n    expect(main(2), 3)\n}\n");
+    let missing = sugu(&["check", "--lib", root.to_str().unwrap()]);
+    assert_eq!(missing.status, Some(COMPILE_ERROR));
+    assert!(missing.stderr.contains("`--host page=FILE`"), "{missing}");
     assert_eq!(library(&["check"]).to_string(), "status 0\n");
     assert_eq!(
         library(&["test"]).to_string(),
