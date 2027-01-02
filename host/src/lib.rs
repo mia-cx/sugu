@@ -96,6 +96,11 @@ fn lowered(
 ) -> Result<(ir::Program, lower::Interfaces), CompileError> {
     let file =
         parser::parse(lexer::lex(source)).map_err(|error| CompileError::Source(vec![*error]))?;
+    if host_modules.is_none()
+        && let Some(error) = package::Target::Program.missing_app(&file)
+    {
+        return Err(CompileError::Source(vec![error]));
+    }
     if let Some(span) = module_syntax(&file) {
         let error = Diagnostic::new(
             Code::NeedsPackage,
