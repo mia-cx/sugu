@@ -3,10 +3,11 @@ members = ["host", "apps/web/engine"]
 default-members = ["host"]
 resolver = "3"
 
-# The compiler has to stay below 2 MB. Optimized as a whole and without the names of
-# its functions, it is a third smaller. Ending at once after a crash of its own saves the
-# tables for cleaning up. An app that embeds the library chooses that for itself.
+# Level 2 saved 79 KB over 3 on Linux amd64. Optimizing for size slowed the interpreter.
+# Ending at once after a crash saves the tables for cleaning up. An app that embeds
+# the library chooses that for itself.
 [profile.release]
+opt-level = 2
 lto = "fat"
 codegen-units = 1
 strip = true
@@ -15,3 +16,4 @@ panic = "abort"
 # The interpreter as a visitor to sugu.sh downloads it.
 [profile.web]
 inherits = "release"
+opt-level = 3
