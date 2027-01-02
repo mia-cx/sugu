@@ -481,11 +481,13 @@ impl Services {
     pub const FILE_READ: Self = Self(2);
     pub const FILE_WRITE: Self = Self(4);
     pub const PROGRAMS: Self = Self(8);
-    const NAMES: [(&str, Self); 4] = [
+    pub const JOBS: Self = Self(16);
+    const NAMES: [(&str, Self); 5] = [
         ("Input", Self::INPUT),
         ("FileRead", Self::FILE_READ),
         ("FileWrite", Self::FILE_WRITE),
         ("Programs", Self::PROGRAMS),
+        ("Jobs", Self::JOBS),
     ];
 
     pub fn named(name: &str) -> Option<Self> {

@@ -18,6 +18,7 @@ use crate::ir::{
 };
 
 mod decode;
+pub(crate) mod jobs;
 
 const ENUM_WITH_VALUES: &str =
     "only a copyable enum whose cases carry no values shows its name. Use `match` instead";
@@ -37,6 +38,7 @@ struct Scope<'a> {
     types: Types<'a>,
     functions: BTreeMap<Rc<str>, Option<Signature>>,
     hosts: Vec<(&'a str, Signature)>,
+    jobs: bool,
 }
 
 /// Functions every program has. No other function or type may take their names.
@@ -197,6 +199,10 @@ pub fn module(
         .gather();
     let scope = Scope {
         path,
+        jobs: types
+            .imports
+            .values()
+            .any(|(path, _)| path.as_ref() == jobs::MODULE),
         types,
         functions: sigs,
         hosts,
@@ -257,6 +263,9 @@ pub fn module(
     }
     if complete {
         // A broken body hides what it uses, so the others would get false errors.
+        if scope.jobs {
+            jobs::check(&uses)?;
+        }
         errors.extend(settle_needs(file, tests, &uses, &mut functions));
     }
     if !complete || !errors.is_empty() {
@@ -357,6 +366,7 @@ struct Use {
     name: String,
     /// A function of this module, whose needs may not be known yet.
     local: Option<Rc<str>>,
+    callback: Option<jobs::Callback>,
     services: Services,
     /// What `provide` blocks around it give.
     provided: Services,
@@ -510,7 +520,7 @@ pub(crate) fn signature(
 fn service_named((name, span): &(String, Span)) -> LResult<Services> {
     Services::named(name).ok_or_else(|| {
         let message =
-            format!("no service is called `{name}`. There are `Input`, `FileRead`, `FileWrite` and `Programs`");
+            format!("no service is called `{name}`. There are `Input`, `FileRead`, `FileWrite`, `Programs` and `Jobs`");
         error(Code::UnknownService, *span, message)
     })
 }
@@ -762,6 +772,7 @@ fn lower_built_in(
         functions: sigs.gather(),
         types,
         hosts: Vec::new(),
+        jobs: false,
     };
     let decl = file
         .functions
@@ -1570,6 +1581,13 @@ impl<'a> FnLower<'a> {
                     "only a test can provide a service. A program gets it from whoever starts it";
                 return Err(error(Code::ProvideOutsideTest, service.1, message));
             }
+            if found == Services::JOBS {
+                return Err(error(
+                    Code::UnsupportedFeature,
+                    service.1,
+                    "only an embedding host can provide Jobs",
+                ));
+            }
             if given.has(found) {
                 let message = format!("`{}` is provided twice", service.0);
                 return Err(error(Code::DuplicateName, service.1, message));
@@ -1651,6 +1669,7 @@ impl<'a> FnLower<'a> {
         out: &mut Vec<Stmt>,
     ) -> LResult<(Rvalue, Ty)> {
         self.uses.push(Use {
+            callback: None,
             name: callee.name.clone(),
             local: None,
             services,
@@ -2348,6 +2367,9 @@ impl<'a> FnLower<'a> {
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<()> {
+        if self.scope.jobs && self.starts_job(callee) {
+            return self.start_job(callee, args, span, out);
+        }
         if self.decode_error(callee).is_some() {
             return Err(error(Code::TypeMismatch, span, crate::diag::JSON_TARGET));
         }
@@ -2376,6 +2398,7 @@ impl<'a> FnLower<'a> {
             return Ok(());
         }
         if is_print(callee) {
+            self.effect(callee);
             let values = self.print_arguments(args, span, out)?;
             out.push(Stmt::Print {
                 values,
@@ -2724,6 +2747,7 @@ impl<'a> FnLower<'a> {
             };
             if !export.signature.needs.is_empty() {
                 self.uses.push(Use {
+                    callback: None,
                     name: format!("{alias}#{name}"),
                     local: None,
                     services: export.signature.needs,
@@ -2732,6 +2756,7 @@ impl<'a> FnLower<'a> {
                 });
             }
             if path.starts_with(crate::library::HOST) {
+                self.effect(callee);
                 let name = host_function(path, name);
                 let known = |(host, _): &(&str, _)| *host == name;
                 let id = self.scope.hosts.iter().position(known);
@@ -2757,6 +2782,7 @@ impl<'a> FnLower<'a> {
             (self.scope.path, name, sig)
         } else if let Some((name, sig)) = self.scope.functions.get_key_value(name) {
             self.uses.push(Use {
+                callback: None,
                 name: name.to_string(),
                 local: Some(name.clone()),
                 services: Services::default(),
@@ -2765,6 +2791,7 @@ impl<'a> FnLower<'a> {
             });
             (self.scope.path, name.clone(), sig.as_ref().ok_or(None)?)
         } else {
+            self.effect(callee);
             return self
                 .scope
                 .hosts

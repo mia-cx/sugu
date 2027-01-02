@@ -482,6 +482,7 @@ fn {entry}(source: String) -> Result<{name}, Error> {{
         types,
         functions: sigs,
         hosts: vec![],
+        jobs: false,
     };
     for decl in &file.functions {
         let sig = hidden.functions[decl.name.as_str()].as_ref().unwrap();
