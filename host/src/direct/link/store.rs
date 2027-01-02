@@ -25,9 +25,10 @@ pub(super) fn reachable(plan: &Plan, cache: Option<&Cache>, stack: &mut Stack) -
             Entry::Occupied(entry) => entry.into_mut(),
             Entry::Vacant(entry) => entry.insert(module(plan, name, cache, key)?),
         };
-        // The walk visits each function once.
+        // The walk visits each function once, so it can leave an empty summary behind.
         functions
-            .remove(&symbol.name)
+            .get_mut(&symbol.name)
+            .map(std::mem::take)
             .ok_or("missing function summary")
     })
 }

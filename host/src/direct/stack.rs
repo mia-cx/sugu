@@ -37,6 +37,7 @@ pub(super) fn loans(args: &[Argument]) -> Box<[Loan]> {
 }
 
 /// All the linker needs from a function before it knows which code to load.
+#[derive(Default)]
 pub(super) struct Summary {
     pub size: usize,
     pub depth: usize,
