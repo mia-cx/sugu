@@ -6,7 +6,7 @@ spent 3% more. Either difference could be chance. By the
 stays out of the guide and we won't try variants on these tasks.
 
 Sugu agents often [write two long replies](effort.md#sugu-agents-more-often-write-two-long-replies)
-through their first edit. In a few sessions we saw them work out how to read mixed JSON,
+up to and including their first edit. In a few sessions we saw them work out how to read mixed JSON,
 change nested arrays and pass borrowed state between functions. We put all three in
 [one program of 42 lines](../../eval/guide-example.md) and added it to the guide in the prompt.
 
@@ -65,9 +65,9 @@ limit either way. Two attempts per guide can't tell whether the example helped t
 
 ## Did agents write fewer long replies?
 
-We saw no drop. These counts go through the first reply that changes a source file, including that
-reply. If none does, they cover the whole attempt. A long reply has at least 4,000 output
-tokens.
+We saw no drop, which is what the example was written for. These counts go through the
+first reply that changes a source file, including that reply. If none does, they cover the
+whole attempt. A long reply has at least 4,000 output tokens.
 
 | Per guide, 66 attempts | Shipped guide | With the example |
 | --- | ---: | ---: |
@@ -75,8 +75,6 @@ tokens.
 | Attempts with two or more long replies | 37 | 39 |
 | Tokens in the second and later long replies, per attempt | 10,523 | 10,759 |
 | Attempts with no edit | 8 | 4 |
-
-So we saw no drop in repeated long replies, which the example was written for.
 
 The example reads JSON, as do 30 tasks. The other three read plain text.
 
