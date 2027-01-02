@@ -688,15 +688,17 @@ fn array_helpers(c: &mut String, name: &str, ty: &Ty, heap: bool, counted: bool)
     let item = c_type(ty);
     let bounds = crate::ir::PANIC_INDEX;
     let memory = crate::ir::PANIC_MEMORY;
+    // Pass the header to at_ by pointer. Clang can then see that the length here
+    // and the loop bound are the same, even for an array borrowed by a function.
     let _ = writeln!(
         c,
         r#"typedef struct {name} {{ {item} *data; int32_t len, cap; }} {name};
-static inline {item} *at_{name}({name} a, int32_t i, int line, int col) {{
-    if ((uint32_t)i >= (uint32_t)a.len) sugu_panic("{bounds}", line, col);
-    return a.data + i;
+static inline {item} *at_{name}(const {name} *a, int32_t i, int line, int col) {{
+    if ((uint32_t)i >= (uint32_t)a->len) sugu_panic("{bounds}", line, col);
+    return a->data + i;
 }}
 static inline {item} remove_{name}({name} *a, int32_t i, int line, int col) {{
-    {item} *p = at_{name}(*a, i, line, col);
+    {item} *p = at_{name}(a, i, line, col);
     {item} old = *p;
     a->len--;
     if (i < a->len) __builtin_memmove(p, p + 1, (size_t)(a->len - i) * sizeof *p);
@@ -1621,7 +1623,7 @@ impl Emitter<'_> {
                 (Step::Index(index, span), Ty::Array(item)) => {
                     let at = span.at(self.function.origin);
                     text = format!(
-                        "(*at_{}({text}, {}, {}, {}))",
+                        "(*at_{}(&{text}, {}, {}, {}))",
                         c_type(ty),
                         self.operand(index),
                         at.line,
