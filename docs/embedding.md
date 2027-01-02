@@ -108,6 +108,7 @@ counter.view(count); // prints 1
 | `runtime.compile_entry(source, name)` | The same, and makes [machine code](#machine-code) for calls of that function where it can. `script.generated()` says whether it did. For scripts that you trust. |
 | `runtime.call(&script, name, &args)` | Calls a script function and returns `Option<Value>` or `CallError`. |
 | `runtime.call_as::<R>(&script, name, args)` | The same with Rust types, including `Vec<i32>` for `Array<Int>`. Pass up to four arguments as a tuple. `R` gives the result type. `()` stands for no result. |
+| `runtime.submit(&script, name, args)` | Calls a function that can queue one [background job](#a-background-job). |
 | `runtime.module(path, interface)` | Starts a [module of the host](#host-modules). `bind` adds a function, and `register` checks everything and adds the module. |
 | `runtime.set_fuel(n)` | Sets the fuel each later call starts with. |
 | `runtime.set_stop(Some(flag))` | Lets the host [cancel a running call](#cancelling-a-call). Pass `None` to remove the flag. |
@@ -150,7 +151,7 @@ assert_eq!(row, [3, 2, 1]);
 Each direction costs one unit of fuel per item. The interpreter checks the heap
 budget before it allocates its own slots for the incoming list. The Rust vectors
 belong to the host and use its memory. This works only for whole arguments and
-results of `call_as`. Host callbacks and values inside an `Option` or `Result`
+results of `call_as`, inputs to `submit` and results of `finish`. Host callbacks and values inside an `Option` or `Result`
 still use the types described below.
 
 ### Cancelling a call
@@ -180,6 +181,96 @@ must finish before execution can stop. The script cannot
 catch cancellation. Its values are released, but earlier changes to the outside
 world remain. The runtime never clears the flag. A result already returned
 stands, and the host decides whether to publish it.
+
+### A background job
+
+A plugin can ask its Rust host to run a calculation on another thread. This
+keeps the host free to handle a button or a newer edit. For a short calculation
+in [machine code](#machine-code), calling it directly can be much faster.
+
+```sugu
+import std::jobs
+
+fn preview(row: Array<Int>) needs {Jobs} {
+    jobs#start(run: halve, with: move row, then: ready)
+}
+
+fn halve(row: Array<Int>) -> Array<Int> {
+    for n in &mut row { n /= 2 }
+    return move row
+}
+
+fn ready(row: Array<Int>) -> Array<Int> {
+    return move row
+}
+```
+
+Only `Runtime::submit` offers `Jobs`. It takes the same arguments as `call_as`
+and calls a function that returns nothing. If the function skips `jobs#start`,
+the host gets `None`. A second start fails the submission. A failed submission
+discards any queued input. Nothing runs in the background until the host
+calls `start`.
+
+```rust
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use sugu::{CallError, Runtime};
+
+fn preview(runtime: &mut Runtime, script: &sugu::Script) -> Result<(), CallError> {
+    let stop = Arc::new(AtomicBool::new(false));
+    runtime.set_stop(Some(stop.clone()));
+    let queued = runtime.submit(script, "preview", (vec![8, 6],));
+    runtime.set_stop(None); // The job keeps its own copy.
+    let Some(job) = queued? else {
+        return Ok(());
+    };
+    let running = job.start()?;
+    // A window can keep this handle and check is_finished() between events.
+    // On a newer edit, call running.stop() or set the same flag directly.
+    let done = match running.join() {
+        Ok(done) => done,
+        Err(CallError::Cancelled) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    let draft: Vec<i32> = done.finish(runtime)?;
+    // Claim this edit once. A stop that came first keeps the old picture.
+    if stop.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
+        assert_eq!(draft, [4, 3]); // Put the draft in place here.
+    }
+    Ok(())
+}
+```
+
+- **Worker.** Name two functions in the script. Each takes one value. The
+  input and the result of `run` can each be an `Int` or an `Array<Int>`.
+  The worker can compute, including through helpers. It can't print, call
+  Rust, use services or start another job. The compiler checks this before
+  submission.
+- **Owner.** `join` waits for `run`. Drop a stale result or call `finish` once
+  to run `then` on the original runtime. It can return a draft or ask Rust to
+  change one. Its services count towards the submitter's `needs`. It can't
+  start another job. Only the host knows whether the document is still
+  current. Check that and publish in one step.
+- **Cancellation.** Dropping a running job stops and joins it. The handles
+  borrow the script, so join or drop them before replacing it. The whole job
+  uses the flag in effect at submission, even if the runtime has since
+  switched flags. Without one it makes its own. Give each new submission a
+  fresh flag. A stop can also give `Cancelled` at submission, start or finish.
+- **Limits.** Submission, worker and completion spend one fuel budget.
+  Each transfer costs one unit per element going out and one coming in.
+  The same heap limit applies throughout. A queued array still counts, and
+  the interpreter needs room for both versions while it packs an array for
+  transfer. The host pays for the thread and for compiling the script again
+  there with the same declarations, without the host callbacks.
+
+**When a job costs more.** On Linux amd64, halving a million integers took
+165 ms as a job, 156 ms with `call_as` on the original thread and 6.2 ms
+with generated `call_as`. Shrinking a 1,000 × 1,000 grayscale image by
+averaging each block of four pixels took 117, 112 and 4.0 ms respectively.
+These are medians of 20 warm runs in a release build. Both jobs used the
+interpreter. In a separate run, compiling again took under 0.1 ms. The two
+transfers together, including releasing the old arrays, took about 9 ms for
+halving and 5.5 ms for shrinking.
 
 ### Machine code
 
@@ -271,11 +362,11 @@ when there is one certain edit. `CompileError::Internal` reports a compiler bug.
 | `UnknownFunction` | The script has no function by that name. | No |
 | `Arguments` | Wrong count or type, nonfinite number, oversized string or integer array. | No |
 | `ForeignScript` | Another runtime compiled the script. | No |
-| `MissingService` | The host hasn't supplied a [required service](alpha.md#what-a-function-needs) for input, reading, writing or starting programs. | No |
+| `MissingService` | The host hasn't supplied a [required service](alpha.md#what-a-function-needs) for input, reading, writing, starting programs or [jobs](#a-background-job). | No |
 | `Panic { message, span, module }` | A [Sugu panic](alpha.md#runtime-behavior). `module` is empty for the script itself. | Yes |
 | `OutOfFuel` | The call used up its fuel. | Yes |
 | `Cancelled` | The host asked the call to stop. | Only if the flag was still clear at the start |
-| `Host { function, message, span }` | A host function returned `Err`. | Yes |
+| `Host { function, message, span }` | A host function returned `Err`, a second job was requested or a thread could not start. | Yes |
 
 A failed call leaves earlier effects in place, including output, input
 already read and changes made by callbacks. The next call starts with fresh
