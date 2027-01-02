@@ -28,8 +28,8 @@ programs passed. There Sugu cost **$1.509 and Rust $0.878, or 1.72 times as much
 | The reply with the first edit | −3% | 7% |
 | After it | 19% | 22% |
 
-Rust programs needed fewer rounds. In 69 of the 78 pairs the first edit in Rust was already
-right, because nothing changed afterwards. In Sugu that was 30.
+Rust programs needed fewer rounds. In at least 69 of the 78 pairs the first edit in Rust was
+already right, because nothing changed afterwards. In Sugu that was at least 30.
 
 ## What explains little of it
 
