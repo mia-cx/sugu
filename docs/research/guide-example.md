@@ -28,7 +28,8 @@ much an example helps elsewhere.
 
 We divided spend with the example by spend without it in each pair. The geometric mean was
 **1.033**, with a 95% interval of **0.989 to 1.079**. The rule required a mean of at most
-0.95 and the whole interval below 1. Completion changed by +7.6 percentage points, with a
+0.95 and the whole interval below 1. The interval leaves out the 5% saving we were looking
+for. Completion changed by +7.6 percentage points, with a
 90% interval of −0.8 to +15.9 points. Both intervals group the two passes by task.
 
 The longer prompt explains most of the extra spend. Of the 4.5 cents, 3.6 went to writing
@@ -50,6 +51,10 @@ the example, and one only without it.
 **Most failures ran out of tokens.** That ended all 11 failed attempts with the shipped
 guide and five of six with the example. Eight and four of them never edited the source.
 The other failure submitted a program that stopped on an integer overflow.
+
+**In four of the six pairs that only the example won, the other agent never edited.** That
+was chord-wrap twice, tag-field and scarf-window. It hints that an example may help an agent
+get a program down before the tokens run out, but it comes from three tasks.
 
 Chord-wrap and hall-floor account for four of the six. All eight attempts at them used the
 full 60,000 output tokens, including the four that passed, so those runs were close to the
