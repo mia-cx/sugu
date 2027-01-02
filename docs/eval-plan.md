@@ -7,6 +7,8 @@ The [early draft experiment](research/early-draft.md) and the
 [worked example](research/guide-example.md) were undecided. The guide stays as it is.
 So was the [effort comparison](research/effort.md). It did show that Sugu agents more often
 write two long replies before the first edit, with a lookup in between.
+[Going back through the saved runs](research/cost-gap.md), we found most of the gap in
+attempts that work, and no change to the guide or reference that could close it.
 
 Mia decided on 2026-12-31 that Haiku and other small models run without asking her. Larger
 ones, such as Terra, Sonnet, Opus and Sol, may follow once we trust both the method and the
