@@ -59,6 +59,8 @@ cargo run -- build examples/factorial.sg -o factorial
 ./factorial
 ```
 
+A program can also run [without an operating system](examples/bare).
+
 For the compiler's own tests, run `cargo test --workspace`.
 
 ## Embed Sugu

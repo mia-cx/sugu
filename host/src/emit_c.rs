@@ -32,13 +32,16 @@ struct sugu_no_precompiled_headers;
 #include <stdint.h>
 ";
 
-/// For the main module and those that print or manage heap storage.
+/// For the main module and those that print or manage heap storage. A target without an
+/// operating system says how large its stack is instead, and supplies `sugu_stop`.
 const HOST_HEADERS: &str = "\
 #include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
+#ifndef SUGU_STACK_SIZE
 #include <sys/resource.h>
 #include <unistd.h>
+#endif
 ";
 
 /// Generates a complete C translation unit per module, in path order. A unit
@@ -757,6 +760,9 @@ fn start() -> String {
     const LAST: usize = 2 * MAX_FRAME + (32 << 10);
     format!(
         r#"
+uintptr_t sugu_stack_end;
+
+#ifndef SUGU_STACK_SIZE
 #include <signal.h>
 
 _Noreturn void sugu_stop(const char *message, const char *path, int line, int col) {{
@@ -765,10 +771,9 @@ _Noreturn void sugu_stop(const char *message, const char *path, int line, int co
     exit(101);
 }}
 
-uintptr_t sugu_stack_end;
-
 /* Without it, the C library starts its heap to get one. */
 static char sugu_output[4096], sugu_errors[512];
+#endif
 
 static int sugu_finish(int status) {{
     if (fflush(stdout) || ferror(stdout)) sugu_unwritten();
@@ -777,11 +782,14 @@ static int sugu_finish(int status) {{
 
 /* Returns the number of calls to count from. */
 static uint32_t sugu_start(void) {{
+    uintptr_t here = (uintptr_t)__builtin_frame_address(0);
+#ifdef SUGU_STACK_SIZE
+    uintptr_t size = SUGU_STACK_SIZE;
+#else
     /* A program whose output nobody reads any more ends at its next write. */
     signal(SIGPIPE, SIG_DFL);
     setvbuf(stdout, sugu_output, isatty(STDOUT_FILENO) ? _IOLBF : _IOFBF, sizeof sugu_output);
     setvbuf(stderr, sugu_errors, _IOLBF, sizeof sugu_errors);
-    uintptr_t here = (uintptr_t)__builtin_frame_address(0);
     uintptr_t size = (uintptr_t)8 << 20;
     struct rlimit limit;
     if (getrlimit(RLIMIT_STACK, &limit) == 0) {{
@@ -790,6 +798,7 @@ static uint32_t sugu_start(void) {{
     }}
     /* Arguments and environment may have taken a quarter. */
     size = size / 4 * 3;
+#endif
     uintptr_t last = size > {LAST}u ? {LAST}u : 0;
     uintptr_t calls = (size - last) / 2 / {SMALL_CALL};
     if (calls > {MAX_CALL_DEPTH}u) calls = {MAX_CALL_DEPTH}u;

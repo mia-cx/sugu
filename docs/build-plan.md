@@ -165,7 +165,7 @@ firmware.
 - **Stage 2** proves that functions with numbers and borrows link without the C library and
   without a heap.
 - **Stage 3** boots a tiny image in QEMU whose Sugu code prints a line on the serial port,
-  and panics once through the target's own handler.
+  and panics once through the target's own handler. [It does](../examples/bare).
 
 ## Stage 4, the smallest useful web version
 

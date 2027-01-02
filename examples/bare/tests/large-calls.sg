@@ -1,0 +1,38 @@
+// Calls itself a million times, for which the stack is too small. Every call holds a large value.
+
+struct Row {
+    a: Int
+    b: Int
+    c: Int
+    d: Int
+}
+
+struct Block {
+    a: Row
+    b: Row
+    c: Row
+    d: Row
+}
+
+struct Large {
+    a: Block
+    b: Block
+    c: Block
+    d: Block
+}
+
+fn deep(n: Int, large: Large) -> Int {
+    if n == 0 {
+        return 0
+    }
+    large.a.b.c = n
+    let more = deep(n - 1, large)
+    return more + large.a.b.c
+}
+
+fn main() {
+    let row = Row(a: 1, b: 2, c: 3, d: 4)
+    let block = Block(a: row, b: row, c: row, d: row)
+    print("going down")
+    print(deep(1000000, Large(a: block, b: block, c: block, d: block)))
+}

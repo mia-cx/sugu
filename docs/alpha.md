@@ -49,6 +49,11 @@ one. Creating text also requires an allocator, including interpolation,
 `String#fromCodePoint`, reading input and even `json#decode` of an integer,
 which may need an error message. The check covers Sugu operations only.
 
+[`examples/bare`](../examples/bare) runs such a program on a machine without an operating
+system. Its C is compiled with `SUGU_STACK_SIZE`, the bytes of stack below `main`. It then
+includes nothing from an operating system for the stack, and the machine supplies
+`sugu_stop`, which gets the message and place of every panic.
+
 For a package, `check` reads each file and reuses a successful check when
 the source text is unchanged, its imports still exist and the declarations
 it used still match. An edit to a private function only rechecks its file.

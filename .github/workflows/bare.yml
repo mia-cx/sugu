@@ -1,0 +1,35 @@
+name: Bare machine
+
+# Sugu programs on an emulated board without an operating system.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/bare.yml
+      - examples/bare/**
+      - host/build.rs
+      - host/Cargo.toml
+      - host/src/**
+      - host/std/**
+      - rust-toolchain.toml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bare-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bare:
+    name: Bare machine
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@807c3e19403fc1e274490ad35856ac39b69c19a1 # 1.97.0
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends clang lld qemu-system-arm
+      - run: cargo build --quiet -p sugu
+      - run: target/debug/sugu fmt --check examples/bare
+      - run: sh examples/bare/test.sh
+        env:
+          SUGU: ${{ github.workspace }}/target/debug/sugu

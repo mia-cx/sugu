@@ -1,0 +1,13 @@
+// Small calls are counted. The machine's stack has room for fewer than a desktop's.
+
+fn sum(n: Int) -> Int {
+    if n == 0 {
+        return 0
+    }
+    return n + sum(n - 1)
+}
+
+fn main() {
+    print("1 to 1600 add up to", sum(1600))
+    print(sum(9000))
+}
