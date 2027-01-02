@@ -126,7 +126,8 @@ fn lowered(
     }
     let module = lower::module(&path, &file, &interfaces, &hosts, require_main, tests)
         .map_err(CompileError::Source)?;
-    let mut modules = std::collections::BTreeMap::from([(path.clone(), module)]);
+    let mut modules = std::collections::BTreeMap::new();
+    modules.insert(path.clone(), module);
     for (name, file) in files {
         let module = lower::module(&name, &file, &interfaces, &[], false, false);
         let module = module.unwrap_or_else(|_| panic!("`{name}` is tested"));
