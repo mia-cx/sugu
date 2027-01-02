@@ -52,7 +52,7 @@ fn an_app_import_explains_why_the_cli_cannot_check_a_plugin() {
             assert_eq!(
                 String::from_utf8(result.stderr).unwrap(),
                 format!(
-                    "{}:1:8: error: Only an app offers `{module}`, so this command can't check a plugin that uses it.\n",
+                    "{}:1:8: error: only an app offers `{module}`, so this command can't check a plugin that uses it\n",
                     file.display()
                 )
             );
@@ -73,7 +73,7 @@ fn an_app_import_explains_why_the_cli_cannot_check_a_plugin() {
     );
     assert!(errors.contains("no module named `missing`"), "{errors}");
     assert!(
-        errors.contains("Only an app offers `host::image`"),
+        errors.contains("only an app offers `host::image`"),
         "{errors}"
     );
 }

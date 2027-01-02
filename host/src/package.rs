@@ -125,7 +125,7 @@ impl Target<'_> {
                     format!("for `host::{name}`, give its interface with `--host {name}=FILE`")
                 }
                 ("host", _, _) | ("std", "jobs", _) => format!(
-                    "Only an app offers `{root}::{name}`, so this command can't check a plugin that uses it."
+                    "only an app offers `{root}::{name}`, so this command can't check a plugin that uses it"
                 ),
                 _ => continue,
             };
