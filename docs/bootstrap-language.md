@@ -32,7 +32,7 @@ fn main() {
 }
 ```
 
-Every borrow is visible at the call, `match` must cover every variant, and `+` traps on overflow.
+This example spells out every borrow. `match` must cover every variant, and `+` traps on overflow.
 
 ## What first, what later
 
@@ -70,7 +70,7 @@ An item leaves the right column only with three things: a written rule, proof ca
 - `&T` and `&mut T` appear only as parameter types. `&place` and `&mut place` appear only as call arguments, as the target of `for`, and after `match`.
 - `match` bindings borrow parts of the matched place. They are read-only unless the code says `match &mut place`.
 - No variable, field, or container can hold a borrow, and no function returns one. So no borrow outlives its call or block, and no lifetime syntax exists. The [mutable value semantics paper](https://www.jot.fm/issues/issue_2022_02/article2.pdf) listed by the Hylo project calls this the strictest form, where references "are only created implicitly, at function boundaries, and cannot be stored in variables or object fields."
-- A borrow binding names the borrowed place. Reading it as a value copies it, and assigning through a `&mut` binding writes the place. A borrowed parameter can pass straight to a reader or a read loop. Every caller-visible mutation still shows `&mut` at the call.
+- A borrow binding names the borrowed place. Reading it as a value copies it, and assigning through a `&mut` binding writes the place. A name borrowed by a parameter, loop or match can pass straight to a reader or a read loop. Every caller-visible mutation still shows `&mut` at the call.
 - The caller grants access; the callee requires it through the parameter type. A callee cannot upgrade `&T` to `&mut T`. Forwarding a mutable borrow requires existing mutable access, or an owned local value. See [permission and reborrowing](parameter-passing.md#permission-and-reborrowing).
 
 **Recommended: exclusivity.** Two accesses to one place may overlap only when both read. This is Swift's [Law of Exclusivity](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0176-enforce-exclusive-access-to-memory.md), checked statically here:

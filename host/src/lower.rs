@@ -1014,8 +1014,8 @@ struct Named {
     ty: Ty,
     /// Whether it may be changed.
     writes: bool,
-    /// The loops that lend it, by their position among the reservations. Empty for
-    /// a variable. What such a name changes is no conflict with these loops.
+    /// The loops and matches that lend it, by their position among the reservations.
+    /// Empty for a variable or parameter.
     lent: Vec<usize>,
 }
 
@@ -2049,7 +2049,7 @@ impl<'a> FnLower<'a> {
         if collection.mode == Mode::Value
             && let ExprKind::Var(name, _) = &collection.value.kind
             && matches!(ty, Ty::Array(_) | Ty::Map(_))
-            && !self.borrowed_parameter(name)
+            && !self.borrowed_name(name)
         {
             let message = format!("write `&{name}` to read this collection in a loop");
             return Err(error(Code::InvalidBorrow, collection.value.span, message));
@@ -2862,13 +2862,12 @@ impl<'a> FnLower<'a> {
         Ok(())
     }
 
-    /// Only the parameter itself, never a field, element or name bound by a loop.
-    fn borrowed_parameter(&self, name: &str) -> bool {
-        self.sig
-            .params
-            .iter()
-            .zip(&self.sig.modes)
-            .any(|((param, _), mode)| name == param && *mode != Mode::Value)
+    /// A loop, match or caller already lent this name to the current scope.
+    fn borrowed_name(&self, name: &str) -> bool {
+        self.lookup(name).is_some_and(|named| {
+            let mode = self.sig.modes.get(named.place.root);
+            !named.lent.is_empty() || matches!(mode, Some(Mode::Mut | Mode::Read))
+        })
     }
 
     fn check_argument(&self, arg: &Arg, expected: Mode, param: &str) -> LResult<()> {
@@ -2876,7 +2875,7 @@ impl<'a> FnLower<'a> {
             && arg.mode == Mode::Value
             && let ExprKind::Var(name, _) = &arg.value.kind
         {
-            if self.borrowed_parameter(name) {
+            if self.borrowed_name(name) {
                 return Ok(());
             }
             let message = format!("pass `{param}` with `&`, as in `&{name}`");
@@ -2994,7 +2993,7 @@ impl<'a> FnLower<'a> {
     }
 
     /// Checks a borrow against those of the same call, which begin at `start`, and
-    /// all before. Also returns the loops that lend the place.
+    /// all before. Also returns the loops and matches that lend the place.
     fn borrow_place(
         &mut self,
         arg: &Arg,

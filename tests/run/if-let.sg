@@ -14,7 +14,7 @@ fn find(n: Int) -> Option<Int> {
 // An owner stays when it is lent, and is gone when it moves.
 fn grow(numbers: Option<Array<Int>>) -> Int {
     if let Some(lent) = &numbers {
-        print("has", Array#len(&lent))
+        print("has", Array#len(lent))
     }
     if let Some(mine) = move numbers {
         Array#push(&mut mine, 1)
