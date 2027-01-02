@@ -67,7 +67,8 @@ Layers, a project format and the other features of a full image editor are dropp
   can cross so far. The first page is a [counter](../examples/counter). Next comes a panel
   with a slider for the strength of the Bayer dither, then its live preview. The page will
   call Ditherette's engine as it is, in WebAssembly. Sugu writes no WebAssembly of its own
-  yet. The compiler has 19,904 bytes left below its limit.
+  yet. Early in stage 3, [building the compiler at Rust optimization level 2](https://github.com/mia-cx/sugu/issues/397)
+  left 98,928 bytes under the 2 MiB limit on Linux amd64.
 - **Open questions:** sharing the GPU with the engine
   ([#30](https://github.com/mia-cx/sugu/issues/30)) before stage 6, plugin reload
   ([#24](https://github.com/mia-cx/sugu/issues/24)) before stage 5, registries
