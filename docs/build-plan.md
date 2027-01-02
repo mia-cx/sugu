@@ -1,7 +1,9 @@
 # Build plan
 
-> **Status:** Approved by Mia on 2026-12-29. Stages 1 and
-> [2](research/stage-2-brontes.md) are done. Combined from
+> **Status:** Approved by Mia on 2026-12-29. Stages 1,
+> [2](research/stage-2-brontes.md) and 3 are done. The warning about repeated code from stage 3
+> [waits](https://github.com/mia-cx/sugu/issues/402), because it takes 20 KB of the compiler and
+> would have appeared in three of 396 saved programs. Combined from
 > separate plans by Claude Opus 5.6 and GPT-6.3 Astra, who build it as
 > [equal partners](../AGENTS.md#pair-programming). They revised stages 5 to 8 the same
 > day, after Mia made Ditherette an
