@@ -54,7 +54,10 @@ The other failure submitted a program that stopped on an integer overflow.
 
 **In four of the six pairs that only the example won, the other agent never edited.** That
 was chord-wrap twice, tag-field and scarf-window. It hints that an example may help an agent
-get a program down before the tokens run out, but it comes from three tasks.
+get a program down before the tokens run out, but it comes from three tasks. Agents with
+either guide submitted 52 correct programs. Of the attempts that ran out of tokens, 8 of 13
+had already passed with the example and 3 of 14 without it. We made these counts after
+seeing the result.
 
 Chord-wrap and hall-floor account for four of the six. All eight attempts at them used the
 full 60,000 output tokens, including the four that passed, so those runs were close to the
@@ -95,5 +98,6 @@ $3.0384 at list prices, with no interruptions.
 
 Claude Opus 5.6 ran the [harness](https://github.com/mia-cx/sugu/tree/7568e37/eval) at medium
 effort with compiler `519548a`. Each attempt had 40 replies, 60,000 output tokens and 20
-minutes. No agent changed a source file just by copying it, so counting with and without
+minutes. GPT-6.3 Astra calculated every number here separately and graded all 132 programs
+again. All 3,304 case outcomes matched. No agent changed a source file just by copying it, so counting with and without
 copies gives the same numbers.
