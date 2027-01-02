@@ -50,8 +50,9 @@ pub mod testing;
 
 pub use diag::{Code, Diagnostic, Fix, Span};
 pub use embed::{
-    Arguments, Binds, CallError, CompileError, Crosses, HostFn, HostKind, HostReturn, HostType,
-    Module, Receives, RegisterError, Returns, Runtime, Script, ScriptType, Stop, Value,
+    Arguments, Binds, CallError, CompileError, Crosses, Done, HostFn, HostKind, HostReturn,
+    HostType, Job, Module, Receives, RegisterError, Returns, Running, Runtime, Script, ScriptType,
+    Stop, Value,
 };
 pub use interp::{Entry, EntryKind, FileError, ListError, Ran, RunError, WriteError, WriteMode};
 #[cfg(unix)]
@@ -65,8 +66,7 @@ pub fn compile(
     hosts: &[ir::HostSig],
     require_main: bool,
 ) -> Result<ir::Program, CompileError> {
-    let modules = Default::default();
-    lowered(source, hosts, &modules, require_main, false).map(|(program, _)| program)
+    lowered(source, hosts, None, require_main, false).map(|(program, _)| program)
 }
 
 /// Like `compile`, for a script that may import `modules` of the app that runs it.
@@ -75,7 +75,7 @@ pub(crate) fn compile_embedded(
     hosts: &[ir::HostSig],
     modules: &lower::Interfaces,
 ) -> Result<ir::Program, CompileError> {
-    lowered(source, hosts, modules, false, false).map(|(program, _)| program)
+    lowered(source, hosts, Some(modules), false, false).map(|(program, _)| program)
 }
 
 /// Like `compile`, with the tests in the source and what `expect` calls. Also
@@ -84,14 +84,13 @@ pub(crate) fn compile_tests(
     source: &str,
     require_main: bool,
 ) -> Result<(ir::Program, lower::Interfaces), CompileError> {
-    let modules = Default::default();
-    lowered(source, &lower::expectations(), &modules, require_main, true)
+    lowered(source, &lower::expectations(), None, require_main, true)
 }
 
 fn lowered(
     source: &str,
     hosts: &[ir::HostSig],
-    host_modules: &lower::Interfaces,
+    host_modules: Option<&lower::Interfaces>,
     require_main: bool,
     tests: bool,
 ) -> Result<(ir::Program, lower::Interfaces), CompileError> {
@@ -108,8 +107,19 @@ fn lowered(
     let path: std::rc::Rc<str> = "".into();
     let files = library::imported(&file);
     let mut interfaces = library::publish(&files);
-    interfaces.extend(host_modules.clone());
-    let module = lower::module(&path, &file, &interfaces, hosts, require_main, tests)
+    let mut hosts = hosts.to_vec();
+    if let Some(modules) = host_modules {
+        interfaces.extend(modules.clone());
+        if file.imports.iter().any(|i| i.path == ["std", "jobs"]) {
+            let path = lower::jobs::MODULE;
+            interfaces.insert(
+                path.into(),
+                Some(interface::Interface::parse(path, "").unwrap()),
+            );
+            hosts.extend(lower::jobs::signatures());
+        }
+    }
+    let module = lower::module(&path, &file, &interfaces, &hosts, require_main, tests)
         .map_err(CompileError::Source)?;
     let mut modules = std::collections::BTreeMap::from([(path.clone(), module)]);
     for (name, file) in files {
@@ -124,7 +134,7 @@ fn lowered(
             name: entry.into(),
         }),
         modules,
-        hosts: hosts.to_vec(),
+        hosts,
     };
     validate::validate(&program)
         .map_err(|error| CompileError::Internal(format!("invalid IR {error}")))?;

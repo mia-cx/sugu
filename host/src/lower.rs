@@ -18,6 +18,7 @@ use crate::ir::{
 };
 
 mod decode;
+pub(crate) mod jobs;
 
 const ENUM_WITH_VALUES: &str =
     "only a copyable enum whose cases carry no values shows its name. Use `match` instead";
@@ -37,6 +38,7 @@ struct Scope<'a> {
     types: Types<'a>,
     functions: BTreeMap<Rc<str>, Option<Signature>>,
     hosts: Vec<(&'a str, Signature)>,
+    jobs: bool,
 }
 
 /// Functions every program has. No other function or type may take their names.
@@ -197,6 +199,7 @@ pub fn module(
         .gather();
     let scope = Scope {
         path,
+        jobs: types.has_jobs(),
         types,
         functions: sigs,
         hosts,
@@ -257,6 +260,9 @@ pub fn module(
     }
     if complete {
         // A broken body hides what it uses, so the others would get false errors.
+        if scope.jobs {
+            jobs::check(&uses)?;
+        }
         errors.extend(settle_needs(file, tests, &uses, &mut functions));
     }
     if !complete || !errors.is_empty() {
@@ -357,6 +363,7 @@ struct Use {
     name: String,
     /// A function of this module, whose needs may not be known yet.
     local: Option<Rc<str>>,
+    callback: Option<jobs::Callback>,
     services: Services,
     /// What `provide` blocks around it give.
     provided: Services,
@@ -492,7 +499,7 @@ pub(crate) fn signature(
     let modes = decl.params.iter().map(|p| p.mode).collect();
     let mut needs = Services::default();
     for service in decl.needs.iter().flatten() {
-        let found = service_named(service)?;
+        let found = service_named(service, types.has_jobs())?;
         if needs.with(found) == needs {
             let message = format!("`{}` is named twice", service.0);
             return Err(error(Code::DuplicateName, service.1, message));
@@ -507,12 +514,21 @@ pub(crate) fn signature(
     })
 }
 
-fn service_named((name, span): &(String, Span)) -> LResult<Services> {
-    Services::named(name).ok_or_else(|| {
-        let message =
-            format!("no service is called `{name}`. There are `Input`, `FileRead`, `FileWrite` and `Programs`");
-        error(Code::UnknownService, *span, message)
-    })
+fn service_named((name, span): &(String, Span), jobs: bool) -> LResult<Services> {
+    Services::named(name)
+        .filter(|s| jobs || *s != Services::JOBS)
+        .ok_or_else(|| {
+            let options = if jobs {
+                "`Input`, `FileRead`, `FileWrite`, `Programs` and `Jobs`"
+            } else {
+                "`Input`, `FileRead`, `FileWrite` and `Programs`"
+            };
+            error(
+                Code::UnknownService,
+                *span,
+                format!("no service is called `{name}`. There are {options}"),
+            )
+        })
 }
 
 pub(crate) struct Types<'a> {
@@ -535,6 +551,12 @@ pub(crate) fn scalar(name: &str) -> Option<Ty> {
 }
 
 impl<'a> Types<'a> {
+    fn has_jobs(&self) -> bool {
+        self.imports
+            .values()
+            .any(|(path, _)| path.as_ref() == jobs::MODULE)
+    }
+
     pub fn new(
         path: Rc<str>,
         file: &'a ast::File,
@@ -762,6 +784,7 @@ fn lower_built_in(
         functions: sigs.gather(),
         types,
         hosts: Vec::new(),
+        jobs: false,
     };
     let decl = file
         .functions
@@ -1564,7 +1587,7 @@ impl<'a> FnLower<'a> {
         // Where the loan of the first of both stands.
         let mut first = None;
         for (at, (service, arg)) in services.iter().enumerate() {
-            let found = service_named(service)?;
+            let found = service_named(service, false)?;
             if !self.test {
                 let message =
                     "only a test can provide a service. A program gets it from whoever starts it";
@@ -1651,6 +1674,7 @@ impl<'a> FnLower<'a> {
         out: &mut Vec<Stmt>,
     ) -> LResult<(Rvalue, Ty)> {
         self.uses.push(Use {
+            callback: None,
             name: callee.name.clone(),
             local: None,
             services,
@@ -2348,6 +2372,9 @@ impl<'a> FnLower<'a> {
         span: Span,
         out: &mut Vec<Stmt>,
     ) -> LResult<()> {
+        if self.scope.jobs && self.starts_job(callee) {
+            return self.start_job(callee, args, span, out);
+        }
         if self.decode_error(callee).is_some() {
             return Err(error(Code::TypeMismatch, span, crate::diag::JSON_TARGET));
         }
@@ -2376,6 +2403,7 @@ impl<'a> FnLower<'a> {
             return Ok(());
         }
         if is_print(callee) {
+            self.effect(callee);
             let values = self.print_arguments(args, span, out)?;
             out.push(Stmt::Print {
                 values,
@@ -2724,6 +2752,7 @@ impl<'a> FnLower<'a> {
             };
             if !export.signature.needs.is_empty() {
                 self.uses.push(Use {
+                    callback: None,
                     name: format!("{alias}#{name}"),
                     local: None,
                     services: export.signature.needs,
@@ -2732,6 +2761,7 @@ impl<'a> FnLower<'a> {
                 });
             }
             if path.starts_with(crate::library::HOST) {
+                self.effect(callee);
                 let name = host_function(path, name);
                 let known = |(host, _): &(&str, _)| *host == name;
                 let id = self.scope.hosts.iter().position(known);
@@ -2757,6 +2787,7 @@ impl<'a> FnLower<'a> {
             (self.scope.path, name, sig)
         } else if let Some((name, sig)) = self.scope.functions.get_key_value(name) {
             self.uses.push(Use {
+                callback: None,
                 name: name.to_string(),
                 local: Some(name.clone()),
                 services: Services::default(),
@@ -2765,6 +2796,7 @@ impl<'a> FnLower<'a> {
             });
             (self.scope.path, name.clone(), sig.as_ref().ok_or(None)?)
         } else {
+            self.effect(callee);
             return self
                 .scope
                 .hosts
@@ -4040,6 +4072,13 @@ impl<'a> FnLower<'a> {
         out: &mut Vec<Stmt>,
     ) -> LResult<(Rvalue, Ty)> {
         let name = &callee.name;
+        if self.scope.jobs && self.starts_job(callee) {
+            return Err(error(
+                Code::NoValue,
+                span,
+                "`jobs#start` returns nothing. Write it on a line of its own",
+            ));
+        }
         if let Some(err) = self.decode_error(callee) {
             return self.decode(callee, args, expected, err, span, out);
         }

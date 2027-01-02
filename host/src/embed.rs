@@ -15,6 +15,9 @@ use crate::interp::{
 use crate::ir::{HostSig, Mode, Services, Ty};
 use crate::lexer::is_identifier;
 
+mod jobs;
+use jobs::Limits;
+pub use jobs::{Done, Job, Running};
 mod module;
 pub use module::{Arguments, Binds, Crosses, HostKind, HostType, Module, Receives, Returns, Stop};
 
@@ -142,6 +145,7 @@ struct Host {
 pub struct Script {
     runtime: u64,
     program: interp::Executable,
+    worker: Option<Arc<jobs::Source>>,
     /// The function that has machine code, if any does.
     generated: Option<crate::direct::Entry>,
 }
@@ -343,6 +347,11 @@ impl Runtime {
         let program = crate::compile_embedded(source, &hosts, &self.modules)?;
         Ok(Script {
             runtime: self.id,
+            worker: program.modules[""]
+                .functions
+                .values()
+                .any(|f| f.needs.has(Services::JOBS))
+                .then(|| Arc::new(jobs::Source::new(self, source))),
             generated: entry.and_then(|name| {
                 crate::direct::Entry::prepare(&program, name, self.stop.is_some())
             }),
@@ -566,8 +575,25 @@ impl Runtime {
         name: &str,
         args: Vec<interp::Incoming>,
     ) -> Result<Option<interp::Value>, CallError> {
-        let program = &script.program;
+        let mut limits = Limits::new(self);
+        self.execute(&script.program, func, name, args, &mut limits, false)
+            .map(|(value, _)| value)
+    }
+
+    fn execute(
+        &mut self,
+        program: &interp::Executable,
+        func: &interp::LinkedFunction,
+        name: &str,
+        args: Vec<interp::Incoming>,
+        limits: &mut Limits,
+        submit: bool,
+    ) -> Result<(Option<interp::Value>, Option<Box<interp::Pending>>), CallError> {
+        limits.check()?;
         let mut missing = func.code.needs;
+        if submit {
+            missing = missing.without(Services::JOBS);
+        }
         if self.input.is_some() {
             missing = missing.without(Services::INPUT);
         }
@@ -607,15 +633,20 @@ impl Runtime {
             writer: self.writer.as_deref_mut().map(|writer| writer as _),
             programs: self.programs.as_deref_mut().map(|programs| programs as _),
             host: &mut host,
-            fuel: Some(self.fuel),
-            stop: self.stop.as_deref(),
-            heap_limit: self.heap_limit,
+            fuel: Some(limits.fuel),
+            stop: limits.stop.as_deref(),
+            heap_limit: limits.heap,
         };
-        let (module, trap) = match interp::call(program, func, args, env) {
-            Ok(value) => return Ok(value),
-            Err(trap) => trap,
-        };
-        Err(match trap {
+        let traced = interp::trace(program, func, args, env, false);
+        limits.fuel = traced.fuel.unwrap();
+        let value = traced
+            .returned
+            .map_err(|(module, trap)| Self::failure(program, &module, trap))?;
+        Ok((value, traced.pending))
+    }
+
+    fn failure(program: &interp::Executable, module: &str, trap: Trap) -> CallError {
+        match trap {
             Trap::Panic { message, span } => CallError::Panic {
                 message,
                 span,
@@ -633,7 +664,7 @@ impl Runtime {
                 span,
             },
             Trap::Output(_) => unreachable!("writing to a Vec cannot fail"),
-        })
+        }
     }
 
     /// Returns the text `print` has written since the last call to this
