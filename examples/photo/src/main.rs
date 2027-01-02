@@ -6,16 +6,20 @@
 //!     cargo run --release -- photo.jpg poster.png --half half.sg --plugin bayer.sg 700
 //!
 //! A poster script directs the engine. A colour plugin gets one row of pixels at a time.
+//! Ctrl-C cancels. The output changes only when everything went well.
 
 use std::error::Error;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use sugu::Runtime;
 
 mod picture;
 mod plugin;
+mod stop;
 use picture::{OpenError, Picture};
 use plugin::{Plugin, Run};
+use stop::{Cancelled, Stop};
 
 fn runtime() -> Result<Runtime, sugu::RegisterError> {
     let mut runtime = Runtime::new();
@@ -33,8 +37,17 @@ fn runtime() -> Result<Runtime, sugu::RegisterError> {
 }
 
 fn main() -> ExitCode {
-    match run() {
+    let stop = Arc::new(Stop::default());
+    let handler = stop.clone();
+    ctrlc::set_handler(move || handler.cancel()).expect("nothing else handles Ctrl-C");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args, &stop) {
         Ok(()) => ExitCode::SUCCESS,
+        // What shells report for a program that Ctrl-C ended.
+        Err(error) if error.is::<Cancelled>() => {
+            eprintln!("{error}");
+            ExitCode::from(130)
+        }
         Err(error) => {
             eprintln!("{error}");
             ExitCode::FAILURE
@@ -42,10 +55,9 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<(), Box<dyn Error>> {
+fn run(args: &[String], stop: &Stop) -> Result<(), Box<dyn Error>> {
     const USAGE: &str = "usage: photo INPUT OUTPUT [SCRIPT | [--half FILE]... --plugin FILE STRENGTH [--interpret]]";
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let [input, output, options @ ..] = args.as_slice() else {
+    let [input, output, options @ ..] = args else {
         return Err(USAGE.into());
     };
     // To compare, or for a plugin from somebody you don't know.
@@ -62,26 +74,30 @@ fn run() -> Result<(), Box<dyn Error>> {
                 && halves.chunks(2).all(|half| half[0] == "--half") =>
         {
             let strength = strength.parse()?;
+            let go_on = || Ok(stop.check()?);
             let source = std::fs::read_to_string(path)?;
             let mut picture = opened(Picture::open(input), input)?;
             for half in halves.chunks(2) {
                 let half = std::fs::read_to_string(&half[1])?;
-                let (width, height, pixels) =
-                    Plugin::new(&half, "shrink", run)?.shrink(&picture.pixels, picture.width)?;
+                let (width, height, pixels) = Plugin::new(&half, "shrink", run)?.shrink(
+                    &picture.pixels,
+                    picture.width,
+                    go_on,
+                )?;
                 picture = Picture::new(width, height, pixels);
             }
             picture.pixels = Plugin::new(&source, "apply", run)?.apply(
                 &picture.pixels,
                 picture.width,
                 strength,
+                go_on,
             )?;
-            picture.match_palette();
+            picture.match_palette(stop)?;
             picture
         }
         _ => return Err(USAGE.into()),
     };
-    picture.save(output)?;
-    Ok(())
+    picture.save(output, stop)
 }
 
 fn poster(input: &str, source: &str) -> Result<Picture, Box<dyn Error>> {
@@ -110,7 +126,7 @@ mod tests {
         let [slow, fast] = [Run::Interpreted, Run::Generated].map(|run| {
             let mut plugin = Plugin::new(source, "apply", run).map_err(|e| e.to_string())?;
             plugin
-                .apply(pixels, width, strength)
+                .apply(pixels, width, strength, || Ok(()))
                 .map_err(|e| e.to_string())
         });
         assert!(slow == fast, "the two ways differ");
@@ -122,7 +138,9 @@ mod tests {
     fn shrink(source: &str, pixels: &[u8], width: u32) -> Result<Shrunk, String> {
         let [slow, fast] = [Run::Interpreted, Run::Generated].map(|run| {
             let mut plugin = Plugin::new(source, "shrink", run).map_err(|e| e.to_string())?;
-            plugin.shrink(pixels, width).map_err(|e| e.to_string())
+            plugin
+                .shrink(pixels, width, || Ok(()))
+                .map_err(|e| e.to_string())
         });
         assert!(slow == fast, "the two ways differ");
         fast
@@ -369,5 +387,128 @@ fn edit(photo: image::Image) -> image::Image {
             assert!(made.err() == Some(wanted), "{name}");
         }
         std::fs::remove_file(large).unwrap();
+    }
+
+    /// A folder with a small photo and both plugins. Gone at the end.
+    struct Folder(std::path::PathBuf);
+
+    impl Folder {
+        fn new(name: &str) -> Self {
+            let folder = std::env::temp_dir().join(format!("{name}-{}", std::process::id()));
+            std::fs::create_dir(&folder).unwrap();
+            let folder = Self(folder);
+            let pixels = noise(10 * 6 * 4);
+            let photo = image::RgbaImage::from_raw(10, 6, pixels).unwrap();
+            photo.save(folder.path("in.png")).unwrap();
+            std::fs::write(folder.path("half.sg"), include_str!("../half.sg")).unwrap();
+            std::fs::write(folder.path("bayer.sg"), include_str!("../bayer.sg")).unwrap();
+            folder
+        }
+
+        fn path(&self, name: &str) -> String {
+            self.0.join(name).to_str().unwrap().to_string()
+        }
+
+        fn names(&self) -> Vec<String> {
+            let entries = std::fs::read_dir(&self.0).unwrap();
+            let mut names: Vec<_> = entries
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        }
+
+        fn run(&self, output: &str, more: &[&str], stop: &Stop) -> Result<(), Box<dyn Error>> {
+            let [input, output, half, bayer] =
+                ["in.png", output, "half.sg", "bayer.sg"].map(|name| self.path(name));
+            let mut args = vec![input, output, "--half".into(), half];
+            args.extend(["--plugin".into(), bayer, "700".into()]);
+            args.extend(more.iter().map(|arg| arg.to_string()));
+            super::run(&args, stop)
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            std::fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_cancelled_job_leaves_no_trace_wherever_it_stops() {
+        let folder = Folder::new("photo-stops");
+        let whole = Stop::default();
+        folder.run("whole.png", &[], &whole).unwrap();
+        let expected = std::fs::read(folder.path("whole.png")).unwrap();
+        let places = whole.asked.into_inner();
+        // Three pairs, three rows, the engine and the end.
+        assert!(places > 3 + 3 + 1, "{places} places");
+
+        std::fs::write(folder.path("earlier.png"), "earlier").unwrap();
+        let names = folder.names();
+        for more in [&[][..], &["--interpret"]] {
+            for place in 0..places {
+                for output in ["earlier.png", "new.png"] {
+                    let mut stop = Stop::default();
+                    stop.cancel_at = Some(place);
+                    let error = folder.run(output, more, &stop).unwrap_err();
+                    assert!(error.is::<Cancelled>(), "{place}: {error}");
+                    assert_eq!(stop.asked.into_inner(), place + 1);
+                    assert_eq!(folder.names(), names, "{place}");
+                }
+                let earlier = std::fs::read(folder.path("earlier.png")).unwrap();
+                assert_eq!(earlier, b"earlier", "{place}");
+            }
+            folder.run("earlier.png", more, &Stop::default()).unwrap();
+            assert!(std::fs::read(folder.path("earlier.png")).unwrap() == expected);
+            std::fs::write(folder.path("earlier.png"), "earlier").unwrap();
+        }
+    }
+
+    #[test]
+    fn a_job_ends_only_once() {
+        let stop = Stop::default();
+        stop.commit().unwrap();
+        stop.cancel();
+        assert!(stop.check().is_ok(), "too late to cancel");
+        let stop = Stop::default();
+        stop.cancel();
+        assert!(stop.check().is_err() && stop.commit().is_err());
+    }
+
+    #[test]
+    fn an_output_that_cannot_be_replaced_stays() {
+        let folder = Folder::new("photo-outputs");
+        let names = folder.names();
+        for output in ["nowhere/new.png", ".", "in.png/new.png"] {
+            let error = folder.run(output, &[], &Stop::default()).unwrap_err();
+            assert!(!error.is::<Cancelled>(), "{output}: {error}");
+            assert_eq!(folder.names(), names, "{output}");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_link_and_the_permissions_of_an_earlier_picture_stay() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let folder = Folder::new("photo-links");
+        let (real, link) = (folder.path("real.png"), folder.path("link.png"));
+        std::fs::write(&real, "earlier").unwrap();
+        let mode = |mode| std::fs::set_permissions(&real, PermissionsExt::from_mode(mode));
+        mode(0o640).unwrap();
+        symlink("real.png", &link).unwrap();
+        folder.run("link.png", &[], &Stop::default()).unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+        assert!(image::open(&real).is_ok());
+        let permissions = std::fs::metadata(&real).unwrap().permissions();
+        assert_eq!(permissions.mode() & 0o777, 0o640);
+
+        // Somebody protected it, which holds for everyone but root.
+        mode(0o440).unwrap();
+        if std::fs::File::options().write(true).open(&real).is_err() {
+            let before = std::fs::read(&real).unwrap();
+            assert!(folder.run("link.png", &[], &Stop::default()).is_err());
+            assert!(std::fs::read(&real).unwrap() == before);
+        }
     }
 }

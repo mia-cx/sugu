@@ -50,13 +50,13 @@ fn main() {
     for (name, source) in [("identity", IDENTITY), ("Bayer", BAYER)] {
         compare(name, |run| {
             let mut plugin = Plugin::new(source, "apply", run).unwrap();
-            let made = plugin.apply(pixels, SIDE, 1000).unwrap();
+            let made = plugin.apply(pixels, SIDE, 1000, || Ok(())).unwrap();
             (plugin.script.generated(), made)
         });
     }
     compare("half size", |run| {
         let mut plugin = Plugin::new(HALF, "shrink", run).unwrap();
-        let made = plugin.shrink(pixels, SIDE).unwrap();
+        let made = plugin.shrink(pixels, SIDE, || Ok(())).unwrap();
         (plugin.script.generated(), made)
     });
 }

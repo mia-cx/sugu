@@ -1,9 +1,15 @@
 //! The app's own picture, and what the Ditherette engine does to it.
 
-use std::io::{Cursor, ErrorKind};
+use std::error::Error;
+use std::fs::{self, File};
+use std::io::{BufWriter, Cursor, ErrorKind};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use ditherette_wasm::image::{ImageDimensions, contracts::PaletteEntry};
-use ditherette_wasm::prod::contract::failure::Failure;
+use ditherette_wasm::prod::contract::error::ErrorCode;
+use ditherette_wasm::prod::contract::failure::{ErrorPath, Failure};
+use ditherette_wasm::prod::contract::lifecycle::Progress;
 use ditherette_wasm::prod::contract::request::{
     MAX_MEMORY_LIMIT_BYTES, MAX_OUTPUT_SIDE, MAX_PIXELS, RecipeV1, decode_recipe,
 };
@@ -11,9 +17,13 @@ use ditherette_wasm::prod::pipeline::process::ProcessRequest;
 use ditherette_wasm::prod::pipeline::processor::{
     Boundary, InputBoundary, Processor, ResizeRequest,
 };
+use ditherette_wasm::prod::pipeline::progress::Callback;
 use ditherette_wasm::prod::pipeline::quantize::{IndexedMetadataRef, QuantizeBoundary};
-use image::ImageReader;
+use image::codecs::png::PngEncoder;
+use image::{ExtendedColorType, ImageEncoder, ImageReader};
 use sugu::{HostKind, HostType};
+
+use crate::stop::{Cancelled, Stop};
 
 pub struct Picture {
     pub width: u32,
@@ -94,10 +104,38 @@ impl Picture {
         Ok(Self::new(image.width(), image.height(), image.into_raw()))
     }
 
-    pub fn save(&self, name: &str) -> image::ImageResult<()> {
-        let color = image::ColorType::Rgba8;
-        let png = image::ImageFormat::Png;
-        image::save_buffer_with_format(name, &self.pixels, self.width, self.height, color, png)
+    /// Writes a draft beside the file and puts it in place at the end. Until then, whatever goes
+    /// wrong leaves an earlier picture alone.
+    pub fn save(&self, name: &str, stop: &Stop) -> Result<(), Box<dyn Error>> {
+        // A link stays, and so do the permissions of an earlier picture.
+        let (target, permissions) = match fs::metadata(name) {
+            Ok(earlier) if !earlier.is_file() => {
+                return Err(format!("`{name}` isn't a file").into());
+            }
+            Ok(earlier) => {
+                File::options().write(true).open(name)?;
+                (fs::canonicalize(name)?, Some(earlier.permissions()))
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => (PathBuf::from(name), None),
+            Err(error) => return Err(error.into()),
+        };
+        let (draft, file) = Draft::beside(&target)?;
+        let mut file = BufWriter::new(file);
+        let (width, height) = (self.width, self.height);
+        PngEncoder::new(&mut file).write_image(
+            &self.pixels,
+            width,
+            height,
+            ExtendedColorType::Rgba8,
+        )?;
+        let file = file.into_inner()?;
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        }
+        file.sync_all()?;
+        stop.commit()?;
+        fs::rename(&draft.0, target)?;
+        Ok(())
     }
 
     /// Down to this width, with the engine's area filter. Never larger.
@@ -113,7 +151,7 @@ impl Picture {
             output: recipe(width, height.max(1) as u32, r#"{"family":"none"}"#).output,
         };
         *self = engine()
-            .resize(request, &mut Pixels(&self.pixels))
+            .resize(request, &mut Pixels::of(self, None))
             .unwrap_or_else(failed);
     }
 
@@ -124,24 +162,27 @@ impl Picture {
             r#"{{"family":"diffusion","kernel":"floyd-steinberg","strength":{strength:?},
                 "placement":{{"mode":"everywhere"}},"serpentine":true,"feedback":"srgb-bytes"}}"#
         );
-        self.quantize(&dither);
+        self.quantize(&dither, None)
+            .expect("nobody can cancel this");
     }
 
     /// The plugin already applied the pattern. Match the fixed palette once.
-    pub fn match_palette(&mut self) {
-        self.quantize(r#"{"family":"none"}"#);
+    pub fn match_palette(&mut self, stop: &Stop) -> Result<(), Cancelled> {
+        self.quantize(r#"{"family":"none"}"#, Some(stop))
     }
 
-    fn quantize(&mut self, dither: &str) {
+    fn quantize(&mut self, dither: &str, stop: Option<&Stop>) -> Result<(), Cancelled> {
         let request = ProcessRequest {
             source_width: self.width,
             source_height: self.height,
             palette: &PALETTE.map(|rgb| PaletteEntry::Color { rgb }),
             recipe: recipe(self.width, self.height, dither),
         };
-        *self = engine()
-            .process(request, &mut Pixels(&self.pixels))
-            .unwrap_or_else(failed);
+        *self = match engine().process(request, &mut Pixels::of(self, stop)) {
+            Err(CANCELLED) => return Err(Cancelled),
+            made => made.unwrap_or_else(failed),
+        };
+        Ok(())
     }
 }
 
@@ -162,15 +203,67 @@ fn recipe(width: u32, height: u32, dither: &str) -> RecipeV1 {
     decode_recipe(&recipe).unwrap_or_else(|_| panic!("the engine doesn't know this recipe"))
 }
 
+/// A file that goes away unless it got its real name.
+struct Draft(PathBuf);
+
+impl Draft {
+    fn beside(target: &Path) -> Result<(Self, File), Box<dyn Error>> {
+        let name = target.file_name().ok_or("give the output a file name")?;
+        let name = format!(".{}.{}.part", name.display(), std::process::id());
+        let path = target.with_file_name(name);
+        let file = File::create_new(&path)?;
+        Ok((Self(path), file))
+    }
+}
+
+impl Drop for Draft {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
 /// Lends the engine the pixels of a picture and builds the next one from what it gives.
-struct Pixels<'a>(&'a [u8]);
+struct Pixels<'a> {
+    pixels: &'a [u8],
+    stop: Option<&'a Stop>,
+    start: Instant,
+}
+
+impl<'a> Pixels<'a> {
+    fn of(picture: &'a Picture, stop: Option<&'a Stop>) -> Self {
+        let (pixels, start) = (&picture.pixels[..], Instant::now());
+        Self {
+            pixels,
+            stop,
+            start,
+        }
+    }
+}
+
+const CANCELLED: Failure = Failure::new(ErrorCode::Callback, ErrorPath::OnProgress);
+
+/// The engine reads the clock before every report, also before those that it then leaves out.
+impl Callback for Pixels<'_> {
+    fn now_ms(&mut self) -> Result<u64, Failure> {
+        if let Some(stop) = self.stop {
+            stop.check().map_err(|_| CANCELLED)?;
+        }
+        Ok(self.start.elapsed().as_millis() as u64)
+    }
+    fn report(&mut self, _: Progress) -> Result<(), ()> {
+        Ok(())
+    }
+}
 
 impl InputBoundary for Pixels<'_> {
+    fn progress(&mut self) -> Option<&mut dyn Callback> {
+        self.stop.is_some().then_some(self as &mut dyn Callback)
+    }
     fn input_len(&mut self) -> Result<usize, Failure> {
-        Ok(self.0.len())
+        Ok(self.pixels.len())
     }
     fn copy_input(&mut self, destination: &mut [u8]) -> Result<(), Failure> {
-        destination.copy_from_slice(self.0);
+        destination.copy_from_slice(self.pixels);
         Ok(())
     }
 }

@@ -66,3 +66,42 @@ fn replacing_a_plugin_changes_the_output_only_on_success() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// A plugin that arrives through a pipe tells when the app is running.
+#[test]
+#[cfg(unix)]
+fn control_c_cancels_and_keeps_the_earlier_picture() {
+    let dir = std::env::temp_dir().join(format!("photo-signal-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let photo = image::RgbaImage::from_pixel(64, 10_000, image::Rgba([96, 96, 96, 255]));
+    photo
+        .save_with_format(dir.join("in.png"), image::ImageFormat::Png)
+        .unwrap();
+    fs::write(dir.join("out.png"), "earlier").unwrap();
+    let done = |program: &str, args: &[&str]| {
+        let status = Command::new(program).current_dir(&dir).args(args).status();
+        assert!(status.unwrap().success(), "{program}");
+    };
+    done("mkfifo", &["effect.sg"]);
+    let app = Command::new(env!("CARGO_BIN_EXE_photo"))
+        .current_dir(&dir)
+        .args(["in.png", "out.png", "--plugin", "effect.sg", "700"])
+        .args(["--interpret"])
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    // Opening the pipe waits until the app reads from it.
+    let mut plugin = fs::File::options()
+        .write(true)
+        .open(dir.join("effect.sg"))
+        .unwrap();
+    done("kill", &["-INT", &app.id().to_string()]);
+    std::io::Write::write_all(&mut plugin, include_bytes!("../bayer.sg")).unwrap();
+    drop(plugin);
+    let ended = app.wait_with_output().unwrap();
+    assert_eq!(ended.status.code(), Some(130));
+    assert_eq!(String::from_utf8_lossy(&ended.stderr), "cancelled\n");
+    assert_eq!(fs::read(dir.join("out.png")).unwrap(), b"earlier");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+    fs::remove_dir_all(dir).unwrap();
+}

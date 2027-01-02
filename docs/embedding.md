@@ -383,7 +383,16 @@ uses the interpreter, which gives the same picture.
 The plugin has no host modules or services. Each row gets fuel for its width and
 the default heap limit. This colour operation expects a row of the same width, with
 every channel in 0 to 255. If the plugin fails or gives an invalid row, the
-host discards the draft before opening the output file.
+host discards the picture.
+
+Press Ctrl-C to cancel. The app then prints `cancelled` and exits with 130. It checks
+before every row and while the engine matches colours, so a row, opening the photo and
+writing the PNG still finish first. Scripts like `poster.sg` run to their end before
+the app notices.
+
+The output changes in one step, at the very end. The app writes a hidden file beside it
+and renames that. So after a cancel or a failure, an earlier picture is still there, and
+there's no new file if there was none.
 
 A second plugin makes the picture [half its size](../examples/photo/half.sg) first. It shows that
 a plugin may return a row of another length.
