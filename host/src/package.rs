@@ -590,8 +590,8 @@ pub fn interfaces(path: &Path) -> Result<Vec<(PathBuf, Interface)>, Error> {
     if !path.is_dir() {
         if let Some((root, name)) = enclosing_module(path)
             && let Some(interface) = package_interfaces(&root, Scope::Interface(&name))?
-                .remove(name.as_str())
-                .flatten()
+                .get_mut(name.as_str())
+                .and_then(Option::take)
         {
             return Ok(vec![(path.to_owned(), interface)]);
         }
