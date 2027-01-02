@@ -6,7 +6,7 @@ spent 3% more. Either difference could be chance. By the
 stays out of the guide and we won't try variants on these tasks.
 
 Sugu agents often [write two long replies](effort.md#sugu-agents-more-often-write-two-long-replies)
-before their first edit. In a few sessions we saw them work out how to read mixed JSON,
+through their first edit. In a few sessions we saw them work out how to read mixed JSON,
 change nested arrays and pass borrowed state between functions. We put all three in
 [one program of 42 lines](../../eval/guide-example.md) and added it to the guide in the prompt.
 
@@ -32,8 +32,8 @@ We divided spend with the example by spend without it in each pair. The geometri
 for. Completion changed by +7.6 percentage points, with a
 90% interval of −0.8 to +15.9 points. Both intervals group the two passes by task.
 
-The longer prompt explains most of the extra spend. Of the 4.5 cents, 3.6 went to writing
-and reading the cached prompt and 0.9 to output.
+Of the extra 4.5 cents, 3.6 went to cache writes and reads and 0.9 to output. The cache
+includes the guide, earlier replies and command results.
 
 ## Where the programs differed
 
@@ -65,7 +65,7 @@ limit either way. Two attempts per guide can't tell whether the example helped t
 
 ## Did agents write fewer long replies?
 
-No. These counts go through the first reply that changes a source file, including that
+We saw no drop. These counts go through the first reply that changes a source file, including that
 reply. If none does, they cover the whole attempt. A long reply has at least 4,000 output
 tokens.
 
@@ -76,7 +76,7 @@ tokens.
 | Tokens in the second and later long replies, per attempt | 10,523 | 10,759 |
 | Attempts with no edit | 8 | 4 |
 
-So the example didn't change the habit it was written for. That doesn't say what causes it.
+So we saw no drop in repeated long replies, which the example was written for.
 
 The example reads JSON, as do 30 tasks. The other three read plain text.
 
