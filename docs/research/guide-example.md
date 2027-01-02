@@ -98,6 +98,6 @@ $3.0384 at list prices, with no interruptions.
 
 Claude Opus 5.6 ran the [harness](https://github.com/mia-cx/sugu/tree/7568e37/eval) at medium
 effort with compiler `519548a`. Each attempt had 40 replies, 60,000 output tokens and 20
-minutes. GPT-6.3 Astra calculated every number here separately and graded all 132 programs
-again. All 3,304 case outcomes matched. No agent changed a source file just by copying it, so counting with and without
-copies gives the same numbers.
+minutes. GPT-6.3 Astra scored the run separately and graded all 132 programs again. All
+3,304 case outcomes matched. No agent changed a source file just by copying it, so
+counting with and without copies gives the same numbers.
