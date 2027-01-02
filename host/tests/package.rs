@@ -834,3 +834,137 @@ fn a_build_prints_the_same_and_never_replaces_source_files() {
         assert_eq!(fs::read(dir.0.join(link)).ok(), before);
     }
 }
+
+#[test]
+fn check_warns_about_a_whole_function_and_keeps_success_and_json() {
+    let dir = Package::new("repeated-file");
+    let file = dir.0.join("one.sg");
+    // 20 tokens each, including fn and the closing brace. The last two have 19.
+    dir.write(
+        "one.sg",
+        r#"fn z(a: Int) -> Int {
+    let n = -a
+    return n * 2
+}
+fn a(b: Int) -> Int {
+    // layout and local names don't count
+    let x= -b
+    return x*2
+}
+fn short(n: Int) -> Int { return n + 1 + 2 + 3 }
+fn small(x: Int) -> Int { return x + 1 + 2 + 3 }
+fn main() { print(a(2)) }"#,
+    );
+    let output = sugu("check", &file);
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        format!(
+            "{0}:5:4: warning: `a` does the same as `z` at {0}:1. Call that one instead.\n",
+            file.display()
+        )
+    );
+    for args in [
+        &["check", "--json"][..],
+        &["test"],
+        &["run"],
+        &["emit", "js"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .args(args)
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+        if args[0] == "check" {
+            assert_eq!(out.stdout, b"[]\n");
+        }
+    }
+}
+
+#[test]
+fn a_repeat_compares_values_types_callees_and_public_labels() {
+    let dir = Package::new("repeated-types");
+    dir.write(
+        "main.sg",
+        r#"fn main() {}
+fn one(a: Int) -> Int { return a }
+fn two(a: Int) -> Int { return a }
+fn left(x: Int) -> Int { let n = one(x) + 1
+    return n }
+fn right(x: Int) -> Int { let n = two(x) + 1
+    return n }
+fn other(x: Int) -> Int { let n = one(x) + 2
+    return n }
+fn diff(x: Int) -> Int { let n = one(x) - 1
+    return n }
+export fn first(a: Int) -> Int { let v = a + 2
+    return v + 3 }
+export fn second(b: Int) -> Int { let v = b + 2
+    return v + 3 }
+fn show(a: String, b: String) { print(a, b) }
+fn red(n: Int) { show(a: "red", b: "blue")
+    print(n) }
+fn blue(n: Int) { show(b: "red", a: "blue")
+    print(n) }
+fn same(n: Int) { show(b: "blue", a: "red")
+    print(n) }
+fn ints(n: Int) { print("a", n, "b", n, "c") }
+fn bools(n: Bool) { print("a", n, "b", n, "c") }"#,
+    );
+    let out = sugu("check", &dir.0);
+    assert!(out.status.success(), "{out:?}");
+    let warning = String::from_utf8(out.stderr).unwrap();
+    assert_eq!(warning.lines().count(), 1, "{warning}");
+    assert!(
+        warning.contains("`same` does the same as `red`"),
+        "{warning}"
+    );
+}
+
+#[test]
+fn repeats_survive_cached_edits_and_never_suggest_a_cycle() {
+    let dir = Package::new("repeated-modules");
+    let check = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_sugu"))
+            .env("XDG_CACHE_HOME", dir.0.join(".cache"))
+            .arg("check")
+            .args(args)
+            .arg(&dir.0)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stderr).unwrap()
+    };
+    let body = "fn value(n: Int) -> Int { let x = n + 1\nreturn x * 2 }";
+    dir.write("main.sg", "fn main() {}");
+    dir.write("a.sg", body);
+    dir.write("z.sg", body);
+    let warning = check(&[]);
+    assert_eq!(
+        warning,
+        format!(
+            "{0}/z.sg:1:4: warning: `value` does the same as `value` at {0}/a.sg:1. Export that one and import it here.\n",
+            dir.0.display()
+        )
+    );
+    assert_eq!(check(&[]), warning);
+    assert_eq!(check(&["--no-cache"]), warning);
+    dir.write("main.sg", "fn main() { print(3) }");
+    assert_eq!(check(&[]), warning);
+    dir.write("z.sg", &body.replace(" * 2", " * 3"));
+    assert!(check(&[]).is_empty());
+    dir.write("z.sg", body);
+    dir.write("a.sg", &format!("import middle\n{body}"));
+    dir.write("middle.sg", "import z\nfn helper() {}");
+    let cycle = check(&[]);
+    assert!(cycle.ends_with("/a.sg:2.\n"), "{cycle}");
+    assert_eq!(check(&[]), cycle);
+    dir.write("middle.sg", "fn helper() {}");
+    assert!(check(&[]).ends_with("Export that one and import it here.\n"));
+    dir.write("a.sg", &format!("export {body}"));
+    assert!(check(&[]).ends_with("Import that one here.\n"));
+    dir.write("z.sg", &format!("import a as original\n{body}"));
+    assert!(check(&[]).ends_with("Call that one instead.\n"));
+}
