@@ -1074,6 +1074,7 @@ impl<'p> Body<'_, 'p> {
                     }
                 }
                 Stmt::Loop(body) => {
+                    self.code.align_loop();
                     let mut current = Loop {
                         start: self.code.bytes.len(),
                         breaks: Vec::new(),

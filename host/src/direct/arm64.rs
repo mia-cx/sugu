@@ -6,6 +6,8 @@ const BL: u32 = 0x94000000;
 pub(super) const A: u8 = 0;
 pub(super) const B: u8 = 9;
 pub(super) const FUEL: u8 = 19;
+/// As an instruction lands. Nobody has measured more on Apple silicon yet.
+pub(super) const LOOP_ALIGNMENT: usize = 4;
 pub(super) const SP: u8 = 31;
 pub(super) const FP: u8 = 29;
 pub(super) const ARGS: &[u8] = &[0, 1, 2, 3, 4, 5, 6, 7];
@@ -111,6 +113,8 @@ impl Code {
     pub fn add(&mut self) {
         self.emit(0x2b090000); // adds w0,w0,w9
     }
+
+    pub fn align_loop(&mut self) {}
 
     pub fn branch_if_stopped(&mut self) -> usize {
         self.emit(0x39400000); // ldrb w0,[x0]
