@@ -109,7 +109,7 @@ design decisions.
 
 Stage 1 of the [build plan](docs/build-plan.md) is [done](docs/research/stage-1.md).
 So is [stage 2](docs/research/stage-2-brontes.md), which covers [owned data](docs/research/stage-2.md).
-Stage 3 has started. Its first scripts and image plugins run.
+Stage 3 is done too, without its warning about repeated functions.
 
 - **Language.** Programs span modules. Floats are finite and print the same digits
   on every system. Structs and enums can own arrays, maps and
@@ -139,21 +139,26 @@ Stage 3 has started. Its first scripts and image plugins run.
   WebAssembly.
 - **Embedding.** [Rust apps](docs/embedding.md) can supply their own modules
   and limit a script's work and memory. Trusted functions that process integer
-  arrays can run as machine code. The [photo app](examples/photo) uses Sugu
-  plugins to halve and dither a picture. The runtime offers no sandbox.
+  arrays can run as machine code. An app can [stop a running call](docs/embedding.md#cancelling-a-call),
+  also in the middle of a loop. A plugin can ask for [one background job](docs/embedding.md#a-background-job),
+  and the app decides whether to use its result. The [photo app](examples/photo) uses Sugu
+  plugins to halve and dither a picture, and the picture follows each save of a plugin.
+  The runtime offers no sandbox.
+- **Without an operating system.** A program that needs no heap
+  [runs alone](examples/bare) on an emulated ARM64 board.
 - **Still ahead.** Plugin isolation and distribution, an interface library,
   Windows support and a compiler written in Sugu.
 
 ## Immediate priority
 
-Stage 3 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29. It started
-with a [photo app](docs/embedding.md#a-plugin-that-changes-the-pixels) whose picture follows each
-save of a plugin, and can be cancelled without losing the last good one. Stage 2 is done and
-[meets its limits](docs/research/stage-2-brontes.md) on 16 CPUs. The compiler has 98,976 bytes
-left under its size limit, measured on January 2, 2027. A Sugu program also
-[runs without an operating system](examples/bare). Next, a host can stop a running Sugu loop, and
-then a plugin can start one background job that the host owns. The standard library grows
-alongside. Lists can be sorted, added up and
+Decide what comes before stage 4 of the [build plan](docs/build-plan.md), the small web version.
+Stage 3 is done except for its warning about repeated functions. That one works and stays within
+10 ms after an edit, but it takes 20 KB of the compiler, and only three of 396 saved programs
+had such a pair. So it [waits](https://github.com/mia-cx/sugu/issues/402) until a real package
+needs it or there's more room. The compiler has 78,096 bytes left under its 2 MiB limit,
+measured on January 2, 2027. The web version comes first in using them.
+
+The standard library grows alongside. Lists can be sorted, added up and
 searched, and scripts can list a folder, take paths apart and read JSON. HTTP belongs into a
 package. What comes next is decided by [real scripts](docs/research/real-scripts.md) and
 [agents' programs](https://github.com/mia-cx/sugu/issues/307) that had to work around a gap,
