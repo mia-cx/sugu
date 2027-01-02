@@ -4,6 +4,8 @@ use super::{BinOp, Branch, Code};
 pub(super) const A: u8 = 0;
 pub(super) const B: u8 = 10;
 pub(super) const FUEL: u8 = 15;
+/// Of every loop, in the finished image. Modules start at a multiple of it too.
+pub(super) const LOOP_ALIGNMENT: usize = 32;
 pub(super) const SP: u8 = 4;
 pub(super) const FP: u8 = 5;
 pub(super) const ARGS: &[u8] = &[7, 6, 2, 1, 8, 9];
@@ -124,6 +126,28 @@ impl Code {
 
     pub fn add(&mut self) {
         self.bytes.extend([0x44, 0x01, 0xd0]); // add eax,r10d
+    }
+
+    /// Short loops took up to a fifth longer where they crossed a 32-byte block.
+    pub fn align_loop(&mut self) {
+        let mut gap = self.bytes.len().wrapping_neg() % LOOP_ALIGNMENT;
+        // One instruction of up to nine bytes that does nothing.
+        const NOP: [u8; 9] = [0x66, 0x0f, 0x1f, 0x84, 0, 0, 0, 0, 0];
+        while gap >= NOP.len() {
+            self.bytes.extend(NOP);
+            gap -= NOP.len();
+        }
+        self.bytes.extend(match gap {
+            0 => &[][..],
+            1 => &[0x90],
+            2 => &[0x66, 0x90],
+            3 => &[0x0f, 0x1f, 0],
+            4 => &[0x0f, 0x1f, 0x40, 0],
+            5 => &[0x0f, 0x1f, 0x44, 0, 0],
+            6 => &[0x66, 0x0f, 0x1f, 0x44, 0, 0],
+            7 => &[0x0f, 0x1f, 0x80, 0, 0, 0, 0],
+            _ => &NOP[1..],
+        });
     }
 
     pub fn branch_if_stopped(&mut self) -> usize {

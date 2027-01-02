@@ -1,6 +1,7 @@
 //! A module has its own numbering until it joins the program. Only calls
 //! between Sugu functions need to wait for the last module.
 mod store;
+use super::arch::LOOP_ALIGNMENT;
 use super::stack::{Loan, Sizes, Summary};
 use super::{Code, Fuel, Helper, Layout, Layouts, MAX_CODE, Result, Runtime, Site, UNSUPPORTED};
 use crate::Span;
@@ -162,8 +163,9 @@ fn assemble(
     // The runtime uses the same fixed indices for primitive kinds everywhere.
     let fixed = runtime.layouts.len();
     for (module, names) in sizes {
-        let base = code.bytes.len();
-        let object = load(module, names, MAX_CODE - base)?;
+        let base = code.bytes.len().next_multiple_of(LOOP_ALIGNMENT);
+        code.bytes.resize(base, 0);
+        let object = load(module, names, MAX_CODE.saturating_sub(base))?;
         let first = runtime.literals(object.strings);
         let extra = runtime.layouts.len() - fixed;
         runtime
