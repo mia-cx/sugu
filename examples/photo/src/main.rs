@@ -498,12 +498,29 @@ fn edit(photo: image::Image) -> image::Image {
         let folder = Folder::new("photo-names");
         let long = format!("{}.png", "n".repeat(251));
         folder.run(&long, &[], &Stop::default()).unwrap();
-        // Also the one name that the draft has.
-        let same = format!(".photo-{}.part", std::process::id());
-        folder.run(&same, &[], &Stop::default()).unwrap();
-        for name in [long, same] {
-            assert!(!std::fs::read(folder.path(&name)).unwrap().is_empty());
+        assert!(image::open(folder.path(&long)).is_ok());
+    }
+
+    #[test]
+    fn a_draft_never_has_the_name_of_the_output() {
+        let folder = Folder::new("photo-drafts");
+        let usual = format!(".photo-{}.part", std::process::id());
+        for output in [usual.clone(), usual.to_uppercase()] {
+            let target = folder.path(&output);
+            let (draft, _file) = picture::Draft::beside(target.as_ref(), None).unwrap();
+            let name = draft.0.file_name().unwrap().to_str().unwrap();
+            assert!(!name.eq_ignore_ascii_case(&output), "{name}");
+            assert!(!std::fs::exists(&target).unwrap());
+            drop(draft);
+            // The second time there's an earlier picture.
+            for _ in 0..2 {
+                folder.run(&output, &[], &Stop::default()).unwrap();
+                let bytes = std::fs::read(&target).unwrap();
+                assert!(image::load_from_memory(&bytes).is_ok());
+            }
+            std::fs::remove_file(&target).unwrap();
         }
+        assert_eq!(folder.names(), ["bayer.sg", "half.sg", "in.png"]);
     }
 
     #[test]

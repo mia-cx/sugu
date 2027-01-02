@@ -123,7 +123,7 @@ impl Picture {
             Err(error) if error.kind() == ErrorKind::NotFound => (PathBuf::from(name), None),
             Err(error) => return Err(error.into()),
         };
-        let (draft, file) = Draft::beside(&target, permissions)?;
+        let (mut draft, file) = Draft::beside(&target, permissions)?;
         let mut file = BufWriter::new(file);
         let (width, height) = (self.width, self.height);
         PngEncoder::new(&mut file).write_image(
@@ -136,8 +136,8 @@ impl Picture {
         file.sync_all()?;
         stop.commit()?;
         fs::rename(&draft.0, target)?;
-        // Nothing to clean up under that name anymore.
-        std::mem::forget(draft);
+        // Nothing to clean up anymore.
+        draft.0.clear();
         Ok(())
     }
 
@@ -215,8 +215,13 @@ impl Draft {
         target: &Path,
         permissions: Option<Permissions>,
     ) -> Result<(Self, File), Box<dyn Error>> {
-        target.file_name().ok_or("give the output a file name")?;
-        let path = target.with_file_name(format!(".photo-{}.part", std::process::id()));
+        let taken = target.file_name().ok_or("give the output a file name")?;
+        let mut name = format!(".photo-{}.part", std::process::id());
+        // Another length is another name, also where upper and lower case are the same.
+        if name.len() == taken.len() {
+            name.push('1');
+        }
+        let path = target.with_file_name(name);
         let mut options = File::options();
         options.write(true).create_new(true);
         #[cfg(unix)]
