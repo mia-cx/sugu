@@ -36,6 +36,49 @@ impl Drop for Package {
 }
 
 #[test]
+fn an_app_import_explains_why_the_cli_cannot_check_a_plugin() {
+    let dir = Package::new("plugin");
+    let file = dir.0.join("main.sg");
+    for module in ["std::jobs", "host::image"] {
+        dir.write(
+            "main.sg",
+            &format!(
+                "import {module} as tasks\nimport host::other\nfn preview() needs {{Jobs}} {{}}"
+            ),
+        );
+        for path in [&file, &dir.0] {
+            let result = sugu("check", path);
+            assert_eq!(result.status.code(), Some(1));
+            assert_eq!(
+                String::from_utf8(result.stderr).unwrap(),
+                format!(
+                    "{}:1:8: error: Only an app offers `{module}`, so this command can't check a plugin that uses it.\n",
+                    file.display()
+                )
+            );
+        }
+    }
+
+    dir.write("other.sg", "import missing\nfn helper() {}");
+    let result = Command::new(env!("CARGO_BIN_EXE_sugu"))
+        .args(["check", "--json"])
+        .arg(&dir.0)
+        .output()
+        .unwrap();
+    let errors = String::from_utf8(result.stdout).unwrap();
+    assert_eq!(
+        errors.matches("\"code\":\"unknown-module\"").count(),
+        2,
+        "{errors}"
+    );
+    assert!(errors.contains("no module named `missing`"), "{errors}");
+    assert!(
+        errors.contains("Only an app offers `host::image`"),
+        "{errors}"
+    );
+}
+
+#[test]
 fn main_with_local_imports_stands_for_its_folder() {
     let dir = Package::new("entry");
     dir.write(
