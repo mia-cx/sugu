@@ -174,8 +174,9 @@ runtime.set_stop(None);
 ```
 
 The runtime reads the flag before starting, on entry to each function, at the
-start of each loop iteration and before and after calling the host. A callback
-or a blocking read must return before execution can stop. The script cannot
+start of each loop iteration and before and after calling the host. A callback,
+a blocking read or a single built-in operation such as sorting a large array
+must finish before execution can stop. The script cannot
 catch cancellation. Its values are released, but earlier changes to the outside
 world remain. The runtime never clears the flag. A result already returned
 stands, and the host decides whether to publish it.
