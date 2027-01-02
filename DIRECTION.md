@@ -232,7 +232,8 @@ These decisions guide the design. The [alpha reference](docs/alpha.md) records w
   `std::files#read(...)`, is tested with agents before Sugu commits to both.
 - **Marks at a call.** `move x` and `&mut x` are always written, so every place that can
   change or give away a value shows it. Lending a value you own to a reader takes `&x`. A
-  borrowed parameter goes on to a reader as plain `x`, because its type already says so.
+  name that is already borrowed goes on to a reader as plain `x`: a parameter, an item or
+  map value in a loop, or a payload from a match on `&v`.
   Agents left out the mark there most. The compiler suggests a missing mark.
 - **Tokens.** Sugu costs more tokens than Rust or TypeScript today. On four small edits
   it took about 1.2 times as many as Rust without its guide, and three times with it. With
