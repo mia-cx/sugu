@@ -4,11 +4,13 @@
 //!     cargo run --release -- photo.jpg poster.png other.sg
 //!     cargo run --release -- photo.jpg poster.png --plugin bayer.sg 700
 //!     cargo run --release -- photo.jpg poster.png --half half.sg --plugin bayer.sg 700
+//!     cargo run --release -- photo.jpg poster.png --plugin bayer.sg 700 --watch
 //!
 //! A poster script directs the engine. A colour plugin gets one row of pixels at a time.
 //! Ctrl-C cancels. The output changes only when everything went well.
 
 use std::error::Error;
+use std::io::ErrorKind;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -17,9 +19,11 @@ use sugu::Runtime;
 mod picture;
 mod plugin;
 mod stop;
+mod watch;
 use picture::{OpenError, Picture};
 use plugin::{Plugin, Run};
 use stop::{Cancelled, Stop};
+use watch::watch;
 
 fn runtime() -> Result<Runtime, sugu::RegisterError> {
     let mut runtime = Runtime::new();
@@ -55,49 +59,110 @@ fn main() -> ExitCode {
     }
 }
 
+const USAGE: &str = "usage: photo INPUT OUTPUT [SCRIPT | [--half FILE]... --plugin FILE STRENGTH [--interpret] [--watch]]";
+
 fn run(args: &[String], stop: &Stop) -> Result<(), Box<dyn Error>> {
-    const USAGE: &str = "usage: photo INPUT OUTPUT [SCRIPT | [--half FILE]... --plugin FILE STRENGTH [--interpret]]";
     let [input, output, options @ ..] = args else {
         return Err(USAGE.into());
     };
+    let (options, follow) = without(options, "--watch");
     // To compare, or for a plugin from somebody you don't know.
-    let (options, run) = match options {
-        [options @ .., last] if last == "--interpret" => (options, Run::Interpreted),
-        _ => (options, Run::Generated),
+    let (options, interpret) = without(options, "--interpret");
+    let run = match interpret {
+        true => Run::Interpreted,
+        false => Run::Generated,
     };
-    let picture = match options {
-        [] => poster(input, include_str!("../poster.sg"))?,
-        [path] if !path.starts_with("--") => poster(input, &std::fs::read_to_string(path)?)?,
+    let (halves, plugin, strength) = match options {
+        [] if !follow => {
+            return poster(input, include_str!("../poster.sg"))?.save(output, stop);
+        }
+        [path] if !follow && !path.starts_with("--") => {
+            return poster(input, &std::fs::read_to_string(path)?)?.save(output, stop);
+        }
         [halves @ .., flag, path, strength]
             if flag == "--plugin"
                 && halves.len() % 2 == 0
                 && halves.chunks(2).all(|half| half[0] == "--half") =>
         {
-            let strength = strength.parse()?;
-            let go_on = || Ok(stop.check()?);
-            let source = std::fs::read_to_string(path)?;
-            let mut picture = opened(Picture::open(input), input)?;
-            for half in halves.chunks(2) {
-                let half = std::fs::read_to_string(&half[1])?;
-                let (width, height, pixels) = Plugin::new(&half, "shrink", run)?.shrink(
-                    &picture.pixels,
-                    picture.width,
-                    go_on,
-                )?;
-                picture = Picture::new(width, height, pixels);
-            }
-            picture.pixels = Plugin::new(&source, "apply", run)?.apply(
-                &picture.pixels,
-                picture.width,
-                strength,
-                go_on,
-            )?;
-            picture.match_palette(stop)?;
-            picture
+            (halves, path, strength.parse()?)
         }
         _ => return Err(USAGE.into()),
     };
-    picture.save(output, stop)
+    // The plugin that changes the colours comes last.
+    let files: Vec<&String> = halves.iter().skip(1).step_by(2).chain([plugin]).collect();
+    let read = || {
+        let read = |file: &&String| {
+            std::fs::read_to_string(file)
+                .map_err(|error| (error.kind(), format!("{file}: {error}")))
+        };
+        files.iter().map(read).collect::<Result<Vec<_>, _>>()
+    };
+    let first = read().map_err(|(_, message)| message)?;
+    let photo = opened(Picture::open(input), input)?;
+    let work = |sources: &[String], stop: &Stop| {
+        changed(&photo, &files, sources, strength, run, stop)?.save(output, stop)
+    };
+    if !follow {
+        return work(&first, stop);
+    }
+    eprintln!("watching {files:?}, Ctrl-C ends it");
+    // A file may be missing for a moment while an editor replaces it. Anything else is a failure to tell.
+    let read = || match read() {
+        Err((ErrorKind::NotFound, _)) => None,
+        read => Some(read.map_err(|(_, message)| message)),
+    };
+    let job = |sources: &Result<Vec<String>, String>, stop: &_| {
+        let sources = sources.as_ref().map_err(String::clone)?;
+        work(sources, stop).map_err(|error| error.to_string())
+    };
+    watch(stop, read, job, |ended| match ended {
+        Ok(()) => eprintln!("made {output}"),
+        Err(error) => eprintln!("{error}\n{output} stays as it was"),
+    })?;
+    Ok(())
+}
+
+/// The options without this one, which may only come last, and whether it was there.
+fn without<'a>(options: &'a [String], flag: &str) -> (&'a [String], bool) {
+    match options {
+        [options @ .., last] if last == flag => (options, true),
+        _ => (options, false),
+    }
+}
+
+/// What the plugins make of the photo. The last one changes the colours, and those before it halve the size.
+fn changed(
+    photo: &Picture,
+    files: &[&String],
+    sources: &[String],
+    strength: i32,
+    run: Run,
+    stop: &Stop,
+) -> Result<Picture, Box<dyn Error>> {
+    let last = sources.len() - 1;
+    let plugin = |at: usize, entry| {
+        let made = Plugin::new(&sources[at], entry, run);
+        made.map_err(|error| format!("{}:{error}", files[at]))
+    };
+    // Which plugin it was. A cancel is nobody's mistake.
+    let named = |at: usize, error: Box<dyn Error>| match error.is::<Cancelled>() {
+        true => error,
+        false => format!("{}: {error}", files[at]).into(),
+    };
+    let go_on = || Ok(stop.check()?);
+    let mut smaller = None;
+    for half in 0..last {
+        let Picture { width, pixels, .. } = smaller.as_ref().unwrap_or(photo);
+        let made = plugin(half, "shrink")?.shrink(pixels, *width, go_on);
+        let (width, height, pixels) = made.map_err(|error| named(half, error))?;
+        smaller = Some(Picture::new(width, height, pixels));
+    }
+    let from = smaller.as_ref().unwrap_or(photo);
+    let made = plugin(last, "apply")?.apply(&from.pixels, from.width, strength, go_on);
+    let pixels = made.map_err(|error| named(last, error))?;
+    let mut picture = Picture::new(from.width, from.height, pixels);
+    picture.match_palette(stop)?;
+    Ok(picture)
 }
 
 fn poster(input: &str, source: &str) -> Result<Picture, Box<dyn Error>> {
@@ -471,6 +536,47 @@ fn edit(photo: image::Image) -> image::Image {
     }
 
     #[test]
+    fn a_failure_names_its_plugin() {
+        let folder = Folder::new("photo-blame");
+        let (shrink, apply) = (
+            "fn shrink(top: Array<Int>, bottom: Array<Int>) -> Array<Int>",
+            "fn apply(row: Array<Int>, y: Int, strength: Int) -> Array<Int>",
+        );
+        for (file, source, reason) in [
+            (
+                "half.sg",
+                format!("{shrink} {{ return [1 / 0] }}"),
+                ": panic: division by zero",
+            ),
+            (
+                "half.sg",
+                format!("{shrink} {{ return [] }}"),
+                ": the first row has 0 channels",
+            ),
+            ("half.sg", format!("{shrink} {{ return }}"), ":1:"),
+            (
+                "bayer.sg",
+                format!("{apply} {{ return [] }}"),
+                ": row 0 has 0 channels",
+            ),
+            (
+                "bayer.sg",
+                "fn other() {}".to_string(),
+                ": the script has no function",
+            ),
+        ] {
+            let before = std::fs::read(folder.path(file)).unwrap();
+            std::fs::write(folder.path(file), source).unwrap();
+            for more in [&[][..], &["--interpret"]] {
+                let error = folder.run("out.png", more, &Stop::default()).unwrap_err();
+                let wanted = format!("{}{reason}", folder.path(file));
+                assert!(error.to_string().starts_with(&wanted), "{wanted}: {error}");
+            }
+            std::fs::write(folder.path(file), before).unwrap();
+        }
+    }
+
+    #[test]
     fn a_job_ends_only_once() {
         let stop = Stop::default();
         stop.commit().unwrap();
@@ -479,6 +585,16 @@ fn edit(photo: image::Image) -> image::Image {
         let stop = Stop::default();
         stop.cancel();
         assert!(stop.check().is_err() && stop.commit().is_err());
+        assert!(stop.next().is_err(), "quitting stays");
+
+        // A newer job takes over, but not from a job that is done.
+        let stop = Stop::default();
+        stop.replace();
+        assert!(stop.commit().is_err() && stop.next().is_ok());
+        stop.commit().unwrap();
+        stop.replace();
+        stop.cancel();
+        assert!(stop.check().is_ok() && stop.next().is_err());
     }
 
     #[test]

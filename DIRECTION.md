@@ -108,8 +108,8 @@ design decisions.
 ## Current state
 
 Stage 1 of the [build plan](docs/build-plan.md) is [done](docs/research/stage-1.md).
-[Stage 2](docs/research/stage-2.md) covers owned data. The first scripts and image
-plugins from stage 3 already run.
+So is [stage 2](docs/research/stage-2-brontes.md), which covers [owned data](docs/research/stage-2.md).
+Stage 3 has started. Its first scripts and image plugins run.
 
 - **Language.** Programs span modules. Floats are finite and print the same digits
   on every system. Structs and enums can own arrays, maps and
@@ -146,11 +146,11 @@ plugins from stage 3 already run.
 
 ## Immediate priority
 
-Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29, with
-a fresh measurement of its limits. Stage 3 then starts with a photo job that can be cancelled
-without losing the last good picture.
-The language has what it needs for that, and an edited program of 50,000 lines runs within
-25 ms, as planned. The standard library comes next. Lists can be sorted, added up and
+Stage 3 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29. It started
+with a [photo app](docs/embedding.md#a-plugin-that-changes-the-pixels) whose picture follows each
+save of a plugin, and can be cancelled without losing the last good one. Stage 2 is done and
+[meets its limits](docs/research/stage-2-brontes.md) on 16 CPUs. The compiler has 19,904 bytes
+left under its size limit, so that's the first limit we'll reach. The standard library comes next. Lists can be sorted, added up and
 searched, and scripts can list a folder, take paths apart and read JSON. HTTP belongs into a
 package. What comes next is decided by [real scripts](docs/research/real-scripts.md) and
 [agents' programs](https://github.com/mia-cx/sugu/issues/307) that had to work around a gap,
@@ -289,7 +289,7 @@ No change may break these limits. They are for a 50,000-line project on heph
 
 Compiled programs and the test runner must be at least as fast as Blood's.
 ([baselines](docs/research/codegen.md#baselines),
-[latest results](docs/research/stage-2-direct.md), [how to measure](bench/README.md))
+[latest results](docs/research/stage-2-brontes.md), [how to measure](bench/README.md))
 
 ## Design constraints
 

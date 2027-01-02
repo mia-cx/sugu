@@ -105,3 +105,76 @@ fn control_c_cancels_and_keeps_the_earlier_picture() {
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
     fs::remove_dir_all(dir).unwrap();
 }
+
+/// The picture follows each save. A mistake keeps the last good one.
+#[test]
+#[cfg(unix)]
+fn watching_follows_each_save_until_control_c() {
+    use std::io::{BufRead, BufReader};
+    let dir = std::env::temp_dir().join(format!("photo-watch-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    image::RgbaImage::from_pixel(1, 2, image::Rgba([96, 96, 96, 255]))
+        .save(dir.join("in.png"))
+        .unwrap();
+    let save = |value: &str| {
+        let source = format!(
+            "fn apply(row: Array<Int>, y: Int, strength: Int) -> Array<Int> {{ return {value} }}"
+        );
+        fs::write(dir.join("effect.sg"), source).unwrap();
+    };
+    save("[255, 255, 255, 255]");
+    let mut app = Command::new(env!("CARGO_BIN_EXE_photo"))
+        .current_dir(&dir)
+        .args([
+            "in.png",
+            "out.png",
+            "--plugin",
+            "effect.sg",
+            "700",
+            "--watch",
+        ])
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut lines = BufReader::new(app.stderr.take().unwrap()).lines();
+    let mut next = || lines.next().unwrap().unwrap();
+    let pixels = || {
+        image::open(dir.join("out.png"))
+            .unwrap()
+            .to_rgba8()
+            .into_raw()
+    };
+    assert!(next().starts_with("watching"));
+    assert_eq!(next(), "made out.png");
+    assert_eq!(pixels(), [255; 8]);
+    save("[0, 0, 0, 255]");
+    assert_eq!(next(), "made out.png");
+    assert_eq!(pixels(), [0, 0, 0, 255].repeat(2));
+    save("[0, 0, 0");
+    let error = next();
+    assert!(error.starts_with("effect.sg:1:"), "{error}");
+    assert_eq!(next(), "out.png stays as it was");
+    assert_eq!(pixels(), [0, 0, 0, 255].repeat(2));
+    fs::write(dir.join("effect.sg"), [0xff]).unwrap();
+    let error = next();
+    assert!(
+        error.starts_with("effect.sg: ") && error.contains("UTF-8"),
+        "{error}"
+    );
+    assert_eq!(next(), "out.png stays as it was");
+    save("[255, 0, 0, 255]");
+    assert_eq!(next(), "made out.png");
+    assert_eq!(pixels(), [255, 0, 0, 255].repeat(2));
+    let id = app.id().to_string();
+    assert!(
+        Command::new("kill")
+            .args(["-INT", &id])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(next(), "cancelled");
+    assert_eq!(app.wait().unwrap().code(), Some(130));
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+    fs::remove_dir_all(dir).unwrap();
+}
