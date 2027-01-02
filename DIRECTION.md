@@ -108,8 +108,8 @@ design decisions.
 ## Current state
 
 Stage 1 of the [build plan](docs/build-plan.md) is [done](docs/research/stage-1.md).
-[Stage 2](docs/research/stage-2.md) covers owned data. The first scripts and image
-plugins from stage 3 already run.
+So is [stage 2](docs/research/stage-2-brontes.md), which covers [owned data](docs/research/stage-2.md).
+Stage 3 has started. Its first scripts and image plugins run.
 
 - **Language.** Programs span modules. Floats are finite and print the same digits
   on every system. Structs and enums can own arrays, maps and
@@ -289,7 +289,7 @@ No change may break these limits. They are for a 50,000-line project on heph
 
 Compiled programs and the test runner must be at least as fast as Blood's.
 ([baselines](docs/research/codegen.md#baselines),
-[latest results](docs/research/stage-2-direct.md), [how to measure](bench/README.md))
+[latest results](docs/research/stage-2-brontes.md), [how to measure](bench/README.md))
 
 ## Design constraints
 

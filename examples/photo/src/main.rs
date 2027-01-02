@@ -10,6 +10,7 @@
 //! Ctrl-C cancels. The output changes only when everything went well.
 
 use std::error::Error;
+use std::io::ErrorKind;
 use std::process::ExitCode;
 use std::sync::Arc;
 
@@ -89,29 +90,38 @@ fn run(args: &[String], stop: &Stop) -> Result<(), Box<dyn Error>> {
     };
     // The plugin that changes the colours comes last.
     let files: Vec<&String> = halves.iter().skip(1).step_by(2).chain([plugin]).collect();
-    let read =
-        || -> std::io::Result<Vec<String>> { files.iter().map(std::fs::read_to_string).collect() };
-    let first = read()?;
+    let read = || {
+        let read = |file: &&String| {
+            std::fs::read_to_string(file)
+                .map_err(|error| (error.kind(), format!("{file}: {error}")))
+        };
+        files.iter().map(read).collect::<Result<Vec<_>, _>>()
+    };
+    let first = read().map_err(|(_, message)| message)?;
     let photo = opened(Picture::open(input), input)?;
-    let work = |sources: &Vec<String>, stop: &Stop| {
+    let work = |sources: &[String], stop: &Stop| {
         changed(&photo, &files, sources, strength, run, stop)?.save(output, stop)
     };
     if !follow {
         return work(&first, stop);
     }
     eprintln!("watching {files:?}, Ctrl-C ends it");
-    let job = |sources: &_, stop: &_| work(sources, stop).map_err(|error| error.to_string());
-    watch(
-        stop,
-        || read().ok(),
-        job,
-        |ended| match ended {
-            Ok(()) => eprintln!("made {output}"),
-            Err(error) => eprintln!("{error}\n{output} stays as it was"),
-        },
-    )?;
+    // A file may be missing for a moment while an editor replaces it. Anything else is a failure to tell.
+    let read = || match read() {
+        Err((ErrorKind::NotFound, _)) => None,
+        read => Some(read.map_err(|(_, message)| message)),
+    };
+    let job = |sources: &Result<Vec<String>, String>, stop: &_| {
+        let sources = sources.as_ref().map_err(String::clone)?;
+        work(sources, stop).map_err(|error| error.to_string())
+    };
+    watch(stop, read, job, |ended| match ended {
+        Ok(()) => eprintln!("made {output}"),
+        Err(error) => eprintln!("{error}\n{output} stays as it was"),
+    })?;
     Ok(())
 }
+
 /// The options without this one, which may only come last, and whether it was there.
 fn without<'a>(options: &'a [String], flag: &str) -> (&'a [String], bool) {
     match options {
@@ -129,20 +139,27 @@ fn changed(
     run: Run,
     stop: &Stop,
 ) -> Result<Picture, Box<dyn Error>> {
+    let last = sources.len() - 1;
     let plugin = |at: usize, entry| {
         let made = Plugin::new(&sources[at], entry, run);
         made.map_err(|error| format!("{}:{error}", files[at]))
     };
-    let last = sources.len() - 1;
+    // Which plugin it was. A cancel is nobody's mistake.
+    let named = |at: usize, error: Box<dyn Error>| match error.is::<Cancelled>() {
+        true => error,
+        false => format!("{}: {error}", files[at]).into(),
+    };
     let go_on = || Ok(stop.check()?);
     let mut smaller = None;
     for half in 0..last {
         let Picture { width, pixels, .. } = smaller.as_ref().unwrap_or(photo);
-        let (width, height, pixels) = plugin(half, "shrink")?.shrink(pixels, *width, go_on)?;
+        let made = plugin(half, "shrink")?.shrink(pixels, *width, go_on);
+        let (width, height, pixels) = made.map_err(|error| named(half, error))?;
         smaller = Some(Picture::new(width, height, pixels));
     }
     let from = smaller.as_ref().unwrap_or(photo);
-    let pixels = plugin(last, "apply")?.apply(&from.pixels, from.width, strength, go_on)?;
+    let made = plugin(last, "apply")?.apply(&from.pixels, from.width, strength, go_on);
+    let pixels = made.map_err(|error| named(last, error))?;
     let mut picture = Picture::new(from.width, from.height, pixels);
     picture.match_palette(stop)?;
     Ok(picture)
@@ -519,6 +536,47 @@ fn edit(photo: image::Image) -> image::Image {
     }
 
     #[test]
+    fn a_failure_names_its_plugin() {
+        let folder = Folder::new("photo-blame");
+        let (shrink, apply) = (
+            "fn shrink(top: Array<Int>, bottom: Array<Int>) -> Array<Int>",
+            "fn apply(row: Array<Int>, y: Int, strength: Int) -> Array<Int>",
+        );
+        for (file, source, reason) in [
+            (
+                "half.sg",
+                format!("{shrink} {{ return [1 / 0] }}"),
+                ": panic: division by zero",
+            ),
+            (
+                "half.sg",
+                format!("{shrink} {{ return [] }}"),
+                ": the first row has 0 channels",
+            ),
+            ("half.sg", format!("{shrink} {{ return }}"), ":1:"),
+            (
+                "bayer.sg",
+                format!("{apply} {{ return [] }}"),
+                ": row 0 has 0 channels",
+            ),
+            (
+                "bayer.sg",
+                "fn other() {}".to_string(),
+                ": the script has no function",
+            ),
+        ] {
+            let before = std::fs::read(folder.path(file)).unwrap();
+            std::fs::write(folder.path(file), source).unwrap();
+            for more in [&[][..], &["--interpret"]] {
+                let error = folder.run("out.png", more, &Stop::default()).unwrap_err();
+                let wanted = format!("{}{reason}", folder.path(file));
+                assert!(error.to_string().starts_with(&wanted), "{wanted}: {error}");
+            }
+            std::fs::write(folder.path(file), before).unwrap();
+        }
+    }
+
+    #[test]
     fn a_job_ends_only_once() {
         let stop = Stop::default();
         stop.commit().unwrap();
@@ -527,6 +585,16 @@ fn edit(photo: image::Image) -> image::Image {
         let stop = Stop::default();
         stop.cancel();
         assert!(stop.check().is_err() && stop.commit().is_err());
+        assert!(stop.next().is_err(), "quitting stays");
+
+        // A newer job takes over, but not from a job that is done.
+        let stop = Stop::default();
+        stop.replace();
+        assert!(stop.commit().is_err() && stop.next().is_ok());
+        stop.commit().unwrap();
+        stop.replace();
+        stop.cancel();
+        assert!(stop.check().is_ok() && stop.next().is_err());
     }
 
     #[test]

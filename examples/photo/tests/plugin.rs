@@ -155,6 +155,13 @@ fn watching_follows_each_save_until_control_c() {
     assert!(error.starts_with("effect.sg:1:"), "{error}");
     assert_eq!(next(), "out.png stays as it was");
     assert_eq!(pixels(), [0, 0, 0, 255].repeat(2));
+    fs::write(dir.join("effect.sg"), [0xff]).unwrap();
+    let error = next();
+    assert!(
+        error.starts_with("effect.sg: ") && error.contains("UTF-8"),
+        "{error}"
+    );
+    assert_eq!(next(), "out.png stays as it was");
     save("[255, 0, 0, 255]");
     assert_eq!(next(), "made out.png");
     assert_eq!(pixels(), [255, 0, 0, 255].repeat(2));

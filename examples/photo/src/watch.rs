@@ -1,4 +1,5 @@
 //! Runs a job again each time its sources change. One job runs at a time, for the newest sources.
+use std::panic::resume_unwind;
 use std::thread;
 use std::time::Duration;
 
@@ -7,19 +8,20 @@ use crate::stop::{Cancelled, Stop};
 /// Short enough to feel immediate. Reading a few small files this often costs next to nothing.
 const PAUSE: Duration = Duration::from_millis(50);
 
-/// Until `quit` is cancelled. `read` gives nothing while a file is missing, as when an editor replaces
-/// it. `told` hears how each job ended, except for those that newer sources cancelled.
+/// Until `stop` is cancelled. `read` gives nothing while a file is missing, as when an editor replaces
+/// it. `told` hears how each job ended, except for those that were cancelled.
 pub fn watch<S: PartialEq + Sync>(
-    quit: &Stop,
+    stop: &Stop,
     read: impl Fn() -> Option<S>,
     job: impl Fn(&S, &Stop) -> Result<(), String> + Sync,
     mut told: impl FnMut(Result<(), String>),
 ) -> Result<(), Cancelled> {
     let (mut seen, mut done) = (None, None);
     loop {
-        quit.check()?;
+        stop.next()?;
         let now = read();
-        // The same twice in a row, so an editor isn't in the middle of writing.
+        // The same twice in a row. An editor that takes longer to write a file gets a run too early,
+        // and another one when it's done.
         let settled = now == seen;
         seen = now;
         if !settled || seen.is_none() || seen == done {
@@ -27,18 +29,15 @@ pub fn watch<S: PartialEq + Sync>(
             continue;
         }
         let sources = seen.take().expect("checked above");
-        let stop = Stop::default();
         let ended = thread::scope(|scope| {
-            let worker = scope.spawn(|| job(&sources, &stop));
-            let mut current = true;
+            let worker = scope.spawn(|| job(&sources, stop));
             while !worker.is_finished() {
-                if current && (quit.check().is_err() || read().is_some_and(|new| new != sources)) {
-                    stop.cancel();
-                    current = false;
+                if read().is_some_and(|new| new != sources) {
+                    stop.replace();
                 }
                 thread::sleep(PAUSE / 5);
             }
-            worker.join().expect("a job gives its failure back")
+            worker.join().unwrap_or_else(|panic| resume_unwind(panic))
         });
         // A cancelled job is as good as never started. Its sources may even come back.
         if stop.check().is_ok() {
@@ -65,6 +64,11 @@ mod tests {
                     send.send(format!("start {source}")).unwrap();
                     if source == "broken" {
                         return Err("broken".to_string());
+                    }
+                    if source == "quit" {
+                        // As if Ctrl-C came between the last check and the commit.
+                        stop.check().unwrap();
+                        quit.cancel();
                     }
                     while source.starts_with("slow") {
                         stop.check().map_err(|error| error.to_string())?;
@@ -136,5 +140,15 @@ mod tests {
     #[test]
     fn quitting_cancels_the_running_job() {
         follow("slow", |_, events| expect(&events, &["start slow"]));
+    }
+
+    #[test]
+    fn nothing_is_made_once_the_user_quits() {
+        follow("quit", |_, events| {
+            expect(&events, &["start quit"]);
+            // The loop has ended, and nothing was made or told.
+            thread::sleep(PAUSE * 5);
+            assert!(events.try_recv().is_err());
+        });
     }
 }
