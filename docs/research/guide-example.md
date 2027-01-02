@@ -65,7 +65,7 @@ limit either way. Two attempts per guide can't tell whether the example helped t
 
 ## Did agents write fewer long replies?
 
-We saw no drop, which is what the example was written for. These counts go through the
+We saw no drop, although that was the goal of the example. These counts go through the
 first reply that changes a source file, including that reply. If none does, they cover the
 whole attempt. A long reply has at least 4,000 output tokens.
 
