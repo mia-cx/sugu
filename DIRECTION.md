@@ -148,17 +148,16 @@ plugins from stage 3 already run.
 
 Finish stage 2 of the [build plan](docs/build-plan.md), which Mia approved on 2026-12-29.
 The language has what it needs for that, and an edited program of 50,000 lines runs within
-25 ms, as planned. The standard library comes next, because most of the tokens that Sugu
-costs more than Rust come from what it lacks there. Lists can be sorted, added up and
+25 ms, as planned. The standard library comes next. Lists can be sorted, added up and
 searched, and scripts can list a folder, take paths apart and read JSON. HTTP belongs into a
 package. What comes next is decided by [real scripts](docs/research/real-scripts.md) and
 [agents' programs](https://github.com/mia-cx/sugu/issues/307) that had to work around a gap,
 not by what other languages have.
 In the [latest comparison](docs/research/round-five.md) on 33 public tasks, a complete program
 cost a small model about 1.7 times as much in Sugu as in Rust. The same gap shows in
-[programs that pass](docs/research/cost-gap.md), and more than half of it is spent before the
-first edit. Shorter lookups and fewer compile errors can't close it, so we stop changing the
-guide, the reference or the syntax to save cost. They still change to make Sugu better.
+[78 pairs where both programs passed](docs/research/cost-gap.md), and there more than half of
+it is spent before the first edit. Lookups and compile errors explain little of it directly,
+so we stop changing the guide, the reference or the syntax to save cost. They still change to make Sugu better.
 Finding out why comes before a blind run or larger models.
 [Asking for an early draft](docs/research/early-draft.md) and
 [a worked example](docs/research/guide-example.md) didn't clearly help, so the guide has neither.
