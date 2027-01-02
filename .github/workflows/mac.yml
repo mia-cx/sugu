@@ -33,7 +33,7 @@ jobs:
       # Some code only exists on macOS, so the Linux job never sees it.
       - run: cargo clippy --bin sugu --lib -- -D warnings
       # The machine code, and the system calls with their own numbers on each platform.
-      - run: cargo test --bin sugu --test direct --test entry --test entry_random --test files --test input --test programs
+      - run: cargo test --bin sugu --test direct --test entry --test entry_random --test jobs --test files --test input --test programs
       - run: cargo test --lib -- interp direct
       - run: cargo test --test conformance direct_matches_every_run_and_panic
       - run: python3 fuzz/direct.py --seconds 20
