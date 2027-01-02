@@ -105,7 +105,7 @@ counter.view(count); // prints 1
 | `runtime.set_input(reader)` | Offers input to later calls, which go on where the last one stopped reading. |
 | `runtime.register(name, f)` | Lets scripts compiled afterwards call `f` as `name`. |
 | `runtime.compile(source)` | Checks source into a `Script`, or returns `CompileError`. |
-| `runtime.compile_entry(source, name)` | The same, and makes [machine code](#machine-code) for calls of that function where it can. `script.generated()` says whether it did. For scripts that you trust. |
+| `runtime.compile_entry(source, name)` | Requests [machine code](#machine-code) for calls of that function and for [jobs](#a-background-job) it submits. For scripts that you trust. |
 | `runtime.call(&script, name, &args)` | Calls a script function and returns `Option<Value>` or `CallError`. |
 | `runtime.call_as::<R>(&script, name, args)` | The same with Rust types, including `Vec<i32>` for `Array<Int>`. Pass up to four arguments as a tuple. `R` gives the result type. `()` stands for no result. |
 | `runtime.submit(&script, name, args)` | Calls a function that can queue one [background job](#a-background-job). |
@@ -259,18 +259,37 @@ fn preview(runtime: &mut Runtime, script: &sugu::Script) -> Result<(), CallError
 - **Limits.** Submission, worker and completion spend one fuel budget.
   Each transfer costs one unit per element going out and one coming in.
   The same heap limit applies throughout. A queued array still counts, and
-  the interpreter needs room for both versions while it packs an array for
+  the runtime needs room for both versions while it packs an array for
   transfer. The host pays for the thread and for compiling the script again
   there with the same declarations, without the host callbacks.
 
-**When a job costs more.** On Linux amd64, halving a million integers took
-165 ms as a job, 156 ms with `call_as` on the original thread and 6.2 ms
-with generated `call_as`. Shrinking a 1,000 × 1,000 grayscale image by
-averaging each block of four pixels took 117, 112 and 4.0 ms respectively.
-These are medians of 20 warm runs in a release build. Both jobs used the
-interpreter. In a separate run, compiling again took under 0.1 ms. The two
-transfers together, including releasing the old arrays, took about 9 ms for
-halving and 5.5 ms for shrinking.
+**For trusted scripts**, use `runtime.compile_entry(source, "preview")`.
+Name the function you pass to `submit`. The worker then tries to generate
+[machine code](#machine-code) for the calculation it receives, here `halve`.
+A calculation that returns an `Int` or otherwise falls outside the generator's
+limits runs in the interpreter. So do jobs submitted through other functions
+and all jobs in scripts compiled with `compile`.
+
+After `join`, `done.generated()` tells you whether this calculation ran as
+machine code. `script.generated()` describes only `preview` and returns
+`false` here. Submission and completion both use the interpreter. A generated
+worker always checks for cancellation, even if the script was compiled
+before the host set a flag.
+
+**When a job costs more.** These are whole calls in milliseconds on Linux
+amd64, medians of 20 warm runs in a release build. The second example
+averages each block of four pixels in a 1,000 × 1,000 grayscale image.
+
+| Work | Interpreted job | Generated job | Interpreted `call_as` | Generated `call_as` |
+| --- | ---: | ---: | ---: | ---: |
+| Halve a million integers | 165 | 15.8 | 157 | 6.3 |
+| Shrink the image to 500 × 500 | 116 | 9.9 | 111 | 4.0 |
+
+For the generated jobs, the original thread spent about 4.4 ms submitting
+each job. Finishing took 4.6 ms for halving and 0.9 ms for shrinking.
+In a separate run, compiling on the worker took about 0.1 ms. The two
+transfers together, including releasing the old arrays, took 5.15 ms for
+halving and 3.75 ms for shrinking.
 
 ### Machine code
 
@@ -286,7 +305,7 @@ let row: Vec<i32> = runtime.call_as(&script, "half", (vec![8, 6],))?;
 assert_eq!(row, [4, 3]);
 ```
 
-For cancellable machine code, give the runtime a flag **before** `compile_entry`.
+For cancellable machine code in `call_as`, give the runtime a flag **before** `compile_entry`.
 Each call uses the current flag, so you can change jobs without recompiling.
 If you compiled without a flag, calls with one use the slower interpreter.
 Calls without one still use the original machine code.

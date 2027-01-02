@@ -152,7 +152,7 @@ pub struct Script {
 
 impl Script {
     /// Whether [`Runtime::compile_entry`] could make machine code for its function. Without
-    /// it, the script works the same and takes longer.
+    /// it, the script works the same and takes longer. For a job, see [`Done::generated`].
     pub fn generated(&self) -> bool {
         self.generated.is_some()
     }
@@ -351,7 +351,7 @@ impl Runtime {
                 .functions
                 .values()
                 .any(|f| f.needs.has(Services::JOBS))
-                .then(|| Arc::new(jobs::Source::new(self, source))),
+                .then(|| Arc::new(jobs::Source::new(self, source, entry))),
             generated: entry.and_then(|name| {
                 crate::direct::Entry::prepare(&program, name, self.stop.is_some())
             }),
@@ -362,6 +362,9 @@ impl Runtime {
     /// Like [`Runtime::compile`], and also prepares machine code for calls of the function
     /// `entry`, where this build and system can. Results, limits and errors are the same
     /// either way. [`Script::generated`] says whether the code was generated.
+    ///
+    /// When `entry` submits a job, the worker can generate its calculation instead.
+    /// Check [`Done::generated`] after joining. A worker always checks for cancellation.
     ///
     /// To cancel a running entry, call [`Self::set_stop`] with a flag before compiling.
     /// Each call reads the current flag. If the first flag arrives after compilation,
@@ -476,8 +479,9 @@ impl Runtime {
                     self.fuel,
                     self.heap_limit,
                     self.stop.as_deref(),
+                    false,
                 )
-                .map(R::integers);
+                .map(|(items, _)| R::integers(items));
         }
         let result = self.run(script, func, name, args)?;
         Ok(R::receive(result))

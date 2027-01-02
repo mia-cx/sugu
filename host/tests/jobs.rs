@@ -199,25 +199,29 @@ fn cancelled_and_stale_jobs_cannot_finish_and_the_input_can_return() {
 fn stopping_or_dropping_a_running_worker_sets_the_original_flag() {
     let mut r = Runtime::new();
     r.set_fuel(u64::MAX);
-    let s = r
-        .compile(&PREVIEW.replace("for n in &mut row { n /= 2 }", "while true { continue }"))
-        .unwrap();
-    for join in [true, false] {
-        let stop = Arc::new(AtomicBool::new(false));
-        r.set_stop(Some(stop.clone()));
-        let running = r
-            .submit(&s, "preview", (vec![2],))
-            .unwrap()
-            .unwrap()
-            .start()
-            .unwrap();
-        if join {
-            running.stop();
-            assert!(matches!(running.join(), Err(CallError::Cancelled)));
-        } else {
-            drop(running);
+    let source = PREVIEW.replace("for n in &mut row { n /= 2 }", "while true { continue }");
+    let plain = r.compile(&source).unwrap();
+    let fast = r.compile_entry(&source, "preview").unwrap();
+    for s in [&plain, &fast] {
+        for join in [true, false] {
+            let stop = Arc::new(AtomicBool::new(false));
+            r.set_stop(Some(stop.clone()));
+            let running = r
+                .submit(s, "preview", (vec![2],))
+                .unwrap()
+                .unwrap()
+                .start()
+                .unwrap();
+            // Give the worker a chance to enter the loop before asking it to stop.
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            if join {
+                running.stop();
+                assert!(matches!(running.join(), Err(CallError::Cancelled)));
+            } else {
+                drop(running);
+            }
+            assert!(stop.load(Ordering::Relaxed));
         }
-        assert!(stop.load(Ordering::Relaxed));
     }
 }
 
@@ -314,6 +318,7 @@ fn queued_and_in_transit_arrays_count_until_their_storage_is_released() {
     let done = queued.start().unwrap().join().unwrap();
     assert_eq!(done.finish::<Vec<i32>>(&mut r).unwrap(), [1; 100]);
 }
+
 #[test]
 fn the_host_can_still_cancel_after_the_last_check() {
     let mut r = Runtime::new();
@@ -335,5 +340,121 @@ fn the_host_can_still_cancel_after_the_last_check() {
             picture = draft;
         }
         assert_eq!(picture, [if quit { 10 } else { 4 }]);
+    }
+}
+
+#[test]
+fn only_the_named_submitter_can_request_generated_work() {
+    let mut r = Runtime::new();
+    let source = format!("{PREVIEW}\nfn other(row: Array<Int>) {{ preview(move row) }}");
+    for (entry, submitter, generated) in [
+        (None, "preview", false),
+        (Some("halve"), "preview", false),
+        (Some("preview"), "other", false),
+        (Some("other"), "preview", false),
+        (Some("preview"), "preview", true),
+        (Some("other"), "other", true),
+    ] {
+        let s = match entry {
+            Some(name) => r.compile_entry(&source, name),
+            None => r.compile(&source),
+        }
+        .unwrap();
+        assert_eq!(s.generated(), cfg!(generator) && entry == Some("halve"));
+        let job = r.submit(&s, submitter, (vec![-9, 6],)).unwrap().unwrap();
+        let done = job.start().unwrap().join().unwrap();
+        assert_eq!(done.generated(), cfg!(generator) && generated);
+        assert_eq!(done.finish::<Vec<i32>>(&mut r).unwrap(), [-4, 3]);
+    }
+}
+
+#[test]
+fn selecting_the_worker_happens_after_submission_and_can_fall_back() {
+    let mut r = Runtime::new();
+    let source = r#"
+import std::jobs
+fn request(n: Int) {
+    if n > 0 {
+        jobs#start(run: fast, with: n, then: show)
+    } else {
+        jobs#start(run: slow, with: n, then: show)
+    }
+}
+fn fast(n: Int) -> Array<Int> { return [12 / (n - 1)] }
+fn slow(n: Int) -> Array<Int> {
+    let row = [n]
+    return Array#copy(&row)
+}
+fn show(row: Array<Int>) -> Int { return row[0] }
+"#;
+    let s = r.compile_entry(source, "request").unwrap();
+    let run = |r: &mut Runtime, n: i32| {
+        r.submit(&s, "request", (n,))
+            .unwrap()
+            .unwrap()
+            .start()
+            .unwrap()
+            .join()
+    };
+    assert!(matches!(
+        run(&mut r, 1),
+        Err(CallError::Panic {
+            message: "division by zero",
+            span: sugu::Span { line: 10, .. },
+            ..
+        })
+    ));
+    for (n, expected) in [(0, 0), (3, 6), (-2, -2)] {
+        let done = run(&mut r, n).unwrap();
+        assert_eq!(done.generated(), cfg!(generator) && n > 0);
+        assert_eq!(done.finish::<i32>(&mut r).unwrap(), expected);
+    }
+}
+
+#[test]
+fn generated_jobs_charge_for_export_before_finishing() {
+    let mut r = Runtime::new();
+    let source = r#"
+import std::jobs
+fn request(n: Int) { jobs#start(run: fill, with: n, then: show) }
+fn fill(n: Int) -> Array<Int> {
+    let row: Array<Int> = []
+    for i in 0..n { Array#push(&mut row, i) }
+    return move row
+}
+fn show(row: Array<Int>) -> Int { return row[3] }
+"#;
+    let plain = r.compile(source).unwrap();
+    let fast = r.compile_entry(source, "request").unwrap();
+    let run = |r: &mut Runtime, generated: bool| {
+        let s = if generated { &fast } else { &plain };
+        let here = |stage, error: CallError| (stage, error.to_string());
+        let job = r
+            .submit(s, "request", (4,))
+            .map_err(|e| here("submit", e))?
+            .unwrap();
+        let done = job.start().unwrap().join().map_err(|e| here("run", e))?;
+        assert_eq!(done.generated(), generated && cfg!(generator));
+        done.finish::<i32>(r).map_err(|e| here("then", e))
+    };
+    let mut saw_completion_fail = false;
+    for fuel in 0..=80 {
+        r.set_fuel(fuel);
+        let reference = run(&mut r, false);
+        saw_completion_fail |= matches!(reference, Err(("then", _)));
+        assert_eq!(reference, run(&mut r, true), "fuel {fuel}");
+    }
+    assert!(saw_completion_fail);
+    assert_eq!(run(&mut r, true), Ok(3));
+    let capacity = 4 * sugu::interp::memory(&sugu::ir::Ty::Int);
+    for heap in [capacity - 1, capacity, capacity + 15, capacity + 16] {
+        r.set_heap_limit(heap);
+        let result = run(&mut r, true);
+        assert_eq!(result, run(&mut r, false), "heap {heap}");
+        if heap < capacity + 16 {
+            assert!(matches!(result, Err(("run", _))));
+        } else {
+            assert_eq!(result, Ok(3));
+        }
     }
 }

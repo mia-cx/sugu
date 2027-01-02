@@ -9,6 +9,7 @@ use std::thread::{self, JoinHandle};
 /// after compilation can't change which names the worker resolves.
 pub(super) struct Source {
     text: String,
+    submitter: Option<String>,
     modules: Vec<(String, String)>,
     functions: Vec<Declaration>,
 }
@@ -21,7 +22,7 @@ struct Declaration {
 }
 
 impl Source {
-    pub(super) fn new(runtime: &Runtime, source: &str) -> Self {
+    pub(super) fn new(runtime: &Runtime, source: &str, entry: Option<&str>) -> Self {
         let modules = runtime
             .modules
             .values()
@@ -41,12 +42,13 @@ impl Source {
             .collect();
         Self {
             text: source.into(),
+            submitter: entry.map(str::to_owned),
             modules,
             functions,
         }
     }
 
-    fn compile(&self) -> interp::Executable {
+    fn compile(&self) -> crate::ir::Program {
         let scalar = |name: &str| lower::scalar(name).expect("a registered scalar");
         let mut hosts: Vec<_> = self
             .functions
@@ -69,9 +71,53 @@ impl Source {
             }
             modules.insert(path.as_str().into(), Some(interface));
         }
-        let program = crate::compile_embedded(&self.text, &hosts, &modules)
-            .expect("the same script and declarations");
-        interp::Executable::link(program)
+        crate::compile_embedded(&self.text, &hosts, &modules)
+            .expect("the same script and declarations")
+    }
+
+    fn run(
+        &self,
+        name: &str,
+        input: Data,
+        mut limits: Limits,
+        trusted: bool,
+    ) -> Result<Calculation, CallError> {
+        limits.check()?;
+        let program = self.compile();
+        limits.check()?;
+        let args = vec![input.argument()];
+        // Always generate stop checks. Even a submission without a host flag gets one.
+        #[cfg(not(generator))]
+        let _ = trusted;
+        #[cfg(generator)]
+        if trusted && let Some(entry) = crate::direct::Entry::prepare(&program, name, true) {
+            limits.check()?;
+            let func = &program.modules[""].functions[name];
+            let (items, left) = entry.call(
+                func,
+                args,
+                limits.fuel,
+                limits.heap,
+                limits.stop.as_deref(),
+                true,
+            )?;
+            limits.fuel = left;
+            return Ok(Calculation {
+                output: Data::Array(items),
+                limits,
+                generated: true,
+            });
+        }
+
+        let program = interp::Executable::link(program);
+        let func = program.function("", name).expect("checked worker");
+        let (result, _) = Runtime::new().execute(&program, func, name, args, &mut limits, false)?;
+        let output = Data::take(result.unwrap(), &limits, func.code.origin, &program)?;
+        Ok(Calculation {
+            output,
+            limits,
+            generated: false,
+        })
     }
 }
 
@@ -137,6 +183,8 @@ impl Data {
 pub struct Job<'s> {
     script: &'s Script,
     run: String,
+    trusted: bool,
+    source: Arc<Source>,
     then: String,
     input: Data,
     limits: Limits,
@@ -169,7 +217,10 @@ impl Runtime {
             span,
         } = *queued;
         let input = Data::take(input, &limits, span, &script.program)?;
+        let source = script.worker.clone().expect("a script with a submission");
         Ok(Some(Job {
+            trusted: source.submitter.as_deref() == Some(name),
+            source,
             script,
             run,
             then,
@@ -180,12 +231,18 @@ impl Runtime {
     }
 }
 
+struct Calculation {
+    output: Data,
+    limits: Limits,
+    generated: bool,
+}
+
 /// A worker owned by the host. Dropping this handle cancels and joins it.
 pub struct Running<'s> {
     script: &'s Script,
     then: String,
     stop: Arc<AtomicBool>,
-    worker: Option<JoinHandle<Result<(Data, Limits), CallError>>>,
+    worker: Option<JoinHandle<Result<Calculation, CallError>>>,
 }
 
 impl<'s> Job<'s> {
@@ -194,30 +251,17 @@ impl<'s> Job<'s> {
         let Self {
             script,
             run,
+            trusted,
+            source,
             then,
             input,
-            mut limits,
+            limits,
             span,
         } = self;
         limits.check()?;
-        let source = script.worker.clone().expect("a script with a submission");
         let stop = limits.stop.clone().unwrap();
         let worker = thread::Builder::new()
-            .spawn(move || {
-                limits.check()?;
-                let program = source.compile();
-                let func = program.function("", &run).expect("checked worker");
-                let (result, _) = Runtime::new().execute(
-                    &program,
-                    func,
-                    &run,
-                    vec![input.argument()],
-                    &mut limits,
-                    false,
-                )?;
-                let output = Data::take(result.unwrap(), &limits, func.code.origin, &program)?;
-                Ok((output, limits))
-            })
+            .spawn(move || source.run(&run, input, limits, trusted))
             .map_err(|error| CallError::Host {
                 function: lower::jobs::START.into(),
                 message: error.to_string(),
@@ -245,18 +289,17 @@ impl<'s> Running<'s> {
 
     /// Waits for the worker. The host can still discard a successful result.
     pub fn join(mut self) -> Result<Done<'s>, CallError> {
-        let (output, limits) = self
+        let result = self
             .worker
             .take()
             .unwrap()
             .join()
             .unwrap_or_else(|p| std::panic::resume_unwind(p))?;
-        limits.check()?;
+        result.limits.check()?;
         Ok(Done {
             script: self.script,
             then: std::mem::take(&mut self.then),
-            output,
-            limits,
+            result,
         })
     }
 }
@@ -278,11 +321,15 @@ impl Drop for Running<'_> {
 pub struct Done<'s> {
     script: &'s Script,
     then: String,
-    output: Data,
-    limits: Limits,
+    result: Calculation,
 }
 
 impl Done<'_> {
+    /// Whether this job ran its calculation as machine code.
+    pub fn generated(&self) -> bool {
+        self.result.generated
+    }
+
     /// Calls `then` once on the original runtime, using this job's flag and limits.
     pub fn finish<R: Receives>(mut self, runtime: &mut Runtime) -> Result<R, CallError> {
         if runtime.id != self.script.runtime {
@@ -298,11 +345,11 @@ impl Done<'_> {
             program,
             func,
             &self.then,
-            vec![self.output.argument()],
-            &mut self.limits,
+            vec![self.result.output.argument()],
+            &mut self.result.limits,
             false,
         )?;
-        self.limits.check()?;
+        self.result.limits.check()?;
         Ok(R::receive(result))
     }
 }

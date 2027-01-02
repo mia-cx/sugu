@@ -44,11 +44,15 @@ impl Runtime<'_> {
     }
 
     /// The caller has paid for every item and owns the returned handle.
-    pub(in crate::direct) fn export(&mut self, handle: usize) -> Vec<i32> {
+    pub(in crate::direct) fn export(&mut self, handle: usize, transfer: bool) -> Option<Vec<i32>> {
         let items = &self.arrays[handle - 1].items;
+        // A job still owns the packed result. A normal call returns it to Rust.
+        if transfer && items.len() > self.remaining.get() / size_of::<i32>() {
+            return None;
+        }
         let values = items.iter().map(|x| x.get() as i32).collect();
         drop_buffer(self, handle);
-        values
+        Some(values)
     }
 
     pub(super) fn buffer(&mut self, array: Array) -> usize {
