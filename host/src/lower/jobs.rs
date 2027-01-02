@@ -196,9 +196,10 @@ pub(super) fn check(uses: &BTreeMap<Rc<str>, Vec<Use>>) -> Result<(), Vec<Diagno
                     &used.name
                 };
                 let role = if worker { "run" } else { "then" };
+                path.push(effect);
                 let message = format!(
-                    "a job's `{role}` function can't call `{effect}`. Call path: `{}`",
-                    path.join(" → ") + " → " + effect
+                    "`{root}` can't call `{effect}` as a job's `{role}` function. The calls are `{}`",
+                    path.join(" → ")
                 );
                 return Err(vec![Diagnostic::new(
                     Code::UnsupportedFeature,

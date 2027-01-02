@@ -50,8 +50,9 @@ pub mod testing;
 
 pub use diag::{Code, Diagnostic, Fix, Span};
 pub use embed::{
-    Arguments, Binds, CallError, CompileError, Crosses, HostFn, HostKind, HostReturn, HostType,
-    Module, Receives, RegisterError, Returns, Runtime, Script, ScriptType, Stop, Value,
+    Arguments, Binds, CallError, CompileError, Crosses, Done, HostFn, HostKind, HostReturn,
+    HostType, Job, Module, Receives, RegisterError, Returns, Running, Runtime, Script, ScriptType,
+    Stop, Value,
 };
 pub use interp::{Entry, EntryKind, FileError, ListError, Ran, RunError, WriteError, WriteMode};
 #[cfg(unix)]

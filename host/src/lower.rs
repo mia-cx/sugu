@@ -199,10 +199,7 @@ pub fn module(
         .gather();
     let scope = Scope {
         path,
-        jobs: types
-            .imports
-            .values()
-            .any(|(path, _)| path.as_ref() == jobs::MODULE),
+        jobs: types.has_jobs(),
         types,
         functions: sigs,
         hosts,
@@ -502,7 +499,7 @@ pub(crate) fn signature(
     let modes = decl.params.iter().map(|p| p.mode).collect();
     let mut needs = Services::default();
     for service in decl.needs.iter().flatten() {
-        let found = service_named(service)?;
+        let found = service_named(service, types.has_jobs())?;
         if needs.with(found) == needs {
             let message = format!("`{}` is named twice", service.0);
             return Err(error(Code::DuplicateName, service.1, message));
@@ -517,12 +514,21 @@ pub(crate) fn signature(
     })
 }
 
-fn service_named((name, span): &(String, Span)) -> LResult<Services> {
-    Services::named(name).ok_or_else(|| {
-        let message =
-            format!("no service is called `{name}`. There are `Input`, `FileRead`, `FileWrite`, `Programs` and `Jobs`");
-        error(Code::UnknownService, *span, message)
-    })
+fn service_named((name, span): &(String, Span), jobs: bool) -> LResult<Services> {
+    Services::named(name)
+        .filter(|s| jobs || *s != Services::JOBS)
+        .ok_or_else(|| {
+            let options = if jobs {
+                "`Input`, `FileRead`, `FileWrite`, `Programs` and `Jobs`"
+            } else {
+                "`Input`, `FileRead`, `FileWrite` and `Programs`"
+            };
+            error(
+                Code::UnknownService,
+                *span,
+                format!("no service is called `{name}`. There are {options}"),
+            )
+        })
 }
 
 pub(crate) struct Types<'a> {
@@ -545,6 +551,12 @@ pub(crate) fn scalar(name: &str) -> Option<Ty> {
 }
 
 impl<'a> Types<'a> {
+    fn has_jobs(&self) -> bool {
+        self.imports
+            .values()
+            .any(|(path, _)| path.as_ref() == jobs::MODULE)
+    }
+
     pub fn new(
         path: Rc<str>,
         file: &'a ast::File,
@@ -1575,18 +1587,11 @@ impl<'a> FnLower<'a> {
         // Where the loan of the first of both stands.
         let mut first = None;
         for (at, (service, arg)) in services.iter().enumerate() {
-            let found = service_named(service)?;
+            let found = service_named(service, false)?;
             if !self.test {
                 let message =
                     "only a test can provide a service. A program gets it from whoever starts it";
                 return Err(error(Code::ProvideOutsideTest, service.1, message));
-            }
-            if found == Services::JOBS {
-                return Err(error(
-                    Code::UnsupportedFeature,
-                    service.1,
-                    "only an embedding host can provide Jobs",
-                ));
             }
             if given.has(found) {
                 let message = format!("`{}` is provided twice", service.0);
@@ -4067,6 +4072,13 @@ impl<'a> FnLower<'a> {
         out: &mut Vec<Stmt>,
     ) -> LResult<(Rvalue, Ty)> {
         let name = &callee.name;
+        if self.scope.jobs && self.starts_job(callee) {
+            return Err(error(
+                Code::NoValue,
+                span,
+                "`jobs#start` returns nothing. Write it on a line of its own",
+            ));
+        }
         if let Some(err) = self.decode_error(callee) {
             return self.decode(callee, args, expected, err, span, out);
         }

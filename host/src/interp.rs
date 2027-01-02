@@ -162,6 +162,15 @@ impl Array {
         self.items.iter().map(int).collect()
     }
 
+    /// Both representations are live during transfer. The receiver builds an
+    /// array of exactly this length under the same limit, so that fits too.
+    pub(crate) fn transfer(&self, span: Span) -> Result<Vec<i32>, Trap> {
+        if self.items.len() > self.remaining.get() / size_of::<i32>() {
+            return Err(panic(PANIC_MEMORY, span));
+        }
+        Ok(self.integers())
+    }
+
     /// Both growth and an explicit copy start with a full buffer.
     fn reserve(&mut self, next: usize, span: Span) -> Result<(), Trap> {
         let cap = self.items.capacity();
@@ -493,19 +502,18 @@ pub enum Incoming {
     Integers(Vec<i32>),
 }
 
-/// Calls `func` in its defining module with arguments matching its parameters.
-pub(crate) fn call(
-    program: &Executable,
-    func: &LinkedFunction,
-    args: Vec<Incoming>,
-    env: Env,
-) -> Returned {
-    trace(program, func, args, env, false).returned
+/// The input stays in the submitting call's heap until the call has succeeded.
+pub(crate) struct Pending {
+    pub run: String,
+    pub then: String,
+    pub input: Value,
+    pub span: Span,
 }
 
 /// How a call went.
 pub(crate) struct Traced {
     pub returned: Returned,
+    pub pending: Option<Box<Pending>>,
     /// The fuel that is left.
     pub fuel: Option<u64>,
     /// Which functions ran, by their number in the program. Empty unless asked for.
@@ -556,6 +564,7 @@ fn trace_with(
 ) -> Traced {
     let mut interp = Interp {
         program,
+        pending: None,
         remaining: Rc::new(Cell::new(env.heap_limit)),
         env,
         locals: Vec::new(),
@@ -570,6 +579,7 @@ fn trace_with(
         // Not even one call fits, so nothing runs.
         let error = panic(PANIC_STACK, func.code.origin);
         return Traced {
+            pending: None,
             returned: Err((func.path.clone(), error)),
             fuel: interp.env.fuel,
             ran: interp.ran,
@@ -579,6 +589,7 @@ fn trace_with(
         Ok(args) => args,
         Err(error) => {
             return Traced {
+                pending: None,
                 returned: Err((func.path.clone(), error)),
                 fuel: interp.env.fuel,
                 ran: interp.ran,
@@ -607,17 +618,22 @@ fn trace_with(
     interp.locals.clear();
     // A panic leaves the blocks around it open.
     interp.provided.clear();
-    // The returned value can outlive the stack.
+    // A queued array, like a return value, can outlive the stack.
+    let queued = match interp.pending.as_deref().map(|job| &job.input) {
+        Some(Value::Array(array)) => array.items.capacity() * array.item_bytes,
+        _ => 0,
+    };
     let returned_bytes = match &returned {
         Ok(Some(Value::Array(array))) => array.items.capacity() * array.item_bytes,
         Ok(Some(value)) => text::charged(value) + held::charged(value),
         _ => 0,
     };
     debug_assert_eq!(
-        interp.remaining.get() + returned_bytes,
+        interp.remaining.get() + returned_bytes + queued,
         interp.env.heap_limit
     );
     Traced {
+        pending: interp.pending,
         returned,
         fuel: interp.env.fuel,
         ran: interp.ran,
@@ -640,6 +656,7 @@ struct Block<'a> {
 }
 
 struct Interp<'a, 'e> {
+    pending: Option<Box<Pending>>,
     remaining: Rc<Cell<usize>>,
     program: &'a Executable,
     env: Env<'e>,
@@ -1464,6 +1481,31 @@ impl<'a> Interp<'a, '_> {
                             value
                         }
                     });
+                }
+                if self.program.hosts[*host].name == crate::lower::jobs::START {
+                    self.env.check_stop()?;
+                    if self.pending.is_some() {
+                        return Err(Trap::Host {
+                            host: *host,
+                            message: "only one job per submission".into(),
+                            span,
+                        });
+                    }
+                    let input = values.pop().unwrap();
+                    // Charge the queued value the same as a return to the host.
+                    if let Value::Array(array) = &input {
+                        spend(&mut self.env.fuel, array.items.len() as u64)?;
+                    }
+                    let [Value::Str(run), Value::Str(then)] = values.as_slice() else {
+                        unreachable!("checked job")
+                    };
+                    self.pending = Some(Box::new(Pending {
+                        run: run.to_string(),
+                        then: then.to_string(),
+                        input,
+                        span,
+                    }));
+                    return Ok(());
                 }
                 let result = self.env.send(*host, values, span)?;
                 if let Some(result) = &result {
